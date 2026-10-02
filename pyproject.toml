@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sonicwalltools"
+version = "0.1.0"
+description = "Reads the SonicWall's configuration over the SonicOS API, and serves that as an MCP server."
+requires-python = ">=3.14"
+dependencies = ["mcp==2.2.0", "requests==2.34.2"]
+
+[tool.setuptools.packages.find]
+where = ["python"]
+include = ["sonicwallClient", "sonicwallMcp"]
