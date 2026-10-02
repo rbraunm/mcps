@@ -97,6 +97,7 @@ def serviceGroups(response):
 
 def natPolicies(response):
   return [{
+    "name": policy["name"],
     "enabled": policy["enable"],
     "comment": policy["comment"],
     "inboundInterface": policy["inbound"],
@@ -107,11 +108,13 @@ def natPolicies(response):
     "translatedDestination": describeReference(policy["translated_destination"]),
     "service": describeReference(policy["service"]),
     "translatedService": describeReference(policy["translated_service"]),
+    "sourcePortRemap": policy.get("source_port_remap", False),
   } for policy in (entry["ipv4"] for entry in response.get("nat_policies", []))]
 
 
 def accessRules(response):
   return [{
+    "name": rule["name"],
     "enabled": rule["enable"],
     "fromZone": rule["from"],
     "toZone": rule["to"],
@@ -122,4 +125,5 @@ def accessRules(response):
     "service": describeReference(rule["service"]),
     "comment": rule["comment"],
     "priority": rule["priority"].get("manual", "auto"),
+    "logging": rule["logging"],
   } for rule in (entry["ipv4"] for entry in response.get("access_rules", []))]

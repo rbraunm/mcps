@@ -1,12 +1,12 @@
 # sonicwall
 
 Tools for the SonicWall at `192.0.2.1`, an **NSA 2600** on **SonicOS Enhanced 6.5.4.11-97n**, over
-its REST API (`https://192.0.2.1/api/sonicos`). Read-only for now.
+its REST API (`https://192.0.2.1/api/sonicos`).
 
 | Package | Role |
 |---|---|
-| `python/sonicwallClient` | API session (`api.py`), Credential Manager access (`credentials.py`), and the flattening of SonicOS's nested JSON into one record per item (`inventory.py`) |
-| `python/sonicwallMcp` | The `sonicwall` MCP server: one tool per object type |
+| `python/sonicwallClient` | API session and staged-change transactions (`api.py`), Credential Manager access (`credentials.py`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
+| `python/sonicwallMcp` | The `sonicwall` MCP server: a list tool per object type, and create, modify, and delete for each |
 
 ## Tools
 
@@ -19,10 +19,70 @@ its REST API (`https://192.0.2.1/api/sonicos`). Read-only for now.
 | `listServiceObjects` | `service-objects` | protocol and ports (`TCP 80`, `UDP 9200-9201`, `ICMP echo-request`) |
 | `listServiceGroups` | `service-groups` | member services and member groups |
 | `listNATPolicies` | `nat-policies/ipv4` | interfaces, original and translated source, destination, service |
-| `listAccessRules` | `access-rules/ipv4` | zones, action, source, source port, destination, service, priority |
+| `listAccessRules` | `access-rules/ipv4` | zones, action, source, source port, destination, service, priority, logging |
 
-References to other objects come back as names; a group's name is marked `[group]`. A response in a shape
-the flattening does not know is an error, not a guess.
+References to other objects come back as names; a group's name is marked `[group]`, and the write tools take
+references in the same form. A response in a shape the flattening does not know is an error, not a guess.
+
+Each object type also has `create`, `modify` and `delete` tools (`createAddressObject`,
+`modifyNATPolicy`, `deleteDHCPReservation`, and so on). NAT policies and access rules are identified by
+name (the API uses UUIDs), so a create refuses a name that is already taken. DHCP reservations are
+identified by IP; the IP and MAC cannot be modified, only deleted and created again.
+
+## How a change runs
+
+SonicOS stages API writes in a pending configuration until `POST config/pending` commits them. Every
+create, modify, and delete is one transaction:
+
+1. Refuse to start if the session already has pending changes.
+2. Make the writes, then commit.
+3. Any error before the commit discards everything staged (`DELETE config/pending`).
+4. Read the item back and compare it with what was written. A difference raises `DivergenceError` (the
+   MCP tools report `DIVERGENCE`); the change stays committed so the difference can be inspected.
+
+A delete is confirmed by reading the item again and getting "not found".
+
+## Publishing a host (the Ammolite pattern)
+
+| Piece | Ammolite | Settings |
+|---|---|---|
+| Address object | `Ammolite` | LAN, host |
+| Service object | `Ammolite Web` | TCP 1996 |
+| NAT inbound | `Ammolite Inbound` | any to any interfaces; source any; destination `WAN Interface IP [group]`; translated destination the host; translated source and service original |
+| NAT loopback | `Ammolite Loopback` | as inbound, with source `LAN Subnets [group]`, translated source `WAN Interface IP [group]`, source port remap on |
+| Access rule | `Ammolite Inbound` | WAN to LAN, allow, source any, destination `WAN Interface IP [group]`, logging on |
+| DHCP reservation | `Ammonite` (sic) | the host's IP and MAC, DNS 192.0.2.1, domain `lab.example.test`, 1440 minutes |
+
+NAT policies created through the API match Ammolite's field for field. An access rule created through the
+API differs in two places: SonicOS turns logging off unless it is set (the tools always set it), and the
+priority is `auto` where Ammolite's is manual 18.
+
+## SonicOS 6.5.4 API behaviour
+
+The JSON API turns each request into SonicOS CLI commands. Where that translation is wrong, the client
+sends the CLI itself through `POST direct/cli` (plain text), staged and committed like any other write.
+
+| Behaviour | Handling |
+|---|---|
+| The first header line starting with `Accept` is read as `Accept`; `requests` sends `Accept-Encoding` first, and every call fails with an empty 406 | `SonicwallSession` sends `Accept` first |
+| CLI echoes in replies escape spaces as `\ `, which is not valid JSON | a backslash that starts no JSON escape is doubled before parsing |
+| Reading a missing item answers 200 with only a status block (`E_NO_CHANGE`), or 400 `E_NO_MATCH` | both raise `NotFoundError` |
+| `PUT` on an address or service group adds members and never removes them | members to drop are removed with `no address-object ...` / `no service-object ...` in the same transaction |
+| DHCP has no per-reservation endpoint: `dhcp-server/ipv4` is the only path (deeper ones answer "endpoint is too long") | POST creates, PUT edits (matched by IP and MAC, committed reservations only) |
+| A reservation's static DNS maps to `dns server primary <ip>`, which the CLI rejects, on create and edit | DNS is set with `dns server static primary <ip>` (or `dns server inherit`) through the CLI after the reservation is committed |
+| A JSON `DELETE` of a reservation demands the full record | deleted with `no scope static <ip> <mac>` |
+
+A new reservation is therefore two commits (create, then DNS); if the second fails, the reservation stays
+with DNS 0.0.0.0 and the error says so.
+
+## Existing configuration that differs from the pattern
+
+Found while building the write tools (from the reads, not changed):
+
+- Ammolite's DHCP reservation is named `Ammonite`.
+- DHCP reservations: 22 use DNS 192.0.2.1, 4 inherit DNS from the WAN, and 1 (on the IoT VLAN) uses
+  198.51.100.1. 17 have no domain name and 9 have `lab.example.test`.
+- Ammolite's NAT policies use `any` for both interfaces rather than the WAN interface.
 
 ## Appliance settings this needs
 
@@ -37,12 +97,6 @@ the flattening does not know is an error, not a guess.
 Each call logs in and out (`/api/sonicos/auth`) without `override`. SonicOS allows one configuration
 session per administrator, so a call fails while that administrator is logged in to the web UI rather
 than ending that session.
-
-## API quirk
-
-SonicOS takes the first request header line that begins with `Accept`. `requests` sends
-`Accept-Encoding` before `Accept` by default, which makes every call fail with an empty `406 Not
-Acceptable`. `SonicwallSession` sets its own headers with `Accept` first.
 
 ## Setup
 

@@ -79,20 +79,20 @@ class TestPolicies(unittest.TestCase):
       "destination": {"group": "WAN Interface IP"}, "translated_destination": {"name": "Game Host"},
       "service": {"group": "Game Services"}, "translated_service": {"original": True},
       "source_port_remap": False, "priority": {"auto": True}}}]}
-    self.assertEqual(inventory.natPolicies(response), [{"enabled": True, "comment": "Game forward",
+    self.assertEqual(inventory.natPolicies(response), [{"name": "", "enabled": True, "comment": "Game forward",
       "inboundInterface": "X1", "outboundInterface": "Any", "source": "any", "translatedSource": "original",
       "destination": "WAN Interface IP [group]", "translatedDestination": "Game Host",
-      "service": "Game Services [group]", "translatedService": "original"}])
+      "service": "Game Services [group]", "translatedService": "original", "sourcePortRemap": False}])
 
   def testAccessRulePriorityIsManualNumberOrAuto(self):
     rule = {"uuid": "1", "name": "", "enable": False, "from": "WAN", "to": "LAN", "action": "allow",
       "source": {"address": {"any": True}, "port": {"any": True}}, "destination": {"address": {"name": "Game Host"}},
-      "service": {"name": "Game UDP"}, "comment": "", "priority": {"manual": 7}}
+      "service": {"name": "Game UDP"}, "comment": "", "priority": {"manual": 7}, "logging": True}
     automatic = dict(rule, priority={"auto": True})
     records = inventory.accessRules({"access_rules": [{"ipv4": rule}, {"ipv4": automatic}]})
-    self.assertEqual(records[0], {"enabled": False, "fromZone": "WAN", "toZone": "LAN", "action": "allow",
+    self.assertEqual(records[0], {"name": "", "enabled": False, "fromZone": "WAN", "toZone": "LAN", "action": "allow",
       "source": "any", "sourcePort": "any", "destination": "Game Host", "service": "Game UDP", "comment": "",
-      "priority": 7})
+      "priority": 7, "logging": True})
     self.assertEqual(records[1]["priority"], "auto")
 
 
