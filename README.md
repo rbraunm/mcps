@@ -51,7 +51,7 @@ A delete is confirmed by reading the item again and getting "not found".
 | NAT inbound | `Ammolite Inbound` | any to any interfaces; source any; destination `WAN Interface IP [group]`; translated destination the host; translated source and service original |
 | NAT loopback | `Ammolite Loopback` | as inbound, with source `LAN Subnets [group]`, translated source `WAN Interface IP [group]`, source port remap on |
 | Access rule | `Ammolite Inbound` | WAN to LAN, allow, source any, destination `WAN Interface IP [group]`, logging on |
-| DHCP reservation | `Ammonite` (sic) | the host's IP and MAC, DNS 192.0.2.1, domain `lab.example.test`, 1440 minutes |
+| DHCP reservation | `Ammolite` | the host's IP and MAC, DNS 192.0.2.1, domain `lab.example.test`, 1440 minutes |
 
 NAT policies created through the API match Ammolite's field for field. An access rule created through the
 API differs in two places: SonicOS turns logging off unless it is set (the tools always set it), and the
@@ -75,28 +75,14 @@ sends the CLI itself through `POST direct/cli` (plain text), staged and committe
 A new reservation is therefore two commits (create, then DNS); if the second fails, the reservation stays
 with DNS 0.0.0.0 and the error says so.
 
-## Existing configuration that differs from the pattern
+## Existing configuration
 
-Found while building the write tools (from the reads, not changed):
-
-- Ammolite's DHCP reservation is named `Ammonite`.
-- DHCP reservations: 22 use DNS 192.0.2.1, 4 inherit DNS from the WAN, and 1 (on the IoT VLAN) uses
-  198.51.100.1. 17 have no domain name and 9 have `lab.example.test`.
-- Ammolite's NAT policies use `any` for both interfaces rather than the WAN interface.
-
-## Appliance settings this needs
-
-- **SonicOS API** on (Manage, Appliance, Base Settings) with **RFC-7616 Digest** authentication (SHA-256),
-  as configured. Basic and token authentication stay off, so HTTP management is unaffected.
-- The administrator login in Windows Credential Manager as the generic credential `sonicwall/192.0.2.1`:
-
-  ```powershell
-  cmdkey /generic:sonicwall/192.0.2.1 /user:admin /pass
-  ```
-
-Each call logs in and out (`/api/sonicos/auth`) without `override`. SonicOS allows one configuration
-session per administrator, so a call fails while that administrator is logged in to the web UI rather
-than ending that session.
+- Every DHCP reservation uses the domain `lab.example.test`, and DNS 192.0.2.1 (the IoT VLAN's
+  reservation uses 198.51.100.1, its own interface).
+- Ammolite's NAT policies use `any` for both interfaces rather than naming the WAN or LAN interface.
+- A NAT policy that remaps the destination must keep its outbound interface `any`: SonicOS refuses the
+  commit otherwise ("Cannot set Outbound Interface for Destination Remap"). Only the inbound interface
+  (X1 for the WAN, X0 for the LAN) can narrow a forward or a loopback.
 
 ## Setup
 
