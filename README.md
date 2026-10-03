@@ -86,8 +86,10 @@ with DNS 0.0.0.0 and the error says so.
 - Every DHCP reservation uses the domain `lab.example.test`, and DNS 192.0.2.1 (the IoT VLAN's
   reservation uses 198.51.100.1, its own interface).
 - Ammolite's NAT policies use `any` for both interfaces rather than naming the WAN or LAN interface.
-- The Obsidian forward's service group holds only the ICMP type Address Mask Reply, and no WAN access rule
-  allows it.
+- The `Obsidian` NAT policy is a parked forward to the owner's desktop (192.0.2.11): SonicOS will not
+  save a policy without a service, so its `Obsidian` service group holds only the ICMP type Address Mask
+  Reply, and no WAN access rule allows it, so it passes nothing. To forward a port to the desktop
+  temporarily, put the port in that group and add a WAN-to-LAN access rule; remove both afterwards.
 - A NAT policy that remaps the destination must keep its outbound interface `any`: SonicOS refuses the
   commit otherwise ("Cannot set Outbound Interface for Destination Remap"). Only the inbound interface
   (X1 for the WAN, X0 for the LAN) can narrow a forward or a loopback.
