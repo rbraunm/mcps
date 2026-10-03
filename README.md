@@ -86,9 +86,6 @@ with DNS 0.0.0.0 and the error says so.
 - Every DHCP reservation uses the domain `lab.example.test`, and DNS 192.0.2.1 (the IoT VLAN's
   reservation uses 198.51.100.1, its own interface).
 - Ammolite's NAT policies use `any` for both interfaces rather than naming the WAN or LAN interface.
-- Peridot's UDP 7000-7150 forward contains Fordite's UDP 7003.
-- The Ruby and Cinnabar forwards go to their address objects, 192.0.2.196 and 192.0.2.204, while
-  their DHCP reservations are 192.0.2.216 and 192.0.2.219.
 - The Obsidian forward's service group holds only the ICMP type Address Mask Reply, and no WAN access rule
   allows it.
 - A NAT policy that remaps the destination must keep its outbound interface `any`: SonicOS refuses the
