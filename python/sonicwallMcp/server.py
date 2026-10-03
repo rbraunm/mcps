@@ -5,7 +5,7 @@ import requests
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from sonicwallClient import changes, inventory
+from sonicwallClient import changes, forwards, inventory
 from sonicwallClient.api import SonicwallError, SonicwallSession
 from sonicwallClient.changes import DivergenceError
 from sonicwallClient.credentials import CredentialError
@@ -91,6 +91,39 @@ def listAccessRules() -> list[dict]:
   priority, logging, enabled, comment."""
   return readFromAppliance("access-rules/ipv4", inventory.accessRules)
 
+
+
+def readPortForwards():
+  paths = ("nat-policies/ipv4", "service-objects", "service-groups", "address-objects/ipv4", "address-groups/ipv4", "access-rules/ipv4")
+  try:
+    with SonicwallSession(host) as session:
+      responses = [session.get(path) for path in paths]
+  except (SonicwallError, CredentialError, requests.RequestException) as error:
+    raise ToolError(str(error)) from error
+  try:
+    return forwards.portForwards(*responses)
+  except (KeyError, ValueError) as error:
+    raise ToolError(f"cannot resolve the NAT policies: {error!r}") from error
+
+
+@server.tool()
+def listPortForwards() -> dict:
+  """Every NAT policy that forwards to a host, resolved through service and address groups: forwards (policy,
+  inbound or loopback, enabled, ports, host and its addresses, translated ports, and the WAN access rules that
+  allow it), portsInUse (each TCP or UDP range an enabled inbound forward publishes on the WAN, sorted, with
+  where it goes), and overlaps (published ranges that collide). Loopbacks repeat an inbound forward for LAN
+  clients and take no port of their own."""
+  return readPortForwards()
+
+
+@server.tool()
+def checkPorts(protocol: str, beginPort: int, endPort: int) -> dict:
+  """Whether protocol (tcp or udp) ports beginPort-endPort are free on the WAN, and which forwards use them if
+  not. Only NAT forwards are considered, not services the firewall itself listens on."""
+  if protocol not in ("tcp", "udp") or not 1 <= beginPort <= endPort <= 65535:
+    raise ToolError("protocol is tcp or udp and 1 <= beginPort <= endPort <= 65535")
+  conflicts = forwards.portConflicts(readPortForwards()["portsInUse"], protocol, beginPort, endPort)
+  return {"free": not conflicts, "conflicts": conflicts}
 
 def changeOnAppliance(change, *arguments, **settings):
   try:

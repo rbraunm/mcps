@@ -20,6 +20,12 @@ its REST API (`https://192.0.2.1/api/sonicos`).
 | `listServiceGroups` | `service-groups` | member services and member groups |
 | `listNATPolicies` | `nat-policies/ipv4` | interfaces, original and translated source, destination, service |
 | `listAccessRules` | `access-rules/ipv4` | zones, action, source, source port, destination, service, priority, logging |
+| `listPortForwards` | NAT policies, services, addresses, access rules | every forward resolved through groups to ports and host addresses, with the WAN rules that allow it; the WAN ports in use, sorted; overlapping ranges |
+| `checkPorts` | as `listPortForwards` | whether a TCP or UDP range is free on the WAN, and what uses it if not |
+
+`listPortForwards` counts a NAT policy as a forward when it remaps the destination. A loopback (translated
+source not original) republishes an inbound forward to the LAN and takes no port of its own; disabled
+forwards take none either. Only NAT forwards are counted, not services the firewall itself listens on.
 
 References to other objects come back as names; a group's name is marked `[group]`, and the write tools take
 references in the same form. A response in a shape the flattening does not know is an error, not a guess.
@@ -80,6 +86,11 @@ with DNS 0.0.0.0 and the error says so.
 - Every DHCP reservation uses the domain `lab.example.test`, and DNS 192.0.2.1 (the IoT VLAN's
   reservation uses 198.51.100.1, its own interface).
 - Ammolite's NAT policies use `any` for both interfaces rather than naming the WAN or LAN interface.
+- Peridot's UDP 7000-7150 forward contains Fordite's UDP 7003.
+- The Ruby and Cinnabar forwards go to their address objects, 192.0.2.196 and 192.0.2.204, while
+  their DHCP reservations are 192.0.2.216 and 192.0.2.219.
+- The Obsidian forward's service group holds only the ICMP type Address Mask Reply, and no WAN access rule
+  allows it.
 - A NAT policy that remaps the destination must keep its outbound interface `any`: SonicOS refuses the
   commit otherwise ("Cannot set Outbound Interface for Destination Remap"). Only the inbound interface
   (X1 for the WAN, X0 for the LAN) can narrow a forward or a loopback.
