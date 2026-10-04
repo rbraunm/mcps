@@ -10,7 +10,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient import linuxEnrollment, linuxFiles
-from facetClient.credentials import CredentialError, hasGenericCredential
+from facetClient.credentials import CredentialError, hasGenericCredential, readGenericCredential
 from facetClient.inventory import InventoryError, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
 from facetClient.linuxFiles import FileTransferError
@@ -249,7 +249,7 @@ def enrollHost(host: str, ownerCredential: str) -> dict:
   recordedHostKey."""
   target = resolveHost(host)
   try:
-    result = linuxEnrollment.enrollLinuxHost(target, ownerCredential)
+    result = linuxEnrollment.enrollLinuxHost(target, readGenericCredential(ownerCredential), ownerCredential)
   except hostFailures as error:
     raise ToolError(str(error)) from error
   with connectionsLock:

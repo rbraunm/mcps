@@ -8,7 +8,7 @@ import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from facetClient.credentials import readGenericCredential, writeGenericCredential
+from facetClient.credentials import writeGenericCredential
 from facetClient.sshConnection import ConnectionFailure, SSHConnection, knownHostsPath, privateKeyPrefix
 
 accountName = "claude"
@@ -95,13 +95,14 @@ def runAsRoot(connection, ownerUser, secret, script):
   return output.decode("utf-8").split()
 
 
-def enrollLinuxHost(host, ownerCredential):
+def enrollLinuxHost(host, ownerLogin, ownerSource):
+  """ownerLogin is (storedUserName, secret); ownerSource says where it came from, for the log."""
   if host.operatingSystem != "linux":
     raise EnrollmentError(f"{host.name} is not a Linux host")
   if host.domain:
     raise EnrollmentError(f"{host.name} is joined to {host.domain}; domain members use the domain account, whose "
       "enrollment is not built yet")
-  storedUserName, secret = readGenericCredential(ownerCredential)
+  storedUserName, secret = ownerLogin
   ownerUser = linuxUserName(storedUserName)
   privateKey, publicKey = newKeyPair()
   wasKnown = os.path.exists(knownHostsPath) and paramiko.HostKeys(knownHostsPath).lookup(host.address) is not None
@@ -119,7 +120,7 @@ def enrollLinuxHost(host, ownerCredential):
     raise EnrollmentError(f"Claude's new account on {host.name} cannot use sudo (exit {exitCode}): "
       + errors.decode("utf-8", errors="replace").strip())
   writeGenericCredential(host.credentialTarget, accountName, privateKey, f"Claude's SSH key for {host.address} (facet)")
-  log.info("enrolled %s as %s using %s", host.name, host.credentialTarget, ownerCredential)
+  log.info("enrolled %s as %s using %s", host.name, host.credentialTarget, ownerSource)
   return {"host": host.name, "account": accountName, "credential": host.credentialTarget,
     "createdAccount": "createdAccount" in changes, "installedSudo": "installedSudo" in changes,
     "recordedHostKey": not wasKnown}
