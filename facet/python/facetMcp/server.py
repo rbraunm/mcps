@@ -9,9 +9,10 @@ import paramiko
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from facetClient import linuxFiles
+from facetClient import linuxEnrollment, linuxFiles
 from facetClient.credentials import CredentialError, hasGenericCredential
 from facetClient.inventory import InventoryError, loadInventory
+from facetClient.linuxEnrollment import EnrollmentError
 from facetClient.linuxFiles import FileTransferError
 from facetClient.linuxJobs import EntriesRejected, JobError, LinuxJobs
 from facetClient.sshConnection import ConnectionFailure, SSHConnection
@@ -20,8 +21,8 @@ maximumWaitSeconds = 1500
 defaultOutputLimit = 16384
 outputLimitRange = (256, 1048576)
 maximumParallelHosts = 16
-hostFailures = (JobError, FileTransferError, ConnectionFailure, CredentialError, paramiko.SSHException, OSError,
-  EOFError)
+hostFailures = (JobError, FileTransferError, EnrollmentError, ConnectionFailure, CredentialError,
+  paramiko.SSHException, OSError, EOFError)
 
 
 def requiredSetting(name):
@@ -53,9 +54,9 @@ server = MCPServer(name="facet", instructions=(
   f"inventory at {inventoryPath}; the caller names a host and never deals with connections or credentials. "
   "listHosts shows the inventory. run starts a job of shell entries and waits for it; a job still running when "
   "the wait ends keeps going on the host and is followed with getJob. getFile and putFile move files between this "
-  "workstation and a host. Linux hosts only so far; the firewall goes "
-  "through the sonicwall MCP. A host missing from the inventory may be a Proxmox guest: check Proxmox before "
-  "asking the owner."))
+  "workstation and a host. enrollHost gives Claude its account on a new host. Linux hosts only so far; the "
+  "firewall goes through the sonicwall MCP. A host missing from the inventory may be a Proxmox guest: check "
+  "Proxmox before asking the owner."))
 
 
 def inventory():
@@ -232,3 +233,25 @@ def putFile(host: str, localPath: str, remotePath: str, overwrite: bool = False,
     return linuxFiles.putFile(connection, localPath, remotePath, overwrite, sudo)
   except hostFailures as error:
     raise ToolError(str(error)) from error
+
+
+@server.tool()
+def enrollHost(host: str, ownerCredential: str) -> dict:
+  """Gives Claude its own account on a Linux host that is not in a domain. Logs in once with ownerCredential, the
+  name of the owner's Credential Manager entry for the host (ssh/<address>, or proxmoxProvision/<address>, whose
+  root@pam is the Linux root), as root or through sudo with that password. Installs sudo with apt-get when it is
+  missing, creates the local claude account (or keeps it) with a new ed25519 key as its only authorized key and
+  passwordless sudo, logs in as claude to confirm sudo works, and saves the key as claude/<address>. Running it
+  again replaces the key. A host key never seen before is trusted and added to known_hosts; a changed one is
+  refused. The owner's entry is left in place. Returns host, account, credential, createdAccount, installedSudo,
+  recordedHostKey."""
+  target = resolveHost(host)
+  try:
+    result = linuxEnrollment.enrollLinuxHost(target, ownerCredential)
+  except hostFailures as error:
+    raise ToolError(str(error)) from error
+  with connectionsLock:
+    existing = connections.pop(target.name, None)
+  if existing is not None:
+    existing.close()
+  return result

@@ -1,9 +1,11 @@
-"""Reads generic credentials from Windows Credential Manager."""
+"""Reads and writes generic credentials in Windows Credential Manager."""
 import ctypes
 import ctypes.wintypes as wintypes
 
 genericCredentialType = 1
+persistLocalMachine = 2
 errorNotFound = 1168
+maximumBlobBytes = 2560
 
 
 class CredentialError(Exception):
@@ -60,3 +62,17 @@ def readGenericCredential(targetName):
     return record.UserName, password
   finally:
     advapi32.CredFree(pointer)
+
+
+def writeGenericCredential(targetName, userName, password, comment):
+  """Creates or replaces the generic credential named targetName for this Windows user on this machine."""
+  blob = password.encode("utf-16-le")
+  if len(blob) > maximumBlobBytes:
+    raise CredentialError(f"the secret for {targetName} is {len(blob)} bytes; Credential Manager holds {maximumBlobBytes}")
+  buffer = ctypes.create_string_buffer(blob, len(blob))
+  record = credentialRecord(Type=genericCredentialType, TargetName=targetName, Comment=comment,
+    CredentialBlobSize=len(blob), CredentialBlob=ctypes.cast(buffer, ctypes.POINTER(ctypes.c_byte)),
+    Persist=persistLocalMachine, UserName=userName)
+  advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+  if not advapi32.CredWriteW(ctypes.byref(record), 0):
+    raise OSError(ctypes.get_last_error(), f"CredWriteW failed for {targetName}")

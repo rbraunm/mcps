@@ -1,0 +1,125 @@
+"""Gives Claude its own account on a Linux host, logging in once with the owner's stored login."""
+import logging
+import os
+import secrets
+import shlex
+
+import paramiko
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from facetClient.credentials import readGenericCredential, writeGenericCredential
+from facetClient.sshConnection import ConnectionFailure, SSHConnection, knownHostsPath, privateKeyPrefix
+
+accountName = "claude"
+pamRealmSuffix = "@pam"
+rootTimeoutSeconds = 300
+log = logging.getLogger(__name__)
+
+
+class EnrollmentError(Exception):
+  pass
+
+
+def newKeyPair():
+  """(privateKeyText, publicKeyLine) for a new ed25519 key, both in OpenSSH format."""
+  privateKey = Ed25519PrivateKey.generate()
+  privateText = privateKey.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.OpenSSH,
+    serialization.NoEncryption()).decode("ascii")
+  publicText = privateKey.public_key().public_bytes(serialization.Encoding.OpenSSH,
+    serialization.PublicFormat.OpenSSH).decode("ascii")
+  return privateText, f"{publicText} {accountName}@facet"
+
+
+def linuxUserName(storedUserName):
+  """The Linux account a stored login names; a Proxmox login's PAM realm (root@pam) is the system account."""
+  if storedUserName.endswith(pamRealmSuffix):
+    return storedUserName[:-len(pamRealmSuffix)]
+  if "@" in storedUserName or "\\" in storedUserName:
+    raise EnrollmentError(f"{storedUserName!r} is not a local Linux account name")
+  return storedUserName
+
+
+def accountScript(publicKey):
+  """Root's part: sudo present, the claude account with only this key, and passwordless sudo for it."""
+  sudoersPath = f"/etc/sudoers.d/{accountName}"
+  return f"""set -e
+if ! command -v sudo > /dev/null; then
+  command -v apt-get > /dev/null || {{ echo "sudo is missing and there is no apt-get to install it" >&2; exit 30; }}
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q sudo > /dev/null
+  echo installedSudo
+fi
+command -v useradd > /dev/null || {{ echo "useradd is missing" >&2; exit 31; }}
+if ! id {accountName} > /dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash --comment "Claude service account" {accountName}
+  echo createdAccount
+fi
+home=$(getent passwd {accountName} | cut -d: -f6)
+install -d -m 700 -o {accountName} -g {accountName} "$home/.ssh"
+printf '%s\\n' {shlex.quote(publicKey)} > "$home/.ssh/authorized_keys"
+chown {accountName}:{accountName} "$home/.ssh/authorized_keys"
+chmod 600 "$home/.ssh/authorized_keys"
+printf '%s\\n' '{accountName} ALL=(ALL) NOPASSWD: ALL' > {sudoersPath}.facet
+chmod 440 {sudoersPath}.facet
+visudo -cqf {sudoersPath}.facet
+mv -f {sudoersPath}.facet {sudoersPath}
+"""
+
+
+def runAsRoot(connection, ownerUser, secret, script):
+  """Runs script as root over the owner's connection; sudo reads the owner's password from stdin, never the shell."""
+  with connection.sftp() as sftp:
+    scriptPath = f"{sftp.normalize('.')}/.facet-enroll-{secrets.token_hex(4)}.sh"
+    with sftp.open(scriptPath, "wb") as scriptFile:
+      scriptFile.write(script.encode("utf-8"))
+  quotedPath = shlex.quote(scriptPath)
+  runScript = f"sh -c 'exec sh \"$0\" < /dev/null' {quotedPath}"
+  standardInput = b""
+  if ownerUser == "root":
+    command = runScript
+  elif secret.startswith(privateKeyPrefix):
+    command = f"sudo -n {runScript}"
+  else:
+    command = f"sudo -k -S -p '' {runScript}"
+    standardInput = (secret + "\n").encode("utf-8")
+  try:
+    exitCode, output, errors = connection.execute(command, standardInput, timeoutSeconds=rootTimeoutSeconds)
+  finally:
+    try:
+      connection.execute(f"rm -f {quotedPath}")
+    except ConnectionFailure as error:
+      log.warning("could not remove the enrollment script (no secrets) from %s: %s", connection.host.name, error)
+  if exitCode != 0:
+    raise EnrollmentError(f"setting up Claude's account on {connection.host.name} as root failed (exit {exitCode}): "
+      + errors.decode("utf-8", errors="replace").strip())
+  return output.decode("utf-8").split()
+
+
+def enrollLinuxHost(host, ownerCredential):
+  if host.operatingSystem != "linux":
+    raise EnrollmentError(f"{host.name} is not a Linux host")
+  if host.domain:
+    raise EnrollmentError(f"{host.name} is joined to {host.domain}; domain members use the domain account, whose "
+      "enrollment is not built yet")
+  storedUserName, secret = readGenericCredential(ownerCredential)
+  ownerUser = linuxUserName(storedUserName)
+  privateKey, publicKey = newKeyPair()
+  wasKnown = os.path.exists(knownHostsPath) and paramiko.HostKeys(knownHostsPath).lookup(host.address) is not None
+  owner = SSHConnection(host, login=(ownerUser, secret), acceptNewHostKey=True)
+  try:
+    changes = runAsRoot(owner, ownerUser, secret, accountScript(publicKey))
+  finally:
+    owner.close()
+  claude = SSHConnection(host, login=(accountName, privateKey))
+  try:
+    exitCode, output, errors = claude.execute("sudo -n id -un")
+  finally:
+    claude.close()
+  if exitCode != 0 or output.strip() != b"root":
+    raise EnrollmentError(f"Claude's new account on {host.name} cannot use sudo (exit {exitCode}): "
+      + errors.decode("utf-8", errors="replace").strip())
+  writeGenericCredential(host.credentialTarget, accountName, privateKey, f"Claude's SSH key for {host.address} (facet)")
+  log.info("enrolled %s as %s using %s", host.name, host.credentialTarget, ownerCredential)
+  return {"host": host.name, "account": accountName, "credential": host.credentialTarget,
+    "createdAccount": "createdAccount" in changes, "installedSudo": "installedSudo" in changes,
+    "recordedHostKey": not wasKnown}

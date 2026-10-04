@@ -6,7 +6,7 @@ deeper work on one product (the SonicWall, later Active Directory) sit beside it
 
 | Package | Role |
 |---|---|
-| `python/facetClient` | Credential Manager access (`credentials.py`), the inventory (`inventory.py`), SSH connections (`sshConnection.py`), jobs on Linux hosts (`linuxJobs.py`), bounded output decoding (`jobOutput.py`), and file transfer with Linux hosts (`linuxFiles.py`) |
+| `python/facetClient` | Credential Manager access (`credentials.py`), the inventory (`inventory.py`), SSH connections (`sshConnection.py`), jobs on Linux hosts (`linuxJobs.py`), bounded output decoding (`jobOutput.py`), file transfer with Linux hosts (`linuxFiles.py`), and enrollment (`linuxEnrollment.py`) |
 | `python/facetMcp` | The `facet` MCP server |
 
 ## Tools
@@ -20,6 +20,7 @@ deeper work on one product (the SonicWall, later Active Directory) sit beside it
 | `cancelJob` | Stops a running job |
 | `getFile` | Copies a file from a host to this workstation |
 | `putFile` | Copies a file from this workstation to a host |
+| `enrollHost` | Gives Claude its own account on a Linux host, using the owner's stored login once |
 
 Linux hosts only so far; Windows (WinRM) is next.
 
@@ -71,6 +72,25 @@ to Claude's home (`~/` works); a local path must be absolute. Neither replaces a
 Both directions write a temporary file and move it into place whole, so a failed transfer leaves the old file (or
 nothing). A remote symlink is followed to the file it names. Missing local folders are created; a remote folder
 must exist. Sizes are checked before the file moves into place.
+
+## Enrollment
+
+`enrollHost(host, ownerCredential)` sets up Claude's account on a Linux host that is not in a domain.
+`ownerCredential` names the owner's Credential Manager entry for the host: `ssh/<address>`, or
+`proxmoxProvision/<address>`, whose `root@pam` is the Linux root (any other realm or a domain account is refused).
+
+1. Logs in with the owner's entry. A host key never seen before is trusted and appended to `known_hosts`; this is the
+   only place facet accepts an unknown key, and a changed key is refused here too.
+2. Uploads a setup script and runs it as root: directly for root, otherwise through `sudo -S` with the owner's
+   password on stdin. The script runs with stdin closed, so the password is never read as a command.
+3. As root: installs `sudo` with `apt-get` when it is missing (Proxmox VE ships without it), creates the local
+   `claude` account if needed, makes a new ed25519 key its only authorized key, and installs
+   `/etc/sudoers.d/claude` (`NOPASSWD: ALL`) after `visudo -c` passes.
+4. Logs in as `claude` with the new key and checks that `sudo -n` gives root.
+5. Saves the private key as `claude/<address>` (user `claude`).
+
+Running it again replaces the key. The owner's entry stays; removing it is part of the credential cleanup, since
+other scripts in operations still use it.
 
 ## Inventory
 

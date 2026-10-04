@@ -25,24 +25,45 @@ class ConnectionFailure(Exception):
   pass
 
 
+class RecordNewHostKey(paramiko.MissingHostKeyPolicy):
+  """Trusts a host key never seen before and appends it to known_hosts; a changed key is still refused."""
+
+  def missing_host_key(self, client, hostname, key):
+    with open(knownHostsPath, "rb") as knownHosts:
+      content = knownHosts.read()
+    with open(knownHostsPath, "ab") as knownHosts:
+      if content and not content.endswith(b"\n"):
+        knownHosts.write(b"\n")
+      knownHosts.write(f"{hostname} {key.get_name()} {key.get_base64()}\n".encode("ascii"))
+    log.warning("recorded the new host key of %s (%s) in %s", hostname, key.get_name(), knownHostsPath)
+
+
 class SSHConnection:
-  def __init__(self, host):
+  def __init__(self, host, login=None, acceptNewHostKey=False):
+    """login is (userName, secret) to use instead of Claude's credential for the host."""
     self.host = host
+    self.login = login
+    self.acceptNewHostKey = acceptNewHostKey
     self.client = None
     self.lock = threading.Lock()
 
-  def openClient(self):
+  def credentials(self):
+    if self.login is not None:
+      return self.login
     try:
-      userName, secret = readGenericCredential(self.host.credentialTarget)
+      return readGenericCredential(self.host.credentialTarget)
     except CredentialError as error:
       raise ConnectionFailure(f"{self.host.name} is not enrolled: {error}") from error
+
+  def openClient(self):
+    userName, secret = self.credentials()
     credentialArguments = {"password": secret}
     if secret.startswith(privateKeyPrefix):
       credentialArguments = {"pkey": paramiko.Ed25519Key.from_private_key(io.StringIO(secret))}
     for attempt in range(1, connectAttempts + 1):
       client = paramiko.SSHClient()
       client.load_system_host_keys(knownHostsPath)
-      client.set_missing_host_key_policy(paramiko.RejectPolicy())
+      client.set_missing_host_key_policy(RecordNewHostKey() if self.acceptNewHostKey else paramiko.RejectPolicy())
       try:
         client.connect(self.host.address, username=userName, look_for_keys=False, allow_agent=False,
           timeout=connectTimeoutSeconds, banner_timeout=connectTimeoutSeconds, auth_timeout=connectTimeoutSeconds,
@@ -56,7 +77,8 @@ class SSHConnection:
         time.sleep(attempt)
       except paramiko.AuthenticationException as error:
         client.close()
-        raise ConnectionFailure(f"{self.host.name} rejected Claude's login ({self.host.credentialTarget})") from error
+        whose = f"the login for {userName}" if self.login is not None else f"Claude's login ({self.host.credentialTarget})"
+        raise ConnectionFailure(f"{self.host.name} rejected {whose}") from error
       except (paramiko.SSHException, EOFError) as error:
         client.close()
         raise ConnectionFailure(f"SSH to {self.host.name} ({self.host.address}) failed: {error!r}") from error
