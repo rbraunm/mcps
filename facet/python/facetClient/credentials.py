@@ -27,15 +27,31 @@ class credentialRecord(ctypes.Structure):
   ]
 
 
-def readGenericCredential(targetName):
-  """Returns (userName, password) for the generic credential named targetName."""
+def openCredential(targetName):
+  """Returns (advapi32, pointer), or (advapi32, None) when no generic credential is named targetName."""
   advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
   pointer = ctypes.POINTER(credentialRecord)()
-  if not advapi32.CredReadW(targetName, genericCredentialType, 0, ctypes.byref(pointer)):
-    errorCode = ctypes.get_last_error()
-    if errorCode == errorNotFound:
-      raise CredentialError(f"no generic credential named {targetName} in Windows Credential Manager")
-    raise OSError(errorCode, f"CredReadW failed for {targetName}")
+  if advapi32.CredReadW(targetName, genericCredentialType, 0, ctypes.byref(pointer)):
+    return advapi32, pointer
+  errorCode = ctypes.get_last_error()
+  if errorCode == errorNotFound:
+    return advapi32, None
+  raise OSError(errorCode, f"CredReadW failed for {targetName}")
+
+
+def hasGenericCredential(targetName):
+  advapi32, pointer = openCredential(targetName)
+  if pointer is None:
+    return False
+  advapi32.CredFree(pointer)
+  return True
+
+
+def readGenericCredential(targetName):
+  """Returns (userName, password) for the generic credential named targetName."""
+  advapi32, pointer = openCredential(targetName)
+  if pointer is None:
+    raise CredentialError(f"no generic credential named {targetName} in Windows Credential Manager")
   try:
     record = pointer.contents
     if not record.UserName:

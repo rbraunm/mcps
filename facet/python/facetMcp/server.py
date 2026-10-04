@@ -1,0 +1,186 @@
+"""The facet MCP server: runs commands on the home lab's hosts as Claude's account."""
+import logging
+import logging.handlers
+import os
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import paramiko
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+from facetClient.credentials import CredentialError, hasGenericCredential
+from facetClient.inventory import InventoryError, loadInventory
+from facetClient.linuxJobs import JobError, LinuxJobs
+from facetClient.sshConnection import ConnectionFailure, SSHConnection
+
+maximumWaitSeconds = 1500
+defaultOutputLimit = 16384
+outputLimitRange = (256, 1048576)
+maximumParallelHosts = 16
+hostFailures = (JobError, ConnectionFailure, CredentialError, paramiko.SSHException, OSError)
+
+
+def requiredSetting(name):
+  value = os.environ.get(name)
+  if not value:
+    raise SystemExit(f"the facet MCP server needs the {name} environment variable")
+  return value
+
+
+def configureLogging(logDirectory):
+  os.makedirs(logDirectory, exist_ok=True)
+  handler = logging.handlers.TimedRotatingFileHandler(os.path.join(logDirectory, "facet.log"), when="midnight",
+    backupCount=90, encoding="utf-8")
+  handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+  rootLogger = logging.getLogger()
+  rootLogger.addHandler(handler)
+  rootLogger.setLevel(logging.INFO)
+  logging.getLogger("paramiko").setLevel(logging.WARNING)
+
+
+inventoryPath = requiredSetting("facetInventory")
+configureLogging(os.path.join(requiredSetting("LOCALAPPDATA"), "facet", "logs"))
+log = logging.getLogger("facetMcp")
+connections = {}
+connectionsLock = threading.Lock()
+
+server = MCPServer(name="facet", instructions=(
+  "Runs commands on the home lab's hosts as Claude's own account, choosing the transport and login from the "
+  f"inventory at {inventoryPath}; the caller names a host and never deals with connections or credentials. "
+  "listHosts shows the inventory. run starts a job of shell entries and waits for it; a job still running when "
+  "the wait ends keeps going on the host and is followed with getJob. Linux hosts only so far; the firewall goes "
+  "through the sonicwall MCP. A host missing from the inventory may be a Proxmox guest: check Proxmox before "
+  "asking the owner."))
+
+
+def inventory():
+  try:
+    return loadInventory(inventoryPath)
+  except (InventoryError, OSError) as error:
+    raise ToolError(f"the inventory {inventoryPath} cannot be used: {error}") from error
+
+
+def resolveHost(name):
+  hosts = inventory()
+  if name not in hosts:
+    raise ToolError(f"{name} is not in the inventory ({inventoryPath}); known hosts: {sorted(hosts)}")
+  return hosts[name]
+
+
+def jobsOn(host):
+  if host.operatingSystem == "sonicos":
+    raise ToolError(f"{host.name} is the firewall; use the sonicwall MCP")
+  if host.operatingSystem == "windows":
+    raise ToolError(f"{host.name} runs Windows, which facet does not reach yet")
+  with connectionsLock:
+    if host not in connections:
+      connections[host] = SSHConnection(host)
+    return LinuxJobs(connections[host])
+
+
+def parseJobID(jobID):
+  hostName, separator, jobName = jobID.partition("/")
+  if not separator:
+    raise ToolError(f"{jobID!r} is not a job ID (host/jobName)")
+  return jobsOn(resolveHost(hostName)), jobName
+
+
+def validateWait(wait):
+  if not 0 <= wait <= maximumWaitSeconds:
+    raise ToolError(f"wait must be 0 to {maximumWaitSeconds} seconds (Claude Code aborts a silent call at 30 "
+      f"minutes), got {wait}")
+
+
+def validateOutputLimit(outputLimit):
+  if not outputLimitRange[0] <= outputLimit <= outputLimitRange[1]:
+    raise ToolError(f"outputLimit must be {outputLimitRange[0]} to {outputLimitRange[1]} bytes, got {outputLimit}")
+
+
+@server.tool()
+def listHosts() -> list[dict]:
+  """The inventory: each host's address, os, shell, domain, purpose, how facet reaches it, the Credential Manager
+  entry holding Claude's login, and whether that entry exists (enrolled)."""
+  return [{"name": host.name, "address": host.address, "os": host.operatingSystem, "shell": host.shell,
+    "domain": host.domain, "purpose": host.purpose, "transport": host.transport, "credential": host.credentialTarget,
+    "enrolled": host.credentialTarget is not None and hasGenericCredential(host.credentialTarget)}
+    for host in inventory().values()]
+
+
+@server.tool()
+def run(hosts: list[str], commands: list[str], wait: int = 60, outputLimit: int = defaultOutputLimit) -> list[dict]:
+  """Runs commands on each named host (in parallel across hosts) as Claude's account, stdin closed; use sudo,
+  which needs no password, for root.
+
+  commands is an ordered list of entries run in one shell (the host's bash or sh), starting in Claude's home, so cd,
+  variables, and functions carry from entry to entry. An entry is one line or a whole multi-line script, sent to the
+  host exactly as written: no quoting layer, heredocs work. Every entry must parse on its own (an if and its fi
+  belong in one entry); if one does not, nothing runs. An entry's exit code is its last command's, so use && or
+  set -e inside an entry to stop at an earlier failure. The job stops after the first entry that exits non-zero.
+
+  Waits up to wait seconds (0 to 1500). A job still running then comes back with state running and keeps going on
+  the host; follow it with getJob. Each entry's stdout and stderr come back as at most outputLimit bytes: the whole
+  stream, or its start and end around a "[facet: N bytes omitted]" marker with the stream's full size and path on
+  the host under stdoutTruncated or stderrTruncated. Output that is not valid UTF-8 is shown with replacement
+  characters and flagged stdoutInvalidUTF8 or stderrInvalidUTF8.
+
+  Returns one result per host: host, jobID, state (completed, failed, running, cancelled, or lost when the runner
+  died without recording a finish), started, finished, skipped (entries never run), and steps (exitCode, stdout,
+  stderr per entry run; exitCode is null while an entry runs). A host that cannot be reached, or whose job cannot
+  start, returns error instead, with jobID when the job had started."""
+  if not hosts or len(set(hosts)) != len(hosts):
+    raise ToolError("hosts must name at least one host, each once")
+  if not commands:
+    raise ToolError("commands must hold at least one entry")
+  validateWait(wait)
+  validateOutputLimit(outputLimit)
+  targets = [jobsOn(resolveHost(name)) for name in hosts]
+
+  def runOn(jobs):
+    jobName = None
+    try:
+      jobName = jobs.start(commands)
+      return jobs.read(jobName, wait, outputLimit)
+    except hostFailures as error:
+      log.warning("run on %s failed: %s", jobs.host.name, error)
+      result = {"host": jobs.host.name, "error": str(error)}
+      if jobName:
+        result["jobID"] = jobs.jobID(jobName)
+      return result
+
+  with ThreadPoolExecutor(max_workers=min(len(targets), maximumParallelHosts)) as pool:
+    return list(pool.map(runOn, targets))
+
+
+@server.tool()
+def getJob(jobID: str, wait: int = 0, outputLimit: int = defaultOutputLimit) -> dict:
+  """A job's state and output, in run's result shape, after waiting up to wait seconds (0 to 1500) for it to
+  finish."""
+  validateWait(wait)
+  validateOutputLimit(outputLimit)
+  jobs, jobName = parseJobID(jobID)
+  try:
+    return jobs.read(jobName, wait, outputLimit)
+  except hostFailures as error:
+    raise ToolError(str(error)) from error
+
+
+@server.tool()
+def listJobs(host: str) -> list[dict]:
+  """Jobs kept on a host (finished jobs are pruned after 7 days): jobID, state, started, finished, entries."""
+  jobs = jobsOn(resolveHost(host))
+  try:
+    return jobs.list()
+  except hostFailures as error:
+    raise ToolError(str(error)) from error
+
+
+@server.tool()
+def cancelJob(jobID: str) -> dict:
+  """Stops a running job: SIGTERM to its whole process group, SIGKILL after 10 seconds if anything ignores it.
+  Returns the job's state and exit codes; the stopped entry shows 143, or null when it had to be killed."""
+  jobs, jobName = parseJobID(jobID)
+  try:
+    return jobs.cancel(jobName)
+  except hostFailures as error:
+    raise ToolError(str(error)) from error

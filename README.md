@@ -5,6 +5,7 @@ setup, and registration in its README.
 
 | Folder | Server | What it does |
 |---|---|---|
+| `facet` | `facet` | The base layer for the home lab's hosts: runs commands as jobs on any host in the inventory, choosing the transport and Claude's login itself; its `facetClient` package (credentials, inventory, connections) is shared with the other servers |
 | `sonicwall` | `sonicwall` | The SonicWall NSA 2600's configuration over the SonicOS API: lists every object type and port forward, checks WAN ports, and creates, modifies, and deletes objects in committed transactions |
 
 ## Elsewhere
