@@ -1,0 +1,166 @@
+{
+  "create_time": 1791145696393,
+  "execution_end_time": 1791145707966,
+  "execution_start_time": 1791145696394,
+  "execution_status": {
+    "completed": true,
+    "messages": [
+      [
+        "execution_start",
+        {
+          "prompt_id": "5a672133-8d57-4094-8271-7d40d3029686",
+          "timestamp": 1791145696394
+        }
+      ],
+      [
+        "execution_cached",
+        {
+          "nodes": [],
+          "prompt_id": "5a672133-8d57-4094-8271-7d40d3029686",
+          "timestamp": 1791145696396
+        }
+      ],
+      [
+        "execution_success",
+        {
+          "prompt_id": "5a672133-8d57-4094-8271-7d40d3029686",
+          "timestamp": 1791145707966
+        }
+      ]
+    ],
+    "status_str": "success"
+  },
+  "id": "5a672133-8d57-4094-8271-7d40d3029686",
+  "outputs": {
+    "save": {
+      "images": [
+        {
+          "filename": "texture1_00002_.png",
+          "subfolder": "mcp\\recordFixtures",
+          "type": "output"
+        }
+      ]
+    }
+  },
+  "outputs_count": 1,
+  "preview_output": {
+    "filename": "texture1_00002_.png",
+    "mediaType": "images",
+    "nodeId": "save",
+    "subfolder": "mcp\\recordFixtures",
+    "type": "output"
+  },
+  "previewable_outputs_count": 1,
+  "priority": 2,
+  "status": "completed",
+  "workflow": {
+    "extra_data": {
+      "client_id": "recordFixtures",
+      "create_time": 1791145696393
+    },
+    "prompt": {
+      "checkpoint": {
+        "class_type": "CheckpointLoaderSimple",
+        "inputs": {
+          "ckpt_name": "sd_xl_base_1.0.safetensors"
+        }
+      },
+      "decode": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "sampler",
+            0
+          ],
+          "vae": [
+            "tileVAE",
+            0
+          ]
+        }
+      },
+      "latent": {
+        "class_type": "EmptyLatentImage",
+        "inputs": {
+          "batch_size": 1,
+          "height": 768,
+          "width": 768
+        }
+      },
+      "negative": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "checkpoint",
+            1
+          ],
+          "text": "text"
+        }
+      },
+      "positive": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "checkpoint",
+            1
+          ],
+          "text": "a weathered stone wall"
+        }
+      },
+      "sampler": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 6.5,
+          "denoise": 1.0,
+          "latent_image": [
+            "latent",
+            0
+          ],
+          "model": [
+            "tileModel",
+            0
+          ],
+          "negative": [
+            "negative",
+            0
+          ],
+          "positive": [
+            "positive",
+            0
+          ],
+          "sampler_name": "dpmpp_2m",
+          "scheduler": "karras",
+          "seed": 1,
+          "steps": 20
+        }
+      },
+      "save": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "mcp/recordFixtures/texture1",
+          "images": [
+            "decode",
+            0
+          ]
+        }
+      },
+      "tileModel": {
+        "class_type": "SeamlessTilingModel",
+        "inputs": {
+          "model": [
+            "checkpoint",
+            0
+          ]
+        }
+      },
+      "tileVAE": {
+        "class_type": "SeamlessTilingVAE",
+        "inputs": {
+          "vae": [
+            "checkpoint",
+            2
+          ]
+        }
+      }
+    }
+  }
+}

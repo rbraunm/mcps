@@ -19,6 +19,10 @@ from comfyuiClient import toolingLayout
 repositoryManifest = json.loads(toolingLayout.manifestPath.read_text(encoding="ascii"))
 mebibyte = 1024 * 1024
 waitingMessage = "waiting for another comfyui call"
+savingWorkflow = {
+  "image": {"class_type": "EmptyImage", "inputs": {"width": 64, "height": 64, "batch_size": 1, "color": 0}},
+  "save": {"class_type": "SaveImage", "inputs": {"images": ["image", 0], "filename_prefix": "anything"}},
+}
 staleCodeRefusal = ("comfyui server code changed on disk since this server started ({}); reconnect with /mcp to load "
   "it")
 
@@ -31,6 +35,9 @@ class StagedServer:
         ignore=shutil.ignore_patterns("__pycache__"))
     self.manifestPath = self.repositoryPath / "toolingManifest.json"
     shutil.copyfile(toolingLayout.manifestPath, self.manifestPath)
+    shutil.copytree(toolingLayout.repositoryFolder / "customNodes", self.repositoryPath / "customNodes",
+      ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copyfile(toolingLayout.repositoryFolder / "comfyPaths.yaml", self.repositoryPath / "comfyPaths.yaml")
     self.localAppData = folder / "localAppData"
     self.comfyuiRoot = folder / "ComfyUI"
     self.environment = {"comfyuiRoot": str(self.comfyuiRoot), "LOCALAPPDATA": str(self.localAppData)}
@@ -55,8 +62,8 @@ class StagedServer:
     self.manifestPath.unlink()
     comfyFixtures.writeManifest(self.repositoryPath, comfyuiPin, modelPins)
 
-  def logLines(self):
-    return (self.localAppData / "comfyui" / "logs" / "comfyui.log").read_text(encoding="utf-8").splitlines()
+  def logLines(self, name="comfyui.log"):
+    return (self.localAppData / "comfyui" / "logs" / name).read_text(encoding="utf-8").splitlines()
 
   def startWithout(self, environment):
     return subprocess.run([sys.executable, "-m", "comfyuiMcp"], cwd=self.repositoryPath / "python",
@@ -124,14 +131,74 @@ class ServerToolsTests(unittest.TestCase):
         "interruptedDownloads": [],
         "extraModelPathsYAML": False,
       },
+      "machineProfile": {"state": "missing", "reasons": ["no machine profile"]},
+      "process": {"state": "notStarted"},
+      "jobs": {"count": 0, "bytes": 0},
+      "runWorkflow": {"calls": 0, "logFiles": []},
     })
 
-  def testEachToolAdvertisesThatItTakesNoArguments(self):
+  def testEachToolAdvertisesExactlyItsArguments(self):
     async def steps(client):
       return {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
 
-    self.assertEqual(self.server.session(steps), {name: {"type": "object", "properties": {}, "title": f"{name}Arguments",
-      "additionalProperties": False} for name in ("getToolingStatus", "syncTooling")})
+    noArguments = {name: {"type": "object", "properties": {}, "title": f"{name}Arguments", "additionalProperties": False}
+      for name in ("getToolingStatus", "syncTooling", "profileMachine", "stopComfyUI")}
+    self.assertEqual(self.server.session(steps), noArguments | {
+      "describeNodes": {"type": "object", "properties": {"classTypes": {"items": {"type": "string"},
+        "title": "Classtypes", "type": "array"}}, "required": ["classTypes"], "title": "describeNodesArguments",
+        "additionalProperties": False},
+      "runWorkflow": {"type": "object", "properties": {"workflow": {"additionalProperties": True, "title": "Workflow",
+        "type": "object"}, "images": {"default": [], "items": {"type": "string"}, "title": "Images", "type": "array"},
+        "timeoutSeconds": {"default": 600, "title": "Timeoutseconds", "type": "integer"}}, "required": ["workflow"],
+        "title": "runWorkflowArguments", "additionalProperties": False},
+    })
+
+  def testStopComfyUIWithNothingRunningSaysNotStarted(self):
+    self.assertEqual(self.server.call("stopComfyUI"), (False, json.dumps({"state": "notStarted"}, indent=2), []))
+
+  def testComfyUIToolsOnAMissingRootSayRunSyncToolingAndRunWorkflowIsStillLoggedAndCounted(self):
+    async def steps(client):
+      return ([await callTool(client, name, arguments) for name, arguments in (("describeNodes", {"classTypes": ["KSampler"]}),
+        ("runWorkflow", {"workflow": savingWorkflow}), ("profileMachine", None))],
+        json.loads((await callTool(client, "getToolingStatus"))[1])["runWorkflow"])
+
+    refusal = f"ComfyUI at {self.server.comfyuiRoot} is missing; run syncTooling"
+    self.assertEqual(self.server.session(steps), ([(True, f"Error executing tool {name}: {refusal}", [])
+      for name in ("describeNodes", "runWorkflow", "profileMachine")], {"calls": 1, "logFiles": ["runWorkflow.log"]}))
+    self.assertEqual([json.loads(line) for line in self.server.logLines("runWorkflow.log")],
+      [{"workflow": savingWorkflow, "images": []}])
+
+  def testComfyUIToolsWithoutAMachineProfileSayRunProfileMachine(self):
+    comfyFixtures.buildPortableTree(self.server.comfyuiRoot, "0.38.0")
+    isError, text, _ = self.server.call("runWorkflow", {"workflow": savingWorkflow})
+    self.assertEqual((isError, text), (True, "Error executing tool runWorkflow: Machine profile is missing or stale (no "
+      "machine profile); run profileMachine"))
+
+  def testRunWorkflowAndDescribeNodesRefuseBadArgumentsBeforeAnythingRuns(self):
+    image = str(self.folder / "image.png")
+    cases = [
+      ("runWorkflow", {"workflow": {}}, "workflow node count is 0; it must be 1-200"),
+      ("runWorkflow", {"workflow": {"empty": {"class_type": "EmptyImage", "inputs": {}}}}, "workflow has no SaveImage or "
+        "SaveImageAdvanced node; outputs are files in the job folder"),
+      ("runWorkflow", {"workflow": {"save": {"class_type": "SaveImage"}}}, "workflow node 'save' must be an object with "
+        "class_type and inputs (and optionally _meta)"),
+      ("runWorkflow", {"workflow": {"9:1": {"class_type": "SaveImage", "inputs": {}}}}, "save node ID '9:1' names its "
+        "files, so it must match [A-Za-z0-9_-]{1,64}"),
+      ("runWorkflow", {"workflow": savingWorkflow | {"load": {"class_type": "LoadImage", "inputs": {"image": "$image1"}}},
+        "images": [image]}, "workflow uses $image1 but images has 1 entries"),
+      ("runWorkflow", {"workflow": savingWorkflow, "images": [image]}, "images [0] have no $imageN input in the workflow"),
+      ("runWorkflow", {"workflow": savingWorkflow, "images": [image] * 9}, "images count is 9; it must be 0-8"),
+      ("runWorkflow", {"workflow": savingWorkflow, "timeoutSeconds": 10}, "timeoutSeconds is 10; it must be 30-1500"),
+      ("describeNodes", {"classTypes": []}, "classTypes count is 0; it must be 1-20"),
+      ("describeNodes", {"classTypes": ["KSampler", "KSampler"]}, "classTypes ['KSampler', 'KSampler'] repeats a class"),
+    ]
+
+    async def steps(client):
+      return [await callTool(client, name, arguments) for name, arguments, _ in cases]
+
+    self.assertEqual(self.server.session(steps), [(True, f"Error executing tool {name}: {reason}", [])
+      for name, _, reason in cases])
+    self.assertFalse((self.server.localAppData / "comfyui" / "logs" / "runWorkflow.log").exists())
 
   def testUnknownArgumentsAreRefused(self):
     isError, text, _ = self.server.call("getToolingStatus", {"verbose": True})

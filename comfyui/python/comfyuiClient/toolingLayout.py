@@ -42,8 +42,25 @@ class ToolingLayout:
     return self.comfyuiRoot.with_name(f"{self.comfyuiRoot.name}.staging")
 
   @property
+  def stagedInputFolder(self):
+    """Where references and sources are written for LoadImage, as mcp/<name>."""
+    return self.comfyuiFolder / "input" / "mcp"
+
+  @property
+  def outputFolder(self):
+    return self.comfyuiFolder / "output"
+
+  @property
+  def jobsFolder(self):
+    return self.outputFolder / "mcp"
+
+  @property
   def logFolder(self):
     return self.stateRoot / "logs"
+
+  @property
+  def machineProfilePath(self):
+    return self.stateRoot / "machineProfile.json"
 
   def modelPath(self, folder, fileName):
     return self.modelsFolder / folder / fileName

@@ -72,27 +72,31 @@ def findShadows(layout, folder, fileName):
     if layout.modelPath(earlierFolder, fileName).is_file()]
 
 
+def getModelStatus(layout, pin):
+  fileName = toolingManifest.fileName(pin)
+  path = layout.modelPath(pin["folder"], fileName)
+  entry = {"folder": pin["folder"], "file": fileName, "license": pin["license"]}
+  shadows = findShadows(layout, pin["folder"], fileName)
+  if not path.is_file():
+    return entry | {"state": "missing"}
+  if path.stat().st_size != pin["size"]:
+    return entry | {"state": "sizeMismatch", "size": path.stat().st_size}
+  if shadows:
+    return entry | {"state": "shadowed", "shadowedBy": shadows}
+  return entry | {"state": "installed"}
+
+
 def getModelsStatus(layout, modelPins):
   pinned = {}
   ownPaths = []
   interruptedDownloads = []
   for key, pin in sorted(modelPins.items()):
     fileName = toolingManifest.fileName(pin)
-    path = layout.modelPath(pin["folder"], fileName)
     partialPath = layout.partialModelPath(pin["folder"], fileName)
-    ownPaths += [path, partialPath]
+    ownPaths += [layout.modelPath(pin["folder"], fileName), partialPath]
     if partialPath.is_file():
       interruptedDownloads.append(partialPath.relative_to(layout.modelsFolder).as_posix())
-    entry = {"folder": pin["folder"], "file": fileName, "license": pin["license"]}
-    shadows = findShadows(layout, pin["folder"], fileName)
-    if not path.is_file():
-      pinned[key] = entry | {"state": "missing"}
-    elif path.stat().st_size != pin["size"]:
-      pinned[key] = entry | {"state": "sizeMismatch", "size": path.stat().st_size}
-    elif shadows:
-      pinned[key] = entry | {"state": "shadowed", "shadowedBy": shadows}
-    else:
-      pinned[key] = entry | {"state": "installed"}
+    pinned[key] = getModelStatus(layout, pin)
   return {
     "pinned": pinned,
     "unpinned": findUnpinnedModelFiles(layout, ownPaths),

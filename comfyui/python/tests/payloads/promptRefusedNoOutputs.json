@@ -1,0 +1,9 @@
+{
+  "error": {
+    "details": "",
+    "extra_info": {},
+    "message": "Prompt has no outputs",
+    "type": "prompt_no_outputs"
+  },
+  "node_errors": {}
+}
