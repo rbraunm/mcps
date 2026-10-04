@@ -100,7 +100,7 @@ missing required field is an error.
 | Field | Hosts | Meaning |
 |---|---|---|
 | `address` | all | DNS name or IP; for SSH it must match the host's `known_hosts` entry |
-| `os` | all | `linux`, `windows`, or `sonicos` (the firewall, which facet refers to the sonicwall MCP) |
+| `os` | all | `linux`, `windows`, `sonicos` (the firewall, which facet refers to the sonicwall MCP), or `appliance` (listed only; facet has no access to it) |
 | `shell` | linux | `bash` or `sh`: the shell that runs entries |
 | `domain` | linux, windows, optional | the AD domain the host is joined to |
 | `purpose` | all, optional | what the host is for |

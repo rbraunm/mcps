@@ -76,6 +76,8 @@ def resolveHost(name):
 def connectionTo(host):
   if host.operatingSystem == "sonicos":
     raise ToolError(f"{host.name} is the firewall; use the sonicwall MCP")
+  if host.operatingSystem == "appliance":
+    raise ToolError(f"{host.name} is an appliance; facet has no access to it")
   if host.operatingSystem == "windows":
     raise ToolError(f"{host.name} runs Windows, which facet does not reach yet")
   with connectionsLock:

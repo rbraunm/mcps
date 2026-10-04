@@ -9,11 +9,13 @@ requiredFields = {
   "linux": {"address", "os", "shell"},
   "windows": {"address", "os"},
   "sonicos": {"address", "os"},
+  "appliance": {"address", "os"},
 }
 optionalFields = {
   "linux": {"domain", "purpose"},
   "windows": {"domain", "purpose"},
   "sonicos": {"purpose"},
+  "appliance": {"purpose"},
 }
 linuxShells = {"bash", "sh"}
 transports = {"linux": "ssh", "windows": "winrm"}
@@ -52,7 +54,7 @@ class Host:
   @property
   def credentialTarget(self):
     """Claude's credential: the domain account for a domain member, a per-host login otherwise."""
-    if self.operatingSystem == "sonicos":
+    if self.operatingSystem in ("sonicos", "appliance"):
       return None
     return f"claude/{self.domain or self.address}"
 

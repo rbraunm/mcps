@@ -15,6 +15,10 @@ olivine:
 sonicwall:
   address: 192.0.2.1
   os: sonicos
+tourmaline:
+  address: tourmaline.lab.example.test
+  os: appliance
+  purpose: Home Assistant OS
 """
 
 
@@ -28,17 +32,20 @@ class ParseInventoryTests(unittest.TestCase):
         shell=None, domain="lab.example.test", purpose=None),
       "sonicwall": Host(name="sonicwall", address="192.0.2.1", operatingSystem="sonicos", shell=None,
         domain=None, purpose=None),
+      "tourmaline": Host(name="tourmaline", address="tourmaline.lab.example.test", operatingSystem="appliance",
+        shell=None, domain=None, purpose="Home Assistant OS"),
     })
 
   def testCredentialIsTheDomainAccountForDomainMembersAndPerHostOtherwise(self):
     hosts = parseInventory(validInventory)
     self.assertEqual(hosts["olivine"].credentialTarget, "claude/lab.example.test")
     self.assertEqual(hosts["peridot"].credentialTarget, "claude/peridot.lab.example.test")
-    self.assertIsNone(hosts["sonicwall"].credentialTarget)
+    self.assertEqual([hosts[name].credentialTarget for name in ("sonicwall", "tourmaline")], [None, None])
 
   def testTransportFollowsTheOperatingSystem(self):
     hosts = parseInventory(validInventory)
-    self.assertEqual([hosts[name].transport for name in ("peridot", "olivine", "sonicwall")], ["ssh", "winrm", None])
+    self.assertEqual([hosts[name].transport for name in ("peridot", "olivine", "sonicwall", "tourmaline")],
+      ["ssh", "winrm", None, None])
 
   def assertRejected(self, text, message):
     with self.assertRaises(InventoryError) as raised:
@@ -58,7 +65,7 @@ class ParseInventoryTests(unittest.TestCase):
 
   def testUnknownOperatingSystemIsRejected(self):
     self.assertRejected("a:\n  address: x\n  os: bsd\n",
-      "host a: os must be one of ['linux', 'sonicos', 'windows'], got 'bsd'")
+      "host a: os must be one of ['appliance', 'linux', 'sonicos', 'windows'], got 'bsd'")
 
   def testUnsupportedShellIsRejected(self):
     self.assertRejected("a:\n  address: x\n  os: linux\n  shell: zsh\n",
