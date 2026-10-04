@@ -1,5 +1,6 @@
 """The facet MCP server: runs commands on the home lab's hosts as Claude's account."""
 import atexit
+import dataclasses
 import logging
 import logging.handlers
 import os
@@ -81,6 +82,11 @@ def resolveHost(name):
   return hosts[name]
 
 
+def reachedTheSameWay(first, second):
+  """Hosts that differ only in what is said about them (purpose, services) share a connection."""
+  return dataclasses.replace(first, purpose=None, services=()) == dataclasses.replace(second, purpose=None, services=())
+
+
 def connectionTo(host):
   if host.operatingSystem == "sonicos":
     raise ToolError(f"{host.name} is the firewall; use the sonicwall MCP")
@@ -88,7 +94,7 @@ def connectionTo(host):
     raise ToolError(f"{host.name} is an appliance; facet has no access to it")
   with connectionsLock:
     existing = connections.get(host.name)
-    if existing is not None and existing.host == host:
+    if existing is not None and reachedTheSameWay(existing.host, host):
       return existing
     connection = WinRMConnection(host) if host.operatingSystem == "windows" else SSHConnection(host)
     connections[host.name] = connection

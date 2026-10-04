@@ -79,7 +79,13 @@ def checkedIdentifier(hostName, label, identifier):
       raise InventoryError(f"host {hostName}: service {label!r} names port {identifier}, outside 1 to 65535")
     return identifier
   if identifier.startswith(("http://", "https://")):
-    if not urlPattern.match(identifier) or not urllib.parse.urlsplit(identifier).hostname:
+    try:
+      parts = urllib.parse.urlsplit(identifier)
+      parts.port
+    except ValueError as error:
+      raise InventoryError(f"host {hostName}: service {label!r} has a URL facet cannot check: {identifier!r} "
+        f"({error})") from error
+    if not urlPattern.match(identifier) or not parts.hostname:
       raise InventoryError(f"host {hostName}: service {label!r} has a URL facet cannot check: {identifier!r}")
     return identifier
   if "://" in identifier or not serviceNamePattern.match(identifier):

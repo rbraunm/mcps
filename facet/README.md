@@ -124,18 +124,19 @@ as a parameter over WinRM; it changes nothing on the host and takes about 2 seco
 | CPU | busy share of `/proc/stat` over 2 seconds; load from `/proc/loadavg`, left out in a container (lxcfs shows the node's load there) | busy share of the raw `_Total` processor counter over 2 seconds | 90% busy is a warning |
 | Memory | `MemAvailable` against `MemTotal`; swap from `SwapTotal` and `SwapFree` | available bytes against visible memory; page files as swap | memory 90% warning, 97% critical; swap 80% warning |
 | Disks | every local file system `df -l` lists, less tmpfs, overlay, squashfs, and FUSE; use is figured as `df` does, so reserved blocks count as used | every fixed drive | 85% warning, 95% critical |
-| Failed units | systemd units in the failed state, listed for information | - | none: they do not change the status |
+| Failed units | systemd units in the failed state that the inventory doesn't check, listed for information | - | none: they do not change the status |
 
 Each service in the inventory names one thing to check, or a list that must all pass:
 
 | Identifier | Checked on Linux | Checked on Windows | Healthy |
 |---|---|---|---|
-| a name | a Docker container (`sudo docker inspect`, matched by exact name) or a systemd unit (`foo` means `foo.service`) | a service, by Name or DisplayName | container running, and `healthy` when it has a healthcheck (`starting` is a warning); unit `active` (`activating` and `reloading` are warnings); service `Running` (a pending state is a warning) |
-| `http://...`, `https://...` | `curl` on the host, 10 second limit | `HttpWebRequest` on the host, 10 second limit | any answer below 400; redirects are not followed and certificates are not checked |
+| a name | a Docker container (`sudo docker inspect`, matched by exact name, only while `docker.service` is active, since its socket would start a stopped daemon) or a systemd unit (`foo` means `foo.service`) | a service, by Name or DisplayName | container running, and `healthy` when it has a healthcheck (`starting` is a warning; a restart in the last 10 minutes is a warning); unit `active` (`activating` and `reloading` are warnings; a unit cycling through `auto-restart` is critical); a timer is a warning when the unit it triggers last failed; a mount is critical when its file system doesn't answer `statfs` within 5 seconds; service `Running` (a pending state is a warning) |
+| `http://...`, `https://...` | `curl` on the host (no URL globbing), 10 second limit | `HttpWebRequest` on the host, 10 second limit | any answer below 400; redirects are not followed and certificates are not checked |
 | `tcp/N`, `udp/N` | `ss` shows a listener on the local port | `Get-NetTCPConnection` or `Get-NetUDPEndpoint` | something listens |
 
 A name that matches nothing, or matches both a container and a unit (two services on Windows), is critical, as is a
-check the host lacks the tool for (`curl`, `ss`). A Docker port published through docker-proxy listens whether or
+check that cannot run: the host lacks the tool (`curl`, `ss`), or docker or systemd fails or takes more than 10
+seconds to answer (the check names the error rather than calling the name missing). A Docker port published through docker-proxy listens whether or
 not the container's process does, so a port check there proves only that the container's ports are mapped.
 
 The report gives every item its status, the host's status as the worst of them, and `problems`: each item that is not

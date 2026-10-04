@@ -23,6 +23,9 @@ emit() {
 clean() {
   printf '%s' "$1" | tr '\t\r\n' '   '
 }
+property() {
+  printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -n 1
+}
 read -r uptimeSeconds _ < /proc/uptime
 emit uptime "${uptimeSeconds%.*}"
 cpuTimes() {
@@ -48,9 +51,65 @@ df -l -B1 --output=fstype,size,used,avail,target -x tmpfs -x devtmpfs -x overlay
   -x fuse -x fuse.lxcfs 2> /dev/null |
   awk 'NR > 1 { mount = $5; for (i = 6; i <= NF; i++) mount = mount " " $i
     printf "disk\t%s\t%s\t%s\t%s\t%s\n", mount, $1, $2, $3, $4 }'
-if command -v systemctl > /dev/null; then
-  systemctl list-units --failed --no-legend --plain 2> /dev/null | awk '{ printf "failed\t%s\n", $1 }'
+hasSystemd=""
+command -v systemctl > /dev/null && hasSystemd=yes
+if [ -n "$hasSystemd" ]; then
+  timeout 10 systemctl list-units --failed --no-legend --plain 2> /dev/null | awk '{ printf "failed\t%s\n", $1 }'
 fi
+dockerState=absent
+if command -v docker > /dev/null; then
+  # docker.socket starts a stopped daemon on first use, so a check must not touch docker unless it already runs.
+  dockerState=unknown
+  [ -n "$hasSystemd" ] && dockerState=$(timeout 10 systemctl show -p ActiveState --value docker.service 2> /dev/null)
+fi
+checkUnit() {
+  local identifier=$1 properties=$2 loadState activeState subState triggered triggeredProperties result where
+  loadState=$(property "$properties" LoadState)
+  activeState=$(property "$properties" ActiveState)
+  subState=$(property "$properties" SubState)
+  if [ "$loadState" != loaded ]; then
+    emit check "$identifier" unit "$loadState" "" "$subState"
+    return
+  fi
+  case $subState in
+    auto-restart|auto-restart-queued)
+      emit check "$identifier" unit crashLooping "" "$subState, last result $(property "$properties" Result)"
+      return
+      ;;
+  esac
+  case $identifier in
+    *.timer)
+      for triggered in $(property "$properties" Triggers); do
+        if ! triggeredProperties=$(timeout 10 systemctl show -p ActiveState -p Result -- "$triggered" 2>&1); then
+          emit check "$identifier" unresolved error "" "systemctl show $triggered failed: $(clean "$triggeredProperties")"
+          return
+        fi
+        result=$(property "$triggeredProperties" Result)
+        if [ "$result" != success ] || [ "$(property "$triggeredProperties" ActiveState)" = failed ]; then
+          emit check "$identifier" unit triggerFailed "" "$triggered last result $result"
+          return
+        fi
+      done
+      ;;
+    *.mount)
+      where=$(property "$properties" Where)
+      if [ "$activeState" = active ] && ! sudo -n timeout 5 stat -f -c %b -- "$where" > /dev/null 2>&1; then
+        emit check "$identifier" unit unresponsive "" "$where did not answer statfs within 5s"
+        return
+      fi
+      ;;
+  esac
+  emit check "$identifier" unit "$activeState" "" "$subState"
+}
+checkContainer() {
+  local identifier=$1 inspected=$2 containerState containerHealth restarts startedAt startedSeconds
+  IFS='|' read -r _ containerState containerHealth restarts startedAt <<< "$inspected"
+  if [ "$containerState" = running ] && [ "$restarts" -gt 0 ] &&
+    startedSeconds=$(date -d "$startedAt" +%s 2> /dev/null) && [ $(($(date +%s) - startedSeconds)) -lt 600 ]; then
+    containerState=restartedRecently
+  fi
+  emit check "$identifier" container "$containerState" "$containerHealth" "restarts $restarts"
+}
 printf '%s' "$1" | base64 -d | while IFS= read -r identifier; do
   [ -n "$identifier" ] || continue
   case $identifier in
@@ -59,9 +118,8 @@ printf '%s' "$1" | base64 -d | while IFS= read -r identifier; do
         emit check "$identifier" http error "" "curl is not installed"
         continue
       fi
-      code=$(curl -sSk -o /dev/null -w '%{http_code}' --max-time 10 "$identifier" 2> /tmp/.facetHealthCurl.$$)
-      emit check "$identifier" http "${code:-000}" "" "$(clean "$(cat /tmp/.facetHealthCurl.$$)")"
-      rm -f /tmp/.facetHealthCurl.$$
+      answer=$(curl -sk -g -o /dev/null -w '%{http_code}\t%{errormsg}' --max-time 10 "$identifier")
+      emit check "$identifier" http "${answer%%$'\t'*}" "" "$(clean "${answer#*$'\t'}")"
       ;;
     tcp/*|udp/*)
       if ! command -v ss > /dev/null; then
@@ -77,31 +135,47 @@ printf '%s' "$1" | base64 -d | while IFS= read -r identifier; do
       fi
       ;;
     *)
-      container=""
-      unitState=""
-      if command -v docker > /dev/null; then
-        container=$(sudo -n docker inspect --type container \
-          -f '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}' \
-          -- "$identifier" 2> /dev/null) || container=""
-        [ "${container%%|*}" = "/$identifier" ] || container=""
-      fi
-      if command -v systemctl > /dev/null; then
-        loadState=$(systemctl show -p LoadState --value -- "$identifier" 2> /dev/null)
-        if [ -n "$loadState" ] && [ "$loadState" != not-found ]; then
-          unitState=$(systemctl show -p ActiveState --value -- "$identifier")
-          [ "$loadState" = loaded ] || unitState=$loadState
-          unitDetail=$(systemctl show -p SubState --value -- "$identifier")
+      inspected=""
+      failure=""
+      if [ "$dockerState" = active ]; then
+        inspected=$(sudo -n timeout 10 docker inspect --type container \
+          -f '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.RestartCount}}|{{.State.StartedAt}}' \
+          -- "$identifier" 2>&1)
+        inspectStatus=$?
+        if [ $inspectStatus -eq 124 ]; then
+          failure="docker inspect did not answer within 10s"
+        elif [ $inspectStatus -ne 0 ]; then
+          case $inspected in
+            *"No such container"*|*"No such object"*) ;;
+            *) failure="docker inspect failed: $(clean "$inspected")" ;;
+          esac
         fi
+        [ $inspectStatus -eq 0 ] && [ "${inspected%%|*}" = "/$identifier" ] || inspected=""
       fi
-      if [ -n "$container" ] && [ -n "$unitState" ]; then
+      properties=""
+      if [ -n "$hasSystemd" ]; then
+        if ! properties=$(timeout 10 systemctl show -p LoadState -p ActiveState -p SubState -p Result -p Triggers \
+          -p Where -- "$identifier" 2>&1); then
+          failure="${failure:+$failure; }systemctl show failed: $(clean "$properties")"
+        fi
+        loadState=$(property "$properties" LoadState)
+        [ -n "$loadState" ] && [ "$loadState" != not-found ] || properties=""
+      fi
+      if [ -n "$failure" ]; then
+        emit check "$identifier" unresolved error "" "$failure"
+      elif [ -n "$inspected" ] && [ -n "$properties" ]; then
         emit check "$identifier" unresolved ambiguous "" "both a container and a systemd unit"
-      elif [ -n "$container" ]; then
-        IFS='|' read -r _ containerState containerHealth restarts <<< "$container"
-        emit check "$identifier" container "$containerState" "$containerHealth" "restarts $restarts"
-      elif [ -n "$unitState" ]; then
-        emit check "$identifier" unit "$unitState" "" "$unitDetail"
+      elif [ -n "$inspected" ]; then
+        checkContainer "$identifier" "$inspected"
+      elif [ -n "$properties" ]; then
+        checkUnit "$identifier" "$properties"
       else
-        emit check "$identifier" unresolved notFound "" "no container or systemd unit by that name"
+        case $dockerState in
+          absent) emit check "$identifier" unresolved notFound "" "no systemd unit by that name" ;;
+          active) emit check "$identifier" unresolved notFound "" "no container or systemd unit by that name" ;;
+          *) emit check "$identifier" unresolved notFound "" \
+            "no systemd unit by that name; Docker is ${dockerState:-not reporting its state}, so containers were not checked" ;;
+        esac
       fi
       ;;
   esac
@@ -120,8 +194,10 @@ $before = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Tot
 Start-Sleep -Seconds 2
 $after = Get-CimInstance Win32_PerfRawData_PerfOS_Processor -Filter "Name='_Total'"
 $idleFraction = ($after.PercentProcessorTime - $before.PercentProcessorTime) / ($after.Timestamp_Sys100NS - $before.Timestamp_Sys100NS)
+# Idle time is counted in whole clock ticks, so on an idle processor it can run slightly past the elapsed time.
+$busyPercent = [Math]::Max(0, 100 * (1 - $idleFraction))
 $cores = (Get-CimInstance Win32_ComputerSystem).NumberOfLogicalProcessors
-Write-ProbeLine @('cpu', (100 * (1 - $idleFraction)).ToString('0.0', $invariant), "$cores", '', '', '')
+Write-ProbeLine @('cpu', $busyPercent.ToString('0.0', $invariant), "$cores", '', '', '')
 $memory = Get-CimInstance Win32_PerfRawData_PerfOS_Memory
 $pageFiles = @(Get-CimInstance Win32_PageFileUsage)
 $swapTotal = [long](($pageFiles | Measure-Object -Property AllocatedBaseSize -Sum).Sum) * 1MB
@@ -147,11 +223,11 @@ $acceptAny = [Delegate]::CreateDelegate([System.Net.Security.RemoteCertificateVa
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 foreach ($identifier in @($identifiers)) {
   if ($identifier -match '^https?://') {
-    $request = [System.Net.HttpWebRequest]::Create($identifier)
-    $request.Timeout = 10000
-    $request.AllowAutoRedirect = $false
-    $request.ServerCertificateValidationCallback = $acceptAny
     try {
+      $request = [System.Net.HttpWebRequest]::Create($identifier)
+      $request.Timeout = 10000
+      $request.AllowAutoRedirect = $false
+      $request.ServerCertificateValidationCallback = $acceptAny
       $response = $request.GetResponse()
       Write-ProbeLine @('check', $identifier, 'http', ([int]$response.StatusCode).ToString($invariant), '', '')
       $response.Close()
@@ -163,6 +239,8 @@ foreach ($identifier in @($identifiers)) {
       } else {
         Write-ProbeLine @('check', $identifier, 'http', '000', '', $failure.Message)
       }
+    } catch {
+      Write-ProbeLine @('check', $identifier, 'http', 'error', '', $_.Exception.Message)
     }
   } elseif ($identifier -match '^(tcp|udp)/(\d+)$') {
     $port = [int]$Matches[2]
@@ -262,11 +340,13 @@ def checkStatus(kind, state, health):
   if kind == "port":
     return "ok" if state == "listening" else "critical"
   if kind == "container":
-    if state != "running":
+    if state not in ("running", "restartedRecently"):
       return "critical"
-    return {"": "ok", "healthy": "ok", "starting": "warning"}.get(health, "critical")
+    healthStatus = {"": "ok", "healthy": "ok", "starting": "warning"}.get(health, "critical")
+    return worst([healthStatus, "warning" if state == "restartedRecently" else "ok"])
   if kind == "unit":
-    return {"active": "ok", "activating": "warning", "reloading": "warning"}.get(state, "critical")
+    return {"active": "ok", "activating": "warning", "reloading": "warning", "triggerFailed": "warning"}.get(state,
+      "critical")
   if kind == "service":
     if state == "Running":
       return "ok"
@@ -278,12 +358,19 @@ def describeCheck(identifier, kind, state, health, detail):
   if kind == "http":
     return f"{identifier} gave no response ({detail})" if state in ("000", "error") else f"{identifier} answered {state}"
   if kind == "port":
-    return f"{identifier} {detail}" if state == "error" else f"nothing listens on {identifier}"
+    return f"{identifier}: {detail}" if state == "error" else f"nothing listens on {identifier}"
+  if kind == "container" and state == "restartedRecently":
+    return f"container {identifier} restarted within the last 10 minutes ({detail}" + (f", {health})" if health else ")")
   if kind == "container":
     return f"container {identifier} is {state}" + (f" ({health})" if health else "")
+  if kind == "unit" and state == "crashLooping":
+    return f"{identifier} keeps restarting ({detail})"
+  if kind == "unit" and state in ("triggerFailed", "unresponsive"):
+    return f"{identifier}: {detail}"
   if kind in ("unit", "service"):
     return f"{identifier} is {state}" + (f" ({detail})" if detail else "")
-  return f"{identifier} is {'ambiguous' if state == 'ambiguous' else 'not found'} ({detail})"
+  outcome = {"ambiguous": "is ambiguous", "notFound": "was not found"}.get(state, "could not be checked")
+  return f"{identifier} {outcome} ({detail})"
 
 
 def usedPercent(usedBytes, availableBytes):
@@ -346,11 +433,14 @@ def evaluate(host, readings):
     if disk["status"] != "ok"]
   problems += [f"{service['label']}: {describeCheck(**{key: check[key] for key in describedFields})} ({check['status']})"
     for service in services for check in service["checks"] if check["status"] != "ok"]
+  checkedUnits = {name for _, identifiers in host.services for identifier in identifiers
+    for name in (identifier, f"{identifier}.service")}
   uptimeSeconds = int(parseNumber(readings["uptime"][0], "uptime"))
   return {"host": host.name, "status": worst(item["status"] for item in [cpu, memory, *disks, *services]),
     "checked": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
     "uptime": f"{uptimeSeconds // 86400}d {uptimeSeconds % 86400 // 3600}h", "cpu": cpu, "memory": memory,
-    "disks": disks, "services": services, "failedUnits": readings["failedUnits"], "problems": problems}
+    "disks": disks, "services": services,
+    "failedUnits": [unit for unit in readings["failedUnits"] if unit not in checkedUnits], "problems": problems}
 
 
 def checkHost(host, connection):

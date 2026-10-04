@@ -115,6 +115,10 @@ class ServicesTests(unittest.TestCase):
     self.assertServiceRejected("    S: \"http://a b/\"\n",
       "host a: service 'S' has a URL facet cannot check: 'http://a b/'")
 
+  def testURLWithABadPortIsRejected(self):
+    self.assertServiceRejected("    S: \"http://a:99999/\"\n",
+      "host a: service 'S' has a URL facet cannot check: 'http://a:99999/' (Port out of range 0-65535)")
+
   def testEmptyOrRepeatedIdentifiersAreRejected(self):
     self.assertServiceRejected("    S: []\n", "host a: service 'S' must name what to check, each thing once")
     self.assertServiceRejected("    S: [nginx, nginx]\n", "host a: service 'S' must name what to check, each thing once")
