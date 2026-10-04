@@ -10,6 +10,9 @@ from PIL import Image
 
 from comfyuiClient import jobFolders
 
+orientationTag = 0x0112
+rotatedClockwise = 6
+
 
 class JobFoldersTests(unittest.TestCase):
   def setUp(self):
@@ -51,14 +54,28 @@ class JobFoldersTests(unittest.TestCase):
     opaque = jobFolders.stageImage(self.stagingFolder, self.saveImage("opaque.png", "RGBA", (256, 512), (1, 2, 3, 255)))
     self.assertEqual((grey["preparedSize"], opaque["preparedSize"]), ([1024, 512], [512, 1024]))
 
+  def testAnImageIsStagedUprightByItsEXIFOrientation(self):
+    source = self.folder / "rotated.png"
+    exif = Image.Exif()
+    exif[orientationTag] = rotatedClockwise
+    Image.new("RGB", (200, 100), (1, 2, 3)).save(source, exif=exif)
+    staged = jobFolders.stageImage(self.stagingFolder, source)
+    self.assertEqual((staged["originalSize"], staged["preparedSize"]), ([100, 200], [512, 1024]))
+
   def testTransparentPaletteRelativeMissingAndThinImagesAreRefused(self):
     transparent = self.saveImage("transparent.png", "RGBA", (64, 64), (1, 2, 3, 0))
+    keyed = self.folder / "keyed.png"
+    Image.new("RGB", (64, 64), (255, 0, 255)).save(keyed, transparency=(255, 0, 255))
+    keyedGrey = self.folder / "keyedGrey.png"
+    Image.new("L", (64, 64), 7).save(keyedGrey, transparency=7)
     palette = self.saveImage("palette.png", "P", (64, 64), 3)
     thin = self.saveImage("thin.png", "RGB", (2000, 20), (1, 2, 3))
-    self.assertEqual([self.stageError(path) for path in (transparent, palette, Path("relative.png"),
+    self.assertEqual([self.stageError(path) for path in (transparent, keyed, keyedGrey, palette, Path("relative.png"),
       self.folder / "absent.png", thin)], [
       f"image {transparent} has transparent pixels; flatten it first",
-      f"image {palette} is mode P; RGB, L, and fully opaque RGBA are accepted",
+      f"image {keyed} has transparent pixels; flatten it first",
+      f"image {keyedGrey} has transparent pixels; flatten it first",
+      f"image {palette} is mode P; RGB, RGBA, and L without transparency are accepted",
       "image path 'relative.png' must be absolute",
       f"image {self.folder / 'absent.png'} does not exist",
       f"image {thin} is 2000x20; scaled to a 1024 px long side its short side would be under 16 px",

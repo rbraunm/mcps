@@ -22,7 +22,7 @@ from PIL import Image, ImageCms, PngImagePlugin
 
 import comfyFixtures
 import syntheticImages
-from comfyuiClient import toolingLayout, windowsProcesses, workflowGraphs
+from comfyuiClient import discDetection, imageOperations, toolingLayout, windowsProcesses, workflowGraphs
 
 repositoryManifest = json.loads(toolingLayout.manifestPath.read_text(encoding="ascii"))
 mebibyte = 1024 * 1024
@@ -349,7 +349,8 @@ class ServerToolsTests(unittest.TestCase):
         "it must be at most 4"),
       ("cutMedallion", {"source": image, "destinations": [image], "circle": [1, 2]}, "circle [1.0, 2.0] must be "
         "[cx, cy, r]"),
-      ("reviewIcons", {"paths": []}, "paths count is 0; it must be 1-24"),
+      ("reviewIcons", {"paths": []}, "paths count is 0; it must be 1-10"),
+      ("reviewIcons", {"paths": [image] * 11, "sizes": [8]}, "paths count is 11; it must be 1-10"),
       ("reviewIcons", {"paths": [image], "sizes": [20, 20]}, "sizes [20, 20] repeat a size"),
       ("reviewIcons", {"paths": [image], "sizes": [300]}, "size is 300; it must be 8-256"),
       ("reviewIcons", {"paths": [image], "backgrounds": ["black"]}, "background 'black' must be #rrggbb"),
@@ -532,9 +533,8 @@ class ServerFinishingTests(unittest.TestCase):
     written = [Path(path).read_bytes() for path in self.destinations]
     icon = decodedImage(written[0])
     alpha = numpy.asarray(icon)[..., 3]
-    self.assertEqual((isError, {key: value for key, value in result.items() if key not in ("residual", "rimCoverage")}), (
-      False, {"circle": [250.0, 262.0, 180.0], "size": 128, "bytes": len(written[0]), "destinations": self.destinations}))
-    self.assertEqual((result["residual"] < 0.3, result["rimCoverage"] > 0.99), (True, True))
+    self.assertEqual((isError, result), (False, {"circle": [250.0, 262.0, 180.0], "residual": 0.11, "rimCoverage": 1.0,
+      "size": 128, "bytes": len(written[0]), "destinations": self.destinations}))
     self.assertEqual((written[0] == written[1], icon.format, icon.mode, icon.size, icon.info), (True, "PNG", "RGBA",
       (128, 128), {}))
     # The disc's edge falls one pixel in, so alpha rises across the first two pixels of the middle row.
@@ -546,20 +546,28 @@ class ServerFinishingTests(unittest.TestCase):
     async def steps(client):
       first = await callImageTool(client, "cutMedallion", {"source": str(self.coinPath),
         "destinations": self.destinations[:1], "circle": [250, 262, 150], "size": 64, "margin": 0})
+      firstWritten = Path(self.destinations[0]).read_bytes()
       refused = await callImageTool(client, "cutMedallion", {"source": str(self.coinPath),
         "destinations": self.destinations[:1]})
       replaced = await callImageTool(client, "cutMedallion", {"source": str(self.coinPath),
         "destinations": self.destinations[:1], "overwrite": True})
-      return first, refused, replaced
+      return first, firstWritten, refused, replaced
 
-    first, refused, replaced = self.server.session(steps)
+    first, firstWritten, refused, replaced = self.server.session(steps)
+    icon = decodedImage(firstWritten)
+    pixels = numpy.asarray(icon)
+    expected = numpy.asarray(imageOperations.toImage(discDetection.cutDisc(imageOperations.readImage(self.coinPath),
+      (250.0, 262.0, 150.0), 64, 0)))
     self.assertEqual((first[0], first[1]), (False, {"circle": [250.0, 262.0, 150.0], "residual": None,
-      "rimCoverage": None, "size": 64, "bytes": first[1]["bytes"], "destinations": self.destinations[:1]}))
+      "rimCoverage": None, "size": 64, "bytes": len(firstWritten), "destinations": self.destinations[:1]}))
+    self.assertEqual((icon.mode, icon.size, bool((pixels == expected).all()),
+      round(float(pixels[..., 3].sum()) / 255 / (numpy.pi * 32 ** 2), 2)), ("RGBA", (64, 64), True, 1.0))
     self.assertEqual(refused[:2], (True, f"Error executing tool cutMedallion: destination {self.destinations[0]} exists; "
       "pass overwrite=true to replace it"))
-    self.assertEqual((replaced[0], decodedImage(Path(self.destinations[0]).read_bytes()).size), (False, (128, 128)))
-    self.assertEqual([line.split(" ", 2)[2] for line in self.server.logLines() if "replacing" in line],
-      [f"WARNING comfyuiClient.outputFiles replacing {self.destinations[0]}"])
+    replacedBytes = Path(self.destinations[0]).read_bytes()
+    self.assertEqual((replaced[0], decodedImage(replacedBytes).size), (False, (128, 128)))
+    self.assertEqual([line.split(" ", 2)[2] for line in self.server.logLines() if "replaced" in line],
+      [f"WARNING comfyuiClient.outputFiles replaced {self.destinations[0]} ({len(replacedBytes)} bytes)"])
 
   def testCutMedallionRefusesAnImageWithoutADiscAndACircleOutsideTheImage(self):
     flatPath = self.folder / "flat.png"
@@ -601,6 +609,21 @@ class ServerFinishingTests(unittest.TestCase):
       for ends, target in zip(redEnds, ([0, 191], [64, 255]))], [[True, True], [True, True]])
     self.assertEqual([(mimeType, decodedImage(preview).size) for _, _, (mimeType, preview), _ in results],
       [("image/jpeg", (400, 300)), ("image/jpeg", (300, 300)), ("image/jpeg", (300, 300))])
+
+  def testExportImageKeepsTransparencyInPNGAndWebP(self):
+    sourcePath = self.folder / "cutout.png"
+    Image.fromarray(numpy.round(syntheticImages.coin(256, (128.0, 128.0), 100.0, None, ground=None) * 255).astype(
+      numpy.uint8), "RGBA").save(sourcePath)
+
+    async def steps(client):
+      return [await callImageTool(client, "exportImage", {"source": str(sourcePath),
+        "destination": str(self.folder / name), "width": 128, "height": 128}) for name in ("cutout2.png", "cutout.webp")]
+
+    results = self.server.session(steps)
+    images = [decodedImage((self.folder / name).read_bytes()) for name in ("cutout2.png", "cutout.webp")]
+    self.assertEqual([isError for isError, _, _, _ in results], [False, False])
+    self.assertEqual([(image.format, image.mode, image.getpixel((0, 0))[3], image.getpixel((127, 127))[3],
+      image.getpixel((64, 64))[3]) for image in images], [("PNG", "RGBA", 0, 0, 255), ("WEBP", "RGBA", 0, 0, 255)])
 
   def testExportImageRefusesAnUpscaleTransparencyInJPEGAndQualityForPNG(self):
     sourcePath = gradientImage(self.folder / "hero.png", 800, 600)
@@ -703,8 +726,8 @@ class ServerComfyUITests(unittest.TestCase):
       "workflow nodes animation (SaveAnimatedWEBP) are output nodes that save where this server does not choose; "
       "runWorkflow allows only SaveImage, SaveImageAdvanced, PreviewImage", False))
 
-  def installModels(self, keys):
-    """Pins for every model, files for keys installed in the fake root and listed by the stub ComfyUI."""
+  def installModels(self, keys, mode="ready"):
+    """Pins for every model, files for keys installed in the fake root and listed by the stub ComfyUI in mode."""
     sources = self.folder / "sources"
     sources.mkdir()
     modelPins = {key: comfyFixtures.buildModelPin(sources, pin["url"].rsplit("/", 1)[1], key.encode("ascii") * 10,
@@ -717,7 +740,7 @@ class ServerComfyUITests(unittest.TestCase):
       (self.server.layout.modelsFolder / modelPins[key]["folder"]).mkdir(exist_ok=True)
       shutil.copyfile(sources / fileName, self.server.layout.modelsFolder / modelPins[key]["folder"] / fileName)
       listed.setdefault(modelPins[key]["folder"], []).append(fileName)
-    comfyFixtures.installStubComfyUI(self.server.layout, "ready", listed)
+    comfyFixtures.installStubComfyUI(self.server.layout, mode, listed)
     return modelPins
 
   def testKleinWithAReferenceQueuesEachPromptAndVariantAndReturnsTheSheetImagesAndStagedReference(self):
@@ -783,6 +806,45 @@ class ServerComfyUITests(unittest.TestCase):
     self.assertEqual((seeds[0] == seeds[1], queuedSeeds, 0 <= seeds[0] < 2 ** 48 - 8, result["references"]),
       (True, seeds, True, []))
     self.assertEqual(decodedImage(sheet).size, (1024, 532))
+
+  def testASheetOfSeveralVariantsHasARowPerPromptAndAColumnPerVariantSeed(self):
+    self.installModels(["zImageTurbo", "qwen3TextEncoder", "flux1VAE"])
+    labels = ["hero", "crystal", "tower"]
+
+    async def steps(client):
+      return await callImageTool(client, "generateImages", {"model": "zImage", "prompts": [{"label": label,
+        "prompt": f"a {label}"} for label in labels], "variants": 2, "seed": 5, "width": 256, "height": 256})
+
+    isError, result, (_, sheet), _ = self.server.session(steps)
+    if isError:
+      self.fail(result)
+    image = decodedImage(sheet)
+    pixels = numpy.asarray(image).astype(int)
+    seedColors = {seed: (seed * 37 % 256, seed * 91 % 256, 128) for seed in (5, 6)}
+    cellSide, rowHeight = 502, 522
+    cellSeeds = [[min(seedColors, key=lambda seed: numpy.abs(pixels[row * rowHeight + cellSide // 2,
+      column * cellSide + cellSide // 2] - seedColors[seed]).sum()) for column in range(2)] for row in range(3)]
+    self.assertEqual(([(entry["label"], entry["seed"]) for entry in result["images"]], image.size, cellSeeds),
+      ([(label, seed) for label in labels for seed in (5, 6)], (1004, 1566), [[5, 6], [5, 6], [5, 6]]))
+
+  def testAnUnreadableSavedImageIsReportedWithItsReasonAndTheJobFolder(self):
+    self.installModels(["zImageTurbo", "qwen3TextEncoder", "flux1VAE"], "truncatedImages")
+    isError, text, _ = self.server.call("generateImages", {"model": "zImage", "prompts": [{"label": "hero",
+      "prompt": "rolling hills"}], "variants": 1, "seed": 5, "width": 256, "height": 256})
+    [jobFolder] = list(self.server.layout.jobsFolder.iterdir())
+    self.assertEqual((isError, text.startswith("Error executing tool generateImages: image file is truncated"),
+      text.endswith(f"; the job's files are in {jobFolder}"),
+      json.loads((jobFolder / "job.json").read_text(encoding="utf-8"))["state"], sorted(path.name
+      for path in jobFolder.iterdir())), (True, True, True, "complete", ["hero-5_00001_.png", "job.json"]))
+
+  def testATransparentReferenceIsRefusedBeforeComfyUIStarts(self):
+    self.installModels(["klein4B", "qwen3TextEncoder", "flux2VAE"])
+    referencePath = self.folder / "cutout.png"
+    Image.new("RGBA", (64, 64), (10, 20, 30, 128)).save(referencePath)
+    isError, text, progress = self.server.call("generateImages", {"model": "klein", "prompts": [{"label": "gear",
+      "prompt": "a cog"}], "references": [str(referencePath)]})
+    self.assertEqual((isError, text, progress, self.server.layout.jobsFolder.exists()), (True, "Error executing tool "
+      f"generateImages: image {referencePath} has transparent pixels; flatten it first", [], False))
 
   def testEachComfyUICallRestartsTheIdleClock(self):
     async def steps(client):

@@ -1,7 +1,7 @@
 """Stands in for ComfyUI's main.py in a fake portable tree: records how it was launched, prints like ComfyUI, and serves
 recorded 0.38 payloads on the --port it is given. stubBehaviour.json beside it picks the mode and the model files it
 lists. A queued prompt is recorded in stubPrompts.jsonl and completes at once: each SaveImage writes a solid PNG, as large
-as the graph's latent and coloured by its seed, into ComfyUI's output folder."""
+as the graph's latent and coloured by its seed, into ComfyUI's output folder; mode truncatedImages cuts it in half."""
 import http.server
 import json
 import os
@@ -63,8 +63,9 @@ def writePNG(path, width, height, color):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
   rows = (b"\x00" + bytes(color) * width) * height
-  path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+  data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
     + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+  path.write_bytes(data[:len(data) // 2] if mode == "truncatedImages" else data)
 
 
 def completedJob(promptID):

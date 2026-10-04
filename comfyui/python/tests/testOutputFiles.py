@@ -1,4 +1,5 @@
-"""Source and destination checks and atomic writes on real files. Nothing is replaced."""
+"""Source and destination checks and atomic writes on real files; a destination held open by this process makes a
+rename fail as an image viewer holding it would. Nothing is replaced."""
 import shutil
 import tempfile
 import unittest
@@ -43,16 +44,40 @@ class OutputFilesTests(unittest.TestCase):
   def testSourcesMustBeAbsoluteExistingFiles(self):
     self.assertEqual([self.refusal(outputFiles.requireSourceFile, text, "source") for text in ("coin.png",
       str(self.folder / "absent.png"), str(self.folder))], ["source path 'coin.png' must be absolute",
-      f"source {self.folder / 'absent.png'} does not exist", f"source {self.folder} does not exist"])
+      f"source {self.folder / 'absent.png'} does not exist", f"source {self.folder} is a folder, not a file"])
 
   def testWritingReplacesAtomicallyLeavesNoTemporaryFileAndWarnsOnReplacing(self):
     path = self.folder / "icon.png"
     with self.assertLogs("comfyuiClient.outputFiles", "INFO") as logged:
-      outputFiles.writeDestination(path, b"first")
-      outputFiles.writeDestination(path, b"second!")
+      outputFiles.writeDestinations([path], b"first")
+      outputFiles.writeDestinations([path], b"second!")
     self.assertEqual((path.read_bytes(), [entry.name for entry in self.folder.iterdir()]), (b"second!", ["icon.png"]))
     self.assertEqual(logged.output, [f"INFO:comfyuiClient.outputFiles:wrote {path} (5 bytes)",
-      f"WARNING:comfyuiClient.outputFiles:replacing {path}", f"INFO:comfyuiClient.outputFiles:wrote {path} (7 bytes)"])
+      f"WARNING:comfyuiClient.outputFiles:replaced {path} (7 bytes)"])
+
+  def testAFailedWriteChangesNoDestinationAndLeavesNoTemporaryFile(self):
+    kept = self.folder / "male.png"
+    kept.write_bytes(b"old")
+    with self.assertRaises(FileNotFoundError):
+      outputFiles.writeDestinations([kept, self.folder / "removed" / "female.png"], b"new")
+    self.assertEqual((kept.read_bytes(), [entry.name for entry in self.folder.iterdir()]), (b"old", ["male.png"]))
+
+  def testAFailedRenameLeavesNoTemporaryFileAndLogsOnlyTheDestinationsWritten(self):
+    first, held = self.folder / "first.png", self.folder / "held.png"
+    held.write_bytes(b"old")
+    with held.open("rb"), self.assertLogs("comfyuiClient.outputFiles", "INFO") as logged, \
+        self.assertRaises(PermissionError):
+      outputFiles.writeDestinations([first, held], b"new")
+    self.assertEqual((first.read_bytes(), held.read_bytes(), sorted(entry.name for entry in self.folder.iterdir())),
+      (b"new", b"old", ["first.png", "held.png"]))
+    self.assertEqual(logged.output, [f"INFO:comfyuiClient.outputFiles:wrote {first} (3 bytes)"])
+
+  def testAFailedAtomicWriteLeavesTheFileAndNoTemporaryFile(self):
+    held = self.folder / "job.json"
+    held.write_bytes(b"old")
+    with held.open("rb"), self.assertRaises(PermissionError):
+      outputFiles.writeAtomically(held, b"new")
+    self.assertEqual((held.read_bytes(), [entry.name for entry in self.folder.iterdir()]), (b"old", ["job.json"]))
 
 
 if __name__ == "__main__":

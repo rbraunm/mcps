@@ -45,6 +45,16 @@ class GenerationSheetTests(unittest.TestCase):
       (3, 1))]
     self.assertEqual(sizes, [(1004, 1566), (1568, 432), (502, 1566)])
 
+  def testEachCellSitsAtItsRowAndColumnInOrder(self):
+    colors = [(index * 40, 255 - index * 40, (index % 2) * 255) for index in range(6)]
+    _, sheet = decoded(previewSheets.generationSheet([(Image.new("RGB", (64, 64), color), f"cell{index}")
+      for index, color in enumerate(colors)], 2))
+    pixels = numpy.asarray(sheet).astype(int)
+    cellSide, rowHeight = 502, 502 + previewSheets.labelStripHeight
+    nearest = [[int(numpy.argmin([numpy.abs(pixels[row * rowHeight + cellSide // 2, column * cellSide + cellSide // 2]
+      - color).sum() for color in colors])) for column in range(2)] for row in range(3)]
+    self.assertEqual(nearest, [[0, 1], [2, 3], [4, 5]])
+
   def testASheetOfNoneOrMoreThanFortyCellsOrBadColumnsIsRefused(self):
     refusals = []
     for count, columns in ((0, None), (41, None), (4, 9), (4, 0)):
@@ -70,12 +80,17 @@ class IconReviewTests(unittest.TestCase):
 
   def testAReviewTallerOrWiderThanTheLimitIsRefused(self):
     refusals = []
-    for icons, sizes in ((11, previewSheets.reviewSizes), (1, [256, 240, 224, 208, 192, 176, 160, 144])):
+    for icons, sizes in ((11, [8]), (1, [256, 240, 224, 208, 192, 176, 160, 144])):
       with self.assertRaises(ValueError) as raised:
         previewSheets.iconReviewSheet([(solidIcon(), "icon")] * icons, sizes, previewSheets.reviewBackgrounds)
       refusals.append(str(raised.exception))
     self.assertEqual(refusals, [f"the review sheet would be {width}x{height} px, over 1568 px on a side, where it would "
-      "no longer show icons at true pixel size; split the call" for width, height in ((740, 1680), (3640, 288))])
+      "no longer show icons at true pixel size; split the call" for width, height in ((344, 1680), (3640, 288))])
+
+  def testTheIconLimitIsTheMostRowsTheMagnifiedPanelLeavesRoomFor(self):
+    _, sheet = decoded(previewSheets.iconReviewSheet([(solidIcon(), "icon")] * previewSheets.reviewIconsLimit,
+      previewSheets.reviewSizes, previewSheets.reviewBackgrounds))
+    self.assertEqual((previewSheets.reviewIconsLimit, sheet.size), (10, (740, 1528)))
 
   def testAWideIconIsFittedWithinEachSize(self):
     wide = numpy.zeros((32, 64, 4))

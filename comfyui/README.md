@@ -21,10 +21,10 @@ is logged and counted.
 | `profileMachine` | Benchmarks the launch flag candidates on fresh ComfyUI starts and writes the machine profile that every start takes its flags from | The profile: `profileFormat`, `comfyuiVersion`, `benchmarkModels`, `hardware`, `launchFlags`, `benchmarks` (`flags`, `usable`, `startSeconds`, `familySeconds`, `reason`) |
 | `stopComfyUI` | Stops the ComfyUI child now | `state` `stopped` with `pid`, `exitCode`, `uptimeSeconds`, or `notStarted` |
 | `describeNodes` | `/object_info` of 1-20 node classes, for writing a `runWorkflow` graph; starts ComfyUI | Each class's entry; an unknown class is refused by name |
-| `generateImages` | Makes images from 1-16 labelled prompts with `zImage` (Z-Image Turbo, text only) or `klein` (FLUX.2 klein 4B with 0-3 reference images), 1-8 variants each (16 images at most), every subject sharing each variant's seed | A contact sheet (a row per prompt, a column per variant), then `job`, `folder`, `model`, `seconds`, `images` (`label`, `seed`, `path`, `width`, `height`, `seconds`), `references` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`) |
+| `generateImages` | Makes images from 1-16 labelled prompts with `zImage` (Z-Image Turbo, text only) or `klein` (FLUX.2 klein 4B with 0-3 reference images), 1-8 variants each (16 images at most), every subject sharing each variant's seed | A contact sheet in prompt order (a row per prompt and a column per variant; with one variant, a grid of up to four columns), then `job`, `folder`, `model`, `seconds`, `images` (`label`, `seed`, `path`, `width`, `height`, `seconds`), `references` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`) |
 | `cutMedallion` | Cuts a round coin out of an image into a square RGBA PNG icon (16-256 px), transparent outside the disc, written to 1-4 destinations | A review (the source with the cut circle drawn on it beside the icon at 20, 28, 32, 46, and 48 px on black and white, plus 32 px magnified), then `circle`, `residual`, `rimCoverage`, `size`, `bytes`, `destinations` |
 | `exportImage` | Crops an image to an exact size around a focus point and scales it down into `.png`, `.jpg`, or `.webp` with no metadata; refuses to upscale | A preview, then `path`, `width`, `height`, `bytes`, `scale` |
-| `reviewIcons` | Shows 1-24 icons at true pixel size: each of 1-8 sizes on each of 1-4 backgrounds, plus 32 px magnified | The PNG sheet, then `rows` (the paths) and `columns` |
+| `reviewIcons` | Shows 1-10 icons at true pixel size: each of 1-8 sizes on each of 1-4 backgrounds, plus 32 px magnified | The PNG sheet, then `rows` (the paths) and `columns` |
 | `runWorkflow` | Runs an API-format graph (1-200 nodes) with 0-8 staged images; the fallback for what no tool covers. Output nodes other than `SaveImage`, `SaveImageAdvanced`, and `PreviewImage` are refused | A contact sheet, then `job`, `folder`, `promptID`, `outputs` (`nodeID`, `path`, `width`, `height`), `seconds`, `images` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`); more than 40 saved files end in an error naming the job folder |
 
 Every tool refuses arguments it does not take, and refuses to run once the server's code changes on disk ("reconnect
@@ -246,10 +246,14 @@ On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 we
 ### Finishing
 
 - **Destinations** are absolute paths in existing folders, with the suffixes each tool names; folders are never
-  created, and an existing file is replaced only with `overwrite` (logged as a warning). Files are written beside the
-  destination and renamed into place, and carry no metadata: no generation graph, ICC profile, or EXIF.
-- **Sources** are RGB, RGBA, or L images; palette and bilevel images are refused. Scaling is Lanczos with colour weighted
-  by alpha, so a transparent pixel's colour never bleeds into the edge.
+  created, and an existing file is replaced only with `overwrite` (logged as a warning). Every destination's file is
+  written beside it before any is renamed into place, so a failed write changes none of them, and a failed write or
+  rename removes the temporary files; a rename refused part-way (a destination another program holds open) leaves the
+  destinations before it replaced, as the log shows. Files carry no metadata: no generation graph, ICC profile, or
+  EXIF.
+- **Sources** are RGB, RGBA, or L images, turned upright by their EXIF orientation; palette and bilevel images are
+  refused. Scaling is Lanczos with colour weighted by alpha, so a transparent pixel's colour never bleeds into the edge
+  and a flat colour stays exact up to a hard alpha edge.
 - **cutMedallion** finds the coin's rim as the edge where the coin, brighter or more coloured than whatever lies outside
   it, ends. The background is the median of the frame's outer 2%; a shadow only darkens it, so its edges do not count,
   and a coin seen slightly from below is cut at its face. The centre is searched on a grid around the foreground's
@@ -262,7 +266,8 @@ On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 we
 - **exportImage** crops the largest box of the target aspect around the focus, clamped to the image, and refuses an
   upscale ("would upscale 1.14x; generate larger") and transparency into JPEG.
 - **reviewIcons** lays each icon out at true pixel size; a sheet over 1568 px on a side, which Claude would see scaled,
-  is refused (ten icons fit at the default sizes).
+  is refused. A row is at least 152 px high for the 4x panel, so a call shows at most ten icons, and fewer at sizes over
+  128 px.
 
 ### Inline images
 
@@ -290,9 +295,10 @@ On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 we
   `prompt` chunk holds the full graph, and `job.json` with `tool`, `arguments`, `comfyuiVersion`, `launchFlags`,
   `models` (key: SHA-256), `state` (`running`, `complete`, `failed`, `cancelled`), and `prompts` (each one's identity,
   `promptID`, `outputs`, `seconds`). Nothing prunes job folders; the status reports their count and bytes.
-- Staged images must be RGB, L, or fully opaque RGBA (anything transparent is refused, never flattened). They are
-  scaled with Lanczos to a 1024 px long side and centre-cropped to multiples of 16; `scale` shows how far a small
-  source was enlarged.
+- Staged images must be RGB, RGBA, or L without transparency (an alpha channel or a tRNS colour key with any
+  transparent pixel is refused, never flattened). They are turned upright by their EXIF orientation, scaled with
+  Lanczos to a 1024 px long side, and centre-cropped to multiples of 16; `scale` shows how far a small source was
+  enlarged.
 
 ## Fallback
 

@@ -7,6 +7,9 @@ from pathlib import Path
 import numpy
 from PIL import Image
 
+orientationTag = 0x0112
+rotatedClockwise = 6
+
 from comfyuiClient import imageOperations
 
 
@@ -39,7 +42,7 @@ class ImageOperationsTests(unittest.TestCase):
     self.assertEqual((float(resized[:, :3, 3].max()), float(resized[:, 17:, 3].max()),
       bool((numpy.abs(resized[:, 8:12] - 1) < 1e-5).all())), (0.0, 0.0, True))
 
-  def testAnOpaqueImageResizesToTheSameAsPillowsLanczos(self):
+  def testAnOpaqueImageResizesWithinOneLevelOfPillowsLanczos(self):
     random = numpy.random.default_rng(3)
     rgb = random.integers(0, 256, (90, 120, 3), dtype=numpy.uint8)
     ours = imageOperations.toImage(imageOperations.resizePremultiplied(
@@ -70,6 +73,14 @@ class ImageOperationsTests(unittest.TestCase):
       ((0.0, 0.0, 1200.0, 400.0), 2.0),
       ((0.0, 150.0, 500.0, 350.0), 0.5),
     ])
+
+  def testACoverCropOfTheFullWidthAddsNoTransparentColumn(self):
+    rgba = numpy.ones((336, 336, 4))
+    rgba[335, 335, 3] = 0
+    box, _ = imageOperations.coverBox((336, 336), (300, 16), 0.5, 0.5)
+    exported = imageOperations.resizePremultiplied(rgba, (300, 16), box)
+    self.assertEqual((box[0], box[2], float(exported[:, 0, 3].min()), float(exported[:, -1, 3].min())),
+      (0.0, 336.0, 1.0, 1.0))
 
   def testHexColorsReadAsFractions(self):
     self.assertEqual([imageOperations.hexColor(text) for text in ("#000000", "#ff8000", "#FFFFFF")],
@@ -104,6 +115,25 @@ class ReadImageTests(unittest.TestCase):
       refusals.append(str(raised.exception))
     self.assertEqual(refusals, [f"image {self.folder / 'palette.png'} is mode P; RGB, RGBA, and L are accepted",
       f"image {self.folder / 'bilevel.png'} is mode 1; RGB, RGBA, and L are accepted"])
+
+  def testAnImageIsReadUprightByItsEXIFOrientation(self):
+    path = self.folder / "rotated.png"
+    image = Image.new("RGB", (200, 100), (0, 0, 255))
+    image.paste((255, 0, 0), (0, 0, 100, 100))
+    exif = Image.Exif()
+    exif[orientationTag] = rotatedClockwise
+    image.save(path, exif=exif)
+    rgba = imageOperations.readImage(path)
+    self.assertEqual((rgba.shape, rgba[0, 50].tolist(), rgba[199, 50].tolist()), ((200, 100, 4), [1.0, 0.0, 0.0, 1.0],
+      [0.0, 0.0, 1.0, 1.0]))
+
+  def testAColourKeyMakesAnRGBImageTransparent(self):
+    path = self.folder / "keyed.png"
+    image = Image.new("RGB", (4, 2), (255, 0, 255))
+    image.paste((10, 200, 30), (0, 0, 2, 2))
+    image.save(path, transparency=(255, 0, 255))
+    rgba = imageOperations.readImage(path)
+    self.assertEqual((imageOperations.hasTransparency(rgba), rgba[0, 0, 3], rgba[0, 3, 3]), (True, 1.0, 0.0))
 
   def testTransparencyMeansAnyPixelBelowFullAlpha(self):
     opaque = numpy.ones((2, 2, 4))

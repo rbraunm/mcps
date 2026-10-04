@@ -23,6 +23,8 @@ reviewLabelWidth = 128
 reviewLabelCharacters = 20
 magnifiedSide = 32
 magnification = 4
+reviewRowHeightMinimum = magnifiedSide * magnification + 2 * reviewGap
+reviewIconsLimit = (sheetLongEdgeLimit - reviewGap) // (reviewRowHeightMinimum + reviewGap)
 overlaySide = 512
 overlayColor = (0, 255, 255)
 previewLongEdge = 1024
@@ -42,8 +44,7 @@ def opaque(image):
 
 
 def generationSheet(cells, columns=None):
-  """A JPEG contact sheet of 1-40 (image, label) cells, within Claude Code's inline image limits; columns (1-8) lays
-  the cells out row by row, and by default the grid is as square as four columns allow."""
+  """A JPEG contact sheet of (image, label) cells laid out row by row, by default as square as four columns allow."""
   if not 1 <= len(cells) <= sheetCellsLimit:
     raise ValueError(f"a contact sheet holds 1-{sheetCellsLimit} images, not {len(cells)}")
   if columns is None:
@@ -86,10 +87,9 @@ def reviewColumns(sizes, backgrounds):
 
 
 def iconReviewImage(icons, sizes, backgrounds):
-  """One row per (rgba, label) icon: the icon at each size on each background at true pixel size, then at 32 px
-  magnified 4x nearest-neighbour on the first background; at most 1568 px on a side."""
+  """A row per (rgba, label) icon at each size on each background, then 32 px magnified 4x on the first background."""
   magnifiedWidth = magnifiedSide * magnification
-  rowHeight = max(max(sizes), magnifiedWidth) + 2 * reviewGap
+  rowHeight = max(max(sizes) + 2 * reviewGap, reviewRowHeightMinimum)
   panelWidth = sum(sizes) + reviewGap * (len(sizes) + 1)
   magnifiedPanelWidth = magnifiedWidth + 2 * reviewGap
   width = reviewLabelWidth + len(backgrounds) * (panelWidth + reviewGap) + magnifiedPanelWidth + reviewGap
@@ -155,8 +155,7 @@ def checkerboard(size):
 
 
 def imagePreview(rgba):
-  """A JPEG of at most 1024 px, never enlarged; an image with transparency is shown over dark, light, and a
-  checkerboard side by side."""
+  """A JPEG of at most 1024 px, never enlarged; a transparent image is shown over dark, light, and a checkerboard."""
   width, height = imageOperations.imageSize(rgba)
   if not imageOperations.hasTransparency(rgba):
     scale = min(1, previewLongEdge / max(width, height))

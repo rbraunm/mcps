@@ -1,4 +1,5 @@
 import math
+from typing import NamedTuple
 
 import numpy
 
@@ -18,8 +19,16 @@ rimCoverageMinimum = 0.85
 supersampling = 4
 luminanceWeights = numpy.array([0.2126, 0.7152, 0.0722])
 overrideAdvice = "pass circle=[cx, cy, r] in source pixels"
-# Each centre search grid: half width and step as shares of the short side, rays, and radius step in px.
-searchGrids = ((0.08, 0.02, 90, 4.0), (0.02, 0.005, 180, 2.0))
+
+
+class SearchGrid(NamedTuple):
+  halfWidthShare: float
+  stepShare: float
+  rayCount: int
+  radiusStep: float
+
+
+searchGrids = (SearchGrid(0.08, 0.02, 90, 4.0), SearchGrid(0.02, 0.005, 180, 2.0))
 
 
 def raysOf(count):
@@ -43,8 +52,7 @@ def borderMedian(rgb):
 
 
 def rimFeatures(rgb, background):
-  """Luminance, and how far each colour lies off the background's colour axis: a shadow only darkens the background,
-  so it has no such colour, while a lit gold rim is brighter or more coloured than whatever lies outside it."""
+  """Luminance, and how far each colour lies off the background's colour axis, which a shadow never leaves."""
   # The small grey offset keeps the axis defined on a black background, where it becomes the grey axis.
   axis = (background + 0.001) / numpy.linalg.norm(background + 0.001)
   offAxis = rgb - (rgb @ axis)[..., None] * axis
@@ -70,8 +78,7 @@ def sampleBilinear(features, xs, ys):
 
 
 def rimEdges(features, centre, radii, angles=rayAngles):
-  """How much brighter and more coloured the inside is than the outside along each ray at each radius, shaped
-  (rays, radii), zero where that cannot be measured inside the image, and where it can."""
+  """How much brighter and more coloured inside than outside each (ray, radius) is, 0 off the image, and where measured."""
   cosines, sines = numpy.cos(angles)[:, None], numpy.sin(angles)[:, None]
   outer, outerInside = sampleBilinear(features, centre[0] + (radii + edgeStep) * cosines,
     centre[1] + (radii + edgeStep) * sines)
@@ -82,8 +89,7 @@ def rimEdges(features, centre, radii, angles=rayAngles):
 
 
 def strongEdges(edges):
-  """Peaks along each ray holding at least a quarter of that ray's strongest edge, so the rim is followed through
-  light and shade."""
+  """Peaks along each ray of at least a quarter of its strongest edge, so the rim is followed through light and shade."""
   middle = edges[:, 1:-1]
   isEdge = (middle >= edges[:, :-2]) & (middle > edges[:, 2:]) & \
     (middle >= rimEdgeShare * edges.max(axis=1, keepdims=True)) & (middle > 0)
@@ -96,14 +102,13 @@ def outermost(isEdge):
 
 
 def searchCentre(features, start):
-  """The centre whose circles carry the strongest mean rim edge: concentric rings sharpen only at their own centre,
-  while a drop shadow pulls the foreground's centroid off it."""
+  """The centre whose circles carry the strongest mean rim edge, since a drop shadow pulls the centroid off it."""
   side = min(features.shape[:2])
   centre = start
-  for halfWidth, step, searchRayCount, radiusStep in searchGrids:
-    offsets = numpy.arange(-halfWidth, halfWidth + step / 2, step) * side
-    angles = raysOf(searchRayCount)
-    radii = numpy.arange(radiusShares[0] * side, radiusShares[1] * side, radiusStep)
+  for grid in searchGrids:
+    offsets = numpy.arange(-grid.halfWidthShare, grid.halfWidthShare + grid.stepShare / 2, grid.stepShare) * side
+    angles = raysOf(grid.rayCount)
+    radii = numpy.arange(radiusShares[0] * side, radiusShares[1] * side, grid.radiusStep)
 
     def strength(candidate):
       edges, measured = rimEdges(features, candidate, radii, angles)
@@ -120,13 +125,12 @@ def rimRadius(features, centre):
   index, hasEdge = outermost(strongEdges(rimEdges(features, centre, radii)[0]))
   if hasEdge.sum() < rayCount / 2:
     raise ValueError(f"no clean disc: no rim edge between {radiusShares[0]} and {radiusShares[1]} of the frame's short "
-      f"side around the foreground's centre; {overrideAdvice}")
+      f"side around the best centre found, ({centre[0]:.1f}, {centre[1]:.1f}); {overrideAdvice}")
   return float(numpy.median(radii[index[hasEdge]]))
 
 
 def rimPoints(features, centre, radius):
-  """Each ray's outermost strong edge (judged between 0.85 and 1.15 of radius, as far as the image reaches) kept where
-  it lies within 3% of radius, and the share of rays kept."""
+  """Each ray's outermost strong edge within 3% of radius (peaks judged over 15%), and the share of rays that have one."""
   radii = radius + numpy.arange(-searchWindowShare * radius, searchWindowShare * radius + windowStep / 2, windowStep)
   edges, measured = rimEdges(features, centre, radii)
   window = numpy.abs(radii - radius) <= rimWindowShare * radius
@@ -154,8 +158,7 @@ def fitCircle(xs, ys):
 
 
 def detectDisc(rgba):
-  """The coin's rim circle in source pixels, how far the rim strays from it (RMS px), and the share of rays that
-  found the rim. The rim is where the coin, brighter or more coloured than what lies outside it, ends."""
+  """The rim circle in source pixels, the rim's RMS distance from it, and the share of rays that found the rim."""
   rgb = imageOperations.composite(rgba, (0, 0, 0))
   background = borderMedian(rgb)
   foreground = numpy.abs(rgb - background).max(axis=2) > foregroundTolerance
@@ -178,6 +181,8 @@ def detectDisc(rgba):
 
 
 def requireInside(circle, size):
+  if not all(math.isfinite(value) for value in circle):
+    raise ValueError(f"the circle {circleText(circle)} must be finite numbers")
   centreX, centreY, radius = circle
   width, height = size
   if radius <= 0 or centreX - radius < 0 or centreY - radius < 0 or centreX + radius > width or \
@@ -186,9 +191,8 @@ def requireInside(circle, size):
 
 
 def findDisc(rgba):
-  """detectDisc, refusing a circle the rim was found on for under 85% of its length, or one past the image. A rim off
-  the circle by more than the 3% window is not found there, so coverage, not the residual, judges the fit: an ellipse
-  of 0.93 or narrower stays under 85%."""
+  """detectDisc, refusing a circle past the image or with the rim found on under 85% of it."""
+  # The rim is sought only within 3% of the circle, so the residual cannot judge the fit; coverage does.
   detection = detectDisc(rgba)
   circle = detection["circle"]
   if detection["rimCoverage"] < rimCoverageMinimum:

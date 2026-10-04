@@ -3,7 +3,7 @@ import hashlib
 import io
 import json
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from comfyuiClient.outputFiles import requireSourceFile, writeAtomically
 
@@ -51,16 +51,17 @@ class JobRecord:
 
 
 def stageImage(stagingFolder, source):
-  """Prepare a source image for LoadImage: Lanczos to a 1024 px long side, centre-cropped to multiples of 16."""
+  """Prepare a source image for LoadImage: upright, Lanczos to a 1024 px long side, centre-cropped to multiples of 16."""
   sourcePath = requireSourceFile(source, "image")
   with Image.open(sourcePath) as image:
     image.load()
-    if image.mode == "RGBA":
-      if image.getchannel("A").getextrema() != (255, 255):
-        raise ValueError(f"image {sourcePath} has transparent pixels; flatten it first")
-    elif image.mode not in ("RGB", "L"):
-      raise ValueError(f"image {sourcePath} is mode {image.mode}; RGB, L, and fully opaque RGBA are accepted")
-    rgbImage = image.convert("RGB")
+    if image.mode not in ("RGB", "RGBA", "L"):
+      raise ValueError(f"image {sourcePath} is mode {image.mode}; RGB, RGBA, and L without transparency are accepted")
+    # A tRNS colour key makes an RGB or L image transparent too; only the RGBA conversion applies it.
+    rgbaImage = ImageOps.exif_transpose(image).convert("RGBA")
+  if rgbaImage.getchannel("A").getextrema() != (255, 255):
+    raise ValueError(f"image {sourcePath} has transparent pixels; flatten it first")
+  rgbImage = rgbaImage.convert("RGB")
   originalWidth, originalHeight = rgbImage.size
   scale = stagedLongSide / max(originalWidth, originalHeight)
   resizedWidth, resizedHeight = round(originalWidth * scale), round(originalHeight * scale)

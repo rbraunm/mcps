@@ -66,7 +66,7 @@ defaultQuality = 90
 destinationsRange = (1, 4)
 medallionSizeRange = (16, 256)
 medallionMarginRange = (0, 16)
-reviewPathsRange = (1, 24)
+reviewPathsRange = (1, previewSheets.reviewIconsLimit)
 reviewSizesRange = (1, 8)
 reviewSizeRange = (8, 256)
 reviewBackgroundsRange = (1, 4)
@@ -200,6 +200,15 @@ def reportedFileErrors():
     yield
   except (ValueError, OSError) as error:
     raise ToolError(str(error)) from error
+
+
+@contextlib.contextmanager
+def reportedWithJobFolder(folder):
+  """A failed run or failed reading of its results, reported with the job folder that holds what it saved."""
+  try:
+    yield
+  except (ValueError, OSError) as error:
+    raise ToolError(f"{error}; the job's files are in {folder}") from error
 
 
 def requireInRange(name, value, valueRange):
@@ -420,16 +429,16 @@ def describeOutputs(result):
 @guardedTool()
 async def runWorkflow(context: Context, workflow: dict, images: list[str] = [], timeoutSeconds: int = 600):
   """Run an API-format ComfyUI graph (1-200 nodes, each {class_type, inputs}) for a job no purpose-built tool covers;
-  every call is logged and counted. images are 0-8 absolute paths of RGB, L, or fully opaque RGBA images: each is
-  scaled (Lanczos) to a 1024 px long side, cropped under 16 px to multiples of 16, and written to ComfyUI's input folder
-  as mcp/<sha256[:16]>.png, and every input whose value is exactly "$imageN" names image N (from 0); a placeholder
-  without its image, or an image without its placeholder, is refused. The graph needs a SaveImage or SaveImageAdvanced
-  node, whose filename_prefix is replaced so it saves into this call's job folder (ComfyUI\\output\\mcp\\<job>) as
-  <nodeID>_00001_.png. timeoutSeconds (30-1500) bounds the run; on timeout it is cancelled. Returns a contact sheet of
-  the outputs and job, folder, promptID, outputs (nodeID, path, width, height), seconds, and images (path,
-  originalSize, preparedSize, scale, staged). Output nodes other than SaveImage, SaveImageAdvanced, and PreviewImage are
-  refused, since they save where this server does not choose; a run that saves more than 40 files, the most a contact
-  sheet shows, ends in an error naming the job folder."""
+  every call is logged and counted. images are 0-8 absolute paths of RGB, RGBA, or L images without transparency:
+  each is turned upright by its EXIF orientation, scaled (Lanczos) to a 1024 px long side, cropped under 16 px to
+  multiples of 16, and written to ComfyUI's input folder as mcp/<sha256[:16]>.png, and every input whose value is
+  exactly "$imageN" names image N (from 0); a placeholder without its image, or an image without its placeholder, is
+  refused. The graph needs a SaveImage or SaveImageAdvanced node, whose filename_prefix is replaced so it saves into
+  this call's job folder (ComfyUI\\output\\mcp\\<job>) as <nodeID>_00001_.png. timeoutSeconds (30-1500) bounds the
+  run; on timeout it is cancelled. Returns a contact sheet of the outputs and job, folder, promptID, outputs (nodeID,
+  path, width, height), seconds, and images (path, originalSize, preparedSize, scale, staged). Output nodes other than
+  SaveImage, SaveImageAdvanced, and PreviewImage are refused, since they save where this server does not choose; a run
+  that saves more than 40 files, the most a contact sheet shows, ends in an error naming the job folder."""
   saveNodeIDs = validateWorkflow(workflow)
   requireInRange("images count", len(images), (0, workflowImagesLimit))
   requireInRange("timeoutSeconds", timeoutSeconds, workflowTimeoutRange)
@@ -457,25 +466,28 @@ async def runWorkflow(context: Context, workflow: dict, images: list[str] = [], 
           sorted({entry["class_type"] for entry in workflow.values()}))
         refuseForeignOutputNodes(workflow, described)
         jobName = jobFolders.newJobName("runWorkflow")
-        record = jobFolders.JobRecord(layout.jobsFolder / jobName, "runWorkflow",
-          {"images": images, "timeoutSeconds": timeoutSeconds}, settings.comfyuiVersion, settings.launchFlags,
-          {key: manifest["models"][key]["sha256"] for key in modelKeys})
+        with reportedFileErrors():
+          record = jobFolders.JobRecord(layout.jobsFolder / jobName, "runWorkflow",
+            {"images": images, "timeoutSeconds": timeoutSeconds}, settings.comfyuiVersion, settings.launchFlags,
+            {key: manifest["models"][key]["sha256"] for key in modelKeys})
         runner = generationRuns.PromptRunner(comfy.client, comfy, "runWorkflow", record, layout.outputFolder,
           timeoutSeconds, context.report_progress)
-        [result] = await runner.run([generationRuns.PromptRun("workflow", {},
-          preparedGraph(workflow, stagedImages, saveNodeIDs, record.folder))])
+        with reportedWithJobFolder(record.folder):
+          [result] = await runner.run([generationRuns.PromptRun("workflow", {},
+            preparedGraph(workflow, stagedImages, saveNodeIDs, record.folder))])
     finally:
       comfy.markUsed()
   if len(result["outputs"]) > previewSheets.sheetCellsLimit:
     raise ToolError(f"the workflow saved {len(result['outputs'])} files, more than the {previewSheets.sheetCellsLimit} a "
       f"contact sheet shows; they are in {record.folder}")
-  outputs, cells = await anyio.to_thread.run_sync(describeOutputs, result)
-  description = {"job": jobName, "folder": str(record.folder), "promptID": result["promptID"], "outputs": outputs,
-    "seconds": result["seconds"], "images": stagedImages}
-  if not cells:
-    return description
-  sheet = await anyio.to_thread.run_sync(previewSheets.generationSheet, cells)
-  outputFiles.writeAtomically(record.folder / "sheet.jpg", sheet)
+  with reportedWithJobFolder(record.folder):
+    outputs, cells = await anyio.to_thread.run_sync(describeOutputs, result)
+    description = {"job": jobName, "folder": str(record.folder), "promptID": result["promptID"], "outputs": outputs,
+      "seconds": result["seconds"], "images": stagedImages}
+    if not cells:
+      return description
+    sheet = await anyio.to_thread.run_sync(previewSheets.generationSheet, cells)
+    outputFiles.writeAtomically(record.folder / "sheet.jpg", sheet)
   return [Image(data=sheet, format="jpeg"), description]
 
 
@@ -541,7 +553,7 @@ def describeGenerated(results):
   cells = []
   for result in results:
     if len(result["outputs"]) != 1:
-      raise ToolError(f"{result['label']} seed {result['seed']} saved {len(result['outputs'])} files, not one")
+      raise ValueError(f"{result['label']} seed {result['seed']} saved {len(result['outputs'])} files, not one")
     path = result["outputs"][0]["path"]
     with PillowImage.open(path) as image:
       image.load()
@@ -561,13 +573,14 @@ async def generateImages(context: Context, model: Literal["zImage", "klein"], pr
   prompt is 1-2000 characters. Each prompt gets variants (1-8) images, at most 16 in all; variant k uses seed + k, so
   every subject in the call shares each variant's noise. seed is 0 to 2^48 - variants, or omitted for a random one,
   which is reported. width and height are multiples of 16, 256-2048, at most 2,097,152 pixels. steps defaults to 8 for
-  zImage (4-30) and 4 for klein (2-12). references (klein only) are absolute paths of RGB, L, or fully opaque RGBA
-  images: each is scaled (Lanczos) to a 1024 px long side, cropped under 16 px to multiples of 16, and written to
-  ComfyUI's input folder as mcp/<sha256[:16]>.png; scale shows how far a small one was enlarged. Images are saved in
-  this call's job folder (ComfyUI\\output\\mcp\\<job>) as <label>-<seed>_00001_.png, whose PNG prompt chunk holds the
-  full graph. Returns a contact sheet (one row per prompt, one column per variant) and job, folder, model, seconds,
-  images (label, seed, path, width, height, seconds), and references (path, originalSize, preparedSize, scale, staged).
-  Starts ComfyUI if needed; each image has 600 s."""
+  zImage (4-30) and 4 for klein (2-12). references (klein only) are absolute paths of RGB, RGBA, or L images without
+  transparency: each is turned upright by its EXIF orientation, scaled (Lanczos) to a 1024 px long side, cropped under
+  16 px to multiples of 16, and written to ComfyUI's input folder as mcp/<sha256[:16]>.png; scale shows how far a small
+  one was enlarged. Images are saved in this call's job folder (ComfyUI\\output\\mcp\\<job>) as
+  <label>-<seed>_00001_.png, whose PNG prompt chunk holds the full graph. Returns a contact sheet in prompt order (with
+  more than one variant, a row per prompt and a column per variant; with one, a grid of up to four columns) and job,
+  folder, model, seconds, images (label, seed, path, width, height, seconds), and references (path, originalSize,
+  preparedSize, scale, staged). Starts ComfyUI if needed; each image has 600 s."""
   requireInRange("prompts count", len(prompts), promptsRange)
   requireInRange("variants", variants, variantsRange)
   if len(prompts) * variants > generationImagesLimit:
@@ -596,10 +609,11 @@ async def generateImages(context: Context, model: Literal["zImage", "klein"], pr
         settings = await anyio.to_thread.run_sync(prepareComfyUI, "generateImages", manifest, modelKeys,
           progressReporter(context))
         jobName = jobFolders.newJobName("generateImages")
-        record = jobFolders.JobRecord(layout.jobsFolder / jobName, "generateImages", {"model": model,
-          "prompts": [{"label": label, "prompt": prompt} for label, prompt in subjects], "variants": variants,
-          "seed": seed, "width": width, "height": height, "steps": steps, "references": references},
-          settings.comfyuiVersion, settings.launchFlags, {key: manifest["models"][key]["sha256"] for key in modelKeys})
+        with reportedFileErrors():
+          record = jobFolders.JobRecord(layout.jobsFolder / jobName, "generateImages", {"model": model,
+            "prompts": [{"label": label, "prompt": prompt} for label, prompt in subjects], "variants": variants,
+            "seed": seed, "width": width, "height": height, "steps": steps, "references": references},
+            settings.comfyuiVersion, settings.launchFlags, {key: manifest["models"][key]["sha256"] for key in modelKeys})
         referenceImages = [staged["staged"] for staged in stagedReferences]
         log.info("generateImages job %s: model %s, labels %s, seeds %s, %sx%s, %s steps, references %s", jobName, model,
           [label for label, _ in subjects], seeds, width, height, steps, referenceImages)
@@ -609,12 +623,14 @@ async def generateImages(context: Context, model: Literal["zImage", "klein"], pr
           for imageSeed in seeds]
         runner = generationRuns.PromptRunner(comfy.client, comfy, "generateImages", record, layout.outputFolder,
           generationDeadlineSeconds, context.report_progress)
-        results = await runner.run(runs)
+        with reportedWithJobFolder(record.folder):
+          results = await runner.run(runs)
     finally:
       comfy.markUsed()
-  images, cells = await anyio.to_thread.run_sync(describeGenerated, results)
-  sheet = await anyio.to_thread.run_sync(previewSheets.generationSheet, cells, variants if variants > 1 else None)
-  outputFiles.writeAtomically(record.folder / "sheet.jpg", sheet)
+  with reportedWithJobFolder(record.folder):
+    images, cells = await anyio.to_thread.run_sync(describeGenerated, results)
+    sheet = await anyio.to_thread.run_sync(previewSheets.generationSheet, cells, variants if variants > 1 else None)
+    outputFiles.writeAtomically(record.folder / "sheet.jpg", sheet)
   return [Image(data=sheet, format="jpeg"), {"job": jobName, "folder": str(record.folder), "model": model,
     "seconds": round(time.monotonic() - started, 1), "images": images, "references": stagedReferences}]
 
@@ -658,7 +674,7 @@ def exportImage(source: str, destination: str, width: int, height: int, focusX: 
     exported = imageOperations.resizePremultiplied(rgba, (width, height), box)
     data = imageOperations.encodeImage(imageOperations.toImage(exported if keepsTransparency else exported[..., :3]),
       imageFormat, None if imageFormat == "PNG" else (defaultQuality if quality is None else quality))
-    outputFiles.writeDestination(destinationPath, data)
+    outputFiles.writeDestinations([destinationPath], data)
   preview = previewSheets.imagePreview(writtenImage(data))
   return [Image(data=preview, format="jpeg"), {"path": str(destinationPath), "width": width, "height": height,
     "bytes": len(data), "scale": round(1 / reduction, 3)}]
@@ -699,8 +715,7 @@ def cutMedallion(source: str, destinations: list[str], size: int = 128, circle: 
       discDetection.requireInside(chosenCircle, imageOperations.imageSize(rgba))
     data = imageOperations.encodeImage(imageOperations.toImage(discDetection.cutDisc(rgba, chosenCircle, size, margin)),
       "PNG")
-    for path in destinationPaths:
-      outputFiles.writeDestination(path, data)
+    outputFiles.writeDestinations(destinationPaths, data)
   review = previewSheets.medallionReview(rgba, chosenCircle, writtenImage(data), destinationPaths[0].stem)
   return [Image(data=review, format="png"), {"circle": [round(value, 1) for value in chosenCircle],
     "residual": residual, "rimCoverage": rimCoverage, "size": size, "bytes": len(data),
@@ -710,7 +725,7 @@ def cutMedallion(source: str, destinations: list[str], size: int = 128, circle: 
 @guardedTool()
 def reviewIcons(paths: list[str], sizes: list[int] = list(previewSheets.reviewSizes),
     backgrounds: list[str] = list(previewSheets.reviewBackgrounds)):
-  """A review sheet of 1-24 icons (absolute paths of RGB, RGBA, or L images) at true pixel size: one row per icon, each
+  """A review sheet of 1-10 icons (absolute paths of RGB, RGBA, or L images) at true pixel size: one row per icon, each
   of sizes (1-8 distinct, each 8-256 px) on each of backgrounds (1-4 #rrggbb), then 32 px magnified 4x
   nearest-neighbour on the first background. A sheet over 1568 px on a side is refused, since it would be shown
   scaled; split the call. Returns the PNG sheet and rows (the paths, top to bottom) and columns (left to right)."""

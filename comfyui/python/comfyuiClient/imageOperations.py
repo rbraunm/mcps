@@ -2,7 +2,7 @@ import io
 import math
 
 import numpy
-from PIL import Image
+from PIL import Image, ImageOps
 
 acceptedModes = ("RGB", "RGBA", "L")
 # Below half an 8-bit step, alpha quantizes to 0 and the colour divided out of it is ringing noise.
@@ -10,12 +10,12 @@ visibleAlpha = 0.5 / 255
 
 
 def readImage(path):
-  """The image as straight-alpha RGBA floats in 0-1."""
+  """The image, turned upright by its EXIF orientation, as straight-alpha RGBA floats in 0-1."""
   with Image.open(path) as image:
     image.load()
     if image.mode not in acceptedModes:
       raise ValueError(f"image {path} is mode {image.mode}; RGB, RGBA, and L are accepted")
-    return numpy.asarray(image.convert("RGBA"), dtype=numpy.float64) / 255
+    return numpy.asarray(ImageOps.exif_transpose(image).convert("RGBA"), dtype=numpy.float64) / 255
 
 
 def hasTransparency(rgba):
@@ -27,8 +27,7 @@ def imageSize(rgba):
 
 
 def resizePremultiplied(rgba, size, box=None):
-  """Lanczos to size (width, height) with colour weighted by alpha, so a transparent pixel's colour never bleeds into
-  its neighbours. box is the source region in pixel coordinates; any part of it past the image is transparent."""
+  """Lanczos to size (width, height) with colour weighted by alpha; any part of box past the image is transparent."""
   width, height = imageSize(rgba)
   left, top, right, bottom = box if box is not None else (0, 0, width, height)
   padLeft, padTop = max(0, math.ceil(-left)), max(0, math.ceil(-top))
@@ -38,10 +37,11 @@ def resizePremultiplied(rgba, size, box=None):
   shiftedBox = (left + padLeft, top + padTop, right + padLeft, bottom + padTop)
   resized = numpy.stack([numpy.asarray(Image.fromarray(numpy.ascontiguousarray(planes[..., channel]), "F").resize(size,
     Image.Resampling.LANCZOS, box=shiftedBox), dtype=numpy.float64) for channel in range(4)], axis=2)
-  alpha = numpy.clip(resized[..., 3], 0, 1)
+  alpha = resized[..., 3]
   visible = alpha >= visibleAlpha
+  # Colour is divided by the alpha Lanczos gave it, overshoot included, or a flat colour brightens where alpha rings.
   rgb = numpy.where(visible[..., None], resized[..., :3] / numpy.where(visible, alpha, 1)[..., None], 0)
-  return numpy.concatenate([numpy.clip(rgb, 0, 1), numpy.where(visible, alpha, 0)[..., None]], axis=2)
+  return numpy.concatenate([numpy.clip(rgb, 0, 1), numpy.where(visible, numpy.clip(alpha, 0, 1), 0)[..., None]], axis=2)
 
 
 def composite(rgba, background):
@@ -63,12 +63,12 @@ def encodeImage(image, imageFormat, quality=None):
 
 
 def coverBox(sourceSize, targetSize, focusX, focusY):
-  """The source region a cover crop to targetSize takes, centred on the focus as far as the image allows, and the
-  factor it shrinks by (under 1 would be an upscale)."""
+  """The cover crop's source region, centred on the focus within the image, and its shrink factor (under 1 upscales)."""
   sourceWidth, sourceHeight = sourceSize
   width, height = targetSize
   reduction = min(sourceWidth / width, sourceHeight / height)
-  cropWidth, cropHeight = width * reduction, height * reduction
+  # Rounding can put width * reduction a hair past the image, which would pad a transparent column into the filter.
+  cropWidth, cropHeight = min(width * reduction, sourceWidth), min(height * reduction, sourceHeight)
   left = min(max(focusX * sourceWidth - cropWidth / 2, 0), sourceWidth - cropWidth)
   top = min(max(focusY * sourceHeight - cropHeight / 2, 0), sourceHeight - cropHeight)
   return (left, top, left + cropWidth, top + cropHeight), reduction
