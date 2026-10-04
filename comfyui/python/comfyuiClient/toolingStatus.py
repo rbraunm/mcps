@@ -1,0 +1,89 @@
+import os
+import re
+import subprocess
+
+from comfyuiClient import toolingManifest
+
+versionProbeTimeoutSeconds = 60
+versionProbeCode = "import sys; sys.path.insert(0, sys.argv[1]); import comfyui_version; print(comfyui_version.__version__)"
+placeholderPattern = re.compile(r"put_\w+_here")
+unreportedModelFolders = ("configs",)
+
+
+def probeComfyuiVersion(layout):
+  """The version the root's own interpreter imports, or the reason it imported none."""
+  try:
+    completed = subprocess.run([str(layout.pythonPath), "-B", "-s", "-X", "utf8", "-c", versionProbeCode,
+      str(layout.comfyuiFolder)], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+      timeout=versionProbeTimeoutSeconds, creationflags=subprocess.CREATE_NO_WINDOW)
+  except subprocess.TimeoutExpired:
+    return None, f"the version probe did not finish in {versionProbeTimeoutSeconds} s"
+  reportedVersion = completed.stdout.strip()
+  if completed.returncode != 0:
+    lastLine = (completed.stderr.strip().splitlines() or [""])[-1]
+    return None, f"the version probe exited {completed.returncode}: {lastLine}"
+  if not toolingManifest.versionPattern.fullmatch(reportedVersion):
+    return None, f"the version probe printed {reportedVersion!r}"
+  return reportedVersion, None
+
+
+def getComfyuiStatus(layout, pinnedVersion):
+  status = {"pinnedVersion": pinnedVersion}
+  if not layout.comfyuiRoot.exists():
+    return status | {"state": "missing"}
+  for requiredFile in (layout.pythonPath, layout.mainPath):
+    if not requiredFile.is_file():
+      return status | {"state": "broken", "reason": f"{requiredFile.relative_to(layout.comfyuiRoot)} is missing"}
+  if not layout.modelsFolder.is_dir():
+    return status | {"state": "broken", "reason": f"{layout.modelsFolder.relative_to(layout.comfyuiRoot)} is missing"}
+  reportedVersion, problem = probeComfyuiVersion(layout)
+  if problem is not None:
+    return status | {"state": "broken", "reason": problem}
+  if reportedVersion != pinnedVersion:
+    return status | {"state": "versionMismatch", "reportedVersion": reportedVersion}
+  return status | {"state": "installed"}
+
+
+def isReportedModelFile(relativePath):
+  if placeholderPattern.fullmatch(relativePath.name):
+    return False
+  return not (len(relativePath.parts) > 1 and relativePath.parts[0] in unreportedModelFolders)
+
+
+def findUnpinnedModelFiles(layout, pinnedPaths):
+  if not layout.modelsFolder.is_dir():
+    return []
+  pinnedNames = {os.path.normcase(str(path)) for path in pinnedPaths}
+  unpinned = []
+  for path in layout.modelsFolder.rglob("*"):
+    relativePath = path.relative_to(layout.modelsFolder)
+    if path.is_file() and os.path.normcase(str(path)) not in pinnedNames and isReportedModelFile(relativePath):
+      unpinned.append(relativePath.as_posix())
+  return sorted(unpinned)
+
+
+def getModelsStatus(layout, modelPins):
+  pinned = {}
+  pinnedPaths = []
+  for key, pin in sorted(modelPins.items()):
+    fileName = toolingManifest.fileName(pin)
+    path = layout.modelPath(pin["folder"], fileName)
+    pinnedPaths.append(path)
+    entry = {"folder": pin["folder"], "file": fileName, "license": pin["license"]}
+    if not path.is_file():
+      pinned[key] = entry | {"state": "missing"}
+    elif path.stat().st_size != pin["size"]:
+      pinned[key] = entry | {"state": "sizeMismatch", "size": path.stat().st_size}
+    else:
+      pinned[key] = entry | {"state": "installed"}
+  return {"pinned": pinned, "unpinned": findUnpinnedModelFiles(layout, pinnedPaths)}
+
+
+def getToolingStatus(layout, manifestPath):
+  manifest = toolingManifest.loadManifest(manifestPath)
+  return {
+    "comfyuiRoot": str(layout.comfyuiRoot),
+    "stateRoot": str(layout.stateRoot),
+    "comfyui": getComfyuiStatus(layout, manifest["comfyui"]["version"]),
+    "models": getModelsStatus(layout, manifest["models"]),
+  }
