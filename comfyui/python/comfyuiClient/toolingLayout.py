@@ -34,8 +34,19 @@ class ToolingLayout:
     return self.comfyuiFolder / "models"
 
   @property
+  def extraModelPathsPath(self):
+    return self.comfyuiFolder / "extra_model_paths.yaml"
+
+  @property
+  def stagingPath(self):
+    return self.comfyuiRoot.with_name(f"{self.comfyuiRoot.name}.staging")
+
+  @property
   def logFolder(self):
     return self.stateRoot / "logs"
 
   def modelPath(self, folder, fileName):
     return self.modelsFolder / folder / fileName
+
+  def partialModelPath(self, folder, fileName):
+    return self.modelsFolder / folder / f"{fileName}.download"

@@ -39,7 +39,7 @@ def validateCommonFields(manifestName, location, pin, keys):
     raise ManifestError(f"{manifestName}: {location}.size {size!r} is not a positive integer")
 
 
-def validateComfyuiPin(manifestName, pin):
+def validateComfyUIPin(manifestName, pin):
   validateCommonFields(manifestName, "comfyui", pin, comfyuiPinKeys)
   requireText(manifestName, "comfyui.version", pin["version"], versionPattern, "MAJOR.MINOR.PATCH")
   url = pin["url"]
@@ -80,7 +80,7 @@ def loadManifest(manifestPath):
   if not isinstance(manifest, dict) or set(manifest) != topLevelKeys:
     found = sorted(manifest) if isinstance(manifest, dict) else type(manifest).__name__
     raise ManifestError(f"{manifestName}: the top level must have exactly the keys {sorted(topLevelKeys)}, found {found}")
-  validateComfyuiPin(manifestName, manifest["comfyui"])
+  validateComfyUIPin(manifestName, manifest["comfyui"])
   if not isinstance(manifest["models"], dict):
     raise ManifestError(f"{manifestName}: models must be an object keyed by model key")
   pinnedFiles = {}
@@ -89,7 +89,10 @@ def loadManifest(manifestPath):
       raise ManifestError(f"{manifestName}: model key {key!r} is not [a-z][A-Za-z0-9]{{0,47}}")
     validateModelPin(manifestName, key, pin)
     pinnedFile = f"{pin['folder']}/{fileName(pin)}"
-    if pinnedFile in pinnedFiles:
-      raise ManifestError(f"{manifestName}: models.{pinnedFiles[pinnedFile]} and models.{key} both pin {pinnedFile}")
-    pinnedFiles[pinnedFile] = key
+    # Windows file names ignore case, so two spellings of a name are one file.
+    if pinnedFile.casefold() in pinnedFiles:
+      otherKey, otherFile = pinnedFiles[pinnedFile.casefold()]
+      raise ManifestError(f"{manifestName}: models.{otherKey} ({otherFile}) and models.{key} ({pinnedFile}) pin the same "
+        "file")
+    pinnedFiles[pinnedFile.casefold()] = (key, pinnedFile)
   return manifest

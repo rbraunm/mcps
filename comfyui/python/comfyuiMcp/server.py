@@ -1,9 +1,11 @@
-"""The comfyui MCP server: runs a pinned ComfyUI portable on this workstation's GPU through purpose-built tools."""
+"""The comfyui MCP server: keeps this workstation's ComfyUI portable install matched to its pinned version and models."""
 import contextlib
 import functools
 import inspect
+import logging
 import os
 import sys
+import threading
 from pathlib import Path
 
 import anyio
@@ -17,6 +19,7 @@ from comfyuiClient import toolingLayout, toolingLog, toolingStatus, toolingSync
 from comfyuiClient.toolingManifest import ManifestError
 from comfyuiClient.toolingSync import SyncError
 
+log = logging.getLogger(__name__)
 serverPackageFolders = {Path(__file__).resolve().parent, Path(toolingLayout.__file__).resolve().parent}
 
 
@@ -35,11 +38,12 @@ toolingLog.configureLogging(layout.logFolder)
 comfyLock = anyio.Lock()
 
 server = MCPServer(name="comfyui", instructions=(
-  f"Runs ComfyUI from the portable install at {layout.comfyuiRoot}, pinned with its models in this server's "
-  "toolingManifest.json. getToolingStatus compares that install with the pins and never starts ComfyUI. syncTooling "
-  "installs the pinned portable when the folder is missing, verifies every present pinned model by its SHA-256, and "
-  "downloads missing ones; it never changes or removes anything else there, because the owner also uses that install "
-  "by hand, so a ComfyUI version change and any unpinned model files are the owner's to handle."))
+  f"Keeps the ComfyUI portable install at {layout.comfyuiRoot} matched to its version and models as pinned in this "
+  "server's toolingManifest.json. getToolingStatus compares that install with the pins and never starts ComfyUI. "
+  "syncTooling installs the pinned portable when the folder is missing, verifies every present pinned model by its "
+  "SHA-256, and downloads missing ones; it never changes or removes anything else there but its own partial downloads, "
+  "because the owner also uses that install by hand, so a ComfyUI version change and any unpinned model files are the "
+  "owner's to handle."))
 
 
 def loadedServerSources():
@@ -48,8 +52,17 @@ def loadedServerSources():
     if getattr(module, "__file__", None) and Path(module.__file__).resolve().parent in serverPackageFolders})
 
 
+def sourceSignature(path):
+  """Size and modification time, or None once the file is gone."""
+  try:
+    state = path.stat()
+  except FileNotFoundError:
+    return None
+  return (state.st_size, state.st_mtime_ns)
+
+
 def sourceSignatures(paths):
-  return {f"{path.parent.name}/{path.name}": (path.stat().st_size, path.stat().st_mtime_ns) for path in paths}
+  return {f"{path.parent.name}/{path.name}": sourceSignature(path) for path in paths}
 
 
 def requireCurrentServerCode():
@@ -104,12 +117,16 @@ async def heldComfyLock(context):
 @guardedTool()
 def getToolingStatus():
   """Compare the ComfyUI portable at comfyuiRoot with the pins in toolingManifest.json. comfyui.state is missing,
-  broken (with reason), versionMismatch (with reportedVersion), or installed; each pinned model is missing,
-  sizeMismatch (with size), or installed, judged by size (syncTooling checks hashes); unpinned lists the other files
-  under ComfyUI\\models, apart from ComfyUI's put_*_here placeholders and its configs folder."""
+  broken (with reason), versionMismatch (with reportedVersion), or installed. Each pinned model is missing,
+  sizeMismatch (with size), shadowed (shadowedBy names the same-named files ComfyUI would load instead, from
+  models\\unet), or installed, judged by size (syncTooling checks hashes). unpinned lists the other files under
+  ComfyUI\\models, apart from ComfyUI's put_*_here placeholders and its configs folder; interruptedDownloads lists the
+  partial downloads a stopped sync left, which the next sync removes; extraModelPathsYAML says whether
+  ComfyUI\\extra_model_paths.yaml exists, which ComfyUI loads at every start and which can put model folders ahead of
+  ComfyUI\\models."""
   try:
     return toolingStatus.getToolingStatus(layout, toolingLayout.manifestPath)
-  except ManifestError as error:
+  except (ManifestError, OSError) as error:
     raise ToolError(str(error)) from error
 
 
@@ -118,12 +135,28 @@ async def syncTooling(context: Context):
   """Make comfyuiRoot hold what toolingManifest.json pins. A missing root gets the pinned ComfyUI portable, downloaded,
   hash-checked, and extracted beside it. Every present pinned model is checked by its full SHA-256 and every missing
   one is downloaded and checked. Nothing else in the root is changed or removed: a broken or other-version ComfyUI and
-  a model file with the wrong size or hash are refused, for the owner to fix by hand. Returns the actions taken and
-  the new status."""
+  a model file with the wrong size or hash are refused, for the owner to fix by hand. Partial downloads a stopped sync
+  left (<file>.download) are removed first. Progress counts the bytes downloaded and hashed; a cancelled sync stops
+  within a chunk and removes its partial download. Returns the actions taken and the new status."""
   async with heldComfyLock(context):
+    cancelRequested = threading.Event()
+    workerStopped = threading.Event()
+
+    def work():
+      try:
+        return toolingSync.syncTooling(layout, toolingLayout.manifestPath, progressReporter(context), cancelRequested)
+      finally:
+        workerStopped.set()
+
     try:
-      return await anyio.to_thread.run_sync(toolingSync.syncTooling, layout, toolingLayout.manifestPath,
-        progressReporter(context))
+      return await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+    except anyio.get_cancelled_exc_class():
+      cancelRequested.set()
+      # The lock is held until the worker has stopped and removed its partial download or staging folder.
+      with anyio.CancelScope(shield=True):
+        await anyio.to_thread.run_sync(workerStopped.wait)
+      log.info("syncTooling cancelled")
+      raise
     except (ManifestError, SyncError, OSError) as error:
       raise ToolError(str(error)) from error
 

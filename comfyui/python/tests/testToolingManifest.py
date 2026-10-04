@@ -73,12 +73,12 @@ class ManifestDefectTests(unittest.TestCase):
     def setModel(field, value):
       return lambda manifest: manifest["models"]["vaeOne"].__setitem__(field, value)
 
-    def setComfyui(field, value):
+    def setComfyUI(field, value):
       return lambda manifest: manifest["comfyui"].__setitem__(field, value)
 
-    def addDuplicate(manifest):
-      manifest["models"]["vaeTwo"] = manifest["models"]["vaeOne"] | {
-        "url": f"https://huggingface.co/other/repo/resolve/{'c' * 40}/ae.safetensors"}
+    def addDuplicate(fileName):
+      return lambda manifest: manifest["models"].__setitem__("vaeTwo", manifest["models"]["vaeOne"] | {
+        "url": f"https://huggingface.co/other/repo/resolve/{'c' * 40}/{fileName}"})
 
     cases = [
       (lambda manifest: manifest.__setitem__("extra", {}),
@@ -94,14 +94,14 @@ class ManifestDefectTests(unittest.TestCase):
       (setModel("sha256", "B" * 64), f"models.vaeOne.sha256 '{'B' * 64}' is not 64 lowercase hex digits"),
       (setModel("size", 0), "models.vaeOne.size 0 is not a positive integer"),
       (setModel("size", True), "models.vaeOne.size True is not a positive integer"),
-      (setComfyui("size", "10"), "comfyui.size '10' is not a positive integer"),
-      (setComfyui("version", "0.38"), "comfyui.version '0.38' is not MAJOR.MINOR.PATCH"),
-      (setComfyui("url", "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.37.0/ComfyUI_windows_portable_nvidia.7z"),
+      (setComfyUI("size", "10"), "comfyui.size '10' is not a positive integer"),
+      (setComfyUI("version", "0.38"), "comfyui.version '0.38' is not MAJOR.MINOR.PATCH"),
+      (setComfyUI("url", "https://github.com/Comfy-Org/ComfyUI/releases/download/v0.37.0/ComfyUI_windows_portable_nvidia.7z"),
         "comfyui.url downloads release v0.37.0 but comfyui.version is 0.38.0"),
-      (setComfyui("url", "https://example.com/v0.38.0/ComfyUI_windows_portable_nvidia.7z"),
+      (setComfyUI("url", "https://example.com/v0.38.0/ComfyUI_windows_portable_nvidia.7z"),
         "comfyui.url 'https://example.com/v0.38.0/ComfyUI_windows_portable_nvidia.7z' is not a ComfyUI GitHub release "
         "download of a .7z, or a file:/// URL of a .7z"),
-      (setComfyui("url", "file:///C:/archives/ComfyUI.zip"),
+      (setComfyUI("url", "file:///C:/archives/ComfyUI.zip"),
         "comfyui.url 'file:///C:/archives/ComfyUI.zip' is not a ComfyUI GitHub release download of a .7z, or a "
         "file:/// URL of a .7z"),
       (setModel("url", "https://huggingface.co/Comfy-Org/z_image_turbo/resolve/main/split_files/vae/ae.safetensors"),
@@ -118,7 +118,10 @@ class ManifestDefectTests(unittest.TestCase):
         "'CC0-1.0', 'CreativeML-OpenRAIL++-M', 'CreativeML-OpenRAIL-M', 'MIT']"),
       (lambda manifest: manifest["models"].__setitem__("VaeOne", manifest["models"].pop("vaeOne")),
         "model key 'VaeOne' is not [a-z][A-Za-z0-9]{0,47}"),
-      (addDuplicate, "models.vaeOne and models.vaeTwo both pin vae/ae.safetensors"),
+      (addDuplicate("ae.safetensors"),
+        "models.vaeOne (vae/ae.safetensors) and models.vaeTwo (vae/ae.safetensors) pin the same file"),
+      (addDuplicate("AE.safetensors"),
+        "models.vaeOne (vae/ae.safetensors) and models.vaeTwo (vae/AE.safetensors) pin the same file"),
     ]
     for change, reason in cases:
       with self.subTest(reason=reason):

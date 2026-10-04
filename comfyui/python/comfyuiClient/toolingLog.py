@@ -13,4 +13,3 @@ def configureLogging(logFolder):
   rootLogger = logging.getLogger()
   rootLogger.handlers = [handler]
   rootLogger.setLevel(logging.INFO)
-  logging.getLogger("urllib3").setLevel(logging.WARNING)

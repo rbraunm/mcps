@@ -8,9 +8,11 @@ versionProbeTimeoutSeconds = 60
 versionProbeCode = "import sys; sys.path.insert(0, sys.argv[1]); import comfyui_version; print(comfyui_version.__version__)"
 placeholderPattern = re.compile(r"put_\w+_here")
 unreportedModelFolders = ("configs",)
+# ComfyUI's folder_paths searches these folders before a pinned folder and loads the first file of a name it finds.
+earlierSearchFolders = {"diffusion_models": ("unet",)}
 
 
-def probeComfyuiVersion(layout):
+def probeComfyUIVersion(layout):
   """The version the root's own interpreter imports, or the reason it imported none."""
   try:
     completed = subprocess.run([str(layout.pythonPath), "-B", "-s", "-X", "utf8", "-c", versionProbeCode,
@@ -18,6 +20,8 @@ def probeComfyuiVersion(layout):
       timeout=versionProbeTimeoutSeconds, creationflags=subprocess.CREATE_NO_WINDOW)
   except subprocess.TimeoutExpired:
     return None, f"the version probe did not finish in {versionProbeTimeoutSeconds} s"
+  except OSError as error:
+    return None, f"{layout.pythonPath.relative_to(layout.comfyuiRoot)} could not be run: {error}"
   reportedVersion = completed.stdout.strip()
   if completed.returncode != 0:
     lastLine = (completed.stderr.strip().splitlines() or [""])[-1]
@@ -27,7 +31,7 @@ def probeComfyuiVersion(layout):
   return reportedVersion, None
 
 
-def getComfyuiStatus(layout, pinnedVersion):
+def getComfyUIStatus(layout, pinnedVersion):
   status = {"pinnedVersion": pinnedVersion}
   if not layout.comfyuiRoot.exists():
     return status | {"state": "missing"}
@@ -36,7 +40,7 @@ def getComfyuiStatus(layout, pinnedVersion):
       return status | {"state": "broken", "reason": f"{requiredFile.relative_to(layout.comfyuiRoot)} is missing"}
   if not layout.modelsFolder.is_dir():
     return status | {"state": "broken", "reason": f"{layout.modelsFolder.relative_to(layout.comfyuiRoot)} is missing"}
-  reportedVersion, problem = probeComfyuiVersion(layout)
+  reportedVersion, problem = probeComfyUIVersion(layout)
   if problem is not None:
     return status | {"state": "broken", "reason": problem}
   if reportedVersion != pinnedVersion:
@@ -50,33 +54,51 @@ def isReportedModelFile(relativePath):
   return not (len(relativePath.parts) > 1 and relativePath.parts[0] in unreportedModelFolders)
 
 
-def findUnpinnedModelFiles(layout, pinnedPaths):
+def findUnpinnedModelFiles(layout, ownPaths):
   if not layout.modelsFolder.is_dir():
     return []
-  pinnedNames = {os.path.normcase(str(path)) for path in pinnedPaths}
+  ownNames = {os.path.normcase(str(path)) for path in ownPaths}
   unpinned = []
   for path in layout.modelsFolder.rglob("*"):
     relativePath = path.relative_to(layout.modelsFolder)
-    if path.is_file() and os.path.normcase(str(path)) not in pinnedNames and isReportedModelFile(relativePath):
+    if path.is_file() and os.path.normcase(str(path)) not in ownNames and isReportedModelFile(relativePath):
       unpinned.append(relativePath.as_posix())
   return sorted(unpinned)
 
 
+def findShadows(layout, folder, fileName):
+  """The files ComfyUI would load instead of a pinned model."""
+  return [f"{earlierFolder}/{fileName}" for earlierFolder in earlierSearchFolders.get(folder, ())
+    if layout.modelPath(earlierFolder, fileName).is_file()]
+
+
 def getModelsStatus(layout, modelPins):
   pinned = {}
-  pinnedPaths = []
+  ownPaths = []
+  interruptedDownloads = []
   for key, pin in sorted(modelPins.items()):
     fileName = toolingManifest.fileName(pin)
     path = layout.modelPath(pin["folder"], fileName)
-    pinnedPaths.append(path)
+    partialPath = layout.partialModelPath(pin["folder"], fileName)
+    ownPaths += [path, partialPath]
+    if partialPath.is_file():
+      interruptedDownloads.append(partialPath.relative_to(layout.modelsFolder).as_posix())
     entry = {"folder": pin["folder"], "file": fileName, "license": pin["license"]}
+    shadows = findShadows(layout, pin["folder"], fileName)
     if not path.is_file():
       pinned[key] = entry | {"state": "missing"}
     elif path.stat().st_size != pin["size"]:
       pinned[key] = entry | {"state": "sizeMismatch", "size": path.stat().st_size}
+    elif shadows:
+      pinned[key] = entry | {"state": "shadowed", "shadowedBy": shadows}
     else:
       pinned[key] = entry | {"state": "installed"}
-  return {"pinned": pinned, "unpinned": findUnpinnedModelFiles(layout, pinnedPaths)}
+  return {
+    "pinned": pinned,
+    "unpinned": findUnpinnedModelFiles(layout, ownPaths),
+    "interruptedDownloads": sorted(interruptedDownloads),
+    "extraModelPathsYAML": layout.extraModelPathsPath.is_file(),
+  }
 
 
 def getToolingStatus(layout, manifestPath):
@@ -84,6 +106,6 @@ def getToolingStatus(layout, manifestPath):
   return {
     "comfyuiRoot": str(layout.comfyuiRoot),
     "stateRoot": str(layout.stateRoot),
-    "comfyui": getComfyuiStatus(layout, manifest["comfyui"]["version"]),
+    "comfyui": getComfyUIStatus(layout, manifest["comfyui"]["version"]),
     "models": getModelsStatus(layout, manifest["models"]),
   }

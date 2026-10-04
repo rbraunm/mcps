@@ -1,5 +1,6 @@
 """The real server over stdio: comfyuiClient, comfyuiMcp, and a manifest staged into a temp folder and run as
 python -m comfyuiMcp with its own comfyuiRoot and LOCALAPPDATA. Nothing is replaced."""
+import hashlib
 import json
 import os
 import shutil
@@ -16,6 +17,10 @@ import comfyFixtures
 from comfyuiClient import toolingLayout
 
 repositoryManifest = json.loads(toolingLayout.manifestPath.read_text(encoding="ascii"))
+mebibyte = 1024 * 1024
+waitingMessage = "waiting for another comfyui call"
+staleCodeRefusal = ("comfyui server code changed on disk since this server started ({}); reconnect with /mcp to load "
+  "it")
 
 
 class StagedServer:
@@ -46,6 +51,13 @@ class StagedServer:
       return await callTool(client, toolName, arguments)
     return self.session(steps)
 
+  def writeManifest(self, comfyuiPin, modelPins):
+    self.manifestPath.unlink()
+    comfyFixtures.writeManifest(self.repositoryPath, comfyuiPin, modelPins)
+
+  def logLines(self):
+    return (self.localAppData / "comfyui" / "logs" / "comfyui.log").read_text(encoding="utf-8").splitlines()
+
   def startWithout(self, environment):
     return subprocess.run([sys.executable, "-m", "comfyuiMcp"], cwd=self.repositoryPath / "python",
       env={"SystemRoot": os.environ["SystemRoot"]} | environment, stdin=subprocess.DEVNULL, capture_output=True,
@@ -64,6 +76,18 @@ async def callTool(client, toolName, arguments=None):
   return result.is_error, result.content[0].text, progress
 
 
+def buildLargeModelPin(folder, fileName, mebibytes, modelFolder):
+  """A model of mebibytes MiB, written and hashed a MiB at a time, and its file:// pin."""
+  digest = hashlib.sha256()
+  block = b"m" * mebibyte
+  with (folder / fileName).open("wb") as model:
+    for _ in range(mebibytes):
+      model.write(block)
+      digest.update(block)
+  return {"url": (folder / fileName).as_uri(), "sha256": digest.hexdigest(), "size": mebibytes * mebibyte,
+    "folder": modelFolder, "license": "MIT"}
+
+
 def touch(path):
   state = path.stat()
   os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns + 2_000_000_000))
@@ -75,7 +99,7 @@ class ServerToolsTests(unittest.TestCase):
     self.addCleanup(shutil.rmtree, self.folder)
     self.server = StagedServer(self.folder)
 
-  def testStatusOnAnEmptyRootIsExact(self):
+  def testStatusOnAMissingRootIsExact(self):
     isError, text, progress = self.server.call("getToolingStatus")
     self.assertEqual((isError, progress), (False, []))
     self.assertEqual(json.loads(text), {
@@ -97,8 +121,17 @@ class ServerToolsTests(unittest.TestCase):
             "license": "Apache-2.0", "state": "missing"},
         },
         "unpinned": [],
+        "interruptedDownloads": [],
+        "extraModelPathsYAML": False,
       },
     })
+
+  def testEachToolAdvertisesThatItTakesNoArguments(self):
+    async def steps(client):
+      return {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
+
+    self.assertEqual(self.server.session(steps), {name: {"type": "object", "properties": {}, "title": f"{name}Arguments",
+      "additionalProperties": False} for name in ("getToolingStatus", "syncTooling")})
 
   def testUnknownArgumentsAreRefused(self):
     isError, text, _ = self.server.call("getToolingStatus", {"verbose": True})
@@ -112,65 +145,117 @@ class ServerToolsTests(unittest.TestCase):
     async def steps(client):
       before = await callTool(client, "getToolingStatus")
       touch(self.server.repositoryPath / "python" / "comfyuiClient" / "toolingStatus.py")
-      after = await callTool(client, "syncTooling")
-      return before[0], after
+      return before[0], [await callTool(client, name) for name in ("getToolingStatus", "syncTooling")]
 
-    isErrorBefore, (isErrorAfter, text, progress) = self.server.session(steps)
-    self.assertEqual((isErrorBefore, isErrorAfter, text, progress), (False, True, "Error executing tool syncTooling: "
-      "comfyui server code changed on disk since this server started (comfyuiClient/toolingStatus.py); reconnect with "
-      "/mcp to load it", []))
+    isErrorBefore, after = self.server.session(steps)
+    refusal = staleCodeRefusal.format("comfyuiClient/toolingStatus.py")
+    self.assertEqual((isErrorBefore, after), (False, [
+      (True, f"Error executing tool getToolingStatus: {refusal}", []),
+      (True, f"Error executing tool syncTooling: {refusal}", []),
+    ]))
+
+  def testToolsRefuseOnceAServerModuleIsRenamedOnDisk(self):
+    async def steps(client):
+      before = await callTool(client, "getToolingStatus")
+      modulePath = self.server.repositoryPath / "python" / "comfyuiClient" / "toolingLog.py"
+      modulePath.rename(modulePath.with_name("toolingLogging.py"))
+      return before[0], await callTool(client, "getToolingStatus")
+
+    self.assertEqual(self.server.session(steps), (False, (True, "Error executing tool getToolingStatus: "
+      f"{staleCodeRefusal.format('comfyuiClient/toolingLog.py')}", [])))
+
+  def testADefectiveManifestIsReportedByBothToolsWithItsReason(self):
+    self.server.writeManifest(repositoryManifest["comfyui"] | {"mirror": "x"}, {})
+
+    async def steps(client):
+      return [await callTool(client, name) for name in ("getToolingStatus", "syncTooling")]
+
+    reason = ("toolingManifest.json: comfyui must have exactly the keys ['sha256', 'size', 'url', 'version'], found "
+      "['mirror', 'sha256', 'size', 'url', 'version']")
+    self.assertEqual(self.server.session(steps), [
+      (True, f"Error executing tool getToolingStatus: {reason}", []),
+      (True, f"Error executing tool syncTooling: {reason}", []),
+    ])
 
   def testSyncInstallsTheRootReportsProgressAndLogsEachAction(self):
     archivePin = comfyFixtures.buildPortableArchive(self.folder, "0.38.0")
     sources = self.folder / "sources"
     sources.mkdir()
     modelPin = comfyFixtures.buildModelPin(sources, "birefnet.safetensors", b"b" * 500, "background_removal")
-    self.server.manifestPath.unlink()
-    comfyFixtures.writeManifest(self.server.repositoryPath, archivePin, {"birefnet": modelPin})
+    self.server.writeManifest(archivePin, {"birefnet": modelPin})
     isError, text, progress = self.server.call("syncTooling")
     result = json.loads(text)
-    logLines = (self.server.localAppData / "comfyui" / "logs" / "comfyui.log").read_text(encoding="utf-8").splitlines()
+    logLines = self.server.logLines()
     self.assertEqual((isError, result["actions"], result["status"]["comfyui"]["state"]), (False, [
       {"tool": "comfyui", "action": "installed", "version": "0.38.0"},
       {"tool": "model", "action": "downloaded", "key": "birefnet"},
     ], "installed"))
-    self.assertEqual(progress, [
-      (archivePin["size"], archivePin["size"], "downloading ComfyUI 0.38.0"),
-      (0, None, "extracting ComfyUI 0.38.0"),
-      (500, 500, "downloading birefnet"),
-    ])
+    self.assertEqual(progress, [(archivePin["size"], archivePin["size"] + 500, "extracting ComfyUI 0.38.0")])
     self.assertEqual([line.split(" ", 2)[2] for line in logLines if " sync " in line], [
       "INFO comfyuiClient.toolingSync sync {'tool': 'comfyui', 'action': 'installed', 'version': '0.38.0'}",
       "INFO comfyuiClient.toolingSync sync {'tool': 'model', 'action': 'downloaded', 'key': 'birefnet'}",
     ])
 
-  def testASecondSyncWaitsForTheFirstAndSaysSo(self):
+  def testASecondSyncWaitsForTheFirstToFinishAndSaysSo(self):
     comfyFixtures.buildPortableTree(self.server.comfyuiRoot, "0.38.0")
     sources = self.folder / "sources"
     sources.mkdir()
-    modelBytes = b"c" * (128 * 1024 * 1024)
-    modelPin = comfyFixtures.buildModelPin(sources, "large.safetensors", modelBytes, "checkpoints")
-    (self.server.comfyuiRoot / "ComfyUI" / "models" / "checkpoints" / "large.safetensors").write_bytes(modelBytes)
-    self.server.manifestPath.unlink()
-    comfyFixtures.writeManifest(self.server.repositoryPath, repositoryManifest["comfyui"], {"large": modelPin})
+    modelPin = buildLargeModelPin(sources, "large.safetensors", 128, "checkpoints")
+    shutil.copyfile(sources / "large.safetensors", self.server.comfyuiRoot / "ComfyUI" / "models" / "checkpoints" /
+      "large.safetensors")
+    self.server.writeManifest(repositoryManifest["comfyui"], {"large": modelPin})
 
     async def steps(client):
-      results = []
+      events = []
+      results = {}
 
-      async def sync():
-        results.append(await callTool(client, "syncTooling"))
+      async def sync(name):
+        async def record(done, total, message):
+          events.append((name, done, total, message))
+
+        result = await client.call_tool("syncTooling", None, progress_callback=record)
+        results[name] = (result.is_error, json.loads(result.content[0].text)["actions"])
 
       async with anyio.create_task_group() as group:
-        group.start_soon(sync)
-        group.start_soon(sync)
-      return results
+        group.start_soon(sync, "one")
+        group.start_soon(sync, "two")
+      return events, results
 
-    results = sorted(self.server.session(steps), key=lambda result: len(result[2]))
-    self.assertEqual([(isError, json.loads(text)["actions"], progress) for isError, text, progress in results], [
-      (False, [{"tool": "model", "action": "verified", "key": "large"}], [(0, 1, "verifying large")]),
-      (False, [{"tool": "model", "action": "verified", "key": "large"}],
-        [(0, None, "waiting for another comfyui call"), (0, 1, "verifying large")]),
-    ])
+    events, results = self.server.session(steps)
+    waitingEvents = [event for event in events if event[3] == waitingMessage]
+    self.assertIn(waitingEvents, ([("one", 0, None, waitingMessage)], [("two", 0, None, waitingMessage)]))
+    second = waitingEvents[0][0]
+    first = {"one": "two", "two": "one"}[second]
+    verifying = [(step * 8 * mebibyte, 128 * mebibyte, "verifying large") for step in range(1, 16)]
+    self.assertEqual([event for event in events if event[3] != waitingMessage],
+      [(first, *report) for report in verifying] + [(second, *report) for report in verifying])
+    self.assertEqual(results, {name: (False, [{"tool": "model", "action": "verified", "key": "large"}])
+      for name in ("one", "two")})
+
+  def testACancelledSyncStopsBeforeItsDownloadCompletesAndRemovesThePartialFile(self):
+    comfyFixtures.buildPortableTree(self.server.comfyuiRoot, "0.38.0")
+    sources = self.folder / "sources"
+    sources.mkdir()
+    self.server.writeManifest(repositoryManifest["comfyui"],
+      {"large": buildLargeModelPin(sources, "large.safetensors", 512, "checkpoints")})
+
+    async def steps(client):
+      scope = anyio.CancelScope()
+      cancelledProgress = []
+
+      async def cancelOnFirstReport(done, total, message):
+        cancelledProgress.append((done, total, message))
+        scope.cancel()
+
+      with scope:
+        await client.call_tool("syncTooling", None, progress_callback=cancelOnFirstReport)
+      isError, text, _ = await callTool(client, "syncTooling")
+      return scope.cancelled_caught, cancelledProgress, isError, json.loads(text)["actions"]
+
+    self.assertEqual(self.server.session(steps), (True, [(mebibyte, 512 * mebibyte, "downloading large")], False,
+      [{"tool": "model", "action": "downloaded", "key": "large"}]))
+    self.assertEqual([line.split(" ", 2)[2] for line in self.server.logLines() if "cancelled" in line],
+      ["INFO comfyuiMcp.server syncTooling cancelled"])
 
   def testSyncOfABrokenRootFailsWithTheReason(self):
     self.server.comfyuiRoot.mkdir()

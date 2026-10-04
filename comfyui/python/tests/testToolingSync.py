@@ -1,9 +1,10 @@
 """syncTooling on real files: a real 7z built with System32's bsdtar, served from file:// pins, really downloaded,
 hash-checked, extracted, and renamed into place. Only the network is replaced: a local HTTP server on 127.0.0.1 port
-0 resets connections or answers 404 for the retry tests."""
+0 misbehaves in the ways the retry tests name."""
 import contextlib
 import hashlib
 import http.server
+import os
 import re
 import shutil
 import socket
@@ -11,18 +12,21 @@ import struct
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import comfyFixtures
 from comfyuiClient import toolingSync
 from comfyuiClient.toolingLayout import ToolingLayout
-from comfyuiClient.toolingSync import SyncError
+from comfyuiClient.toolingSync import SyncCancelled, SyncError
 
 comfyuiAdvice = ("syncTooling never changes the ComfyUI of an adopted root: a repair or a version change is done by "
   "hand, as the README describes")
 modelAdvice = "syncTooling never changes a model file that is present: replace it by hand and rerun"
 vaeBytes = b"v" * 200
 zImageBytes = b"z" * 100
+mebibyte = 1024 * 1024
+hugeSize = 10 ** 15
 
 
 class ToolingSyncTests(unittest.TestCase):
@@ -47,18 +51,25 @@ class ToolingSyncTests(unittest.TestCase):
       "zImage": comfyFixtures.buildModelPin(self.sources, "z.safetensors", zImageBytes, "diffusion_models"),
     }
     self.progress = []
+    self.cancelRequested = threading.Event()
 
   def reportProgress(self, progress, total, message):
     self.progress.append((progress, total, message))
 
   def sync(self, archivePin=None, modelPins=None):
     manifestPath = comfyFixtures.writeManifest(self.folder, archivePin or self.archivePin, modelPins or self.modelPins)
-    return toolingSync.syncTooling(self.layout, manifestPath, self.reportProgress)
+    return toolingSync.syncTooling(self.layout, manifestPath, self.reportProgress, self.cancelRequested)
 
   def syncError(self, **pins):
     with self.assertRaises(SyncError) as raised:
       self.sync(**pins)
     return str(raised.exception)
+
+  def archivePinOf(self, folderName, build):
+    """The pin of an archive that build writes into a folder of its own."""
+    folder = self.folder / folderName
+    folder.mkdir()
+    return build(folder)
 
   def adoptedRoot(self, version="0.38.0"):
     """A hand-used install: the pinned VAE present, the Z-Image model missing, and the owner's own files around."""
@@ -87,12 +98,7 @@ class ToolingSyncTests(unittest.TestCase):
       {"tool": "model", "action": "downloaded", "key": "vaeOne"},
       {"tool": "model", "action": "downloaded", "key": "zImage"},
     ])
-    self.assertEqual(self.progress, [
-      (self.archivePin["size"], self.archivePin["size"], "downloading ComfyUI 0.38.0"),
-      (0, None, "extracting ComfyUI 0.38.0"),
-      (200, 200, "downloading vaeOne"),
-      (100, 100, "downloading zImage"),
-    ])
+    self.assertEqual(self.progress, [(self.archivePin["size"], self.archivePin["size"] + 300, "extracting ComfyUI 0.38.0")])
     self.assertEqual((result["status"]["comfyui"]["state"],
       {key: entry["state"] for key, entry in result["status"]["models"]["pinned"].items()},
       result["status"]["models"]["unpinned"]), ("installed", {"vaeOne": "installed", "zImage": "installed"}, []))
@@ -108,7 +114,7 @@ class ToolingSyncTests(unittest.TestCase):
       {"tool": "model", "action": "verified", "key": "vaeOne"},
       {"tool": "model", "action": "downloaded", "key": "zImage"},
     ])
-    self.assertEqual(self.progress, [(0, 1, "verifying vaeOne"), (100, 100, "downloading zImage")])
+    self.assertEqual(self.progress, [])
     self.assertEqual({name: entry for name, entry in after.items() if name != newFile}, before)
     self.assertEqual(after[newFile][::2], (100, hashlib.sha256(zImageBytes).hexdigest()))
     self.assertEqual(result["status"]["models"]["unpinned"], ["loras/style.safetensors"])
@@ -123,7 +129,7 @@ class ToolingSyncTests(unittest.TestCase):
       {"tool": "model", "action": "verified", "key": "vaeOne"},
       {"tool": "model", "action": "verified", "key": "zImage"},
     ])
-    self.assertEqual(self.progress, [(0, 2, "verifying vaeOne"), (1, 2, "verifying zImage")])
+    self.assertEqual(self.progress, [])
     self.assertEqual(comfyFixtures.snapshotTree(self.layout.comfyuiRoot), before)
 
   def testBrokenRootIsRefusedAndLeftUntouched(self):
@@ -153,8 +159,7 @@ class ToolingSyncTests(unittest.TestCase):
     before = comfyFixtures.snapshotTree(self.layout.comfyuiRoot)
     self.assertEqual(self.syncError(), f"{self.modelPath('vaeOne')} has SHA-256 {hashlib.sha256(b'w' * 200).hexdigest()}, "
       f"pinned {self.modelPins['vaeOne']['sha256']}; {modelAdvice}")
-    self.assertEqual((comfyFixtures.snapshotTree(self.layout.comfyuiRoot), self.progress),
-      (before, [(0, 1, "verifying vaeOne")]))
+    self.assertEqual((comfyFixtures.snapshotTree(self.layout.comfyuiRoot), self.progress), (before, []))
 
   def testDownloadWithTheWrongHashLeavesNoPartialFile(self):
     before = self.adoptedRoot()
@@ -182,10 +187,109 @@ class ToolingSyncTests(unittest.TestCase):
       "exist")
     self.assertFalse((self.folder / "absent").exists())
 
+  def testProgressRisesThroughHashesAndDownloadsEveryFiftiethButNeverAtAnItemsEnd(self):
+    self.adoptedRoot()
+    bigBytes = b"b" * (17 * mebibyte)
+    pins = {
+      "big": comfyFixtures.buildModelPin(self.sources, "big.safetensors", bigBytes, "checkpoints"),
+      "small": comfyFixtures.buildModelPin(self.sources, "small.safetensors", b"s" * (3 * mebibyte), "vae"),
+    }
+    (self.layout.modelsFolder / "checkpoints" / "big.safetensors").write_bytes(bigBytes)
+    result = self.sync(modelPins=pins)
+    self.assertEqual(result["actions"], [
+      {"tool": "model", "action": "verified", "key": "big"},
+      {"tool": "model", "action": "downloaded", "key": "small"},
+    ])
+    self.assertEqual(self.progress, [
+      (8 * mebibyte, 20 * mebibyte, "verifying big"),
+      (16 * mebibyte, 20 * mebibyte, "verifying big"),
+      (18 * mebibyte, 20 * mebibyte, "downloading small"),
+      (19 * mebibyte, 20 * mebibyte, "downloading small"),
+    ])
+
+  def testCancelStopsADownloadWithinAChunkAndLeavesNoPartialFile(self):
+    before = self.adoptedRoot()
+    pins = {"small": comfyFixtures.buildModelPin(self.sources, "small.safetensors", b"s" * (3 * mebibyte), "vae")}
+    manifestPath = comfyFixtures.writeManifest(self.folder, self.archivePin, pins)
+
+    def cancelOnFirstReport(progress, total, message):
+      self.reportProgress(progress, total, message)
+      self.cancelRequested.set()
+
+    with self.assertRaises(SyncCancelled):
+      toolingSync.syncTooling(self.layout, manifestPath, cancelOnFirstReport, self.cancelRequested)
+    self.assertEqual((self.progress, comfyFixtures.snapshotTree(self.layout.comfyuiRoot)),
+      ([(mebibyte, 3 * mebibyte, "downloading small")], before))
+
+  def testPartialDownloadAStoppedSyncLeftIsRemovedAndTheModelDownloaded(self):
+    before = self.adoptedRoot()
+    self.layout.partialModelPath("diffusion_models", "z.safetensors").write_bytes(b"z" * 40)
+    result = self.sync()
+    after = comfyFixtures.snapshotTree(self.layout.comfyuiRoot)
+    newFile = "ComfyUI/models/diffusion_models/z.safetensors"
+    self.assertEqual(result["actions"], [
+      {"tool": "model", "action": "removedInterruptedDownload", "key": "zImage"},
+      {"tool": "model", "action": "verified", "key": "vaeOne"},
+      {"tool": "model", "action": "downloaded", "key": "zImage"},
+    ])
+    self.assertEqual(({name: entry for name, entry in after.items() if name != newFile}, after[newFile][::2]),
+      (before, (100, hashlib.sha256(zImageBytes).hexdigest())))
+    self.assertEqual(result["status"]["models"]["interruptedDownloads"], [])
+
+  def testStagingFolderAnInterruptedInstallLeftIsRemovedAndTheRootInstalled(self):
+    (self.layout.stagingPath / "extracted").mkdir(parents=True)
+    (self.layout.stagingPath / "extracted" / "partial.bin").write_bytes(b"p")
+    result = self.sync()
+    self.assertEqual(result["actions"][:2], [
+      {"tool": "comfyui", "action": "removedInterruptedInstall", "folder": str(self.layout.stagingPath)},
+      {"tool": "comfyui", "action": "installed", "version": "0.38.0"},
+    ])
+    self.assertEqual(sorted(entry.name for entry in self.layout.comfyuiRoot.parent.iterdir()), ["ComfyUI"])
+
+  def testArchiveWithAnotherTopFolderLeavesNoRootAndNoStaging(self):
+    otherPin = self.archivePinOf("otherArchive", lambda folder: comfyFixtures.buildPortableArchive(folder, "0.38.0", "Other"))
+    self.assertEqual(self.syncError(archivePin=otherPin),
+      "ComfyUI_windows_portable_nvidia.7z holds ['Other'], not the single folder ComfyUI_windows_portable")
+    self.assertEqual(list(self.layout.comfyuiRoot.parent.iterdir()), [])
+
+  def testArchiveTarCannotReadLeavesNoRootAndNoStaging(self):
+    def buildJunk(folder):
+      (folder / "ComfyUI_windows_portable_nvidia.7z").write_bytes(b"not an archive at all")
+      return comfyFixtures.filePin(folder / "ComfyUI_windows_portable_nvidia.7z") | {"version": "0.38.0"}
+
+    self.assertEqual(self.syncError(archivePin=self.archivePinOf("junkArchive", buildJunk)),
+      "tar.exe could not extract ComfyUI_windows_portable_nvidia.7z (exit 1): tar.exe: Error opening archive: "
+      "Unrecognized archive format")
+    self.assertEqual(list(self.layout.comfyuiRoot.parent.iterdir()), [])
+
+  def testInstallWithoutSystemRootIsRefusedLeavingNoStaging(self):
+    with unittest.mock.patch.dict(os.environ):
+      del os.environ["SystemRoot"]
+      message = self.syncError()
+    self.assertEqual(message, "SystemRoot is not set, so System32\\tar.exe cannot be found to extract ComfyUI")
+    self.assertEqual(list(self.layout.comfyuiRoot.parent.iterdir()), [])
+
+  def testInstallNeedingMoreSpaceThanTheVolumeHasIsRefusedBeforeAnyDownload(self):
+    message = self.syncError(archivePin=self.archivePin | {"size": hugeSize})
+    neededBytes = hugeSize + round(hugeSize * toolingSync.extractedSizeRatio) + 300
+    self.assertRegex(message, rf"^{re.escape(str(self.layout.comfyuiRoot.parent))} has \d+ bytes free; syncTooling needs "
+      rf"{neededBytes} for the ComfyUI archive, its extracted tree, and the models$")
+    self.assertEqual((list(self.layout.comfyuiRoot.parent.iterdir()), self.progress), ([], []))
+
+  def testModelsNeedingMoreSpaceThanTheirVolumeHasAreRefusedBeforeAnyHash(self):
+    before = self.adoptedRoot()
+    hugePin = comfyFixtures.buildModelPin(self.sources, "huge.safetensors", b"h", "checkpoints") | {"size": hugeSize}
+    message = self.syncError(modelPins=self.modelPins | {"huge": hugePin})
+    landingFolder = (self.layout.modelsFolder / "checkpoints").resolve()
+    self.assertRegex(message, rf"^{re.escape(str(landingFolder))} has \d+ bytes free; syncTooling needs {hugeSize + 100} "
+      "for the missing models$")
+    self.assertEqual((comfyFixtures.snapshotTree(self.layout.comfyuiRoot), self.progress), (before, []))
+
 
 @contextlib.contextmanager
 def localWebServer(behaviours, body):
-  """Serves body at any path; each request takes the next behaviour: reset, missing, or serve."""
+  """Serves body at any path; each request takes the next behaviour: reset, missing, serverError, short (half the
+  body, then a clean close), garbage (no HTTP status line), badLength, or serve."""
   requests = []
 
   class Handler(http.server.BaseHTTPRequestHandler):
@@ -198,11 +302,15 @@ def localWebServer(behaviours, body):
         self.connection.close()
       elif behaviour == "missing":
         self.send_error(404)
+      elif behaviour == "serverError":
+        self.send_error(503)
+      elif behaviour == "garbage":
+        self.wfile.write(b"NOT HTTP\r\n\r\n")
       else:
         self.send_response(200)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", "1e3" if behaviour == "badLength" else str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self.wfile.write(body[:len(body) // 2] if behaviour == "short" else body)
 
     def log_message(self, *arguments):
       pass
@@ -225,8 +333,10 @@ class DownloadRetryTests(unittest.TestCase):
     self.progress = []
 
   def download(self, url):
+    progress = toolingSync.SyncProgress(lambda done, total, message: self.progress.append((done, total, message)),
+      len(self.body), threading.Event())
     toolingSync.downloadVerified(url, hashlib.sha256(self.body).hexdigest(), len(self.body), self.destinationPath,
-      lambda progress, total, message: self.progress.append((progress, total, message)), "probe")
+      progress.item(len(self.body), "downloading probe"))
 
   def retryWarnings(self, logged):
     return [line.split(" failed (")[0] for line in logged.output]
@@ -236,7 +346,34 @@ class DownloadRetryTests(unittest.TestCase):
       with self.assertLogs("comfyuiClient.toolingSync", "WARNING") as logged:
         self.download(url)
     self.assertEqual((len(requests), self.destinationPath.read_bytes(), self.progress, self.retryWarnings(logged)),
-      (2, self.body, [(1000, 1000, "downloading probe")], [f"WARNING:comfyuiClient.toolingSync:{url}: attempt 1 of 3"]))
+      (2, self.body, [], [f"WARNING:comfyuiClient.toolingSync:{url}: attempt 1 of 3"]))
+
+  def testOneServerErrorIsRetriedWithAWarningAndTheDownloadCompletes(self):
+    with localWebServer(["serverError", "serve"], self.body) as (url, requests):
+      with self.assertLogs("comfyuiClient.toolingSync", "WARNING") as logged:
+        self.download(url)
+    self.assertEqual((len(requests), self.destinationPath.read_bytes(), self.retryWarnings(logged)),
+      (2, self.body, [f"WARNING:comfyuiClient.toolingSync:{url}: attempt 1 of 3"]))
+
+  def testABodyCutShortIsRetriedAndProgressDoesNotFallBack(self):
+    with localWebServer(["short", "serve"], self.body) as (url, requests):
+      with self.assertLogs("comfyuiClient.toolingSync", "WARNING") as logged:
+        self.download(url)
+    self.assertEqual((len(requests), self.destinationPath.read_bytes(), self.progress, self.retryWarnings(logged)),
+      (2, self.body, [(500, 1000, "downloading probe")], [f"WARNING:comfyuiClient.toolingSync:{url}: attempt 1 of 3"]))
+
+  def testAResponseThatIsNotHTTPFailsAtOnceNamingIt(self):
+    with localWebServer(["garbage"], self.body) as (url, requests):
+      with self.assertRaises(SyncError) as raised:
+        self.download(url)
+    self.assertEqual((len(requests), str(raised.exception)),
+      (1, f"{url}: download failed: BadStatusLine('NOT HTTP\\r\\n')"))
+
+  def testAMalformedContentLengthIsRefusedAtOnce(self):
+    with localWebServer(["badLength"], self.body) as (url, requests):
+      with self.assertRaises(SyncError) as raised:
+        self.download(url)
+    self.assertEqual((len(requests), str(raised.exception)), (1, f"{url}: the server announces 1e3 bytes, pinned 1000"))
 
   def testResetsOnEveryAttemptFailAfterThreeAttemptsNamingTheReason(self):
     with localWebServer(["reset"], self.body) as (url, requests):

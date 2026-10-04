@@ -35,13 +35,13 @@ def buildPortableTree(root, version):
   return root
 
 
-def buildPortableArchive(folder, version):
+def buildPortableArchive(folder, version, topFolderName="ComfyUI_windows_portable"):
   """A real 7z of a portable tree, made with System32's bsdtar, and its pin."""
   stagingPath = folder / "archiveStaging"
-  buildPortableTree(stagingPath / "ComfyUI_windows_portable", version)
+  buildPortableTree(stagingPath / topFolderName, version)
   archivePath = folder / "ComfyUI_windows_portable_nvidia.7z"
   subprocess.run([str(Path(os.environ["SystemRoot"]) / "System32" / "tar.exe"), "--format", "7zip", "-cf",
-    str(archivePath), "-C", str(stagingPath), "ComfyUI_windows_portable"], check=True, capture_output=True)
+    str(archivePath), "-C", str(stagingPath), topFolderName], check=True, capture_output=True)
   shutil.rmtree(stagingPath)
   return filePin(archivePath) | {"version": version}
 

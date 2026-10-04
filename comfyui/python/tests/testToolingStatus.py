@@ -29,7 +29,7 @@ class ToolingStatusTests(unittest.TestCase):
   def status(self):
     return toolingStatus.getToolingStatus(self.layout, self.manifestPath)
 
-  def expectedStatus(self, comfyui, modelStates, unpinned):
+  def expectedStatus(self, comfyui, modelStates, unpinned, interruptedDownloads=(), extraModelPathsYAML=False):
     files = {"textEncoder": ("text_encoders", "encoder.safetensors", "MIT"), "vaeOne": ("vae", "ae.safetensors", "Apache-2.0"),
       "zImage": ("diffusion_models", "z.safetensors", "MIT")}
     return {
@@ -40,6 +40,8 @@ class ToolingStatusTests(unittest.TestCase):
         "pinned": {key: {"folder": folder, "file": file, "license": license} | modelStates[key]
           for key, (folder, file, license) in files.items()},
         "unpinned": unpinned,
+        "interruptedDownloads": list(interruptedDownloads),
+        "extraModelPathsYAML": extraModelPathsYAML,
       },
     }
 
@@ -53,6 +55,12 @@ class ToolingStatusTests(unittest.TestCase):
     self.layout.comfyuiRoot.mkdir()
     self.assertEqual(self.status(), self.expectedStatus(
       {"state": "broken", "reason": "python_embeded\\python.exe is missing"}, self.allMissing(), []))
+
+  def testRootWhoseInterpreterCannotRunIsBrokenWithTheReason(self):
+    comfyFixtures.buildPortableTree(self.layout.comfyuiRoot, "0.38.0")
+    self.layout.pythonPath.write_bytes(b"")
+    self.assertEqual(self.status(), self.expectedStatus({"state": "broken", "reason": "python_embeded\\python.exe could "
+      "not be run: [WinError 193] %1 is not a valid Win32 application"}, self.allMissing(), []))
 
   def testRootWithoutMainIsBroken(self):
     comfyFixtures.buildPortableTree(self.layout.comfyuiRoot, "0.38.0")
@@ -72,6 +80,11 @@ class ToolingStatusTests(unittest.TestCase):
     self.assertEqual(self.status(), self.expectedStatus(
       {"state": "broken", "reason": "the version probe exited 1: ModuleNotFoundError: No module named 'comfyui_version'"},
       self.allMissing(), []))
+
+  def testRootReportingSomethingOtherThanAVersionIsBroken(self):
+    comfyFixtures.buildPortableTree(self.layout.comfyuiRoot, "dev")
+    self.assertEqual(self.status(), self.expectedStatus(
+      {"state": "broken", "reason": "the version probe printed 'dev'"}, self.allMissing(), []))
 
   def testRootOfAnotherVersionIsVersionMismatch(self):
     comfyFixtures.buildPortableTree(self.layout.comfyuiRoot, "0.37.0")
@@ -94,6 +107,29 @@ class ToolingStatusTests(unittest.TestCase):
       "vaeOne": {"state": "installed"},
       "zImage": {"state": "sizeMismatch", "size": 99},
     }, ["loras/styles/ink.safetensors", "vae/extra.safetensors", "vae_approx/taesd_decoder.safetensors"]))
+
+  def testSameNamedFileInUnetShadowsThePinnedDiffusionModel(self):
+    comfyFixtures.buildPortableTree(self.layout.comfyuiRoot, "0.38.0")
+    models = self.layout.modelsFolder
+    (models / "diffusion_models" / "z.safetensors").write_bytes(b"z" * 100)
+    (models / "unet").mkdir()
+    (models / "unet" / "z.safetensors").write_bytes(b"other")
+    (models / "clip").mkdir()
+    (models / "clip" / "encoder.safetensors").write_bytes(b"later")
+    (models / "text_encoders" / "encoder.safetensors").write_bytes(b"e" * 300)
+    self.assertEqual(self.status(), self.expectedStatus({"state": "installed"}, {
+      "textEncoder": {"state": "installed"},
+      "vaeOne": {"state": "missing"},
+      "zImage": {"state": "shadowed", "shadowedBy": ["unet/z.safetensors"]},
+    }, ["clip/encoder.safetensors", "unet/z.safetensors"]))
+
+  def testInterruptedDownloadsAndTheExtraModelPathsFileAreReported(self):
+    comfyFixtures.buildPortableTree(self.layout.comfyuiRoot, "0.38.0")
+    (self.layout.modelsFolder / "diffusion_models" / "z.safetensors.download").write_bytes(b"z" * 40)
+    (self.layout.modelsFolder / "vae" / "other.safetensors.download").write_bytes(b"o")
+    self.layout.extraModelPathsPath.write_text("comfyui:\n  is_default: true\n", encoding="ascii")
+    self.assertEqual(self.status(), self.expectedStatus({"state": "installed"}, self.allMissing(),
+      ["vae/other.safetensors.download"], ["diffusion_models/z.safetensors.download"], True))
 
 
 if __name__ == "__main__":
