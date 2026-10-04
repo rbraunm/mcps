@@ -16,6 +16,8 @@ connectTimeoutSeconds = 15
 connectAttempts = 3
 keepaliveSeconds = 30
 outputChunkBytes = 1048576
+pollSeconds = 0.01
+sftpTimeoutSeconds = 120
 log = logging.getLogger(__name__)
 
 
@@ -55,9 +57,9 @@ class SSHConnection:
       except paramiko.AuthenticationException as error:
         client.close()
         raise ConnectionFailure(f"{self.host.name} rejected Claude's login ({self.host.credentialTarget})") from error
-      except paramiko.SSHException as error:
+      except (paramiko.SSHException, EOFError) as error:
         client.close()
-        raise ConnectionFailure(f"SSH to {self.host.name} ({self.host.address}) failed: {error}") from error
+        raise ConnectionFailure(f"SSH to {self.host.name} ({self.host.address}) failed: {error!r}") from error
       else:
         client.get_transport().set_keepalive(keepaliveSeconds)
         log.info("connected to %s over SSH", self.host.name)
@@ -71,36 +73,35 @@ class SSHConnection:
       return self.client
 
   def streamCommand(self, command, writeOutput, standardInput=b"", timeoutSeconds=60):
-    """Runs command (no terminal), passing its stdout to writeOutput as it arrives; returns (exitCode, stderrBytes).
-    Fails when either stream is silent for timeoutSeconds."""
+    """Runs command with no terminal, stdout to writeOutput as it arrives; returns (exitCode, stderrBytes)."""
     channel = self.activeClient().get_transport().open_session()
     try:
       channel.settimeout(timeoutSeconds)
       channel.exec_command(command)
-      errorChunks = []
-      readerFailures = []
-
-      def readStandardError():
-        try:
-          errorChunks.append(channel.makefile_stderr("rb").read())
-        except Exception as error:
-          readerFailures.append(error)
-
-      errorReader = threading.Thread(target=readStandardError)
-      errorReader.start()
       if standardInput:
         channel.sendall(standardInput)
       channel.shutdown_write()
-      while chunk := channel.recv(outputChunkBytes):
-        writeOutput(chunk)
-      errorReader.join(timeoutSeconds)
-      if errorReader.is_alive():
-        raise ConnectionFailure(f"stderr of a command on {self.host.name} did not close within {timeoutSeconds}s")
-      if readerFailures:
-        raise readerFailures[0]
-      return channel.recv_exit_status(), errorChunks[0]
+      errorChunks = []
+      lastActivity = time.monotonic()
+      while True:
+        isActive = False
+        while channel.recv_ready():
+          writeOutput(channel.recv(outputChunkBytes))
+          isActive = True
+        while channel.recv_stderr_ready():
+          errorChunks.append(channel.recv_stderr(outputChunkBytes))
+          isActive = True
+        if channel.exit_status_ready() and channel.eof_received and not (channel.recv_ready()
+            or channel.recv_stderr_ready()):
+          return channel.recv_exit_status(), b"".join(errorChunks)
+        if isActive:
+          lastActivity = time.monotonic()
+        elif time.monotonic() - lastActivity > timeoutSeconds:
+          raise ConnectionFailure(f"a command on {self.host.name} produced nothing for {timeoutSeconds}s")
+        else:
+          time.sleep(pollSeconds)
     except socket.timeout as error:
-      raise ConnectionFailure(f"a command on {self.host.name} was silent for {timeoutSeconds}s") from error
+      raise ConnectionFailure(f"{self.host.name} stopped accepting input for {timeoutSeconds}s") from error
     finally:
       channel.close()
 
@@ -111,7 +112,9 @@ class SSHConnection:
     return exitCode, b"".join(outputChunks), errors
 
   def sftp(self):
-    return self.activeClient().open_sftp()
+    sftp = self.activeClient().open_sftp()
+    sftp.get_channel().settimeout(sftpTimeoutSeconds)
+    return sftp
 
   def close(self):
     with self.lock:

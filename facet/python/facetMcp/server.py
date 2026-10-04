@@ -9,18 +9,19 @@ import paramiko
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from facetClient.credentials import CredentialError, hasGenericCredential
 from facetClient import linuxFiles
+from facetClient.credentials import CredentialError, hasGenericCredential
 from facetClient.inventory import InventoryError, loadInventory
 from facetClient.linuxFiles import FileTransferError
-from facetClient.linuxJobs import JobError, LinuxJobs
+from facetClient.linuxJobs import EntriesRejected, JobError, LinuxJobs
 from facetClient.sshConnection import ConnectionFailure, SSHConnection
 
 maximumWaitSeconds = 1500
 defaultOutputLimit = 16384
 outputLimitRange = (256, 1048576)
 maximumParallelHosts = 16
-hostFailures = (JobError, FileTransferError, ConnectionFailure, CredentialError, paramiko.SSHException, OSError)
+hostFailures = (JobError, FileTransferError, ConnectionFailure, CredentialError, paramiko.SSHException, OSError,
+  EOFError)
 
 
 def requiredSetting(name):
@@ -77,9 +78,12 @@ def connectionTo(host):
   if host.operatingSystem == "windows":
     raise ToolError(f"{host.name} runs Windows, which facet does not reach yet")
   with connectionsLock:
-    if host not in connections:
-      connections[host] = SSHConnection(host)
-    return connections[host]
+    existing = connections.get(host.name)
+    if existing is None or existing.host != host:
+      if existing is not None:
+        existing.close()
+      connections[host.name] = SSHConnection(host)
+    return connections[host.name]
 
 
 def jobsOn(host):
@@ -119,10 +123,12 @@ def run(hosts: list[str], commands: list[str], wait: int = 60, outputLimit: int 
   """Runs commands on each named host (in parallel across hosts) as Claude's account, stdin closed; use sudo,
   which needs no password, for root.
 
-  commands is an ordered list of entries run in one shell (the host's bash or sh), starting in Claude's home, so cd,
-  variables, and functions carry from entry to entry. An entry is one line or a whole multi-line script, sent to the
+  commands is an ordered list of entries run in one shell (the host's bash or sh), starting in Claude's home with
+  no positional parameters, so cd, variables, functions, and shell options such as set -e carry from entry to
+  entry. An entry is one line or a whole multi-line script, sent to the
   host exactly as written: no quoting layer, heredocs work. Every entry must parse on its own (an if and its fi
-  belong in one entry); if one does not, nothing runs. An entry's exit code is its last command's, so use && or
+  belong in one entry; bash entries are checked with extglob on); if one does not, nothing runs. Entries may set
+  traps or exec; the job's bookkeeping happens outside their shell. An entry's exit code is its last command's, so use && or
   set -e inside an entry to stop at an earlier failure. The job stops after the first entry that exits non-zero.
 
   Waits up to wait seconds (0 to 1500). A job still running then comes back with state running and keeps going on
@@ -131,8 +137,8 @@ def run(hosts: list[str], commands: list[str], wait: int = 60, outputLimit: int 
   the host under stdoutTruncated or stderrTruncated. Output that is not valid UTF-8 is shown with replacement
   characters and flagged stdoutInvalidUTF8 or stderrInvalidUTF8.
 
-  Returns one result per host: host, jobID, state (completed, failed, running, cancelled, or lost when the runner
-  died without recording a finish), started, finished, skipped (entries never run), and steps (exitCode, stdout,
+  Returns one result per host: host, jobID, state (completed, failed, running, cancelled, or lost when the job's
+  supervisor died without recording a finish), started, finished, entries, skipped (entries never run), and steps (exitCode, stdout,
   stderr per entry run; exitCode is null while an entry runs). A host that cannot be reached, or whose job cannot
   start, returns error instead, with jobID when the job had started."""
   if not hosts or len(set(hosts)) != len(hosts):
@@ -148,6 +154,9 @@ def run(hosts: list[str], commands: list[str], wait: int = 60, outputLimit: int 
     try:
       jobName = jobs.start(commands)
       return jobs.read(jobName, wait, outputLimit)
+    except EntriesRejected as error:
+      log.warning("run on %s refused: entries do not parse", jobs.host.name)
+      return {"host": jobs.host.name, "error": str(error)}
     except hostFailures as error:
       log.warning("run on %s failed: %s", jobs.host.name, error)
       result = {"host": jobs.host.name, "error": str(error)}
@@ -174,7 +183,8 @@ def getJob(jobID: str, wait: int = 0, outputLimit: int = defaultOutputLimit) -> 
 
 @server.tool()
 def listJobs(host: str) -> list[dict]:
-  """Jobs kept on a host (finished jobs are pruned after 7 days): jobID, state, started, finished, entries."""
+  """Jobs kept on a host: jobID, state, started, finished, entries. Starting a job on a host removes its jobs that
+  finished more than 7 days ago, and lost jobs whose folders are that old."""
   jobs = jobsOn(resolveHost(host))
   try:
     return jobs.list()
@@ -184,7 +194,8 @@ def listJobs(host: str) -> list[dict]:
 
 @server.tool()
 def cancelJob(jobID: str) -> dict:
-  """Stops a running job: SIGTERM to its whole process group, SIGKILL after 10 seconds if anything ignores it.
+  """Stops a running job: SIGTERM to its process group, then SIGKILL after 10 seconds if any of the group remains.
+  A command run through sudo is in its own group; sudo passes SIGTERM on to it, but SIGKILL cannot be passed on.
   Returns the job's state and exit codes; the stopped entry shows 143, or null when it had to be killed."""
   jobs, jobName = parseJobID(jobID)
   try:
@@ -211,8 +222,10 @@ def getFile(host: str, remotePath: str, localPath: str, overwrite: bool = False,
 def putFile(host: str, localPath: str, remotePath: str, overwrite: bool = False, sudo: bool = False) -> dict:
   """Copies a file from this workstation to a host. localPath must be absolute; remotePath is absolute, or relative
   to Claude's home (~/ works), and its folder must already exist. An existing remotePath is replaced only with
-  overwrite. Without sudo the file is written as Claude's account. With sudo it is written as root: an existing file
-  keeps its owner and mode, a new one is root's with mode 644 (set others with run). Returns host, remotePath,
+  overwrite. The file is written beside the target under a temporary name and renamed into place, so a failed
+  transfer leaves the old file; a symlink is followed to the file it names. Without sudo the file is written as
+  Claude's account and an existing file keeps its mode. With sudo it is written as root: an existing file keeps its
+  owner and mode, a new one is root:root with mode 644 (change either with run). Returns host, remotePath,
   localPath, bytes."""
   connection = connectionTo(resolveHost(host))
   try:

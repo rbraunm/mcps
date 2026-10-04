@@ -18,7 +18,11 @@ class BoundedTextTests(unittest.TestCase):
   def testCharacterSplitAtTheCutsIsDroppedNotFlagged(self):
     data = "x\u00e9".encode("utf-8") + b"-" * 50 + "\u00e9y".encode("utf-8")
     text, isTruncated, isValid = bounded(data, 4)
-    self.assertEqual((text, isTruncated, isValid), ("x\n[facet: 52 bytes omitted]\ny", True, True))
+    self.assertEqual((text, isTruncated, isValid), ("x\n[facet: 54 bytes omitted]\ny", True, True))
+
+  def testRunningStreamTruncatedMidCharacterAtItsEndIsNotFlagged(self):
+    data = b"a" * 20 + "\u00e9".encode("utf-8")[:1]
+    self.assertEqual(bounded(data, 8, complete=False), ("aaaa\n[facet: 14 bytes omitted]\naaa", True, True))
 
   def testInvalidBytesAreReplacedAndFlagged(self):
     self.assertEqual(bounded(b"ok \xff\xfe bad\n", 64), ("ok \ufffd\ufffd bad\n", False, False))

@@ -28,16 +28,26 @@ Linux hosts only so far; Windows (WinRM) is next.
 Every `run` is a job on the host, so nothing is lost when a tool call ends, Claude Code moves it to the
 background, or the server restarts:
 
-1. One SSH command writes the entries and a runner script into `~/.facet/jobs/<jobName>/` (mode 700), checks every
-   entry with `<shell> -n`, and refuses to start if any entry does not parse.
-2. The runner starts in its own session (`setsid`, stdin and terminal detached), sources each entry in one shell
-   with its stdout, stderr, and exit code going to `<n>.stdout`, `<n>.stderr`, `<n>.exit`, and stops after the first
-   entry that exits non-zero.
-3. facet reads the folder over SFTP. The state comes from the files: `finished` and the exit codes give completed or
-   failed, `cancelled` gives cancelled, and an unfinished job whose runner process is gone is lost.
+1. One SSH command writes the entries and two scripts into `~/.facet/jobs/<jobName>/` (mode 700), checks every
+   entry with `<shell> -n` (`bash -O extglob -n` on bash hosts), and refuses to start if any entry does not parse.
+2. The supervisor (`runner.sh`) starts in its own session (`setsid -f`, stdin and terminal detached), restores the
+   caller's umask, and runs the entries shell (`entries.sh`). That shell starts in Claude's home with no positional
+   parameters, sources each entry with its stdout, stderr, and exit code going to `<n>.stdout`, `<n>.stderr`,
+   `<n>.exit`, and stops after the first entry that exits non-zero. Shell state, including options like `set -e`,
+   carries from entry to entry.
+3. When the entries shell ends, the supervisor records the exit code of an entry that ended it without being
+   recorded (`exit`, `exec`, a fatal signal) and writes `finished`. Entries run outside the supervisor's shell, so
+   their traps and `exec` cannot stop the bookkeeping.
+4. facet reads the folder over SFTP. It checks whether the supervisor is alive before listing the folder:
+   `cancelled` gives cancelled, `finished` and the exit codes give completed or failed, and an unfinished job is
+   running while its supervisor lives and lost otherwise.
 
-`cancelJob` sends SIGTERM to the job's process group (the runner records 143 for the entry it stopped) and SIGKILL
-after 10 seconds. Starting a job prunes that host's jobs that finished more than 7 days ago.
+`cancelJob` first confirms that the recorded pid is still this job's supervisor (its `/proc/<pid>/cmdline` names
+the job), so a pid reused after a reboot is never signalled. It then sends SIGTERM to the job's process group
+(the stopped entry records 143) and, if any of the group is still there after 10 seconds, SIGKILL. A command run
+through sudo sits in its own group: sudo passes SIGTERM on to it but cannot pass on SIGKILL.
+
+Starting a job prunes that host's jobs that finished more than 7 days ago, and lost jobs whose folders are that old.
 
 A job ID is `<host>/<jobName>`; facet keeps no job records of its own.
 
@@ -55,11 +65,12 @@ to Claude's home (`~/` works); a local path must be absolute. Neither replaces a
 
 | | Without `sudo` | With `sudo` |
 |---|---|---|
-| `getFile` | SFTP as Claude's account | `cat` as root, streamed over the SSH channel |
-| `putFile` | SFTP as Claude's account; the remote folder must exist | SFTP into `~/.facet/uploads`, then `cp` as root: an existing file keeps its owner and mode, a new one is `root:root 644` |
+| `getFile` | SFTP as Claude's account | `stat` then `cat` as root, streamed over the SSH channel |
+| `putFile` | SFTP to a temporary name beside the target, then renamed over it; an existing file keeps its mode | SFTP into `~/.facet/uploads`, then as root into a temporary file beside the target, renamed over it; an existing file keeps its owner and mode, a new one is `root:root 644` |
 
-A download lands under a temporary name beside `localPath` and is moved into place whole, so a failed transfer
-leaves the old file (or nothing). Missing local folders are created. Sizes are checked after every transfer.
+Both directions write a temporary file and move it into place whole, so a failed transfer leaves the old file (or
+nothing). A remote symlink is followed to the file it names. Missing local folders are created; a remote folder
+must exist. Sizes are checked before the file moves into place.
 
 ## Inventory
 

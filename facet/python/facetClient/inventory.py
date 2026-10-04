@@ -87,12 +87,19 @@ def parseHost(name, fields):
 
 def parseInventory(text):
   """Returns {name: Host} from the inventory's YAML text."""
-  document = yaml.load(text, Loader=uniqueKeyLoader)
+  try:
+    document = yaml.load(text, Loader=uniqueKeyLoader)
+  except yaml.YAMLError as error:
+    raise InventoryError(f"not valid YAML: {error}") from error
   if not isinstance(document, dict) or not document:
     raise InventoryError("the inventory must be a non-empty mapping of host name to fields")
   return {name: parseHost(name, fields) for name, fields in document.items()}
 
 
 def loadInventory(path):
-  with open(path, encoding="utf-8") as inventoryFile:
-    return parseInventory(inventoryFile.read())
+  with open(path, "rb") as inventoryFile:
+    content = inventoryFile.read()
+  try:
+    return parseInventory(content.decode("utf-8"))
+  except UnicodeDecodeError as error:
+    raise InventoryError(f"not UTF-8: {error}") from error
