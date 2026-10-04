@@ -14,7 +14,7 @@ can import `facetClient`.
 
 | Tool | Does |
 |---|---|
-| `listHosts` | The inventory, with each host's transport, credential entry, and whether that entry exists |
+| `listHosts` | The inventory, with each host's transport, credential entry, and whether that entry exists (`credentialStored`; a domain member shares the domain entry) |
 | `run` | Starts a job of shell entries on one or more hosts in parallel and waits up to `wait` seconds for it |
 | `getJob` | A job's state and output, waiting up to `wait` seconds for it to finish |
 | `listJobs` | The jobs kept on a host |
@@ -55,18 +55,32 @@ sits in its own group: sudo passes SIGTERM on to it but cannot pass on SIGKILL.
    supervisor into `%LOCALAPPDATA%\facet\jobs\<jobName>\` of Claude's profile, parses every entry with the
    PowerShell parser, and starts the supervisor through `Win32_Process.Create` (hidden). A process started inside
    the WinRM shell would be killed when the shell closes; one started through WMI is not.
-2. The supervisor (`runner.ps1`) starts the entries script in a separate PowerShell with no window and waits for
-   it. The entries script dot-sources each entry in one session, starting in Claude's profile folder, and routes
-   its streams: output objects are formatted as text into `<n>.stdout`; PowerShell errors, warnings, verbose, and
-   debug records, and native programs' stderr go to `<n>.stderr`.
-3. An entry fails (exit 1) when it throws or writes a PowerShell error. Otherwise its exit code is the last native
-   program's `$LASTEXITCODE`. A native program's stderr is not a failure: git, robocopy, and the like write progress
-   there. `exit N` in an entry ends the job with N, which the supervisor records.
-4. facet reads the job in one WinRM call that waits on the host and returns the state, texts, sizes, and the exact
-   output ranges facet shows.
+2. The supervisor (`runner.ps1`) starts the entries script in a separate PowerShell with no window, stdin closed,
+   stderr redirected (only then does PowerShell's host write error records to the standard error handle), and its
+   working folder in Claude's profile, and waits for it. Anything written outside an entry lands in `entries.log`.
+3. The entries script sets the console encoding to UTF-8 and dot-sources each entry in one session. For each entry
+   it points the process's standard error handle at `<n>.stderr`, so native programs write their stderr straight
+   there and PowerShell's own error records follow; native stderr never becomes a PowerShell error record, so
+   `$ErrorActionPreference = 'Stop'` cannot kill a program for writing progress there. Output objects (an error
+   record emitted as output included) are formatted as text into `<n>.stdout`, as is `Write-Host`; warnings,
+   verbose, and debug records go to `<n>.stderr`. Output written to the console directly (`Out-Host`,
+   `$Host.UI`, `[Console]::WriteLine`) is not captured.
+4. An entry fails (exit 1) when an error escapes it: a `throw`, or any error under
+   `$ErrorActionPreference = 'Stop'`. Other PowerShell errors are reported on stderr without failing it, as in
+   PowerShell. Otherwise its exit code is the last native program's `$LASTEXITCODE`. `break` or `continue` at an
+   entry's top level ends that entry. `exit N` ends the entry with N (PowerShell ends only the dot-sourced file),
+   so only a non-zero N stops the job.
+5. facet polls the job with short WinRM calls (one snapshot returns the state, texts, sizes, and the exact output
+   ranges it shows), so a wait never holds up a cancel or a file transfer to the same host.
 
-`cancelJob` confirms the supervisor's pid still names the job, then kills the entries' process tree at once
-(Windows has no polite stop for a console process tree); the supervisor records the finish.
+`cancelJob` confirms the supervisor's pid still names the job, stops the entries' process tree at once (Windows has
+no polite stop for a console process tree; the stopped entry shows -1), and lets the supervisor record the finish.
+A supervisor that has not started 60 seconds after `Win32_Process.Create` is stopped and its folder removed, so a
+failed start never runs later.
+
+A cached WinRM shell idle for more than 5 minutes is checked with the host before reuse and replaced when the host
+has dropped it (its idle timeout is 2 hours; a reboot drops it too). A command interrupted by a transport failure is
+never resent, since it may have run.
 
 **Both**
 
@@ -93,7 +107,9 @@ created; a remote folder must exist.
 | `getFile` | SFTP as Claude's account | `stat` then `cat` as root, streamed over the SSH channel | 256 KiB base64 chunks over WinRM |
 | `putFile` | SFTP to a temporary name beside the target, renamed over it; an existing file keeps its mode | SFTP into `~/.facet/uploads`, then as root into a temporary file beside the target, renamed over it; an existing file keeps its owner and mode, a new one is `root:root 644` | chunks into a temporary file beside the target, which takes the existing file's ACL and is moved over it |
 
-A Linux symlink is followed to the file it names. On Windows, `sudo` is refused (Claude's account is an
+A symlink is followed to the file it names, on both systems. On Windows an overwrite uses `File.Replace`, which
+swaps the file in one step and keeps the target's ACL and attributes; a download fails if the file's size or write
+time changed during the transfer. On Windows, `sudo` is refused (Claude's account is an
 administrator), and a share path is refused: a WinRM session cannot reach another machine (no second hop).
 
 ## Enrollment
@@ -105,7 +121,7 @@ travels as data (stdin for sudo, PSRP parameters on Windows), never as a command
 | Host | What enrollment does | Saved as |
 |---|---|---|
 | Linux, no domain | Logs in with the owner's entry (`ssh/<address>`, or `proxmoxProvision/<address>`, whose `root@pam` is the Linux root) and runs an uploaded script as root, directly or through `sudo -S` with the owner's password on stdin: installs `sudo` with `apt-get` when missing (Proxmox VE ships without it), creates the local `claude` account with a new ed25519 key as its only authorized key, and installs `/etc/sudoers.d/claude` (`NOPASSWD: ALL`) after `visudo -c`. Then logs in as `claude` and checks `sudo -n` gives root. | `claude/<address>`, user `claude`, the private key |
-| Windows domain controller, before the domain is enrolled | With the owner's domain admin login over WinRM: creates (or resets) the domain account `claude` in the `Service Accounts` OU (password never expires, since the domain's passwords expire), adds it to Domain Admins and, when it exists, Server Admins (the group the Linux domain members admit). Logs in as it and checks it is an elevated administrator, saves it, then deletes the owner's entry. | `claude/<domain>`, user `claude@<domain>`, the password |
+| Windows domain controller, given the owner's domain admin login | Over WinRM: creates the domain account `claude`, or resets its password to rotate or repair it, in the one OU named `Service Accounts` (moving it there if needed; no such OU is an error), with a password that never expires (the domain's passwords expire), in Domain Admins and, when it exists, Server Admins (the group the Linux domain members admit). Logs in as it and checks it is an elevated administrator, saves it, then deletes the owner's entry. | `claude/<domain>`, user `claude@<domain>`, the password |
 | Windows domain member | Nothing to create; logs in with `claude/<domain>` and checks it is an elevated administrator. | (the domain entry) |
 | Linux domain member | Through the owner's login as root: checks sssd resolves `claude@<domain>` to the same account as `claude`, and installs `/etc/sudoers.d/claude`. Then logs in with the domain password and checks `sudo -n`. | (the domain entry) |
 | Windows, no domain | With the owner's administrator login over WinRM: creates (or resets) a local `claude` administrator and sets `LocalAccountTokenFilterPolicy` so a local administrator is elevated over WinRM. Logs in as it and checks. | `claude/<address>`, user `claude`, the password |

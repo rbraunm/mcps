@@ -19,6 +19,11 @@ class CheckedRemotePathTests(unittest.TestCase):
       with self.assertRaises(FileTransferError):
         windowsFiles.checkedRemotePath(path)
 
+  def testProfilePrefixCannotSmuggleASharePathOrDrive(self):
+    for path in ("~\\\\zircon\\share\\a.txt", "~/\\\\zircon\\share", "~\\C:\\Windows\\win.ini", "~\\"):
+      with self.assertRaises(FileTransferError):
+        windowsFiles.checkedRemotePath(path)
+
 
 class TransferTests(unittest.TestCase):
   def setUp(self):

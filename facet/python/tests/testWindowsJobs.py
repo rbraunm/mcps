@@ -57,12 +57,40 @@ class WindowsJobTests(unittest.TestCase):
     self.assertEqual((result["state"], self.outputs(result)),
       ("completed", [(0, "", ""), (0, "", ""), (0, "hello from work", "")]))
 
-  def testPowerShellErrorFailsTheEntryAndStopsTheJob(self):
-    result = self.runJob(["'first'", "Write-Error 'oops'\n'after the error'", "'never'"])
+  def testNonTerminatingErrorIsReportedButOnlyAnEscapingErrorFailsTheEntry(self):
+    result = self.runJob(["Write-Error 'reported'\n'after the error'", "$ErrorActionPreference = 'Stop'",
+      "Write-Error 'oops'\n'never printed'", "'never'"])
     self.assertEqual((result["state"], result["skipped"]), ("failed", 1))
-    self.assertEqual(self.outputs(result)[0], (0, "first", ""))
-    exitCode, stdout, stderr = self.outputs(result)[1]
-    self.assertEqual((exitCode, stdout, stderr.splitlines()[0].endswith("2.ps1 : oops")), (1, "after the error", True))
+    first, second, third = self.outputs(result)
+    self.assertEqual((first[0], first[1], "reported" in first[2]), (0, "after the error", True))
+    self.assertEqual(second, (0, "", ""))
+    self.assertEqual((third[0], third[1], "oops" in third[2]), (1, "", True))
+
+  def testNativeStderrUnderStopIsReportedAndTheProgramFinishes(self):
+    result = self.runJob(["$ErrorActionPreference = 'Stop'\ncmd /c \"echo progress 1>&2 & echo out & exit 0\""])
+    self.assertEqual(self.outputs(result), [(0, "out", "progress")])
+
+  def testCaughtErrorRecordIsOutputNotFailure(self):
+    result = self.runJob(["try { Get-Item C:\\nothing-here -ErrorAction Stop } catch { $_.Exception.Message }"])
+    self.assertEqual((result["state"], result["steps"][0]["exitCode"], "nothing-here" in result["steps"][0]["stdout"]),
+      ("completed", 0, True))
+
+  def testStdinIsClosedSoPromptsDoNotHang(self):
+    result = self.runJob(["cmd /c \"set /p answer=question: & echo got [%answer%]\""], wait=30)
+    self.assertEqual((result["state"], "got" in result["steps"][0]["stdout"]), ("completed", True))
+
+  def testBreakEndsOnlyItsEntry(self):
+    result = self.runJob(["1..3 | ForEach-Object { if ($_ -eq 2) { break }; \"item $_\" }\n'after break'", "'next entry'"])
+    self.assertEqual(self.outputs(result), [(0, "item 1", ""), (0, "next entry", "")])
+
+  def testExitZeroEndsOnlyItsEntry(self):
+    result = self.runJob(["'a'; exit 0; 'skipped'", "'b ran'"])
+    self.assertEqual((result["state"], self.outputs(result)), ("completed", [(0, "a", ""), (0, "b ran", "")]))
+
+  def testNoNewlineHostWritesJoinNativeUTF8DecodesAndNativesStartInHome(self):
+    result = self.runJob(["Write-Host -NoNewline 'ab'; Write-Host 'cd'", "cmd /c echo caf\u00e9",
+      "[System.IO.Directory]::GetCurrentDirectory() -eq (Resolve-Path $HOME).Path"])
+    self.assertEqual(self.outputs(result), [(0, "abcd", ""), (0, "caf\u00e9", ""), (0, "True", "")])
 
   def testNativeStderrIsOutputNotFailureButNativeExitCodeIs(self):
     result = self.runJob(["cmd /c \"echo progress 1>&2 & exit 0\"", "cmd /c exit 3", "'never'"])

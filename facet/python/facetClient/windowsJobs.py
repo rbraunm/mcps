@@ -2,10 +2,14 @@
 import base64
 import json
 import logging
+import time
 
-from facetClient.linuxJobs import JobError, EntriesRejected, newJobName, readJob, retentionMinutes, validateJobName
+from facetClient.linuxJobs import (EntriesRejected, JobError, jobNamePattern, newJobName, readJob, retentionMinutes,
+  validateJobName)
 
+pollSeconds = 1
 cancelGraceSeconds = 10
+supervisorStartSeconds = 60
 log = logging.getLogger(__name__)
 
 recordFunction = r"""
@@ -17,49 +21,71 @@ function Write-FacetRecord([string]$name, [string]$value) {
 }
 """
 
+# Native programs write stderr straight to the entry's file through the process's standard error handle. Merging
+# PowerShell's error stream instead would turn each native stderr line into an error record, and under
+# $ErrorActionPreference = 'Stop' the first one would kill the program.
 entriesScript = r"""param([string]$facetJobDirectory, [string]$facetHome, [int]$facetEntryCount)
 """ + recordFunction + r"""
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class FacetStandardHandle {
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetStdHandle(int which, IntPtr handle);
+  [DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int which);
+  [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetHandleInformation(IntPtr handle, int mask, int flags);
+}
+"@
+[Console]::OutputEncoding = $facetEncoding
+$facetStandardError = [FacetStandardHandle]::GetStdHandle(-12)
+function Invoke-FacetEntry([string]$facetEntryPath) {
+  do { . $facetEntryPath } while ($false)
+}
 Set-Location -LiteralPath $facetHome
 for ($facetEntry = 1; $facetEntry -le $facetEntryCount; $facetEntry++) {
   $facetOut = New-Object System.IO.StreamWriter((Join-Path $facetJobDirectory "$facetEntry.stdout"), $false, $facetEncoding)
-  $facetErr = New-Object System.IO.StreamWriter((Join-Path $facetJobDirectory "$facetEntry.stderr"), $false, $facetEncoding)
   $facetOut.AutoFlush = $true
+  $facetErrorFile = [System.IO.File]::Open((Join-Path $facetJobDirectory "$facetEntry.stderr"), 'Create', 'Write', 'ReadWrite')
+  $facetErrorHandle = $facetErrorFile.SafeFileHandle.DangerousGetHandle()
+  if (-not [FacetStandardHandle]::SetHandleInformation($facetErrorHandle, 1, 1)) { throw 'SetHandleInformation failed' }
+  if (-not [FacetStandardHandle]::SetStdHandle(-12, $facetErrorHandle)) { throw 'SetStdHandle failed' }
+  $facetErr = New-Object System.IO.StreamWriter($facetErrorFile, $facetEncoding)
   $facetErr.AutoFlush = $true
   $global:LASTEXITCODE = 0
-  $facetFailed = $false
+  $facetThrown = $false
   try {
-    . (Join-Path $facetJobDirectory "$facetEntry.ps1") *>&1 | ForEach-Object {
-      if ($_ -is [System.Management.Automation.ErrorRecord]) {
-        if ($_.FullyQualifiedErrorId -like 'NativeCommandError*') {
-          $facetErr.WriteLine($_.ToString())
-        } else {
-          $facetFailed = $true
-          $facetErr.WriteLine(($_ | Out-String -Width 4096).TrimEnd())
-        }
-      } elseif ($_ -is [System.Management.Automation.WarningRecord]) {
+    . Invoke-FacetEntry (Join-Path $facetJobDirectory "$facetEntry.ps1") 3>&1 4>&1 5>&1 6>&1 | ForEach-Object {
+      if ($_ -is [System.Management.Automation.WarningRecord]) {
         $facetErr.WriteLine('WARNING: ' + $_.Message)
       } elseif ($_ -is [System.Management.Automation.VerboseRecord] -or $_ -is [System.Management.Automation.DebugRecord]) {
         $facetErr.WriteLine($_.Message)
       } elseif ($_ -is [System.Management.Automation.InformationRecord]) {
-        $facetOut.WriteLine($_.ToString())
+        if ($_.MessageData -is [System.Management.Automation.HostInformationMessage] -and $_.MessageData.NoNewLine) {
+          $facetOut.Write($_.ToString())
+        } else {
+          $facetOut.WriteLine($_.ToString())
+        }
       } else {
         $_
       }
     } | Out-String -Stream -Width 4096 | ForEach-Object { $facetOut.WriteLine($_) }
   } catch {
-    $facetFailed = $true
+    $facetThrown = $true
     $facetErr.WriteLine(($_ | Out-String -Width 4096).TrimEnd())
   } finally {
+    [void][FacetStandardHandle]::SetStdHandle(-12, $facetStandardError)
     $facetOut.Close()
     $facetErr.Close()
   }
-  if ($facetFailed) { $facetStatus = 1 } elseif ($LASTEXITCODE) { $facetStatus = $LASTEXITCODE } else { $facetStatus = 0 }
+  if ($facetThrown) { $facetStatus = 1 } elseif ($LASTEXITCODE) { $facetStatus = $LASTEXITCODE } else { $facetStatus = 0 }
   Write-FacetRecord "$facetEntry.exit" $facetStatus
   if ($facetStatus -ne 0) { exit $facetStatus }
 }
 exit 0
 """
 
+# The entries process starts with stderr redirected: only then does PowerShell's host write error records to the
+# standard error handle, which the entries script points at each entry's file. Anything written outside an entry
+# lands in entries.log.
 runnerScript = r"""param([string]$facetJobDirectory, [string]$facetHome, [int]$facetEntryCount)
 """ + recordFunction + r"""
 function Get-FacetTimestamp { (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
@@ -70,12 +96,18 @@ $startInfo = New-Object System.Diagnostics.ProcessStartInfo
 $startInfo.FileName = 'powershell.exe'
 $startInfo.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$entriesPath`" " +
   "`"$facetJobDirectory`" `"$facetHome`" $facetEntryCount"
+$startInfo.WorkingDirectory = $facetHome
 $startInfo.UseShellExecute = $false
 $startInfo.CreateNoWindow = $true
+$startInfo.RedirectStandardInput = $true
+$startInfo.RedirectStandardError = $true
 $entries = [System.Diagnostics.Process]::Start($startInfo)
+$entries.StandardInput.Close()
+$unattributed = $entries.StandardError.ReadToEndAsync()
 Write-FacetRecord 'entriesPid' $entries.Id
 $entries.WaitForExit()
 $status = $entries.ExitCode
+[System.IO.File]::WriteAllText((Join-Path $facetJobDirectory 'entries.log'), $unattributed.Result, $facetEncoding)
 $last = 0
 for ($entry = 1; $entry -le $facetEntryCount; $entry++) {
   if (Test-Path -LiteralPath (Join-Path $facetJobDirectory "$entry.stdout")) { $last = $entry }
@@ -91,28 +123,50 @@ def encoded(text):
   return base64.b64encode(text.encode("utf-8")).decode("ascii")
 
 
-def isJobProcessFunction():
-  """PowerShell test that a pid is still a process whose command line names the job, not a reused pid."""
-  return r"""
+processFunctions = r"""
 function Test-FacetJobProcess([string]$processID, [string]$jobName) {
   if (-not $processID) { return $false }
   $process = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$processID)"
   return [bool]($process -and $process.CommandLine -and $process.CommandLine.Contains($jobName))
 }
+function Stop-FacetProcessTree([int]$rootID) {
+  $children = @{}
+  foreach ($process in Get-CimInstance Win32_Process) {
+    $children[[int]$process.ParentProcessId] = @($children[[int]$process.ParentProcessId]) + [int]$process.ProcessId
+  }
+  $order = New-Object System.Collections.ArrayList
+  $pending = New-Object System.Collections.Queue
+  $pending.Enqueue($rootID)
+  while ($pending.Count -gt 0) {
+    $current = $pending.Dequeue()
+    [void]$order.Add($current)
+    foreach ($child in @($children[$current])) { if ($child) { $pending.Enqueue($child) } }
+  }
+  $order.Reverse()
+  foreach ($id in $order) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
+  $deadline = (Get-Date).AddSeconds(10)
+  foreach ($id in $order) {
+    while (Get-Process -Id $id -ErrorAction SilentlyContinue) {
+      if ((Get-Date) -gt $deadline) { throw "process $id survived Stop-Process for 10 seconds" }
+      Start-Sleep -Milliseconds 100
+    }
+  }
+}
 """
 
 
 def launcherScript(jobName, entries):
-  """Writes the job folder, refuses entries that do not parse, prunes old jobs, and starts the supervisor."""
+  """Writes the job folder, refuses entries that do not parse, prunes old jobs, and starts the supervisor hidden."""
   entryFiles = ";".join(f"'{index}' = '{encoded(text)}'" for index, text in enumerate(entries, 1))
   return r"""$ErrorActionPreference = 'Stop'
-""" + isJobProcessFunction() + f"""
+""" + processFunctions + f"""
 $jobName = '{jobName}'
 $entryCount = {len(entries)}
 $entrySources = @{{ {entryFiles} }}
 $entriesSource = '{encoded(entriesScript)}'
 $runnerSource = '{encoded(runnerScript)}'
 $retentionMinutes = {retentionMinutes}
+$startSeconds = {supervisorStartSeconds}
 """ + r"""
 $jobs = Join-Path $env:LOCALAPPDATA 'facet\jobs'
 $directory = Join-Path $jobs $jobName
@@ -135,10 +189,10 @@ for ($index = 1; $index -le $entryCount; $index++) {
 }
 if ($rejected.Count -gt 0) {
   Remove-Item -Recurse -Force -LiteralPath $directory
-  return (@{ rejected = $rejected } | ConvertTo-Json -Compress)
+  return (ConvertTo-Json -Compress @{ rejected = $rejected })
 }
 foreach ($old in Get-ChildItem -LiteralPath $jobs -Directory) {
-  if ($old.Name -eq $jobName) { continue }
+  if ($old.Name -eq $jobName -or $old.Name -notmatch '^\d{8}T\d{6}Z-[0-9a-f]{6}$') { continue }
   $finished = Join-Path $old.FullName 'finished'
   if (Test-Path -LiteralPath $finished) {
     $marker = Get-Item -LiteralPath $finished
@@ -162,38 +216,31 @@ if ($created.ReturnValue -ne 0) {
   throw "Win32_Process.Create failed with $($created.ReturnValue)"
 }
 for ($waited = 0; -not (Test-Path -LiteralPath (Join-Path $directory 'pid')); $waited++) {
-  if ($waited -ge 100) { throw 'the job supervisor did not start within 10 seconds' }
+  if ($waited -ge ($startSeconds * 10)) {
+    Stop-FacetProcessTree ([int]$created.ProcessId)
+    Remove-Item -Recurse -Force -LiteralPath $directory
+    throw "the job supervisor did not start within $startSeconds seconds; it was stopped and nothing ran"
+  }
   Start-Sleep -Milliseconds 100
 }
-return (@{ directory = $directory } | ConvertTo-Json -Compress)
+return (ConvertTo-Json -Compress @{ directory = $directory })
 """
 
 
-def snapshotScript(jobName, outputLimit, waitSeconds):
-  """Waits for the job to finish (up to waitSeconds, stopping early if its supervisor is gone), then returns everything
-  readJob needs in one JSON object; stream ranges match boundedText's reads for outputLimit."""
+def snapshotScript(jobName, outputLimit):
+  """Everything readJob needs from the job folder in one JSON object; stream ranges match boundedText's reads."""
   limit = -1 if outputLimit is None else outputLimit
   return r"""$ErrorActionPreference = 'Stop'
-""" + isJobProcessFunction() + f"""
+""" + processFunctions + f"""
 $jobName = '{jobName}'
 $limit = {limit}
-$waitSeconds = {waitSeconds}
 """ + r"""
 $directory = Join-Path (Join-Path $env:LOCALAPPDATA 'facet\jobs') $jobName
-if (-not (Test-Path -LiteralPath $directory)) { return (@{ missing = $true } | ConvertTo-Json -Compress) }
+if (-not (Test-Path -LiteralPath $directory)) { return (ConvertTo-Json -Compress @{ missing = $true }) }
 function Read-FacetText([string]$name) {
   $path = Join-Path $directory $name
   if (Test-Path -LiteralPath $path) { return (Get-Content -LiteralPath $path -Raw).Trim() }
   return $null
-}
-$deadline = (Get-Date).AddSeconds($waitSeconds)
-$nextCheck = (Get-Date).AddSeconds(2)
-while (-not (Test-Path -LiteralPath (Join-Path $directory 'finished')) -and (Get-Date) -lt $deadline) {
-  Start-Sleep -Milliseconds 500
-  if ((Get-Date) -ge $nextCheck) {
-    if (-not (Test-FacetJobProcess (Read-FacetText 'pid') $jobName)) { break }
-    $nextCheck = (Get-Date).AddSeconds(2)
-  }
 }
 $alive = Test-FacetJobProcess (Read-FacetText 'pid') $jobName
 $names = @(Get-ChildItem -LiteralPath $directory -File | ForEach-Object { $_.Name })
@@ -227,8 +274,8 @@ foreach ($name in $names) {
     Add-FacetChunk $name ($size - $half) $half
   }
 }
-return (@{ directory = $directory; alive = $alive; names = $names; texts = $texts; sizes = $sizes; chunks = $chunks } |
-  ConvertTo-Json -Compress -Depth 4)
+return (ConvertTo-Json -Compress -Depth 4 @{ directory = $directory; alive = $alive; names = $names; texts = $texts;
+  sizes = $sizes; chunks = $chunks })
 """
 
 
@@ -265,8 +312,9 @@ class SnapshotFiles:
 
 
 def cancelScript(jobName):
+  """Kills the entries' process tree if the supervisor is still this job's, then lets the supervisor record it."""
   return r"""$ErrorActionPreference = 'Stop'
-""" + isJobProcessFunction() + f"""
+""" + processFunctions + f"""
 $jobName = '{jobName}'
 $graceSeconds = {cancelGraceSeconds}
 """ + r"""
@@ -278,18 +326,18 @@ if (-not (Test-FacetJobProcess $supervisorPid $jobName)) {
   if (Test-Path -LiteralPath (Join-Path $directory 'finished')) { return 'finished' }
   return 'lost'
 }
-$stamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-[System.IO.File]::WriteAllText((Join-Path $directory 'cancelled'), "$stamp`n")
 $entriesPidPath = Join-Path $directory 'entriesPid'
 if (Test-Path -LiteralPath $entriesPidPath) {
   $entriesPid = (Get-Content -LiteralPath $entriesPidPath -Raw).Trim()
-  if (Test-FacetJobProcess $entriesPid $jobName) { & taskkill.exe /T /F /PID $entriesPid | Out-Null }
+  if (Test-FacetJobProcess $entriesPid $jobName) { Stop-FacetProcessTree ([int]$entriesPid) }
 }
+$stamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+[System.IO.File]::WriteAllText((Join-Path $directory 'cancelled'), "$stamp`n")
 for ($waited = 0; $waited -lt ($graceSeconds * 10) -and -not (Test-Path -LiteralPath (Join-Path $directory 'finished')); $waited++) {
   Start-Sleep -Milliseconds 100
 }
 if (-not (Test-Path -LiteralPath (Join-Path $directory 'finished'))) {
-  if (Test-FacetJobProcess $supervisorPid $jobName) { & taskkill.exe /T /F /PID $supervisorPid | Out-Null }
+  if (Test-FacetJobProcess $supervisorPid $jobName) { Stop-FacetProcessTree ([int]$supervisorPid) }
   [System.IO.File]::WriteAllText((Join-Path $directory 'finished'), "$stamp`n")
   return 'killed'
 }
@@ -316,28 +364,33 @@ class WindowsJobs:
     log.info("started job %s with %d entries", self.jobID(jobName), len(entries))
     return jobName
 
-  def snapshot(self, jobName, wait, outputLimit):
-    validateJobName(jobName)
-    snapshot = json.loads(self.connection.runScript(snapshotScript(jobName, outputLimit, wait)))
+  def snapshot(self, jobName, outputLimit):
+    snapshot = json.loads(self.connection.runScript(snapshotScript(jobName, outputLimit)))
     if snapshot.get("missing"):
       raise JobError(f"no job {self.jobID(jobName)}")
     return snapshot
 
   def read(self, jobName, wait, outputLimit):
-    snapshot = self.snapshot(jobName, wait, outputLimit)
-    files = SnapshotFiles(snapshot)
+    """Polls with short calls, so other calls to the host (a cancel, a file) are not held up by the wait."""
+    validateJobName(jobName)
+    deadline = time.monotonic() + wait
+    snapshot = self.snapshot(jobName, None)
+    while "finished" not in snapshot["names"] and snapshot["alive"] and time.monotonic() < deadline:
+      time.sleep(pollSeconds)
+      snapshot = self.snapshot(jobName, None)
+    snapshot = self.snapshot(jobName, outputLimit)
     result = {"host": self.host.name, "jobID": self.jobID(jobName)}
-    result.update(readJob(files, snapshot["directory"], jobName, outputLimit))
+    result.update(readJob(SnapshotFiles(snapshot), snapshot["directory"], jobName, outputLimit))
     log.info("job %s is %s", self.jobID(jobName), result["state"])
     return result
 
   def list(self):
-    names = json.loads(self.connection.runScript(r"""
+    names = json.loads(self.connection.runScript(r"""$ErrorActionPreference = 'Stop'
 $jobs = Join-Path $env:LOCALAPPDATA 'facet\jobs'
 if (-not (Test-Path -LiteralPath $jobs)) { return '[]' }
 ConvertTo-Json -Compress @(Get-ChildItem -LiteralPath $jobs -Directory | ForEach-Object { $_.Name })"""))
     jobs = []
-    for jobName in sorted(name for name in names if name):
+    for jobName in sorted(name for name in names if name and jobNamePattern.match(name)):
       summary = self.read(jobName, 0, None)
       jobs.append({"jobID": summary["jobID"], "state": summary["state"], "started": summary["started"],
         "finished": summary.get("finished"), "entries": summary["entries"]})

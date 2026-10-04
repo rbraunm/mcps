@@ -1,4 +1,5 @@
 """The facet MCP server: runs commands on the home lab's hosts as Claude's account."""
+import atexit
 import logging
 import logging.handlers
 import os
@@ -44,7 +45,8 @@ def configureLogging(logDirectory):
   rootLogger = logging.getLogger()
   rootLogger.addHandler(handler)
   rootLogger.setLevel(logging.INFO)
-  logging.getLogger("paramiko").setLevel(logging.WARNING)
+  for noisyLogger in ("paramiko", "pypsrp", "spnego", "urllib3"):
+    logging.getLogger(noisyLogger).setLevel(logging.WARNING)
 
 
 inventoryPath = requiredSetting("facetInventory")
@@ -84,11 +86,26 @@ def connectionTo(host):
     raise ToolError(f"{host.name} is an appliance; facet has no access to it")
   with connectionsLock:
     existing = connections.get(host.name)
-    if existing is None or existing.host != host:
-      if existing is not None:
-        existing.close()
-      connections[host.name] = WinRMConnection(host) if host.operatingSystem == "windows" else SSHConnection(host)
-    return connections[host.name]
+    if existing is not None and existing.host == host:
+      return existing
+    connection = WinRMConnection(host) if host.operatingSystem == "windows" else SSHConnection(host)
+    connections[host.name] = connection
+  if existing is not None:
+    existing.close()
+  return connection
+
+
+def forgetConnection(name):
+  with connectionsLock:
+    existing = connections.pop(name, None)
+  if existing is not None:
+    existing.close()
+
+
+@atexit.register
+def closeConnections():
+  for name in list(connections):
+    forgetConnection(name)
 
 
 def jobsOn(host):
@@ -117,10 +134,11 @@ def validateOutputLimit(outputLimit):
 @server.tool()
 def listHosts() -> list[dict]:
   """The inventory: each host's address, os, shell, domain, purpose, how facet reaches it, the Credential Manager
-  entry holding Claude's login, and whether that entry exists (enrolled)."""
+  entry holding Claude's login, and whether that entry exists (credentialStored). A domain member shares the domain
+  entry, so its credentialStored says nothing about whether that host itself was enrolled."""
   return [{"name": host.name, "address": host.address, "os": host.operatingSystem, "shell": host.shell,
     "domain": host.domain, "purpose": host.purpose, "transport": host.transport, "credential": host.credentialTarget,
-    "enrolled": host.credentialTarget is not None and hasGenericCredential(host.credentialTarget)}
+    "credentialStored": host.credentialTarget is not None and hasGenericCredential(host.credentialTarget)}
     for host in inventory().values()]
 
 
@@ -138,9 +156,13 @@ def run(hosts: list[str], commands: list[str], wait: int = 60, outputLimit: int 
   earlier stops; set -e carries into later entries). Entries may set traps or exec; the bookkeeping is outside
   their shell.
 
-  Windows: PowerShell 5.1 as an administrator. An entry fails (exit 1) when it throws or writes a PowerShell error;
-  otherwise its exit code is the last native program's $LASTEXITCODE. A native program's stderr is reported as
-  stderr but is not a failure. Objects are formatted as text; warnings go to stderr. exit N ends the job with N.
+  Windows: PowerShell 5.1 as an administrator, stdin closed. An entry fails (exit 1) when an error escapes it: a
+  throw, or any error under $ErrorActionPreference = 'Stop'. Other PowerShell errors are reported on stderr without
+  failing it, as in PowerShell. Otherwise its exit code is the last native program's $LASTEXITCODE. A native
+  program's stderr goes to stderr and never fails the entry, even under 'Stop'. Objects are formatted as text;
+  warnings go to stderr; break or continue at an entry's top level ends that entry. exit N ends the entry with N, so
+  only a non-zero N stops the job. Output written to the console directly (Out-Host, $Host.UI, [Console]::WriteLine)
+  is not captured: return objects or use Write-Output or Write-Host.
 
   Waits up to wait seconds (0 to 1500). A job still running then comes back with state running and keeps going on
   the host; follow it with getJob. Each entry's stdout and stderr come back as at most outputLimit bytes: the whole
@@ -208,7 +230,8 @@ def cancelJob(jobID: str) -> dict:
   """Stops a running job and returns its state and exit codes. Linux: SIGTERM to its process group, then SIGKILL
   after 10 seconds if any of the group remains; the stopped entry shows 143, or null when it had to be killed. A
   command run through sudo is in its own group; sudo passes SIGTERM on to it, but SIGKILL cannot be passed on.
-  Windows: the entries' process tree is killed at once (Windows has no polite stop for it)."""
+  Windows: the entries' process tree is stopped at once (Windows has no polite stop for it); the stopped entry
+  shows -1."""
   jobs, jobName = parseJobID(jobID)
   try:
     return jobs.cancel(jobName)
@@ -242,8 +265,8 @@ def putFile(host: str, localPath: str, remotePath: str, overwrite: bool = False,
   overwrite. The file is written beside the target under a temporary name and renamed into place, so a failed
   transfer leaves the old file; a symlink is followed to the file it names. Without sudo the file is written as
   Claude's account and an existing file keeps its mode. With sudo it is written as root: an existing file keeps its
-  owner and mode, a new one is root:root with mode 644 (change either with run). On Windows the file is written by
-  Claude's administrator account and an existing file's ACL is copied to its replacement; sudo is refused. Returns
+  owner and mode, a new one is root:root with mode 644 (change either with run). On Windows an existing file is
+  replaced in one step (File.Replace keeps its ACL and attributes), a symbolic link is followed, and sudo is refused. Returns
   host, remotePath, localPath, bytes."""
   target = resolveHost(host)
   connection = connectionTo(target)
@@ -274,13 +297,16 @@ def enrollOnHost(host, ownerCredential):
     return linuxEnrollment.enrollDomainLinux(host, ownerLogin(host, ownerCredential), ownerCredential)
   if host.operatingSystem == "windows" and not host.domain:
     return windowsEnrollment.enrollStandalone(host, ownerLogin(host, ownerCredential), ownerCredential)
-  if host.operatingSystem == "windows" and hasGenericCredential(host.credentialTarget):
-    return windowsEnrollment.verifyDomainMember(host)
-  if host.operatingSystem == "windows":
+  if host.operatingSystem == "windows" and ownerCredential:
     result = windowsEnrollment.enrollDomain(host, ownerLogin(host, ownerCredential), ownerCredential)
     deleteGenericCredential(ownerCredential)
     result["deletedOwnerCredential"] = ownerCredential
     return result
+  if host.operatingSystem == "windows" and hasGenericCredential(host.credentialTarget):
+    return windowsEnrollment.verifyDomainMember(host)
+  if host.operatingSystem == "windows":
+    raise ToolError(f"{host.credentialTarget} does not exist yet; enroll the domain on its controller with the "
+      "owner's domain admin login as ownerCredential")
   raise ToolError(f"{host.name} ({host.operatingSystem}) cannot be enrolled")
 
 
@@ -296,10 +322,10 @@ def enrollHost(host: str, ownerCredential: str = "") -> dict:
   sudo, confirms it, and saves the key as claude/<address>. A never-seen host key is trusted and recorded; a
   changed one is refused.
 
-  Windows domain controller, before the domain is enrolled: with the owner's domain admin login, creates (or resets)
-  the domain account claude in the Service Accounts OU (password never expires) in Domain Admins and Server Admins,
-  confirms it, saves it as claude/<domain>, and deletes the owner's entry. Windows domain member afterwards: no
-  ownerCredential; confirms the domain account is an administrator there.
+  Windows domain controller, given the owner's domain admin login: creates the domain account claude, or resets its
+  password (to rotate or repair it), in the one OU named Service Accounts (password never expires), in Domain Admins
+  and Server Admins; confirms it, saves it as claude/<domain>, and deletes the owner's entry. Windows domain member
+  without ownerCredential: confirms the domain account is an administrator there.
 
   Linux domain member: through the owner's login as root, gives the domain account passwordless sudo, then confirms
   it logs in with claude/<domain>. Windows outside a domain: through the owner's administrator login, creates (or
@@ -312,8 +338,5 @@ def enrollHost(host: str, ownerCredential: str = "") -> dict:
     result = enrollOnHost(target, ownerCredential)
   except hostFailures as error:
     raise ToolError(str(error)) from error
-  with connectionsLock:
-    existing = connections.pop(target.name, None)
-  if existing is not None:
-    existing.close()
+  forgetConnection(target.name)
   return result

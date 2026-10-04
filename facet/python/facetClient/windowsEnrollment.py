@@ -34,12 +34,13 @@ if ((Get-CimInstance Win32_ComputerSystem).DomainRole -lt 4) { throw 'this host 
 Import-Module ActiveDirectory
 $domain = Get-ADDomain
 $serviceOUs = @(Get-ADOrganizationalUnit -Filter "Name -eq 'Service Accounts'")
-if ($serviceOUs.Count -gt 1) { throw 'more than one OU is named Service Accounts' }
-$path = if ($serviceOUs.Count -eq 1) { $serviceOUs[0].DistinguishedName } else { $domain.UsersContainer }
+if ($serviceOUs.Count -ne 1) { throw "expected one OU named Service Accounts for Claude's account, found $($serviceOUs.Count)" }
+$path = $serviceOUs[0].DistinguishedName
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
 $user = Get-ADUser -Filter "SamAccountName -eq 'claude'"
 $created = -not $user
 if ($user) {
+  if ($user.DistinguishedName -notlike "*,$path") { Move-ADObject -Identity $user -TargetPath $path }
   Set-ADAccountPassword -Identity $user -Reset -NewPassword $secure
   Set-ADUser -Identity $user -PasswordNeverExpires $true
   Enable-ADAccount -Identity $user
