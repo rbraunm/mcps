@@ -40,7 +40,8 @@ shell and does the bookkeeping, so nothing an entry does (traps, `exec`, `exit`)
    `<n>.exit`, and stops after the first entry that exits non-zero. Shell state, including options like `set -e`,
    carries from entry to entry.
 3. When the entries shell ends, the supervisor records the exit code of an entry that ended it without being
-   recorded (`exit`, `exec`, a fatal signal) and writes `finished`.
+   recorded (`exit`, `exec`, a fatal signal) and writes `finished`. An entry's `trap ... EXIT` runs when the entries
+   shell ends, after the entry's output capture has closed, so whatever the trap prints is not in the job's output.
 4. facet reads the folder over SFTP, checking whether the supervisor is alive before listing the folder.
 
 `cancelJob` first confirms the recorded pid is still this job's supervisor (its `/proc/<pid>/cmdline` names the
