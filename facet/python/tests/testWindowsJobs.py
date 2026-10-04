@@ -75,10 +75,10 @@ class WindowsJobTests(unittest.TestCase):
     self.assertEqual((exited["state"], exited["skipped"], self.outputs(exited)), ("failed", 1, [(7, "before", "")]))
 
   def testObjectsHostWarningsAndUnicodeBecomeText(self):
-    result = self.runJob(["[pscustomobject]@{ Name = 'café'; Size = 42 } | Format-Table -AutoSize",
+    result = self.runJob(["[pscustomobject]@{ Name = 'caf\u00e9'; Size = 42 } | Format-Table -AutoSize",
       "Write-Host 'from host'; Write-Warning 'careful'"])
     table, host = result["steps"]
-    self.assertEqual(table["stdout"].split(), ["Name", "Size", "----", "----", "café", "42"])
+    self.assertEqual(table["stdout"].split(), ["Name", "Size", "----", "----", "caf\u00e9", "42"])
     self.assertEqual((host["stdout"].strip(), host["stderr"].strip()), ("from host", "WARNING: careful"))
 
   def testEntriesThatDoNotParseAreAllReportedAndNothingRuns(self):
