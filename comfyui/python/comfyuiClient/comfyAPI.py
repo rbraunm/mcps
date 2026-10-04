@@ -47,10 +47,12 @@ class ComfyClient:
   def send(self, method, path, payload=None, timeoutSeconds=requestTimeoutSeconds):
     try:
       return self.session.request(method, self.baseURL + path, json=payload, timeout=timeoutSeconds)
-    except requests.ConnectionError as error:
+    except (requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as error:
       raise ConnectionLost(f"ComfyUI at {self.baseURL} dropped {method} {path}: {error}") from error
     except requests.Timeout as error:
       raise ComfyAPIError(f"ComfyUI at {self.baseURL} did not answer {method} {path} in {timeoutSeconds} s") from error
+    except requests.RequestException as error:
+      raise ComfyAPIError(f"ComfyUI at {self.baseURL} failed {method} {path}: {error!r}") from error
 
   def readJSON(self, response, method, path, statuses=(200,)):
     if response.status_code not in statuses:
@@ -64,13 +66,13 @@ class ComfyClient:
   def getJSON(self, path, timeoutSeconds=requestTimeoutSeconds):
     return self.readJSON(self.send("GET", path, timeoutSeconds=timeoutSeconds), "GET", path)
 
-  def systemStats(self, timeoutSeconds=requestTimeoutSeconds):
+  def systemStatistics(self, timeoutSeconds=requestTimeoutSeconds):
     return self.getJSON("/system_stats", timeoutSeconds)
 
-  def objectInfo(self):
+  def objectInformation(self):
     return self.getJSON("/object_info")
 
-  def nodeInfo(self, classType):
+  def nodeInformation(self, classType):
     """The class's /object_info entry, or None for a class ComfyUI does not have."""
     return self.getJSON(f"/object_info/{urllib.parse.quote(classType, safe='')}").get(classType)
 

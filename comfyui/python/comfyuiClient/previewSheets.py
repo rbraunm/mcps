@@ -7,6 +7,8 @@ sheetLongEdgeLimit = 1568
 cellSideLimit = 512
 labelStripHeight = 20
 sheetColumnsLimit = 4
+# Ten rows of four keep each cell at least 128 px within the long edge limit.
+sheetCellsLimit = 40
 sheetJPEGQuality = 88
 sheetBackground = (32, 32, 32)
 labelColor = (230, 230, 230)
@@ -21,7 +23,9 @@ def opaque(image):
 
 
 def generationSheet(cells):
-  """A JPEG contact sheet of (image, label) cells, within Claude Code's inline image limits."""
+  """A JPEG contact sheet of 1-40 (image, label) cells, within Claude Code's inline image limits."""
+  if not 1 <= len(cells) <= sheetCellsLimit:
+    raise ValueError(f"a contact sheet holds 1-{sheetCellsLimit} images, not {len(cells)}")
   columns = min(sheetColumnsLimit, math.ceil(math.sqrt(len(cells))))
   rows = math.ceil(len(cells) / columns)
   cellSide = min(cellSideLimit, sheetLongEdgeLimit // columns, sheetLongEdgeLimit // rows - labelStripHeight)

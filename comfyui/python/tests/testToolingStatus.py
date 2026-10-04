@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 import comfyFixtures
-from comfyuiClient import toolingStatus
+from comfyuiClient import toolingManifest, toolingStatus
 from comfyuiClient.toolingLayout import ToolingLayout
 
 
@@ -27,7 +27,7 @@ class ToolingStatusTests(unittest.TestCase):
     self.manifestPath = comfyFixtures.writeManifest(self.folder, comfyuiPin, self.modelPins)
 
   def status(self):
-    return toolingStatus.getToolingStatus(self.layout, self.manifestPath)
+    return toolingStatus.getToolingStatus(self.layout, toolingManifest.loadManifest(self.manifestPath))
 
   def expectedStatus(self, comfyui, modelStates, unpinned, interruptedDownloads=(), extraModelPathsYAML=False):
     files = {"textEncoder": ("text_encoders", "encoder.safetensors", "MIT"), "vaeOne": ("vae", "ae.safetensors", "Apache-2.0"),

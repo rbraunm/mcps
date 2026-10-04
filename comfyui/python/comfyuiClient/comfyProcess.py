@@ -11,7 +11,7 @@ import time
 import anyio
 import anyio.to_thread
 
-from comfyuiClient import comfyAPI, windowsProcesses
+from comfyuiClient import comfyAPI, toolingStatus, windowsProcesses
 
 log = logging.getLogger(__name__)
 processLog = logging.getLogger("comfyuiProcess")
@@ -23,6 +23,7 @@ readyDeadlineSeconds = 240
 readyPollSeconds = 0.5
 readyRequestTimeoutSeconds = 5
 exitWaitSeconds = 30
+crashExitWaitSeconds = 10
 readerJoinSeconds = 10
 outputTailLines = 40
 portAttempts = 3
@@ -34,6 +35,10 @@ terminalColorPattern = re.compile(r"\x1b\[[0-9;]*m")
 
 class ComfyUIError(RuntimeError):
   pass
+
+
+class ComfyUIRefused(ComfyUIError):
+  """A start refused for a reason no launch flag changes: another ComfyUI, a shadowing folder, or failed readiness."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -150,9 +155,17 @@ class ComfyProcess:
       self.startedUTC = None
       self.startedMonotonic = None
 
-  def killAndDiscard(self):
+  def killProcess(self):
+    """Kill the child and wait for it to exit; its exit code."""
     self.process.kill()
-    self.process.wait(exitWaitSeconds)
+    try:
+      return self.process.wait(exitWaitSeconds)
+    except subprocess.TimeoutExpired as error:
+      raise ComfyUIError(f"ComfyUI (pid {self.process.pid}) did not exit within {exitWaitSeconds} s of being killed") \
+        from error
+
+  def killAndDiscard(self):
+    self.killProcess()
     self.discardProcess()
 
   def waitUntilAnswering(self):
@@ -163,7 +176,7 @@ class ComfyProcess:
       if exitCode is not None:
         return exitCode
       try:
-        self.client.systemStats(readyRequestTimeoutSeconds)
+        self.client.systemStatistics(readyRequestTimeoutSeconds)
         return None
       except comfyAPI.ConnectionLost:
         pass
@@ -174,36 +187,51 @@ class ComfyProcess:
       time.sleep(readyPollSeconds)
 
   def readinessProblem(self, launchSettings):
-    stats = self.client.systemStats()
-    reportedVersion = stats["system"]["comfyui_version"]
+    systemStatistics = self.client.systemStatistics()
+    reportedVersion = systemStatistics["system"]["comfyui_version"]
     if reportedVersion != launchSettings.comfyuiVersion:
       return f"ComfyUI reports version {reportedVersion}, pinned {launchSettings.comfyuiVersion}"
-    device = stats["devices"][0]
+    device = systemStatistics["devices"][0]
     if device["type"] != "cuda":
       return f"ComfyUI runs on {device['name']} ({device['type']}), not a CUDA GPU"
     # ComfyUI only logs a custom node that fails to import; a missing class makes that failure loud.
-    objectInfo = self.client.objectInfo()
-    missingClasses = [name for name in self.requiredNodeClasses if name not in objectInfo]
+    objectInformation = self.client.objectInformation()
+    missingClasses = [name for name in self.requiredNodeClasses if name not in objectInformation]
     if missingClasses:
       return f"ComfyUI lacks the node classes {missingClasses}"
-    foreignClasses = [f"{name} comes from {objectInfo[name]['python_module']}" for name in self.requiredNodeClasses
-      if objectInfo[name]["python_module"].startswith("custom_nodes.")
-      and objectInfo[name]["python_module"] != mcpNodesModule]
+    foreignClasses = [f"{name} comes from {objectInformation[name]['python_module']}"
+      for name in self.requiredNodeClasses if objectInformation[name]["python_module"].startswith("custom_nodes.")
+      and objectInformation[name]["python_module"] != mcpNodesModule]
     if foreignClasses:
       return f"{'; '.join(foreignClasses)}, not {mcpNodesModule}"
     return None
 
   def refuseOtherComfyUI(self):
-    running = windowsProcesses.findComfyUIProcesses()
+    # The version probe runs the same interpreter; its lock keeps a probe in flight from being taken for a ComfyUI.
+    with toolingStatus.versionProbeLock:
+      running = windowsProcesses.findComfyUIProcesses()
     if running:
       processID, imagePath = running[0]
-      raise ComfyUIError(f"a ComfyUI is already running (pid {processID}, {imagePath}); it holds GPU memory; close it "
-        "first")
+      raise ComfyUIRefused(f"a ComfyUI is already running (pid {processID}, {imagePath}); it holds GPU memory; close "
+        "it first")
     # The whitelist matches custom node folders by name, so a folder of this name there would load as well.
     shadowingFolder = self.layout.comfyuiFolder / "custom_nodes" / mcpNodesName
     if shadowingFolder.exists():
-      raise ComfyUIError(f"{shadowingFolder} would load alongside this server's {self.customNodesFolder / mcpNodesName}; "
+      raise ComfyUIRefused(f"{shadowingFolder} would load alongside this server's {self.customNodesFolder / mcpNodesName}; "
         "rename or remove it")
+
+  def failStart(self, error):
+    """Stop or forget a starting child whose answer was an error, and report the error with the child's last output."""
+    exitCode = self.process.poll()
+    if exitCode is None:
+      self.killAndDiscard()
+      outcome = "it was stopped"
+    else:
+      self.discardProcess()
+      outcome = f"it exited with code {exitCode}"
+    log.error("ComfyUI failed while starting (%s); %s; last output:\n%s", error, outcome, self.tailText())
+    raise ComfyUIError(f"ComfyUI failed while starting ({error}); {outcome}. Last output:\n{self.tailText()}") \
+      from error
 
   def startProcess(self, launchSettings):
     self.refuseOtherComfyUI()
@@ -212,9 +240,8 @@ class ComfyProcess:
       self.launch(port, launchSettings)
       try:
         exitCode = self.waitUntilAnswering()
-      except comfyAPI.ComfyAPIError:
-        self.killAndDiscard()
-        raise
+      except comfyAPI.ComfyAPIError as error:
+        self.failStart(error)
       if exitCode is None:
         break
       self.discardProcess()
@@ -228,25 +255,20 @@ class ComfyProcess:
       raise ComfyUIError(f"ComfyUI did not start (exit code {exitCode}). Last output:\n{tail}")
     try:
       problem = self.readinessProblem(launchSettings)
-    except comfyAPI.ComfyAPIError:
-      self.killAndDiscard()
-      raise
+    except comfyAPI.ComfyAPIError as error:
+      self.failStart(error)
     if problem is not None:
       self.killAndDiscard()
       log.error("ComfyUI failed its readiness checks: %s", problem)
-      raise ComfyUIError(f"{problem}; ComfyUI was stopped. Last output:\n{self.tailText()}")
+      raise ComfyUIRefused(f"{problem}; ComfyUI was stopped. Last output:\n{self.tailText()}")
     self.lastCrash = None
     self.markUsed()
     log.info("ComfyUI %s running: pid %s, port %s, launch flags %s, ready in %.1f s", launchSettings.comfyuiVersion,
       self.process.pid, port, list(launchSettings.launchFlags), time.monotonic() - self.startedMonotonic)
 
   def handleCrash(self, toolName):
-    process = self.process
-    try:
-      exitCode = process.wait(exitWaitSeconds)
-    except subprocess.TimeoutExpired:
-      process.kill()
-      exitCode = process.wait(exitWaitSeconds)
+    """Report and forget a child that has exited."""
+    exitCode = self.process.poll()
     self.discardProcess()
     self.lastCrash = {"exitCode": exitCode, "during": toolName, "lastOutput": list(self.outputTail)}
     log.error("ComfyUI exited with code %s during %s; last output:\n%s", exitCode, toolName, self.tailText())
@@ -257,7 +279,15 @@ class ComfyProcess:
     if self.process is not None and self.process.poll() is not None:
       self.handleCrash(toolName)
 
-  def connectionLost(self, toolName):
+  def connectionLost(self, toolName, error):
+    """A dropped request: a crash once the child has exited, otherwise the error itself, the child left running."""
+    try:
+      self.process.wait(crashExitWaitSeconds)
+    except subprocess.TimeoutExpired:
+      log.error("%s during %s; ComfyUI pid %s still runs and was left running", error, toolName, self.process.pid)
+      raise ComfyUIError(f"{error} during {toolName}; ComfyUI (pid {self.process.pid}) still runs and was left "
+        "running") from error
+    log.error("%s during %s", error, toolName)
     self.handleCrash(toolName)
 
   def restartReason(self, launchSettings):
@@ -288,8 +318,7 @@ class ComfyProcess:
       return {"state": "notStarted"}
     pid = self.process.pid
     uptimeSeconds = round(time.monotonic() - self.startedMonotonic, 1)
-    self.process.kill()
-    exitCode = self.process.wait(exitWaitSeconds)
+    exitCode = self.killProcess()
     self.discardProcess()
     log.info("stopped ComfyUI pid %s (exit code %s) after %s s", pid, exitCode, uptimeSeconds)
     return {"state": "stopped", "pid": pid, "exitCode": exitCode, "uptimeSeconds": uptimeSeconds}
@@ -323,8 +352,16 @@ async def stopWhenIdle(comfyProcess, comfyLock, idleStopSeconds):
     if idleSeconds is None or idleSeconds < idleStopSeconds:
       await anyio.sleep(idleStopSeconds if idleSeconds is None else idleStopSeconds - idleSeconds)
       continue
+    stopFailed = False
     async with comfyLock:
       idleSeconds = comfyProcess.idleSeconds()
       if idleSeconds is not None and idleSeconds >= idleStopSeconds:
-        stopped = await anyio.to_thread.run_sync(comfyProcess.stop)
-        log.info("stopped ComfyUI after %.0f s idle: %s", idleSeconds, stopped)
+        try:
+          stopped = await anyio.to_thread.run_sync(comfyProcess.stop)
+          log.info("stopped ComfyUI after %.0f s idle: %s", idleSeconds, stopped)
+        except ComfyUIError as error:
+          # No call waits on the watcher, so its failure is logged and the stop tried again after another idle period.
+          log.error("the idle stop failed; it is tried again in %s s: %s", idleStopSeconds, error)
+          stopFailed = True
+    if stopFailed:
+      await anyio.sleep(idleStopSeconds)

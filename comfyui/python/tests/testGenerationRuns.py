@@ -1,6 +1,6 @@
 """PromptRunner and JobRecord with a real ComfyClient against an HTTP server on 127.0.0.1 that answers with job states
 recorded from ComfyUI 0.38 and writes SaveImage files as ComfyUI does; the child process is a stand-in that stays alive
-unless told otherwise. The runner and job.json are real."""
+until a connection to it is lost. The runner and job.json are real."""
 import json
 import shutil
 import tempfile
@@ -148,7 +148,7 @@ class GenerationRunsTests(unittest.TestCase):
       "last line")
     self.assertEqual((self.cancelRequests(), self.jobJSON()["state"]), ([{"job_ids": [prompt.promptID]}], "failed"))
 
-  def testALostConnectionIsHandedToTheChildAsACrash(self):
+  def testALostConnectionIsHandedToTheChildAndItsCrashIsWhatTheCallRaises(self):
     [prompt] = self.prompts("crystal")
     self.server.scripts.append(["pending"])
 
@@ -162,8 +162,67 @@ class GenerationRunsTests(unittest.TestCase):
 
     with self.assertRaises(ComfyUIError) as raised:
       anyio.run(runAndDropServer)
-    self.assertEqual((str(raised.exception), self.child.lostDuring, self.jobJSON()["state"]),
-      ("ComfyUI exited with code 5 during testTool", ["testTool"], "failed"))
+    [(toolName, error)] = self.child.lostConnections
+    self.assertEqual((raised.exception is self.child.crash, toolName, type(error), self.jobJSON()["state"]),
+      (True, "testTool", comfyAPI.ConnectionLost, "failed"))
+    self.assertEqual(str(error).split(": ", 1)[0], f"ComfyUI at {self.server.baseURL} dropped GET /api/jobs/"
+      f"{prompt.promptID}")
+
+  def testACancelRefusedAfterAFailureIsLoggedAndTheFailureIsWhatTheCallRaises(self):
+    [prompt] = self.prompts("crystal")
+    self.server.scripts.append(["in_progress"])
+    self.server.answers[("POST", "/api/jobs/cancel")] = (500, {"error": "cancel failed"})
+    with self.assertLogs("comfyuiClient.generationRuns", "ERROR") as logged, self.assertRaises(GenerationError) as raised:
+      self.runPrompts([prompt], deadlineSeconds=1)
+    self.assertEqual((str(raised.exception), self.jobJSON()["state"]), ("crystal seed 1 did not finish within 1 s and "
+      "was cancelled. Last output:\nlast line", "failed"))
+    self.assertEqual(logged.output, [f"ERROR:comfyuiClient.generationRuns:testTool could not cancel prompts "
+      f"['{prompt.promptID}'] in ComfyUI: ComfyUI answered POST /api/jobs/cancel with HTTP 500: "
+      '{"error": "cancel failed"}'])
+
+  def testACancelledCallWhoseComfyUIIsGoneIsStillMarkedCancelled(self):
+    [prompt] = self.prompts("crystal")
+    self.server.scripts.append(["in_progress"])
+
+    async def cancelOnceRunningAndDropServer():
+      scope = anyio.CancelScope()
+
+      async def reportProgress(*report):
+        if report[2].startswith("crystal seed 1 running"):
+          self.server.close()
+          scope.cancel()
+
+      runner = generationRuns.PromptRunner(comfyAPI.ComfyClient(self.server.baseURL), self.child, "testTool", self.record,
+        self.outputFolder, 600, reportProgress)
+      with scope:
+        await runner.run([prompt])
+      return scope.cancelled_caught
+
+    with self.assertLogs("comfyuiClient.generationRuns", "ERROR") as logged:
+      cancelled = anyio.run(cancelOnceRunningAndDropServer)
+    self.assertEqual((cancelled, self.jobJSON()["state"], [toolName for toolName, _ in self.child.lostConnections],
+      logged.output), (True, "cancelled", ["testTool"], [f"ERROR:comfyuiClient.generationRuns:testTool could not cancel "
+      f"prompts ['{prompt.promptID}'] in ComfyUI: ComfyUI exited during testTool"]))
+
+  def testSavedFilesAreEveryOutputFileWhateverItsMediaKey(self):
+    folder = f"mcp\\{self.jobFolder.name}"
+    job = {"outputs": {
+      "save": {"images": [{"filename": "save_00001_.png", "subfolder": folder, "type": "output"}]},
+      "latent": {"latents": [{"filename": "latent_00001_.latent", "subfolder": folder, "type": "output"}]},
+      "preview": {"images": [{"filename": "preview_00001_.png", "subfolder": "", "type": "temp"}]},
+      "animation": {"images": [], "animated": [True]},
+      "text": {"text": ["a caption"]},
+    }}
+    self.assertEqual(generationRuns.savedFiles(job, self.outputFolder, self.jobFolder),
+      [("save", self.jobFolder / "save_00001_.png"), ("latent", self.jobFolder / "latent_00001_.latent")])
+
+  def testAFileOfAnyMediaKeySavedOutsideTheJobFolderIsRefused(self):
+    job = {"outputs": {"latent": {"latents": [{"filename": "latent_00001_.latent", "subfolder": "latents",
+      "type": "output"}]}}}
+    with self.assertRaises(GenerationError) as raised:
+      generationRuns.savedFiles(job, self.outputFolder, self.jobFolder)
+    self.assertEqual(str(raised.exception), f"node latent saved {self.outputFolder / 'latents' / 'latent_00001_.latent'}, "
+      f"outside the job folder {self.jobFolder}")
 
   def testAFileSavedOutsideTheJobFolderIsRefused(self):
     prompt = PromptRun("crystal seed 1", {"label": "crystal", "seed": 1}, saveGraph("elsewhere/crystal-1"))

@@ -16,12 +16,12 @@ is logged and counted.
 
 | Tool | Does | Returns |
 |---|---|---|
-| `getToolingStatus` | Compares the install at `comfyuiRoot` with the pins and reports the machine profile, the ComfyUI child, job folders, and fallback use; never starts ComfyUI | `comfyuiRoot`, `stateRoot`, `comfyui` (`pinnedVersion`, `state`), `models` (`pinned` with each model's folder, file, license, and state; `unpinned`; `interruptedDownloads`; `extraModelPathsYAML`), `machineProfile` (`state`, `reasons`, and `launchFlags` when current), `process` (`state`; `pid`, `url`, `startedUTC`, `idleSeconds`, `launchFlags`, `customNodesCurrent` while running; `lastCrash` after a crash), `jobs` (`count`, `bytes`), `runWorkflow` (`calls`, `logFiles`) |
+| `getToolingStatus` | Compares the install at `comfyuiRoot` with the pins and reports the machine profile, the ComfyUI child, job folders, and fallback use; never starts ComfyUI | `comfyuiRoot`, `stateRoot`, `comfyui` (`pinnedVersion`, `state`), `models` (`pinned` with each model's folder, file, license, and state; `unpinned`; `interruptedDownloads`; `extraModelPathsYAML`), `machineProfile` (`state`, `reasons`, and `launchFlags` when current), `process` (`state`: `notStarted`; `running` with `pid`, `url`, `startedUTC`, `idleSeconds`, `launchFlags`, `customNodesCurrent`; `exited` with `pid` and `exitCode`, an exit the next ComfyUI call reports; `crashed` with `lastCrash`), `jobs` (`count`, `bytes`), `runWorkflow` (`calls`, `logFiles`) |
 | `syncTooling` | Installs the pinned portable when the root is missing, checks every present pinned model by its full SHA-256, and downloads missing ones | `actions` (`removedInterruptedInstall`, `installed`, `removedInterruptedDownload`, `verified`, `downloaded`) and the new status |
 | `profileMachine` | Benchmarks the launch flag candidates on fresh ComfyUI starts and writes the machine profile that every start takes its flags from | The profile: `profileFormat`, `comfyuiVersion`, `benchmarkModels`, `hardware`, `launchFlags`, `benchmarks` (`flags`, `usable`, `startSeconds`, `familySeconds`, `reason`) |
 | `stopComfyUI` | Stops the ComfyUI child now | `state` `stopped` with `pid`, `exitCode`, `uptimeSeconds`, or `notStarted` |
 | `describeNodes` | `/object_info` of 1-20 node classes, for writing a `runWorkflow` graph; starts ComfyUI | Each class's entry; an unknown class is refused by name |
-| `runWorkflow` | Runs an API-format graph (1-200 nodes) with 0-8 staged images; the fallback for what no tool covers | A contact sheet, then `job`, `folder`, `promptID`, `outputs` (`nodeID`, `path`, `width`, `height`), `seconds`, `images` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`) |
+| `runWorkflow` | Runs an API-format graph (1-200 nodes) with 0-8 staged images; the fallback for what no tool covers. Output nodes other than `SaveImage`, `SaveImageAdvanced`, and `PreviewImage` are refused | A contact sheet, then `job`, `folder`, `promptID`, `outputs` (`nodeID`, `path`, `width`, `height`), `seconds`, `images` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`); more than 40 saved files end in an error naming the job folder |
 
 Every tool refuses arguments it does not take, and refuses to run once the server's code changes on disk ("reconnect
 with /mcp to load it"). Tools that use ComfyUI or its install hold one lock; a call that finds it held reports
@@ -159,28 +159,37 @@ ComfyUI starts on the first call that needs it, as a child of this server:
 - **Readiness.** `GET /system_stats` is polled every 0.5 s for up to 240 s (a cold first start took about 55 s, a warm
   one 10-12 s). Then ComfyUI must report the pinned version, a CUDA device, and every node class the graph builders
   use, none of them from a custom node other than `comfyuiMcpNodes` (ComfyUI only logs a custom node that fails to
-  import). A failed check stops the child and reports the reason with its last 40 output lines.
+  import). A failed check, or an error answer while it starts, stops the child and reports the reason with its exit
+  code, if it exited, and its last 40 output lines.
 - **Coexistence.** ComfyUI is not started while any process runs a `python_embeded\python.exe` (the owner's own
-  ComfyUI, another session's, or an orphan): two on 11 GB would fight over memory. A folder named `comfyuiMcpNodes`
-  in `<root>\ComfyUI\custom_nodes` is refused too, since the whitelist would load it as well.
+  ComfyUI, another session's, or an orphan): two on 11 GB would fight over memory. The server's own version probe runs
+  that interpreter too, so the check waits for a probe in flight rather than taking it for a ComfyUI. A folder named
+  `comfyuiMcpNodes` in `<root>\ComfyUI\custom_nodes` is refused too, since the whitelist would load it as well.
 - **Restart.** A call that finds the custom node code changed (size or modification time of `customNodes\**\*.py`) or
   other launch settings (pinned version, profile flags) restarts ComfyUI first and says so:
   `restarting ComfyUI: custom node code changed`, `restarting ComfyUI: launch settings changed`.
-- **Crash.** A child that exits, or drops a connection, is reported to the call that finds it as
+- **Crash.** A child that exits is reported to the call that finds it as
   `ComfyUI exited with code N during <tool>; the next call starts a fresh one`, with its last output, and kept as
-  `lastCrash` in the status. Out of memory and node exceptions are failed jobs, not crashes.
+  `lastCrash` in the status. A dropped connection waits up to 10 s for the child to exit and is then that crash; a
+  child still running after a dropped connection is left running, and the call fails with the dropped request and
+  `ComfyUI (pid N) still runs and was left running`. Out of memory and node exceptions are failed jobs, not crashes.
 - **Stop.** `stopComfyUI` kills the child at once; ComfyUI has no shutdown route and its database recovers at the next
-  start. ComfyUI also stops 600 s after the last call that used it, and when the server exits.
+  start. ComfyUI also stops 600 s after the last call that used it, and when the server exits. A child that has not
+  exited 30 s after being killed is an error naming its pid; the idle stop logs it and tries again after another idle
+  period.
 
 ### Custom nodes
 
 `customNodes\comfyuiMcpNodes` holds `seamlessTiling` v2. `SeamlessTilingModel(model)` returns a clone whose sampling
 runs inside circular padding: every padded `Conv2d` of the diffusion model gets an instance `_conv_forward` that pads
 circularly, for the duration of that sampling call only. `SeamlessTilingVAE(vae)` returns a copy whose `decode` and
-`encode` do the same on the VAE, and whose tiled coding methods raise `tiled VAE coding breaks seamless tiling; lower
-the size` (ComfyUI falls back to tiled decoding when it runs out of memory, and tiles that each wrap on themselves
-leave seams). Nothing shared changes outside a call, so ComfyUI's cache stays correct: a graph without the nodes does
-not tile, even right after one with them. Models without `Conv2d` layers (FLUX.2, Z-Image) are refused.
+`encode` do the same on the VAE; the encoder's `Downsample` layers, which pad right and bottom with zeros by hand before
+an unpadded stride-2 `Conv2d`, get an instance `forward` that pads circularly instead. Its tiled coding methods raise
+`tiled VAE coding breaks seamless tiling; lower the size` (ComfyUI falls back to tiled coding when it runs out of
+memory, and tiles that each wrap on themselves leave seams). A model given `SeamlessTilingModel` twice is refused when
+it samples: `seamless tiling is already active on this model`. Nothing shared changes outside a call, so ComfyUI's
+cache stays correct: a graph without the nodes does not tile, even right after one with them. Models without `Conv2d`
+layers (FLUX.2, Z-Image) are refused.
 
 ## Machine profile
 
@@ -188,13 +197,18 @@ not tile, even right after one with them. Models without `Conv2d` layers (FLUX.2
 steps), klein with one synthetic reference (4 steps), and the tiled SDXL texture (10 steps) at 512 px, each twice
 (seeds 1 and 2, since an identical graph would be answered from ComfyUI's cache); the second, warm run is timed. A
 candidate is usable only if every image finishes with mean luminance 0.02-0.98 and deviation at least 0.02, which
-black or NaN fp16 output fails. The usable candidate with the fewest warm seconds wins, fewer flags on a tie.
+black or NaN fp16 output fails. A candidate that fails to start, crashes, or fails a prompt is unusable with that
+error as its `reason`; a refusal no flag causes (another ComfyUI running, a shadowing `comfyuiMcpNodes` folder, failed
+readiness) or an API error stops `profileMachine` instead. The usable candidate with the fewest warm seconds wins,
+fewer flags on a tie.
 
 The profile records `profileFormat`, `comfyuiVersion`, the benchmarked models' hashes, and a hardware fingerprint read
 from the registry (logical processors, the processor name, and each display adapter's driver description, driver
-version, and memory). A change to any of them makes it stale, and every call that would start ComfyUI then refuses
-with the reasons and "run profileMachine". On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded
-fp16 weights and an fp32 VAE, and `--force-fp16` won narrowly: 16.4 s of warm runs against 17.0 s.
+version, and memory). A change to any of them makes it stale, and so do keys other than the six it is written with
+and `launchFlags` that are not one of the candidates (they are appended to ComfyUI's command line, where a later
+`--listen` would win); every call that would start ComfyUI then refuses with the reasons and "run profileMachine".
+On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 weights and an fp32 VAE, and
+`--force-fp16` won narrowly: 16.4 s of warm runs against 17.0 s.
 
 ## Runs and job folders
 
@@ -221,9 +235,13 @@ fp16 weights and an fp32 VAE, and `--force-fp16` won narrowly: 16.4 s of warm ru
 
 `runWorkflow` takes any API-format graph for a job no tool covers. A string input exactly `$imageN` names staged image
 N, counted from 0. The graph needs a `SaveImage` or `SaveImageAdvanced` node, whose `filename_prefix` becomes
-`mcp/<job>/<nodeID>`. Before anything runs, the call is written as one JSON line (`workflow`, `images`) to
-`runWorkflow.log`, and `getToolingStatus` counts those lines. When the fallback covers the same kind of job twice,
-that is the cue to propose a tool.
+`mcp/<job>/<nodeID>`. Once ComfyUI runs, every class in the graph is looked up in `/object_info/<class>`: an unknown
+class is refused by name, and so is any output node but `SaveImage`, `SaveImageAdvanced`, and `PreviewImage` (which
+writes to ComfyUI's temp folder), since the others save into ComfyUI's output root or folders of their own, in the
+install the owner uses by hand. Every file a run reports, under any media key, must lie in the job folder. Before
+anything runs, the call is written as one JSON line (`workflow`, `images`) to `runWorkflow.log`, and
+`getToolingStatus` counts those lines. When the fallback covers the same kind of job twice, that is the cue to propose
+a tool.
 
 ## ComfyUI 0.38 behaviour
 
@@ -240,6 +258,8 @@ that is the cue to propose a tool.
 | Console lines carry ANSI colors and no times | Colors are stripped; `comfyuiProcess.log` adds times |
 | The old `seamlessTiling` changed the cached model in place | v2 is scoped to each call |
 | Out-of-memory VAE decoding falls back to tiles | v2 refuses tiled coding |
+| The VAE encoder's `Downsample` zero-pads right and bottom by hand | v2 pads it circularly while encoding |
+| A body cut short raises `ChunkedEncodingError`, not `ConnectionError` | Both are a lost connection |
 | Seamless tiling works on convolutional models only | SDXL only |
 | SDXL at 512 px is not coherent | The benchmark uses it for timing only; the seam test runs at 1024 px |
 
@@ -255,8 +275,10 @@ python -m venv .venv
 
 Tier-1 tests need no GPU: real files, a real 7z built with System32's `tar.exe`, real child processes in a Job Object
 (a fake portable whose interpreter is Python's own venv launcher and whose `main.py` is a stub serving recorded
-ComfyUI 0.38 payloads), and the real registry. Only network peers are replaced: a local HTTP server on 127.0.0.1 for
-download retries and for ComfyUI's job API.
+ComfyUI 0.38 payloads), and the real registry. Network peers are replaced by local HTTP servers on 127.0.0.1, for
+download retries and for ComfyUI's job API; the run and profiler tests also replace the ComfyUI child with a stand-in
+(`tests\comfyDoubles.py`). The tests that start the stub ComfyUI fail at once while any ComfyUI runs, since the server
+refuses to start one then, so close your own ComfyUI and run one tier-1 suite at a time.
 
 ```powershell
 cd python
@@ -264,9 +286,11 @@ cd python
 ```
 
 Tier-2 tests run the real server on the real install and GPU: startup and stop, crash and recovery, the custom node
-restart, cancelling, `runWorkflow` counting, and the seam trio (the tiled SDXL graph tiles, the same graph without the
-nodes does not, and tiling again still does). They need `comfyuiRoot`, every pin installed, a machine profile, and no
-other ComfyUI running; their outputs land in `<root>\ComfyUI\output\mcp`.
+restart, cancelling, `runWorkflow` counting and image staging, the seam trio (the tiled SDXL graph tiles, the same graph
+without the nodes does not, and tiling again still does), the seamless encode (a VAE round trip of a wrapping texture
+misses its edges no more than its interior, while the plain encoder misses them more), and the tiled-decoding
+refusal. They need `comfyuiRoot`, every pin installed, a machine profile, and no other ComfyUI running; their outputs
+land in `<root>\ComfyUI\output\mcp`.
 
 ```powershell
 cd python
@@ -274,8 +298,8 @@ $env:comfyuiRoot = "<ComfyUI portable folder>"
 ..\.venv\Scripts\python.exe -m unittest discover -s liveTests -p "test*.py"
 ```
 
-`liveTests\recordFixtures.py` records the payloads tier 1 replays (`tests\payloads`, `tests\fixtures\objectInfo038.json`)
-from the real ComfyUI; run it again after a ComfyUI pin changes.
+`liveTests\recordFixtures.py` records the payloads tier 1 replays (`tests\payloads`,
+`tests\fixtures\objectInformation038.json`) from the real ComfyUI; run it again after a ComfyUI pin changes.
 
 Registered for Claude Code at user scope:
 

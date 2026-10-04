@@ -1,10 +1,12 @@
 """Stands in for ComfyUI's main.py in a fake portable tree: records how it was launched, prints like ComfyUI, and serves
-recorded 0.38 payloads on the --port it is given. stubBehaviour.json beside it picks the mode."""
+recorded 0.38 payloads on the --port it is given. stubBehaviour.json beside it picks the mode and the model files it
+lists."""
 import http.server
 import json
 import os
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 folder = Path(__file__).resolve().parent
@@ -14,8 +16,8 @@ port = int(sys.argv[sys.argv.index("--port") + 1])
 launchesPath = folder / "stubLaunches.jsonl"
 launchNumber = len(launchesPath.read_text(encoding="utf-8").splitlines()) + 1 if launchesPath.exists() else 1
 with launchesPath.open("a", encoding="utf-8") as launches:
-  launches.write(json.dumps({"argv": sys.argv, "utf8Mode": sys.flags.utf8_mode, "noUserSite": sys.flags.no_user_site,
-    "cwd": os.getcwd()}) + "\n")
+  launches.write(json.dumps({"executable": sys.executable, "argv": sys.argv, "utf8Mode": sys.flags.utf8_mode,
+    "noUserSite": sys.flags.no_user_site, "cwd": os.getcwd()}) + "\n")
 
 
 def say(line):
@@ -37,16 +39,16 @@ if mode == "neverReady":
   time.sleep(600)
   sys.exit(0)
 
-systemStats = json.loads(Path(behaviour["systemStatsPath"]).read_text(encoding="utf-8"))
-objectInfo = json.loads(Path(behaviour["objectInfoPath"]).read_text(encoding="utf-8"))
+systemStatistics = json.loads(Path(behaviour["systemStatisticsPath"]).read_text(encoding="utf-8"))
+objectInformation = json.loads(Path(behaviour["objectInformationPath"]).read_text(encoding="utf-8"))
 if mode == "otherVersion":
-  systemStats["system"]["comfyui_version"] = "0.37.0"
+  systemStatistics["system"]["comfyui_version"] = "0.37.0"
 if mode == "cpuDevice":
-  systemStats["devices"][0] |= {"type": "cpu", "name": "cpu"}
+  systemStatistics["devices"][0] |= {"type": "cpu", "name": "cpu"}
 if mode == "missingNode":
-  del objectInfo["SeamlessTilingVAE"]
+  del objectInformation["SeamlessTilingVAE"]
 if mode == "foreignNode":
-  objectInfo["SeamlessTilingModel"]["python_module"] = "custom_nodes.seamlessTiling"
+  objectInformation["SeamlessTilingModel"]["python_module"] = "custom_nodes.seamlessTiling"
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -60,12 +62,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
   def do_GET(self):
     if self.path == "/system_stats":
-      return self.answer(systemStats)
+      return self.answer(systemStatistics)
     if self.path == "/object_info":
-      return self.answer(objectInfo)
+      if mode == "objectInformationFails":
+        return self.answer({"error": "stub object_info failure"}, 500)
+      return self.answer(objectInformation)
+    if self.path.startswith("/object_info/"):
+      classType = urllib.parse.unquote(self.path.rsplit("/", 1)[1])
+      return self.answer({classType: objectInformation[classType]} if classType in objectInformation else {})
+    if self.path.startswith("/models/"):
+      return self.answer(behaviour["modelFiles"].get(urllib.parse.unquote(self.path.rsplit("/", 1)[1]), []))
     if self.path.startswith("/api/jobs/") and mode == "dieMidJob" and launchNumber == 1:
       say("stub dying")
       os._exit(5)
+    if self.path.startswith("/api/jobs/") and mode == "dropJobRequests":
+      self.close_connection = True
+      return None
     self.answer({"error": "not found"}, 404)
 
   def log_message(self, format, *arguments):

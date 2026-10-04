@@ -13,6 +13,7 @@ from comfyuiClient.comfyProcess import ComfyUIError
 
 payloadsFolder = Path(__file__).resolve().parent / "payloads"
 terminalStates = ("completed", "failed", "cancelled", "vanished")
+truncatedBytes = 100
 
 
 def loadPayload(name):
@@ -25,7 +26,8 @@ def withJobID(payload, promptID):
 
 class LocalComfyServer:
   """Answers like ComfyUI 0.38. Each queued prompt walks its script of job states, one state per GET; a completed one
-  gets its SaveImage files written under outputFolder, named as ComfyUI names them."""
+  gets its SaveImage files written under outputFolder, named as ComfyUI names them. A cancelled pending job is dropped,
+  as recordFixtures checks ComfyUI does. A (method, path) in truncated gets a body cut short, as from a dying server."""
 
   def __init__(self, outputFolder):
     self.outputFolder = outputFolder
@@ -33,6 +35,7 @@ class LocalComfyServer:
     self.scripts = []
     self.jobs = {}
     self.answers = {}
+    self.truncated = set()
     self.number = 0
     self.lock = threading.Lock()
     server = self
@@ -40,9 +43,10 @@ class LocalComfyServer:
     class Handler(http.server.BaseHTTPRequestHandler):
       def respond(self, status, payload):
         body = json.dumps(payload).encode("utf-8")
+        missingBytes = truncatedBytes if (self.command, self.path) in server.truncated else 0
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(len(body) + missingBytes))
         self.end_headers()
         self.wfile.write(body)
 
@@ -87,9 +91,9 @@ class LocalComfyServer:
         return self.jobState(path.rsplit("/", 1)[1])
       if method == "GET" and path.startswith("/object_info/"):
         classType = urllib.parse.unquote(path.rsplit("/", 1)[1])
-        return 200, loadPayload("nodeInfoKSampler") if classType == "KSampler" else loadPayload("nodeInfoUnknown")
+        return 200, loadPayload("nodeInformationKSampler" if classType == "KSampler" else "nodeInformationUnknown")
       if (method, path) == ("GET", "/system_stats"):
-        return 200, loadPayload("systemStats")
+        return 200, loadPayload("systemStatistics")
       if (method, path) == ("GET", "/models/vae"):
         return 200, loadPayload("modelsVAE")
       return 404, {"error": "not found"}
@@ -112,15 +116,15 @@ class LocalComfyServer:
       job = self.jobs[promptID]
       job["states"], job["step"] = ["vanished" if state == "pending" else "cancelled"], 0
       cancelled = True
-    return 200, {"cancelled": cancelled}
+    return 200, loadPayload("cancelRunning" if cancelled else "cancelFinished")
 
   def jobState(self, promptID):
     if promptID not in self.jobs:
-      return 404, {"error": "Job not found"}
+      return 404, loadPayload("jobNotFound")
     state = self.currentState(promptID)
     self.jobs[promptID]["step"] += 1
     if state == "vanished":
-      return 404, {"error": "Job not found"}
+      return 404, loadPayload("jobNotFound")
     if state == "pending":
       return 200, withJobID(loadPayload("jobPending"), promptID)
     if state == "in_progress":
@@ -148,23 +152,25 @@ class LocalComfyServer:
 
 
 class ChildDouble:
-  """The ComfyUI child as a run sees it: alive until told otherwise."""
+  """The ComfyUI child as a run sees it: alive until a connection to it is lost, which it reports as its crash."""
 
   def __init__(self):
     self.alive = True
-    self.lostDuring = []
+    self.lostConnections = []
+    self.crash = None
 
   def isRunning(self):
     return self.alive
 
   def requireAlive(self, toolName):
     if not self.alive:
-      raise ComfyUIError(f"ComfyUI exited with code 5 during {toolName}")
+      raise ComfyUIError(f"ComfyUI exited during {toolName}")
 
-  def connectionLost(self, toolName):
-    self.lostDuring.append(toolName)
+  def connectionLost(self, toolName, error):
+    self.lostConnections.append((toolName, error))
     self.alive = False
-    raise ComfyUIError(f"ComfyUI exited with code 5 during {toolName}")
+    self.crash = ComfyUIError(f"ComfyUI exited during {toolName}")
+    raise self.crash
 
   def tailText(self):
     return "last line"
@@ -179,7 +185,6 @@ class ComfyProcessDouble(ChildDouble):
     self.events = []
 
   def ensureRunning(self, toolName, launchSettings, reportProgress):
-    reportProgress(0, None, f"starting ComfyUI {launchSettings.comfyuiVersion}")
     self.events.append(("start", toolName, launchSettings.launchFlags))
 
   def stop(self):

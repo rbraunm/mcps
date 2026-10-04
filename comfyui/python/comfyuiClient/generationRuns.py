@@ -7,6 +7,7 @@ import anyio
 import anyio.to_thread
 
 from comfyuiClient import comfyAPI
+from comfyuiClient.comfyProcess import ComfyUIError
 
 log = logging.getLogger(__name__)
 pollSeconds = 0.5
@@ -34,13 +35,17 @@ def describeFailure(description, error):
   return text
 
 
+def isSavedFile(item):
+  """A file entry in a node's output folder; ComfyUI's temp folder holds previews, and other entries are values."""
+  return isinstance(item, dict) and item.get("type") == "output"
+
+
 def savedFiles(job, outputFolder, jobFolder):
-  """(node ID, path) of every file the job saved; previews in ComfyUI's temp folder are not outputs."""
+  """(node ID, path) of every file the job saved, whatever its media key."""
   files = []
   for nodeID, nodeOutputs in job["outputs"].items():
-    for item in nodeOutputs.get("images", []):
-      if item["type"] != "output":
-        continue
+    items = [item for media in nodeOutputs.values() if isinstance(media, list) for item in media if isSavedFile(item)]
+    for item in items:
       path = outputFolder / item["subfolder"] / item["filename"]
       if path.resolve().parent != jobFolder.resolve():
         raise GenerationError(f"node {nodeID} saved {path}, outside the job folder {jobFolder}")
@@ -65,8 +70,15 @@ class PromptRunner:
   async def request(self, function, *arguments):
     try:
       return await anyio.to_thread.run_sync(function, *arguments)
-    except comfyAPI.ConnectionLost:
-      await anyio.to_thread.run_sync(self.child.connectionLost, self.toolName)
+    except comfyAPI.ConnectionLost as error:
+      await anyio.to_thread.run_sync(self.child.connectionLost, self.toolName, error)
+
+  async def cancelQueued(self):
+    """Cancel the call's prompts in ComfyUI; a failure is logged, as the error that led here is the one to report."""
+    try:
+      await self.request(self.client.cancelJobs, self.queuedIDs)
+    except (comfyAPI.ComfyAPIError, ComfyUIError) as error:
+      log.error("%s could not cancel prompts %s in ComfyUI: %s", self.toolName, self.queuedIDs, error)
 
   async def run(self, prompts):
     try:
@@ -77,15 +89,15 @@ class PromptRunner:
         await self.reportProgress(0, len(prompts), f"{prompt.description} queued ({index} of {len(prompts)})")
       results = [await self.follow(prompt, index, len(prompts)) for index, prompt in enumerate(prompts, 1)]
     except anyio.get_cancelled_exc_class():
+      self.record.finish("cancelled")
       with anyio.CancelScope(shield=True):
-        await self.request(self.client.cancelJobs, self.queuedIDs)
-        self.record.finish("cancelled")
+        await self.cancelQueued()
       log.info("%s cancelled; cancelled prompts %s in ComfyUI", self.toolName, self.queuedIDs)
       raise
     except BaseException:
-      if self.queuedIDs and self.child.isRunning():
-        await anyio.to_thread.run_sync(self.client.cancelJobs, self.queuedIDs)
       self.record.finish("failed")
+      if self.queuedIDs and self.child.isRunning():
+        await self.cancelQueued()
       raise
     self.record.finish("complete")
     return results

@@ -2,15 +2,17 @@ import json
 import logging
 import time
 
+import anyio
 import anyio.to_thread
 import numpy
 from PIL import Image
 
-from comfyuiClient import comfyAPI, generationRuns, jobFolders, windowsProcesses, workflowGraphs
-from comfyuiClient.comfyProcess import ComfyUIError, LaunchSettings
+from comfyuiClient import generationRuns, jobFolders, windowsProcesses, workflowGraphs
+from comfyuiClient.comfyProcess import ComfyUIError, ComfyUIRefused, LaunchSettings
 
 log = logging.getLogger(__name__)
 profileFormat = 1
+profileKeys = ("benchmarkModels", "benchmarks", "comfyuiVersion", "hardware", "launchFlags", "profileFormat")
 launchCandidates = ((), ("--force-fp16",))
 benchmarkSide = 512
 benchmarkPrompt = "a weathered stone wall with patches of moss, even daylight"
@@ -56,9 +58,16 @@ def profileProblems(layout, manifest):
     profile = json.loads(path.read_text(encoding="utf-8"))
   except ValueError as error:
     return [f"the machine profile is not JSON ({error})"]
+  if not isinstance(profile, dict):
+    return ["the machine profile is not a JSON object"]
   if profile.get("profileFormat") != profileFormat:
     return [f"profile format {profile.get('profileFormat')} is not {profileFormat}"]
+  if sorted(profile) != list(profileKeys):
+    return [f"the machine profile has the keys {sorted(profile)}, not {list(profileKeys)}"]
   problems = []
+  # The flags are appended to ComfyUI's command line, where a later --listen or folder flag would win.
+  if profile["launchFlags"] not in [list(candidate) for candidate in launchCandidates]:
+    problems.append(f"launch flags {profile['launchFlags']} are not a benchmarked candidate")
   pinnedVersion = manifest["comfyui"]["version"]
   if profile["comfyuiVersion"] != pinnedVersion:
     problems.append(f"profiled ComfyUI {profile['comfyuiVersion']}, pinned {pinnedVersion}")
@@ -164,10 +173,13 @@ class MachineProfiler:
       benchmark["usable"] = not problems
       if problems:
         benchmark["reason"] = "; ".join(problems)
-    except (ComfyUIError, comfyAPI.ComfyAPIError, generationRuns.GenerationError) as error:
-      benchmark["reason"] = str(error)[-1000:]
+    except ComfyUIRefused:
+      raise
+    except (ComfyUIError, generationRuns.GenerationError) as error:
+      benchmark["reason"] = str(error)
     finally:
-      await anyio.to_thread.run_sync(self.comfyProcess.stop)
+      with anyio.CancelScope(shield=True):
+        await anyio.to_thread.run_sync(self.comfyProcess.stop)
     log.info("benchmark %s: %s", flagsText(flags), benchmark)
     return benchmark
 

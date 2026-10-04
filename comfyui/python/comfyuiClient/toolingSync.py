@@ -290,4 +290,4 @@ def syncTooling(layout, manifestPath, reportProgress, cancelRequested):
     raise SyncError(f"ComfyUI at {layout.comfyuiRoot} is {comfyuiStatus['state']} ({describeState(comfyuiStatus)}); "
       f"{comfyuiAdvice}")
   syncModels(layout, manifest["models"], progress, actions)
-  return {"actions": actions, "status": toolingStatus.getToolingStatus(layout, manifestPath)}
+  return {"actions": actions, "status": toolingStatus.getToolingStatus(layout, manifest)}

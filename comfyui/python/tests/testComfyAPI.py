@@ -1,13 +1,19 @@
 """ComfyClient against an HTTP server on 127.0.0.1 answering with payloads recorded from ComfyUI 0.38; the client is
 real, only ComfyUI's server is replaced."""
+import json
 import socket
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
 
-from comfyDoubles import LocalComfyServer, loadPayload
+from comfyDoubles import LocalComfyServer, loadPayload, truncatedBytes
 from comfyuiClient import comfyAPI
+
+nodeErrorsRefusal = ("ComfyUI refused the workflow:\n"
+  "checkpoint CheckpointLoaderSimple: value_not_in_list Value not in list (input ckpt_name, received "
+  "'missing.safetensors')\n"
+  "sampler KSampler: value_smaller_than_min Value 0 smaller than min of 1 (input steps, received 0)")
 
 
 class ComfyAPITests(unittest.TestCase):
@@ -21,10 +27,7 @@ class ComfyAPITests(unittest.TestCase):
     self.server.answers[("POST", "/prompt")] = (400, loadPayload("promptRefusedNodes"))
     with self.assertRaises(comfyAPI.WorkflowRefused) as raised:
       self.client.queuePrompt({"node": {}}, self.promptID, "client")
-    self.assertEqual(str(raised.exception), "ComfyUI refused the workflow:\n"
-      "checkpoint CheckpointLoaderSimple: value_not_in_list Value not in list (input ckpt_name, received "
-      "'missing.safetensors')\n"
-      "sampler KSampler: value_smaller_than_min Value 0 smaller than min of 1 (input steps, received 0)")
+    self.assertEqual(str(raised.exception), nodeErrorsRefusal)
 
   def testARefusalWithoutNodeErrorsGivesTheTopLevelError(self):
     self.server.answers[("POST", "/prompt")] = (400, loadPayload("promptRefusedNoOutputs"))
@@ -37,8 +40,8 @@ class ComfyAPITests(unittest.TestCase):
       "node_errors": loadPayload("promptRefusedNodes")["node_errors"]})
     with self.assertRaises(comfyAPI.WorkflowRefused) as raised:
       self.client.queuePrompt({"node": {}}, self.promptID, "client")
-    self.assertEqual((str(raised.exception).splitlines()[0], self.server.requests[-1]),
-      ("ComfyUI refused the workflow:", ("POST", "/api/jobs/cancel", {"job_ids": [self.promptID]})))
+    self.assertEqual((str(raised.exception), self.server.requests[-1]),
+      (nodeErrorsRefusal, ("POST", "/api/jobs/cancel", {"job_ids": [self.promptID]})))
 
   def testQueueingSendsTheGraphUnderTheCallersPromptID(self):
     self.server.scripts.append(["pending"])
@@ -56,8 +59,8 @@ class ComfyAPITests(unittest.TestCase):
     self.assertEqual((job["id"], job["status"]), (self.promptID, "pending"))
 
   def testNodeInfoIsTheClassEntryOrNoneForAnUnknownClass(self):
-    self.assertEqual((self.client.nodeInfo("KSampler"), self.client.nodeInfo("NoSuchNode")),
-      (loadPayload("nodeInfoKSampler")["KSampler"], None))
+    self.assertEqual((self.client.nodeInformation("KSampler"), self.client.nodeInformation("NoSuchNode")),
+      (loadPayload("nodeInformationKSampler")["KSampler"], None))
 
   def testCancelPostsExactlyTheGivenIDs(self):
     otherID = str(uuid.uuid4())
@@ -67,8 +70,17 @@ class ComfyAPITests(unittest.TestCase):
   def testAnUnexpectedStatusIsAnErrorWithTheBody(self):
     self.server.answers[("GET", "/system_stats")] = (500, {"error": "boom"})
     with self.assertRaises(comfyAPI.ComfyAPIError) as raised:
-      self.client.systemStats()
+      self.client.systemStatistics()
     self.assertEqual(str(raised.exception), 'ComfyUI answered GET /system_stats with HTTP 500: {"error": "boom"}')
+
+  def testABodyCutShortIsConnectionLost(self):
+    self.server.truncated.add(("GET", "/system_stats"))
+    with self.assertRaises(comfyAPI.ConnectionLost) as raised:
+      self.client.systemStatistics()
+    bodyBytes = len(json.dumps(loadPayload("systemStatistics")).encode("utf-8"))
+    incompleteRead = f"IncompleteRead({bodyBytes} bytes read, {truncatedBytes} more expected)"
+    self.assertEqual(str(raised.exception), f"ComfyUI at {self.server.baseURL} dropped GET /system_stats: ('Connection "
+      f"broken: {incompleteRead}', {incompleteRead})")
 
   def testARefusedConnectionIsConnectionLost(self):
     with socket.socket() as probe:
@@ -76,7 +88,7 @@ class ComfyAPITests(unittest.TestCase):
       port = probe.getsockname()[1]
     client = comfyAPI.ComfyClient(f"http://127.0.0.1:{port}")
     with self.assertRaises(comfyAPI.ConnectionLost) as raised:
-      client.systemStats()
+      client.systemStatistics()
     self.assertTrue(str(raised.exception).startswith(f"ComfyUI at http://127.0.0.1:{port} dropped GET /system_stats: "))
 
 

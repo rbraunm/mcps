@@ -8,6 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from comfyuiClient import windowsProcesses
+
+testsFolder = Path(__file__).resolve().parent
 venvLauncherPath = Path(sys.base_prefix) / "Lib" / "venv" / "scripts" / "nt" / "venvlauncher.exe"
 placeholderFiles = {
   "background_removal": "put_background_removal_models_here",
@@ -33,6 +36,26 @@ def buildPortableTree(root, version):
   (comfyuiFolder / "models" / "configs").mkdir()
   (comfyuiFolder / "models" / "configs" / "v1-inference.yaml").write_text("model: {}\n", encoding="ascii")
   return root
+
+
+def installStubComfyUI(layout, mode, modelFiles):
+  """Make a fake portable tree's main.py the stub ComfyUI, in mode and listing modelFiles ({folder: [file names]})."""
+  shutil.copyfile(testsFolder / "stubComfyUI.py", layout.mainPath)
+  (layout.comfyuiFolder / "stubBehaviour.json").write_text(json.dumps({"mode": mode, "modelFiles": modelFiles,
+    "systemStatisticsPath": str(testsFolder / "payloads" / "systemStatistics.json"),
+    "objectInformationPath": str(testsFolder / "fixtures" / "objectInformation038.json")}), encoding="utf-8")
+
+
+def stubLaunches(layout):
+  return [json.loads(line) for line in
+    (layout.comfyuiFolder / "stubLaunches.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def requireNoComfyUIRunning():
+  """Tests that start a ComfyUI child fail at once while any ComfyUI runs, since the server refuses to start one then."""
+  running = windowsProcesses.findComfyUIProcesses()
+  if running:
+    raise RuntimeError(f"these tests start ComfyUI children, which are refused while a ComfyUI runs: {running}")
 
 
 def buildPortableArchive(folder, version, topFolderName="ComfyUI_windows_portable"):

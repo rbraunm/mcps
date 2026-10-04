@@ -3,6 +3,8 @@ import collections
 from comfyuiClient import toolingManifest
 
 saveNodeClasses = ("SaveImage", "SaveImageAdvanced")
+# Every other output node writes where this server does not choose: ComfyUI's output root or a folder of its own.
+allowedOutputClasses = (*saveNodeClasses, "PreviewImage")
 
 
 def node(classType, **inputs):
@@ -56,7 +58,7 @@ def kleinGraph(modelFiles, prompt, referenceImages, width, height, seed, steps, 
   }
 
 
-def sdxlTextureGraph(modelFiles, prompt, negativePrompt, size, seed, steps, cfg, filenamePrefix):
+def sdxlTextureGraph(modelFiles, prompt, negativePrompt, size, seed, steps, guidanceScale, filenamePrefix):
   return {
     "checkpoint": node("CheckpointLoaderSimple", ckpt_name=modelFiles["sdxlBase"]),
     "tileModel": node("SeamlessTilingModel", model=["checkpoint", 0]),
@@ -64,7 +66,7 @@ def sdxlTextureGraph(modelFiles, prompt, negativePrompt, size, seed, steps, cfg,
     "positive": node("CLIPTextEncode", clip=["checkpoint", 1], text=prompt),
     "negative": node("CLIPTextEncode", clip=["checkpoint", 1], text=negativePrompt),
     "latent": node("EmptyLatentImage", width=size, height=size, batch_size=1),
-    "sampler": node("KSampler", model=["tileModel", 0], seed=seed, steps=steps, cfg=cfg, sampler_name="dpmpp_2m",
+    "sampler": node("KSampler", model=["tileModel", 0], seed=seed, steps=steps, cfg=guidanceScale, sampler_name="dpmpp_2m",
       scheduler="karras", positive=["positive", 0], negative=["negative", 0], latent_image=["latent", 0], denoise=1.0),
     "decode": node("VAEDecode", samples=["sampler", 0], vae=["tileVAE", 0]),
     "save": node("SaveImage", images=["decode", 0], filename_prefix=filenamePrefix),

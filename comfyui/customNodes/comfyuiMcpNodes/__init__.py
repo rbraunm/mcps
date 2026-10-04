@@ -4,8 +4,10 @@ import copy
 
 import torch
 import torch.nn.functional as functional
+from comfy.ldm.modules.diffusionmodules.model import Downsample
 
 tiledCodingRefusal = "tiled VAE coding breaks seamless tiling; lower the size"
+activeRefusal = "seamless tiling is already active on this model"
 
 
 def convolutionLayers(module):
@@ -20,30 +22,55 @@ def convolutionLayers(module):
   return layers
 
 
-def circularConvForward(layer):
+def downsampleLayers(module):
+  """The VAE encoder's downsamplers, which pad right and bottom with zeros themselves before an unpadded Conv2d."""
+  layers = [layer for layer in module.modules() if isinstance(layer, Downsample) and layer.with_conv]
+  for layer in layers:
+    if not isinstance(layer.conv, torch.nn.Conv2d) or layer.conv.padding != (0, 0):
+      raise ValueError(f"a Downsample around {type(layer.conv).__name__} with padding {layer.conv.padding!r} cannot be made "
+        "circular")
+  return layers
+
+
+def circularConvolutionForward(layer):
   paddingHeight, paddingWidth = layer.padding
 
-  def convForward(input, weight, bias):
+  def convolutionForward(input, weight, bias):
     padded = functional.pad(input, (paddingWidth, paddingWidth, paddingHeight, paddingHeight), mode="circular")
     return functional.conv2d(padded, weight, bias, layer.stride, 0, layer.dilation, layer.groups)
-  return convForward
+  return convolutionForward
+
+
+def circularDownsampleForward(layer):
+  def downsampleForward(input, conv_carry_in=None, conv_carry_out=None):
+    if input.ndim != 4:
+      raise RuntimeError(f"seamless tiling encodes images only, not {input.ndim}-dimensional input")
+    return layer.conv(functional.pad(input, (0, 1, 0, 1), mode="circular"))
+  return downsampleForward
 
 
 @contextlib.contextmanager
-def circularPadding(module):
-  # ComfyUI's Conv2d forward paths all end in self._conv_forward(input, weight, bias); an instance attribute of that
-  # name takes over for the duration of the call only.
-  layers = [layer for layer in convolutionLayers(module) if layer.padding != (0, 0)]
-  for layer in layers:
-    if "_conv_forward" in layer.__dict__:
-      raise RuntimeError("seamless tiling is already active on this model")
-  for layer in layers:
-    layer._conv_forward = circularConvForward(layer)
+def instanceOverrides(overrides):
+  """Set (module, attribute name, function) instance attributes for the duration of a call only."""
+  for module, name, _ in overrides:
+    if name in module.__dict__:
+      raise RuntimeError(activeRefusal)
+  for module, name, function in overrides:
+    setattr(module, name, function)
   try:
     yield
   finally:
-    for layer in layers:
-      del layer._conv_forward
+    for module, name, _ in overrides:
+      delattr(module, name)
+
+
+def circularPadding(module):
+  # ComfyUI's Conv2d forward paths all end in self._conv_forward(input, weight, bias), and Downsample.forward is what
+  # pads before its unpadded Conv2d; an instance attribute of either name takes over from the class's method.
+  overrides = [(layer, "_conv_forward", circularConvolutionForward(layer)) for layer in convolutionLayers(module)
+    if layer.padding != (0, 0)]
+  overrides += [(layer, "forward", circularDownsampleForward(layer)) for layer in downsampleLayers(module)]
+  return instanceOverrides(overrides)
 
 
 def refuseTiledCoding(*arguments, **keywordArguments):
@@ -63,6 +90,7 @@ class SeamlessTilingModel:
   def apply(self, model):
     diffusionModel = model.model.diffusion_model
     convolutionLayers(diffusionModel)
+    downsampleLayers(diffusionModel)
     patched = model.clone()
     previousWrapper = patched.model_options.get("model_function_wrapper")
 
@@ -88,6 +116,7 @@ class SeamlessTilingVAE:
   def apply(self, vae):
     firstStageModel = vae.first_stage_model
     convolutionLayers(firstStageModel)
+    downsampleLayers(firstStageModel)
     vaeClass = type(vae)
     patched = copy.copy(vae)
 

@@ -182,13 +182,12 @@ def requireInstalled(manifest, modelKeys):
 def requestComfyUI(toolName, function, *arguments):
   try:
     return function(*arguments)
-  except comfyAPI.ConnectionLost:
-    comfy.connectionLost(toolName)
+  except comfyAPI.ConnectionLost as error:
+    comfy.connectionLost(toolName, error)
 
 
 def prepareComfyUI(toolName, manifest, modelKeys, reportProgress):
-  """A running ComfyUI with current launch settings that lists every model the call loads."""
-  requireInstalled(manifest, modelKeys)
+  """A running ComfyUI with current launch settings that lists every model the call loads; after requireInstalled."""
   profile = machineProfile.loadMachineProfile(layout, manifest)
   settings = LaunchSettings(manifest["comfyui"]["version"], tuple(profile["launchFlags"]))
   comfy.ensureRunning(toolName, settings, reportProgress)
@@ -198,6 +197,15 @@ def prepareComfyUI(toolName, manifest, modelKeys, reportProgress):
     if fileName not in requestComfyUI(toolName, comfy.client.modelFiles, pin["folder"]):
       raise ToolError(f"ComfyUI does not list {pin['folder']}/{fileName} (model {key}) although the file is installed")
   return settings
+
+
+def describeClasses(toolName, classTypes):
+  """Each node class's /object_info entry; an unknown class is refused by name."""
+  described = {classType: requestComfyUI(toolName, comfy.client.nodeInformation, classType) for classType in classTypes}
+  unknown = [classType for classType, information in described.items() if information is None]
+  if unknown:
+    raise ToolError(f"ComfyUI has no node class {', '.join(repr(classType) for classType in unknown)}")
+  return described
 
 
 @guardedTool()
@@ -215,7 +223,7 @@ def getToolingStatus():
   the job folders under ComfyUI\\output\\mcp and their bytes; runWorkflow counts its logged calls."""
   try:
     manifest = toolingManifest.loadManifest(toolingLayout.manifestPath)
-    return toolingStatus.getToolingStatus(layout, toolingLayout.manifestPath) | {
+    return toolingStatus.getToolingStatus(layout, manifest) | {
       "machineProfile": machineProfile.profileStatus(layout, manifest),
       "process": comfy.status(),
       "jobs": jobFolders.jobsUsage(layout.jobsFolder),
@@ -262,10 +270,11 @@ async def profileMachine(context: Context):
   that every ComfyUI start takes its flags from. Each candidate gets a fresh ComfyUI and runs zImage, klein with one
   reference, and the tiled SDXL texture graph twice each at 512 px; the warm runs are timed. A candidate is usable only
   when every image finishes with mean luminance 0.02-0.98 and luminance deviation at least 0.02 (black or NaN fp16
-  output fails); the fastest usable candidate wins, fewer flags on a tie. Stops this server's ComfyUI first and leaves it
-  stopped; takes several minutes. Needs the install and the benchmarked models installed. Returns the profile:
-  profileFormat, comfyuiVersion, benchmarkModels (key: sha256), hardware, launchFlags, and benchmarks (flags, usable,
-  startSeconds, familySeconds, reason)."""
+  output fails); a candidate that fails to start, crashes, or fails a prompt is unusable with that error as its reason,
+  while another running ComfyUI stops the call. The fastest usable candidate wins, fewer flags on a tie. Stops this
+  server's ComfyUI first and leaves it stopped, cancelled or not; takes several minutes. Needs the install and the
+  benchmarked models installed. Returns the profile: profileFormat, comfyuiVersion, benchmarkModels (key: sha256),
+  hardware, launchFlags, and benchmarks (flags, usable, startSeconds, familySeconds, reason)."""
   async with heldComfyLock(context):
     try:
       with reportedAsToolError():
@@ -301,15 +310,11 @@ async def describeNodes(context: Context, classTypes: list[str]):
     try:
       with reportedAsToolError():
         manifest = toolingManifest.loadManifest(toolingLayout.manifestPath)
+        await anyio.to_thread.run_sync(requireInstalled, manifest, [])
         await anyio.to_thread.run_sync(prepareComfyUI, "describeNodes", manifest, [], progressReporter(context))
-        described = {classType: await anyio.to_thread.run_sync(requestComfyUI, "describeNodes", comfy.client.nodeInfo,
-          classType) for classType in classTypes}
+        return await anyio.to_thread.run_sync(describeClasses, "describeNodes", classTypes)
     finally:
       comfy.markUsed()
-  unknown = [classType for classType, info in described.items() if info is None]
-  if unknown:
-    raise ToolError(f"ComfyUI has no node class {', '.join(repr(classType) for classType in unknown)}")
-  return described
 
 
 def validateWorkflow(workflow):
@@ -327,6 +332,14 @@ def validateWorkflow(workflow):
     if not saveNodeIDPattern.fullmatch(nodeID):
       raise ToolError(f"save node ID {nodeID!r} names its files, so it must match {saveNodeIDPattern.pattern}")
   return saveNodeIDs
+
+
+def refuseForeignOutputNodes(workflow, described):
+  foreign = [f"{nodeID} ({entry['class_type']})" for nodeID, entry in workflow.items()
+    if described[entry["class_type"]]["output_node"] and entry["class_type"] not in workflowGraphs.allowedOutputClasses]
+  if foreign:
+    raise ToolError(f"workflow nodes {', '.join(foreign)} are output nodes that save where this server does not choose; "
+      f"runWorkflow allows only {', '.join(workflowGraphs.allowedOutputClasses)}")
 
 
 def imagePlaceholders(workflow):
@@ -372,7 +385,9 @@ async def runWorkflow(context: Context, workflow: dict, images: list[str] = [], 
   node, whose filename_prefix is replaced so it saves into this call's job folder (ComfyUI\\output\\mcp\\<job>) as
   <nodeID>_00001_.png. timeoutSeconds (30-1500) bounds the run; on timeout it is cancelled. Returns a contact sheet of
   the outputs and job, folder, promptID, outputs (nodeID, path, width, height), seconds, and images (path,
-  originalSize, preparedSize, scale, staged)."""
+  originalSize, preparedSize, scale, staged). Output nodes other than SaveImage, SaveImageAdvanced, and PreviewImage are
+  refused, since they save where this server does not choose; a run that saves more than 40 files, the most a contact
+  sheet shows, ends in an error naming the job folder."""
   saveNodeIDs = validateWorkflow(workflow)
   requireInRange("images count", len(images), (0, workflowImagesLimit))
   requireInRange("timeoutSeconds", timeoutSeconds, workflowTimeoutRange)
@@ -398,6 +413,9 @@ async def runWorkflow(context: Context, workflow: dict, images: list[str] = [], 
           raise ToolError(str(error)) from error
         settings = await anyio.to_thread.run_sync(prepareComfyUI, "runWorkflow", manifest, modelKeys,
           progressReporter(context))
+        described = await anyio.to_thread.run_sync(describeClasses, "runWorkflow",
+          sorted({entry["class_type"] for entry in workflow.values()}))
+        refuseForeignOutputNodes(workflow, described)
         jobName = jobFolders.newJobName("runWorkflow")
         record = jobFolders.JobRecord(layout.jobsFolder / jobName, "runWorkflow",
           {"images": images, "timeoutSeconds": timeoutSeconds}, settings.comfyuiVersion, settings.launchFlags,
@@ -408,6 +426,9 @@ async def runWorkflow(context: Context, workflow: dict, images: list[str] = [], 
           preparedGraph(workflow, stagedImages, saveNodeIDs, record.folder))])
     finally:
       comfy.markUsed()
+  if len(result["outputs"]) > previewSheets.sheetCellsLimit:
+    raise ToolError(f"the workflow saved {len(result['outputs'])} files, more than the {previewSheets.sheetCellsLimit} a "
+      f"contact sheet shows; they are in {record.folder}")
   outputs, cells = await anyio.to_thread.run_sync(describeOutputs, result)
   description = {"job": jobName, "folder": str(record.folder), "promptID": result["promptID"], "outputs": outputs,
     "seconds": result["seconds"], "images": stagedImages}

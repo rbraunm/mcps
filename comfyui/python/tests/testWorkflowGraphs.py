@@ -1,5 +1,5 @@
 """The graph builders against literal graphs, and against ComfyUI 0.38's own /object_info for the classes they use
-(tests\\fixtures\\objectInfo038.json, recorded by liveTests\\recordFixtures.py): every class exists, every input is
+(tests\\fixtures\\objectInformation038.json, recorded by liveTests\\recordFixtures.py): every class exists, every input is
 declared, required inputs are present, values are in range and in their options, and links carry the right types."""
 import json
 import unittest
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from comfyuiClient import toolingLayout, toolingManifest, workflowGraphs
 
-objectInfo = json.loads((Path(__file__).resolve().parent / "fixtures" / "objectInfo038.json").read_text(encoding="ascii"))
+objectInformation = json.loads((Path(__file__).resolve().parent / "fixtures" / "objectInformation038.json").read_text(encoding="ascii"))
 manifest = toolingManifest.loadManifest(toolingLayout.manifestPath)
 modelFiles = workflowGraphs.modelFiles(manifest["models"])
 
@@ -16,7 +16,7 @@ def inputProblem(graph, name, value, specification):
   inputType, options = specification[0], (specification[1] if len(specification) > 1 else {})
   if isinstance(value, list):
     sourceID, outputIndex = value
-    sourceType = objectInfo[graph[sourceID]["class_type"]]["output"][outputIndex]
+    sourceType = objectInformation[graph[sourceID]["class_type"]]["output"][outputIndex]
     return None if sourceType == inputType else f"{name} links {sourceType} into {inputType}"
   if isinstance(inputType, list) or inputType == "COMBO":
     choices = inputType if isinstance(inputType, list) else options["options"]
@@ -37,7 +37,7 @@ def inputProblem(graph, name, value, specification):
 def graphProblems(graph):
   problems = []
   for nodeID, entry in graph.items():
-    information = objectInfo.get(entry["class_type"])
+    information = objectInformation.get(entry["class_type"])
     if information is None:
       problems.append(f"{nodeID}: no class {entry['class_type']}")
       continue

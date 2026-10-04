@@ -1,6 +1,6 @@
 """Records the ComfyUI payloads the tier-1 tests replay, from the real pinned ComfyUI on the GPU: the /object_info of
-every class the graph builders use, /system_stats, POST /prompt answers (accepted and refused), every /api/jobs/{id}
-state, and cancel answers. Run it again after a ComfyUI pin changes:
+every class the graph builders and tests use, /system_stats, POST /prompt answers (accepted and refused), every
+/api/jobs/{id} state, the 404 of a cancelled pending job, and cancel answers. Run it again after a ComfyUI pin changes:
 
   ..\\.venv\\Scripts\\python.exe liveTests\\recordFixtures.py
 """
@@ -14,8 +14,8 @@ from comfyuiClient import comfyProcess, machineProfile, toolingLayout, toolingLo
 
 testsFolder = Path(__file__).resolve().parents[1] / "tests"
 payloadsFolder = testsFolder / "payloads"
-fixturePath = testsFolder / "fixtures" / "objectInfo038.json"
-extraFixtureClasses = ("VAEDecodeTiled",)
+fixturePath = testsFolder / "fixtures" / "objectInformation038.json"
+extraFixtureClasses = ("EmptyImage", "PreviewImage", "SaveAnimatedWEBP", "VAEDecodeTiled")
 recordClientID = "recordFixtures"
 homeText = json.dumps(str(Path.home()))[1:-1]
 neutralHomeText = json.dumps("C:\\Users\\owner")[1:-1]
@@ -57,15 +57,16 @@ def main():
     tuple(profile["launchFlags"])), lambda *arguments: None)
   try:
     client = process.client
-    objectInfo = client.objectInfo()
-    fixture = {name: objectInfo[name] for name in sorted([*workflowGraphs.requiredNodeClasses(), *extraFixtureClasses])}
+    objectInformation = client.objectInformation()
+    fixture = {name: objectInformation[name]
+      for name in sorted([*workflowGraphs.requiredNodeClasses(), *extraFixtureClasses])}
     # The input folder's own files are the owner's; the fixture keeps only the file the portable ships.
     fixture["LoadImage"]["input"]["required"]["image"][0] = ["example.png"]
     writeJSON(fixturePath, fixture)
-    writePayload("systemStats", client.systemStats())
+    writePayload("systemStatistics", client.systemStatistics())
     writePayload("modelsVAE", client.modelFiles("vae"))
-    writePayload("nodeInfoKSampler", client.getJSON("/object_info/KSampler"))
-    writePayload("nodeInfoUnknown", client.getJSON("/object_info/NoSuchNode"))
+    writePayload("nodeInformationKSampler", client.getJSON("/object_info/KSampler"))
+    writePayload("nodeInformationUnknown", client.getJSON("/object_info/NoSuchNode"))
 
     refused = workflowGraphs.sdxlTextureGraph(files, "stone", "text", 512, 1, 10, 6.5, "mcp/recordFixtures/refused")
     refused["checkpoint"]["inputs"]["ckpt_name"] = "missing.safetensors"
@@ -74,9 +75,9 @@ def main():
     writePayload("promptRefusedNoOutputs", rawPrompt(client, {"vae": workflowGraphs.node("VAELoader",
       vae_name=files["flux1VAE"])})[1])
 
-    first, second, third = (workflowGraphs.sdxlTextureGraph(files, "a weathered stone wall", "text", 768, seed, 20, 6.5,
-      f"mcp/recordFixtures/texture{seed}") for seed in (1, 2, 3))
-    firstID, secondID, thirdID = (str(uuid.uuid4()) for _ in range(3))
+    first, second, third, fourth = (workflowGraphs.sdxlTextureGraph(files, "a weathered stone wall", "text", 768, seed,
+      20, 6.5, f"mcp/recordFixtures/texture{seed}") for seed in (1, 2, 3, 4))
+    firstID, secondID, thirdID, fourthID = (str(uuid.uuid4()) for _ in range(4))
     acceptedStatus = client.send("POST", "/prompt", {"prompt": first, "prompt_id": firstID, "client_id": recordClientID})
     writePayload("promptAccepted", acceptedStatus.json())
     client.queuePrompt(second, secondID, recordClientID)
@@ -88,6 +89,13 @@ def main():
       "/api/jobs/cancel"))
     client.queuePrompt(third, thirdID, recordClientID)
     waitForStatus(client, thirdID, ("in_progress",))
+    client.queuePrompt(fourth, fourthID, recordClientID)
+    client.cancelJobs([fourthID])
+    # The tier-1 double drops a cancelled pending job as ComfyUI does; this checks that it still does.
+    notFound = client.send("GET", f"/api/jobs/{fourthID}")
+    if notFound.status_code != 404:
+      raise RuntimeError(f"a cancelled pending job answered HTTP {notFound.status_code}, not 404")
+    writePayload("jobNotFound", notFound.json())
     time.sleep(2)
     writePayload("cancelRunning", client.readJSON(client.send("POST", "/api/jobs/cancel", {"job_ids": [thirdID]}), "POST",
       "/api/jobs/cancel"))

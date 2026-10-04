@@ -3,19 +3,27 @@ set to the install:
 
   ..\\.venv\\Scripts\\python.exe -m unittest discover -s liveTests -p "test*.py"
 """
+import hashlib
 import json
+import shutil
 import subprocess
+import tempfile
 import time
 import unittest
+from pathlib import Path
 
 import anyio
+import numpy
 import requests
+from PIL import Image
 
 import liveFixtures
-from comfyuiClient import windowsProcesses
+from comfyuiClient import windowsProcesses, workflowGraphs
 from liveFixtures import LiveServer, imageSeamRatios, textureWorkflow, tilingSeamRatio
 
 startingMessage = (0, None, "starting ComfyUI 0.38.0")
+seamlessEncodeEdgeRatio = 1.08
+plainEncodeEdgeRatio = 1.3
 
 
 def setUpModule():
@@ -81,6 +89,67 @@ class LiveSeamlessTilingTests(unittest.TestCase):
     self.assertLessEqual(max(tiled["seams"]), tilingSeamRatio)
     self.assertGreater(untiled["seams"][0], tilingSeamRatio)
     self.assertLessEqual(max(tiledAgain["seams"]), tilingSeamRatio)
+
+
+  def testEncodingThroughTheSeamlessVAEMissesTheEdgesNoMoreThanTheInteriorAndThePlainVAEMissesThemMore(self):
+    folder = Path(tempfile.mkdtemp())
+    self.addCleanup(shutil.rmtree, folder)
+    sourcePath = folder / "periodic.png"
+    liveFixtures.periodicTexture(1024, 7).save(sourcePath)
+    ratios = {}
+    with LiveServer() as server:
+      for isTiledEncode in (True, False):
+        isError, result, _, _ = server.call("runWorkflow", {"workflow": liveFixtures.roundTripWorkflow(isTiledEncode),
+          "images": [str(sourcePath)]})
+        if isError:
+          self.fail(result)
+        ratios[isTiledEncode] = liveFixtures.edgeErrorRatios(sourcePath, result["outputs"][0]["path"])
+    print(f"\nedge error against the interior (left, right, top, bottom): seamless encode {ratios[True]}, plain encode "
+      f"{ratios[False]}")
+    self.assertLessEqual(max(ratios[True]), seamlessEncodeEdgeRatio)
+    self.assertGreaterEqual(min(ratios[False]), plainEncodeEdgeRatio)
+
+  def testTheSeamlessVAERefusesTiledDecoding(self):
+    node = workflowGraphs.node
+    workflow = {
+      "vae": node("VAELoader", vae_name=liveFixtures.modelFiles["flux1VAE"]),
+      "tileVAE": node("SeamlessTilingVAE", vae=["vae", 0]),
+      "latent": node("EmptySD3LatentImage", width=512, height=512, batch_size=1),
+      "decode": node("VAEDecodeTiled", samples=["latent", 0], vae=["tileVAE", 0], tile_size=512, overlap=64,
+        temporal_size=64, temporal_overlap=8),
+      "save": node("SaveImage", images=["decode", 0], filename_prefix="replacedByRunWorkflow"),
+    }
+    with LiveServer() as server:
+      isError, text, _, _ = server.call("runWorkflow", {"workflow": workflow})
+    self.assertEqual((isError, text), (True, "Error executing tool runWorkflow: workflow: VAEDecodeTiled (node decode) "
+      "raised RuntimeError: tiled VAE coding breaks seamless tiling; lower the size"))
+
+
+class LiveRunWorkflowImageTests(unittest.TestCase):
+  def testAnImageIsStagedByContentQueuedUnderItsStagedNameAndSavedAtItsPreparedSize(self):
+    folder = Path(tempfile.mkdtemp())
+    self.addCleanup(shutil.rmtree, folder)
+    sourcePath = folder / "reference.png"
+    rows, columns = numpy.mgrid[0:94, 0:95]
+    Image.fromarray(numpy.stack([rows * 2, columns * 2, (rows + columns) % 256], axis=2).astype(numpy.uint8),
+      "RGB").save(sourcePath)
+    workflow = {"load": workflowGraphs.node("LoadImage", image="$image0"),
+      "save": workflowGraphs.node("SaveImage", images=["load", 0], filename_prefix="replacedByRunWorkflow")}
+    with LiveServer() as server:
+      isError, result, imageCount, _ = server.call("runWorkflow", {"workflow": workflow, "images": [str(sourcePath)]})
+    if isError:
+      self.fail(result)
+    [staged] = result["images"]
+    stagedPath = liveFixtures.realLayout.stagedInputFolder / staged["staged"].split("/", 1)[1]
+    [output] = result["outputs"]
+    with Image.open(output["path"]) as saved, Image.open(stagedPath) as stagedImage:
+      queuedGraph = json.loads(saved.text["prompt"])
+      pixelDifference = int(numpy.abs(numpy.asarray(saved.convert("RGB"), dtype=numpy.int16)
+        - numpy.asarray(stagedImage, dtype=numpy.int16)).max())
+    self.assertEqual(staged, {"path": str(sourcePath), "originalSize": [95, 94], "preparedSize": [1024, 1008],
+      "scale": 10.779, "staged": f"mcp/{hashlib.sha256(stagedPath.read_bytes()).hexdigest()[:16]}.png"})
+    self.assertEqual((queuedGraph["load"]["inputs"]["image"], (output["width"], output["height"]), pixelDifference,
+      imageCount), (staged["staged"], (1024, 1008), 0, 1))
 
 
 class LiveCancelTests(unittest.TestCase):

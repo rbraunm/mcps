@@ -20,6 +20,8 @@ from comfyuiClient import toolingLayout, toolingManifest, toolingStatus, windows
 seamPercentile = 90
 tilingSeamRatio = 1.5
 callTimeoutSeconds = 1800
+edgeBorderPixels = 4
+edgeInteriorMargin = 64
 
 
 def requiredEnvironment(name):
@@ -38,7 +40,7 @@ realLayout = toolingLayout.ToolingLayout(comfyuiRoot=realRoot, stateRoot=realPro
 
 def requireLiveConditions():
   """Fail loudly unless the real root has its pins installed, a machine profile exists, and no ComfyUI runs."""
-  status = toolingStatus.getToolingStatus(realLayout, toolingLayout.manifestPath)
+  status = toolingStatus.getToolingStatus(realLayout, manifest)
   notInstalled = [key for key, entry in status["models"]["pinned"].items() if entry["state"] != "installed"]
   if status["comfyui"]["state"] != "installed" or notInstalled:
     raise RuntimeError(f"the live tests need {realRoot} installed with every pin; it is {status['comfyui']['state']} "
@@ -65,6 +67,41 @@ def seamRatios(rgb):
 def imageSeamRatios(path):
   with Image.open(path) as image:
     return seamRatios(numpy.asarray(image.convert("RGB"), dtype=numpy.float64) / 255)
+
+
+def edgeErrorRatios(sourcePath, outputPath):
+  """How far a VAE round trip misses the source along the left, right, top, and bottom 4 px, against the interior."""
+  with Image.open(sourcePath) as source, Image.open(outputPath) as output:
+    error = numpy.abs(numpy.asarray(output.convert("RGB"), dtype=numpy.float64)
+      - numpy.asarray(source.convert("RGB"), dtype=numpy.float64)).mean(axis=2) / 255
+  interior = error[edgeInteriorMargin:-edgeInteriorMargin, edgeInteriorMargin:-edgeInteriorMargin].mean()
+  border = edgeBorderPixels
+  return [round(float(side.mean() / interior), 3) for side in (error[:, :border], error[:, -border:], error[:border],
+    error[-border:])]
+
+
+def periodicTexture(side, seed):
+  """Coloured noise that wraps exactly: a random spectrum on integer frequencies, low-passed and inverted."""
+  random = numpy.random.default_rng(seed)
+  spectrum = random.normal(size=(side, side, 3)) + 1j * random.normal(size=(side, side, 3))
+  frequencies = numpy.fft.fftfreq(side) * side
+  lowPass = 1 / (1 + (numpy.hypot(frequencies[:, None], frequencies[None, :]) / 24) ** 2)
+  field = numpy.real(numpy.fft.ifft2(spectrum * lowPass[..., None], axes=(0, 1)))
+  low, high = field.min(axis=(0, 1)), field.max(axis=(0, 1))
+  return Image.fromarray(((field - low) / (high - low) * 255).round().astype(numpy.uint8), "RGB")
+
+
+def roundTripWorkflow(isTiledEncode):
+  """The SDXL VAE's encode of image 0, through the seamless VAE or the plain one, decoded by the seamless VAE."""
+  node = workflowGraphs.node
+  return {
+    "checkpoint": node("CheckpointLoaderSimple", ckpt_name=modelFiles["sdxlBase"]),
+    "tileVAE": node("SeamlessTilingVAE", vae=["checkpoint", 2]),
+    "load": node("LoadImage", image="$image0"),
+    "encode": node("VAEEncode", pixels=["load", 0], vae=["tileVAE", 0] if isTiledEncode else ["checkpoint", 2]),
+    "decode": node("VAEDecode", samples=["encode", 0], vae=["tileVAE", 0]),
+    "save": node("SaveImage", images=["decode", 0], filename_prefix="replacedByRunWorkflow"),
+  }
 
 
 def textureWorkflow(seed, isTiled, size=1024, steps=20):

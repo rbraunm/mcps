@@ -1,5 +1,6 @@
 """The real server over stdio: comfyuiClient, comfyuiMcp, and a manifest staged into a temp folder and run as
-python -m comfyuiMcp with its own comfyuiRoot and LOCALAPPDATA. Nothing is replaced."""
+python -m comfyuiMcp with its own comfyuiRoot and LOCALAPPDATA. Nothing in the server is replaced; the tests that
+reach ComfyUI give it a fake portable whose main.py is the stub ComfyUI serving recorded 0.38 payloads."""
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -14,7 +16,7 @@ import anyio
 from mcp import Client, StdioServerParameters
 
 import comfyFixtures
-from comfyuiClient import toolingLayout
+from comfyuiClient import toolingLayout, windowsProcesses
 
 repositoryManifest = json.loads(toolingLayout.manifestPath.read_text(encoding="ascii"))
 mebibyte = 1024 * 1024
@@ -25,6 +27,9 @@ savingWorkflow = {
 }
 staleCodeRefusal = ("comfyui server code changed on disk since this server started ({}); reconnect with /mcp to load "
   "it")
+benchmarkKeys = ["flux1VAE", "flux2VAE", "klein4B", "qwen3TextEncoder", "sdxlBase", "zImageTurbo"]
+objectInformation = json.loads((Path(__file__).resolve().parent / "fixtures" / "objectInformation038.json").read_text(
+  encoding="ascii"))
 
 
 class StagedServer:
@@ -64,6 +69,17 @@ class StagedServer:
 
   def logLines(self, name="comfyui.log"):
     return (self.localAppData / "comfyui" / "logs" / name).read_text(encoding="utf-8").splitlines()
+
+  @property
+  def layout(self):
+    return toolingLayout.ToolingLayout(comfyuiRoot=self.comfyuiRoot, stateRoot=self.localAppData / "comfyui")
+
+  def writeMachineProfile(self, modelPins):
+    """A current machine profile for these pins, on this machine's hardware, launching with no flags."""
+    self.layout.stateRoot.mkdir(parents=True, exist_ok=True)
+    self.layout.machineProfilePath.write_text(json.dumps({"profileFormat": 1, "comfyuiVersion": "0.38.0",
+      "benchmarkModels": {key: modelPins[key]["sha256"] for key in benchmarkKeys},
+      "hardware": windowsProcesses.hardwareFingerprint(), "launchFlags": [], "benchmarks": []}), encoding="utf-8")
 
   def startWithout(self, environment):
     return subprocess.run([sys.executable, "-m", "comfyuiMcp"], cwd=self.repositoryPath / "python",
@@ -173,6 +189,22 @@ class ServerToolsTests(unittest.TestCase):
     isError, text, _ = self.server.call("runWorkflow", {"workflow": savingWorkflow})
     self.assertEqual((isError, text), (True, "Error executing tool runWorkflow: Machine profile is missing or stale (no "
       "machine profile); run profileMachine"))
+
+  def testAGraphsPinnedModelThatIsMissingOrTheWrongSizeIsRefusedNamingItsState(self):
+    comfyFixtures.buildPortableTree(self.server.comfyuiRoot, "0.38.0")
+    workflow = savingWorkflow | {"checkpoint": {"class_type": "CheckpointLoaderSimple",
+      "inputs": {"ckpt_name": "sd_xl_base_1.0.safetensors"}}}
+
+    async def steps(client):
+      missing = await callTool(client, "runWorkflow", {"workflow": workflow})
+      (self.server.layout.modelsFolder / "checkpoints" / "sd_xl_base_1.0.safetensors").write_bytes(b"x" * 10)
+      return [missing, await callTool(client, "runWorkflow", {"workflow": workflow})]
+
+    advice = "getToolingStatus says why, and syncTooling installs missing models"
+    self.assertEqual(self.server.session(steps), [
+      (True, f"Error executing tool runWorkflow: model sdxlBase is missing; {advice}", []),
+      (True, f"Error executing tool runWorkflow: model sdxlBase is sizeMismatch; {advice}", []),
+    ])
 
   def testRunWorkflowAndDescribeNodesRefuseBadArgumentsBeforeAnythingRuns(self):
     image = str(self.folder / "image.png")
@@ -342,6 +374,80 @@ class ServerToolsTests(unittest.TestCase):
       (1, "", "the comfyui MCP server needs the LOCALAPPDATA environment variable"),
       (1, "", "the comfyui MCP server needs the comfyuiRoot environment variable to be an absolute path, got 'ComfyUI'"),
     ])
+
+
+class ServerComfyUITests(unittest.TestCase):
+  """Calls that start ComfyUI, here the stub ComfyUI in a fake portable with a current machine profile."""
+
+  @classmethod
+  def setUpClass(cls):
+    comfyFixtures.requireNoComfyUIRunning()
+
+  def setUp(self):
+    self.folder = Path(tempfile.mkdtemp())
+    self.addCleanup(shutil.rmtree, self.folder)
+    self.server = StagedServer(self.folder)
+    comfyFixtures.buildPortableTree(self.server.comfyuiRoot, "0.38.0")
+    (self.server.layout.comfyuiFolder / "custom_nodes").mkdir()
+    (self.server.layout.comfyuiFolder / "input").mkdir()
+    (self.server.layout.comfyuiFolder / "output").mkdir()
+    comfyFixtures.installStubComfyUI(self.server.layout, "ready", {})
+    self.server.writeMachineProfile(repositoryManifest["models"])
+
+  def runningChildren(self):
+    deadline = time.monotonic() + 10
+    while True:
+      running = [entry for entry in windowsProcesses.findComfyUIProcesses() if entry[1].startswith(str(self.folder))]
+      if not running or time.monotonic() > deadline:
+        return running
+      time.sleep(0.1)
+
+  def testDescribeNodesGivesEachClassFromComfyUIRefusesAnUnknownOneByNameAndLeavesNoChild(self):
+    async def steps(client):
+      return [await callTool(client, "describeNodes", {"classTypes": classTypes})
+        for classTypes in (["KSampler", "SaveImage"], ["KSampler", "NoSuchNode"])]
+
+    (isError, described, progress), refused = self.server.session(steps)
+    self.assertEqual((isError, json.loads(described), progress), (False, {"KSampler": objectInformation["KSampler"],
+      "SaveImage": objectInformation["SaveImage"]}, [(0, None, "starting ComfyUI 0.38.0")]))
+    self.assertEqual((refused, self.runningChildren()), ((True, "Error executing tool describeNodes: ComfyUI has no node "
+      "class 'NoSuchNode'", []), []))
+
+  def testAGraphModelComfyUIDoesNotListIsRefused(self):
+    sources = self.folder / "sources"
+    sources.mkdir()
+    modelPins = {key: comfyFixtures.buildModelPin(sources, pin["url"].rsplit("/", 1)[1], key.encode("ascii") * 10,
+      pin["folder"]) for key, pin in repositoryManifest["models"].items()}
+    self.server.writeManifest(repositoryManifest["comfyui"], modelPins)
+    self.server.writeMachineProfile(modelPins)
+    shutil.copyfile(sources / "sd_xl_base_1.0.safetensors",
+      self.server.layout.modelsFolder / "checkpoints" / "sd_xl_base_1.0.safetensors")
+    workflow = savingWorkflow | {"checkpoint": {"class_type": "CheckpointLoaderSimple",
+      "inputs": {"ckpt_name": "sd_xl_base_1.0.safetensors"}}}
+    isError, text, _ = self.server.call("runWorkflow", {"workflow": workflow})
+    self.assertEqual((isError, text), (True, "Error executing tool runWorkflow: ComfyUI does not list "
+      "checkpoints/sd_xl_base_1.0.safetensors (model sdxlBase) although the file is installed"))
+
+  def testOutputNodesOtherThanTheSaveAndPreviewClassesAreRefusedBeforeAnythingIsQueued(self):
+    workflow = savingWorkflow | {"animation": {"class_type": "SaveAnimatedWEBP", "inputs": {"images": ["image", 0],
+      "filename_prefix": "ComfyUI", "fps": 6.0, "lossless": False, "quality": 80, "method": "default"}},
+      "preview": {"class_type": "PreviewImage", "inputs": {"images": ["image", 0]}}}
+    isError, text, _ = self.server.call("runWorkflow", {"workflow": workflow})
+    self.assertEqual((isError, text, self.server.layout.jobsFolder.exists()), (True, "Error executing tool runWorkflow: "
+      "workflow nodes animation (SaveAnimatedWEBP) are output nodes that save where this server does not choose; "
+      "runWorkflow allows only SaveImage, SaveImageAdvanced, PreviewImage", False))
+
+  def testEachComfyUICallRestartsTheIdleClock(self):
+    async def steps(client):
+      await callTool(client, "describeNodes", {"classTypes": ["KSampler"]})
+      await anyio.sleep(4)
+      idleAfterWait = json.loads((await callTool(client, "getToolingStatus"))[1])["process"]["idleSeconds"]
+      await callTool(client, "describeNodes", {"classTypes": ["KSampler"]})
+      idleAfterCall = json.loads((await callTool(client, "getToolingStatus"))[1])["process"]["idleSeconds"]
+      return idleAfterWait, idleAfterCall
+
+    idleAfterWait, idleAfterCall = self.server.session(steps)
+    self.assertEqual((idleAfterWait >= 4, idleAfterCall <= 1), (True, True))
 
 
 if __name__ == "__main__":

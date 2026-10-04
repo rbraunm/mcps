@@ -1,6 +1,7 @@
 import os
 import re
 import subprocess
+import threading
 
 from comfyuiClient import toolingManifest
 
@@ -10,14 +11,16 @@ placeholderPattern = re.compile(r"put_\w+_here")
 unreportedModelFolders = ("configs",)
 # ComfyUI's folder_paths searches these folders before a pinned folder and loads the first file of a name it finds.
 earlierSearchFolders = {"diffusion_models": ("unet",)}
+versionProbeLock = threading.Lock()
 
 
 def probeComfyUIVersion(layout):
   """The version the root's own interpreter imports, or the reason it imported none."""
   try:
-    completed = subprocess.run([str(layout.pythonPath), "-B", "-s", "-X", "utf8", "-c", versionProbeCode,
-      str(layout.comfyuiFolder)], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
-      timeout=versionProbeTimeoutSeconds, creationflags=subprocess.CREATE_NO_WINDOW)
+    with versionProbeLock:
+      completed = subprocess.run([str(layout.pythonPath), "-B", "-s", "-X", "utf8", "-c", versionProbeCode,
+        str(layout.comfyuiFolder)], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+        timeout=versionProbeTimeoutSeconds, creationflags=subprocess.CREATE_NO_WINDOW)
   except subprocess.TimeoutExpired:
     return None, f"the version probe did not finish in {versionProbeTimeoutSeconds} s"
   except OSError as error:
@@ -105,8 +108,7 @@ def getModelsStatus(layout, modelPins):
   }
 
 
-def getToolingStatus(layout, manifestPath):
-  manifest = toolingManifest.loadManifest(manifestPath)
+def getToolingStatus(layout, manifest):
   return {
     "comfyuiRoot": str(layout.comfyuiRoot),
     "stateRoot": str(layout.stateRoot),
