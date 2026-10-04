@@ -15,6 +15,7 @@ privateKeyPrefix = "-----BEGIN OPENSSH PRIVATE KEY-----"
 connectTimeoutSeconds = 15
 connectAttempts = 3
 keepaliveSeconds = 30
+outputChunkBytes = 1048576
 log = logging.getLogger(__name__)
 
 
@@ -69,8 +70,9 @@ class SSHConnection:
         self.client = self.openClient()
       return self.client
 
-  def execute(self, command, standardInput=b"", timeoutSeconds=60):
-    """Runs command (no terminal); returns (exitCode, stdoutBytes, stderrBytes)."""
+  def streamCommand(self, command, writeOutput, standardInput=b"", timeoutSeconds=60):
+    """Runs command (no terminal), passing its stdout to writeOutput as it arrives; returns (exitCode, stderrBytes).
+    Fails when either stream is silent for timeoutSeconds."""
     channel = self.activeClient().get_transport().open_session()
     try:
       channel.settimeout(timeoutSeconds)
@@ -89,17 +91,24 @@ class SSHConnection:
       if standardInput:
         channel.sendall(standardInput)
       channel.shutdown_write()
-      output = channel.makefile("rb").read()
+      while chunk := channel.recv(outputChunkBytes):
+        writeOutput(chunk)
       errorReader.join(timeoutSeconds)
       if errorReader.is_alive():
         raise ConnectionFailure(f"stderr of a command on {self.host.name} did not close within {timeoutSeconds}s")
       if readerFailures:
         raise readerFailures[0]
-      return channel.recv_exit_status(), output, errorChunks[0]
+      return channel.recv_exit_status(), errorChunks[0]
     except socket.timeout as error:
-      raise ConnectionFailure(f"a command on {self.host.name} did not finish within {timeoutSeconds}s") from error
+      raise ConnectionFailure(f"a command on {self.host.name} was silent for {timeoutSeconds}s") from error
     finally:
       channel.close()
+
+  def execute(self, command, standardInput=b"", timeoutSeconds=60):
+    """Runs command (no terminal); returns (exitCode, stdoutBytes, stderrBytes)."""
+    outputChunks = []
+    exitCode, errors = self.streamCommand(command, outputChunks.append, standardInput, timeoutSeconds)
+    return exitCode, b"".join(outputChunks), errors
 
   def sftp(self):
     return self.activeClient().open_sftp()

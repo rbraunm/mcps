@@ -10,7 +10,9 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.credentials import CredentialError, hasGenericCredential
+from facetClient import linuxFiles
 from facetClient.inventory import InventoryError, loadInventory
+from facetClient.linuxFiles import FileTransferError
 from facetClient.linuxJobs import JobError, LinuxJobs
 from facetClient.sshConnection import ConnectionFailure, SSHConnection
 
@@ -18,7 +20,7 @@ maximumWaitSeconds = 1500
 defaultOutputLimit = 16384
 outputLimitRange = (256, 1048576)
 maximumParallelHosts = 16
-hostFailures = (JobError, ConnectionFailure, CredentialError, paramiko.SSHException, OSError)
+hostFailures = (JobError, FileTransferError, ConnectionFailure, CredentialError, paramiko.SSHException, OSError)
 
 
 def requiredSetting(name):
@@ -49,7 +51,8 @@ server = MCPServer(name="facet", instructions=(
   "Runs commands on the home lab's hosts as Claude's own account, choosing the transport and login from the "
   f"inventory at {inventoryPath}; the caller names a host and never deals with connections or credentials. "
   "listHosts shows the inventory. run starts a job of shell entries and waits for it; a job still running when "
-  "the wait ends keeps going on the host and is followed with getJob. Linux hosts only so far; the firewall goes "
+  "the wait ends keeps going on the host and is followed with getJob. getFile and putFile move files between this "
+  "workstation and a host. Linux hosts only so far; the firewall goes "
   "through the sonicwall MCP. A host missing from the inventory may be a Proxmox guest: check Proxmox before "
   "asking the owner."))
 
@@ -68,7 +71,7 @@ def resolveHost(name):
   return hosts[name]
 
 
-def jobsOn(host):
+def connectionTo(host):
   if host.operatingSystem == "sonicos":
     raise ToolError(f"{host.name} is the firewall; use the sonicwall MCP")
   if host.operatingSystem == "windows":
@@ -76,7 +79,11 @@ def jobsOn(host):
   with connectionsLock:
     if host not in connections:
       connections[host] = SSHConnection(host)
-    return LinuxJobs(connections[host])
+    return connections[host]
+
+
+def jobsOn(host):
+  return LinuxJobs(connectionTo(host))
 
 
 def parseJobID(jobID):
@@ -182,5 +189,33 @@ def cancelJob(jobID: str) -> dict:
   jobs, jobName = parseJobID(jobID)
   try:
     return jobs.cancel(jobName)
+  except hostFailures as error:
+    raise ToolError(str(error)) from error
+
+
+@server.tool()
+def getFile(host: str, remotePath: str, localPath: str, overwrite: bool = False, sudo: bool = False) -> dict:
+  """Copies a file from a host to this workstation. remotePath is absolute, or relative to Claude's home (~/ works);
+  localPath must be absolute, and missing local folders are created. The copy lands under a temporary name and is
+  moved into place whole. An existing localPath is replaced only with overwrite. sudo reads the file as root, for
+  files Claude's account cannot read. Folders are refused; archive one with run first. Returns host, remotePath,
+  localPath, bytes."""
+  connection = connectionTo(resolveHost(host))
+  try:
+    return linuxFiles.getFile(connection, remotePath, localPath, overwrite, sudo)
+  except hostFailures as error:
+    raise ToolError(str(error)) from error
+
+
+@server.tool()
+def putFile(host: str, localPath: str, remotePath: str, overwrite: bool = False, sudo: bool = False) -> dict:
+  """Copies a file from this workstation to a host. localPath must be absolute; remotePath is absolute, or relative
+  to Claude's home (~/ works), and its folder must already exist. An existing remotePath is replaced only with
+  overwrite. Without sudo the file is written as Claude's account. With sudo it is written as root: an existing file
+  keeps its owner and mode, a new one is root's with mode 644 (set others with run). Returns host, remotePath,
+  localPath, bytes."""
+  connection = connectionTo(resolveHost(host))
+  try:
+    return linuxFiles.putFile(connection, localPath, remotePath, overwrite, sudo)
   except hostFailures as error:
     raise ToolError(str(error)) from error

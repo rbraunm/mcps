@@ -6,7 +6,7 @@ deeper work on one product (the SonicWall, later Active Directory) sit beside it
 
 | Package | Role |
 |---|---|
-| `python/facetClient` | Credential Manager access (`credentials.py`), the inventory (`inventory.py`), SSH connections (`sshConnection.py`), jobs on Linux hosts (`linuxJobs.py`), and bounded output decoding (`jobOutput.py`) |
+| `python/facetClient` | Credential Manager access (`credentials.py`), the inventory (`inventory.py`), SSH connections (`sshConnection.py`), jobs on Linux hosts (`linuxJobs.py`), bounded output decoding (`jobOutput.py`), and file transfer with Linux hosts (`linuxFiles.py`) |
 | `python/facetMcp` | The `facet` MCP server |
 
 ## Tools
@@ -18,8 +18,10 @@ deeper work on one product (the SonicWall, later Active Directory) sit beside it
 | `getJob` | A job's state and output, waiting up to `wait` seconds for it to finish |
 | `listJobs` | The jobs kept on a host |
 | `cancelJob` | Stops a running job |
+| `getFile` | Copies a file from a host to this workstation |
+| `putFile` | Copies a file from this workstation to a host |
 
-Linux hosts only so far; Windows (WinRM) and file transfer are next.
+Linux hosts only so far; Windows (WinRM) is next.
 
 ## Jobs
 
@@ -45,6 +47,19 @@ that is not valid UTF-8 comes back with replacement characters and a `stdoutInva
 
 `wait` stops at 1500 seconds: Claude Code aborts a stdio tool call that sends nothing for 30 minutes, and facet sends
 no progress notifications, since one that arrives after the result makes Claude Code drop the server's connection.
+
+## Files
+
+`getFile` and `putFile` move one file; a folder is archived with `run` first. A remote path is absolute or relative
+to Claude's home (`~/` works); a local path must be absolute. Neither replaces an existing file without `overwrite`.
+
+| | Without `sudo` | With `sudo` |
+|---|---|---|
+| `getFile` | SFTP as Claude's account | `cat` as root, streamed over the SSH channel |
+| `putFile` | SFTP as Claude's account; the remote folder must exist | SFTP into `~/.facet/uploads`, then `cp` as root: an existing file keeps its owner and mode, a new one is `root:root 644` |
+
+A download lands under a temporary name beside `localPath` and is moved into place whole, so a failed transfer
+leaves the old file (or nothing). Missing local folders are created. Sizes are checked after every transfer.
 
 ## Inventory
 
