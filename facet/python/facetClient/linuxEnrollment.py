@@ -126,14 +126,20 @@ def enrollLinuxHost(host, ownerLogin, ownerSource):
 
 
 def domainSudoScript(qualifiedName):
-  """Root's part on a domain member: confirms sssd resolves the domain account by its short name, then grants it
-  passwordless sudo under that name."""
+  """Root's part on a domain member: confirms sssd resolves the domain account by its short name, creates its home
+  if the host never made one (a host joined without pam_mkhomedir), then grants it passwordless sudo under that
+  name."""
   sudoersPath = f"/etc/sudoers.d/{accountName}"
   return f"""set -e
 uid=$(getent passwd {shlex.quote(qualifiedName)} | cut -d: -f3 || true)
 [ -n "$uid" ] || {{ echo "sssd does not resolve {qualifiedName}" >&2; exit 32; }}
 shortUID=$(getent passwd {accountName} | cut -d: -f3 || true)
 [ "$shortUID" = "$uid" ] || {{ echo "{accountName} resolves to another account than {qualifiedName}" >&2; exit 33; }}
+home=$(getent passwd {shlex.quote(qualifiedName)} | cut -d: -f6)
+if [ ! -d "$home" ]; then
+  [ -x /usr/sbin/mkhomedir_helper ] || {{ echo "$home does not exist and there is no mkhomedir_helper" >&2; exit 34; }}
+  /usr/sbin/mkhomedir_helper {shlex.quote(qualifiedName)} 0027
+fi
 printf '%s\n' '{accountName} ALL=(ALL) NOPASSWD: ALL' > {sudoersPath}.facet
 chmod 440 {sudoersPath}.facet
 visudo -cqf {sudoersPath}.facet
@@ -142,14 +148,16 @@ mv -f {sudoersPath}.facet {sudoersPath}
 
 
 def verifyDomainLinux(host):
-  """Logs in with the domain credential and confirms passwordless sudo gives root."""
+  """Logs in with the domain credential and confirms its home is writable (facet keeps jobs there) and passwordless
+  sudo gives root."""
   claude = SSHConnection(host)
   try:
-    exitCode, output, errors = claude.execute("sudo -n id -un")
+    exitCode, output, errors = claude.execute(
+      'test -d "$HOME" -a -w "$HOME" || { echo "the home $HOME is missing or not writable" >&2; exit 40; }; sudo -n id -un')
   finally:
     claude.close()
   if exitCode != 0 or output.strip() != b"root":
-    raise EnrollmentError(f"Claude's domain account on {host.name} cannot use sudo (exit {exitCode}): "
+    raise EnrollmentError(f"Claude's domain account on {host.name} is not usable (exit {exitCode}): "
       + errors.decode("utf-8", errors="replace").strip())
   return {"host": host.name, "account": readGenericCredential(host.credentialTarget)[0], "credential":
     host.credentialTarget, "createdAccount": False}

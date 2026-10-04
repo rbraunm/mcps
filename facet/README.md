@@ -7,20 +7,21 @@ can import `facetClient`.
 
 | Package | Role |
 |---|---|
-| `python/facetClient` | Credential Manager access (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
+| `python/facetClient` | Credential Manager access (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/facetMcp` | The `facet` MCP server |
 
 ## Tools
 
 | Tool | Does |
 |---|---|
-| `listHosts` | The inventory, with each host's transport, credential entry, and whether that entry exists (`credentialStored`; a domain member shares the domain entry) |
+| `listHosts` | The inventory, with each host's services, transport, credential entry, and whether that entry exists (`credentialStored`; a domain member shares the domain entry) |
 | `run` | Starts a job of shell entries on one or more hosts in parallel and waits up to `wait` seconds for it |
 | `getJob` | A job's state and output, waiting up to `wait` seconds for it to finish |
 | `listJobs` | The jobs kept on a host |
 | `cancelJob` | Stops a running job |
 | `getFile` | Copies a file from a host to this workstation |
 | `putFile` | Copies a file from this workstation to a host |
+| `checkHealth` | A host's CPU, memory, swap, disks, and the services the inventory lists for it, each with a status |
 | `enrollHost` | Gives Claude its own account on a host, using the owner's stored login once |
 
 ## Jobs
@@ -112,6 +113,34 @@ swaps the file in one step and keeps the target's ACL and attributes; a download
 time changed during the transfer. On Windows, `sudo` is refused (Claude's account is an
 administrator), and a share path is refused: a WinRM session cannot reach another machine (no second hop).
 
+## Health
+
+`checkHealth(host)` runs one probe on the host and judges what it reports. The probe is a bash script passed to
+`bash -c` over SSH (the service list travels base64-encoded as its one argument) or a PowerShell script with the list
+as a parameter over WinRM; it changes nothing on the host and takes about 2 seconds plus the slowest URL.
+
+| Reading | Linux | Windows | Limits |
+|---|---|---|---|
+| CPU | busy share of `/proc/stat` over 2 seconds; load from `/proc/loadavg`, left out in a container (lxcfs shows the node's load there) | busy share of the raw `_Total` processor counter over 2 seconds | 90% busy is a warning |
+| Memory | `MemAvailable` against `MemTotal`; swap from `SwapTotal` and `SwapFree` | available bytes against visible memory; page files as swap | memory 90% warning, 97% critical; swap 80% warning |
+| Disks | every local file system `df -l` lists, less tmpfs, overlay, squashfs, and FUSE; use is figured as `df` does, so reserved blocks count as used | every fixed drive | 85% warning, 95% critical |
+| Failed units | systemd units in the failed state, listed for information | - | none: they do not change the status |
+
+Each service in the inventory names one thing to check, or a list that must all pass:
+
+| Identifier | Checked on Linux | Checked on Windows | Healthy |
+|---|---|---|---|
+| a name | a Docker container (`sudo docker inspect`, matched by exact name) or a systemd unit (`foo` means `foo.service`) | a service, by Name or DisplayName | container running, and `healthy` when it has a healthcheck (`starting` is a warning); unit `active` (`activating` and `reloading` are warnings); service `Running` (a pending state is a warning) |
+| `http://...`, `https://...` | `curl` on the host, 10 second limit | `HttpWebRequest` on the host, 10 second limit | any answer below 400; redirects are not followed and certificates are not checked |
+| `tcp/N`, `udp/N` | `ss` shows a listener on the local port | `Get-NetTCPConnection` or `Get-NetUDPEndpoint` | something listens |
+
+A name that matches nothing, or matches both a container and a unit (two services on Windows), is critical, as is a
+check the host lacks the tool for (`curl`, `ss`). A Docker port published through docker-proxy listens whether or
+not the container's process does, so a port check there proves only that the container's ports are mapped.
+
+The report gives every item its status, the host's status as the worst of them, and `problems`: each item that is not
+ok, in words. A probe that does not report everything it was asked for is an error, never a partial report.
+
 ## Enrollment
 
 `enrollHost(host, ownerCredential)` sets up Claude's account. `ownerCredential` names the owner's Credential Manager
@@ -123,7 +152,7 @@ travels as data (stdin for sudo, PSRP parameters on Windows), never as a command
 | Linux, no domain | Logs in with the owner's entry (`ssh/<address>`, or `proxmoxProvision/<address>`, whose `root@pam` is the Linux root) and runs an uploaded script as root, directly or through `sudo -S` with the owner's password on stdin: installs `sudo` with `apt-get` when missing (Proxmox VE ships without it), creates the local `claude` account with a new ed25519 key as its only authorized key, and installs `/etc/sudoers.d/claude` (`NOPASSWD: ALL`) after `visudo -c`. Then logs in as `claude` and checks `sudo -n` gives root. | `claude/<address>`, user `claude`, the private key |
 | Windows domain controller, given the owner's domain admin login | Over WinRM: creates the domain account `claude`, or resets its password to rotate or repair it, in the one OU named `Service Accounts` (moving it there if needed; no such OU is an error), with a password that never expires (the domain's passwords expire), in Domain Admins and, when it exists, Server Admins (the group the Linux domain members admit). Logs in as it and checks it is an elevated administrator, saves it, then deletes the owner's entry. | `claude/<domain>`, user `claude@<domain>`, the password |
 | Windows domain member | Nothing to create; logs in with `claude/<domain>` and checks it is an elevated administrator. | (the domain entry) |
-| Linux domain member | Through the owner's login as root: checks sssd resolves `claude@<domain>` to the same account as `claude`, and installs `/etc/sudoers.d/claude`. Then logs in with the domain password and checks `sudo -n`. | (the domain entry) |
+| Linux domain member | Through the owner's login as root: checks sssd resolves `claude@<domain>` to the same account as `claude`, creates its home with `mkhomedir_helper` when the host never made one (a host joined without `pam_mkhomedir`), and installs `/etc/sudoers.d/claude`. Then logs in with the domain password and checks the home is writable (jobs live there) and `sudo -n` gives root. | (the domain entry) |
 | Windows, no domain | With the owner's administrator login over WinRM: creates (or resets) a local `claude` administrator and sets `LocalAccountTokenFilterPolicy` so a local administrator is elevated over WinRM. Logs in as it and checks. | `claude/<address>`, user `claude`, the password |
 
 A host key never seen before is trusted and appended to `known_hosts` during Linux enrollment; this is the only
@@ -142,6 +171,7 @@ missing required field is an error.
 | `shell` | linux | `bash` or `sh`: the shell that runs entries |
 | `domain` | linux, windows, optional | the AD domain the host is joined to |
 | `purpose` | all, optional | what the host is for |
+| `services` | linux, windows, optional | label to what `checkHealth` checks: one identifier or a list (see Health) |
 
 Claude's login is the Credential Manager entry `claude/<domain>` for a domain member and `claude/<address>`
 otherwise. A Linux entry holds an OpenSSH ed25519 private key or a password; a Windows entry holds a password. SSH
@@ -157,9 +187,9 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 ```
 
-Tests: the Linux runner and launcher scripts run under Git for Windows' bash, and the Windows job and transfer
-scripts run under this machine's Windows PowerShell 5.1 (jobs start hidden through `Win32_Process.Create`, as they
-do remotely):
+Tests: the Linux runner, launcher, and health probe scripts run under Git for Windows' bash, and the Windows job,
+transfer, and health probe scripts run under this machine's Windows PowerShell 5.1 (jobs start hidden through
+`Win32_Process.Create`, as they do remotely):
 
 ```powershell
 cd python

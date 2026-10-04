@@ -82,5 +82,53 @@ class ParseInventoryTests(unittest.TestCase):
     self.assertRejected("", "the inventory must be a non-empty mapping of host name to fields")
 
 
+servicesHost = "a:\n  address: x\n  os: linux\n  shell: bash\n  services:\n"
+
+
+class ServicesTests(unittest.TestCase):
+  def assertServiceRejected(self, entry, message):
+    with self.assertRaises(InventoryError) as raised:
+      parseInventory(servicesHost + entry)
+    self.assertEqual(str(raised.exception), message)
+
+  def testLabelsKeepTheirOrderAndOneIdentifierOrAListIsAccepted(self):
+    hosts = parseInventory(servicesHost + "    pok: [eqemu_pok_web, http://localhost:8202/health]\n"
+      "    EQBCS: tcp/22112\n    DNS: udp/53\n    Plex: plexmediaserver\n    Spooler: Print Spooler\n")
+    self.assertEqual(hosts["a"].services, (("pok", ("eqemu_pok_web", "http://localhost:8202/health")),
+      ("EQBCS", ("tcp/22112",)), ("DNS", ("udp/53",)), ("Plex", ("plexmediaserver",)),
+      ("Spooler", ("Print Spooler",))))
+
+  def testHostWithoutServicesHasNone(self):
+    self.assertEqual(parseInventory("a:\n  address: x\n  os: windows\n")["a"].services, ())
+
+  def testPortOutsideTheRangeIsRejected(self):
+    self.assertServiceRejected("    S: tcp/0\n", "host a: service 'S' names port tcp/0, outside 1 to 65535")
+    self.assertServiceRejected("    S: udp/65536\n", "host a: service 'S' names port udp/65536, outside 1 to 65535")
+
+  def testOtherSchemesAndShellCharactersAreRejected(self):
+    for identifier in ("ftp://x", "nginx;reboot", "$(id)x", "a'b"):
+      with self.assertRaises(InventoryError):
+        parseInventory(servicesHost + f"    S: \"{identifier}\"\n")
+
+  def testURLWithoutAHostOrWithSpacesIsRejected(self):
+    self.assertServiceRejected("    S: \"http://\"\n", "host a: service 'S' has a URL facet cannot check: 'http://'")
+    self.assertServiceRejected("    S: \"http://a b/\"\n",
+      "host a: service 'S' has a URL facet cannot check: 'http://a b/'")
+
+  def testEmptyOrRepeatedIdentifiersAreRejected(self):
+    self.assertServiceRejected("    S: []\n", "host a: service 'S' must name what to check, each thing once")
+    self.assertServiceRejected("    S: [nginx, nginx]\n", "host a: service 'S' must name what to check, each thing once")
+
+  def testNonStringIdentifierIsRejected(self):
+    self.assertServiceRejected("    S: [80]\n", "host a: service 'S' names 80, which is not a string")
+
+  def testServicesMustBeAMapping(self):
+    self.assertServiceRejected("    - nginx\n", "host a: services must be a mapping of label to what to check")
+
+  def testFirewallCannotListServices(self):
+    with self.assertRaises(InventoryError):
+      parseInventory("a:\n  address: x\n  os: sonicos\n  services:\n    S: nginx\n")
+
+
 if __name__ == "__main__":
   unittest.main()

@@ -10,9 +10,10 @@ import paramiko
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from facetClient import linuxEnrollment, linuxFiles, windowsEnrollment, windowsFiles
+from facetClient import hostHealth, linuxEnrollment, linuxFiles, windowsEnrollment, windowsFiles
 from facetClient.credentials import (CredentialError, deleteGenericCredential, hasGenericCredential,
   readGenericCredential)
+from facetClient.hostHealth import HealthError
 from facetClient.inventory import InventoryError, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
 from facetClient.linuxFiles import FileTransferError
@@ -26,7 +27,7 @@ maximumWaitSeconds = 1500
 defaultOutputLimit = 16384
 outputLimitRange = (256, 1048576)
 maximumParallelHosts = 16
-hostFailures = (JobError, FileTransferError, EnrollmentError, WindowsEnrollmentError, ConnectionFailure,
+hostFailures = (JobError, FileTransferError, EnrollmentError, WindowsEnrollmentError, HealthError, ConnectionFailure,
   CredentialError, WindowsCommandError, paramiko.SSHException, OSError, EOFError)
 
 
@@ -60,7 +61,8 @@ server = MCPServer(name="facet", instructions=(
   f"inventory at {inventoryPath}; the caller names a host and never deals with connections or credentials. "
   "listHosts shows the inventory. run starts a job of shell entries and waits for it; a job still running when "
   "the wait ends keeps going on the host and is followed with getJob. getFile and putFile move files between this "
-  "workstation and a host. enrollHost gives Claude its account on a new host. Linux hosts run bash or sh over "
+  "workstation and a host. checkHealth reports a host's CPU, memory, disks, and the services the inventory lists "
+  "for it. enrollHost gives Claude its account on a new host. Linux hosts run bash or sh over "
   "SSH; Windows hosts run PowerShell 5.1 over WinRM. The firewall goes through the sonicwall MCP. A host missing "
   "from the inventory may be a Proxmox guest: check Proxmox before asking the owner."))
 
@@ -133,11 +135,14 @@ def validateOutputLimit(outputLimit):
 
 @server.tool()
 def listHosts() -> list[dict]:
-  """The inventory: each host's address, os, shell, domain, purpose, how facet reaches it, the Credential Manager
-  entry holding Claude's login, and whether that entry exists (credentialStored). A domain member shares the domain
-  entry, so its credentialStored says nothing about whether that host itself was enrolled."""
+  """The inventory: each host's address, os, shell, domain, purpose, services (label to what checkHealth checks),
+  how facet reaches it, the Credential Manager entry holding Claude's login, and whether that entry exists
+  (credentialStored). A domain member shares the domain entry, so its credentialStored says nothing about whether
+  that host itself was enrolled."""
   return [{"name": host.name, "address": host.address, "os": host.operatingSystem, "shell": host.shell,
-    "domain": host.domain, "purpose": host.purpose, "transport": host.transport, "credential": host.credentialTarget,
+    "domain": host.domain, "purpose": host.purpose,
+    "services": {label: list(identifiers) for label, identifiers in host.services}, "transport": host.transport,
+    "credential": host.credentialTarget,
     "credentialStored": host.credentialTarget is not None and hasGenericCredential(host.credentialTarget)}
     for host in inventory().values()]
 
@@ -275,6 +280,30 @@ def putFile(host: str, localPath: str, remotePath: str, overwrite: bool = False,
       refuseSudoOnWindows(target, sudo)
       return windowsFiles.putFile(connection, localPath, remotePath, overwrite)
     return linuxFiles.putFile(connection, localPath, remotePath, overwrite, sudo)
+  except hostFailures as error:
+    raise ToolError(str(error)) from error
+
+
+@server.tool()
+def checkHealth(host: str) -> dict:
+  """A host's health, measured on the host in a few seconds: CPU busy over 2 seconds (and load on Linux outside a
+  container), memory and swap, every local disk, and each service the inventory lists for the host. A service is
+  checked by what the inventory names: a Docker container (running, and healthy if it has a healthcheck), a systemd
+  unit (active), a Windows service (Running), an http(s) URL fetched on the host (any answer below 400; certificates
+  are not checked), or tcp/N or udp/N (something listens on the local port). A name that matches nothing, or both a
+  container and a unit, is critical.
+
+  Limits: CPU 90% is a warning; memory 90% warning, 97% critical; swap 80% warning; disks 85% warning, 95% critical.
+
+  Returns host, status (ok, warning, or critical: the worst item), checked, uptime, cpu (busyPercent, cores, load),
+  memory (usedPercent, totalGiB, availableGiB, swapTotalGiB, swapUsedPercent), disks (mount, fileSystem,
+  usedPercent, totalGiB, availableGiB), services (label, status, checks with identifier, kind, state, health,
+  detail), failedUnits (Linux systemd units in the failed state, for information; they do not change the status),
+  and problems (every item that is not ok, in words). Every item carries its own status."""
+  target = resolveHost(host)
+  connection = connectionTo(target)
+  try:
+    return hostHealth.checkHost(target, connection)
   except hostFailures as error:
     raise ToolError(str(error)) from error
 
