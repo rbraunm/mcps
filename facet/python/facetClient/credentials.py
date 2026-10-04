@@ -76,3 +76,12 @@ def writeGenericCredential(targetName, userName, password, comment):
   advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
   if not advapi32.CredWriteW(ctypes.byref(record), 0):
     raise OSError(ctypes.get_last_error(), f"CredWriteW failed for {targetName}")
+
+
+def deleteGenericCredential(targetName):
+  advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+  if not advapi32.CredDeleteW(targetName, genericCredentialType, 0):
+    errorCode = ctypes.get_last_error()
+    if errorCode == errorNotFound:
+      raise CredentialError(f"no generic credential named {targetName} in Windows Credential Manager")
+    raise OSError(errorCode, f"CredDeleteW failed for {targetName}")

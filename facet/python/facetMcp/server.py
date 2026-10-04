@@ -9,20 +9,24 @@ import paramiko
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from facetClient import linuxEnrollment, linuxFiles
-from facetClient.credentials import CredentialError, hasGenericCredential, readGenericCredential
+from facetClient import linuxEnrollment, linuxFiles, windowsEnrollment, windowsFiles
+from facetClient.credentials import (CredentialError, deleteGenericCredential, hasGenericCredential,
+  readGenericCredential)
 from facetClient.inventory import InventoryError, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
 from facetClient.linuxFiles import FileTransferError
 from facetClient.linuxJobs import EntriesRejected, JobError, LinuxJobs
 from facetClient.sshConnection import ConnectionFailure, SSHConnection
+from facetClient.windowsEnrollment import WindowsEnrollmentError
+from facetClient.windowsJobs import WindowsJobs
+from facetClient.winrmConnection import WindowsCommandError, WinRMConnection
 
 maximumWaitSeconds = 1500
 defaultOutputLimit = 16384
 outputLimitRange = (256, 1048576)
 maximumParallelHosts = 16
-hostFailures = (JobError, FileTransferError, EnrollmentError, ConnectionFailure, CredentialError,
-  paramiko.SSHException, OSError, EOFError)
+hostFailures = (JobError, FileTransferError, EnrollmentError, WindowsEnrollmentError, ConnectionFailure,
+  CredentialError, WindowsCommandError, paramiko.SSHException, OSError, EOFError)
 
 
 def requiredSetting(name):
@@ -54,9 +58,9 @@ server = MCPServer(name="facet", instructions=(
   f"inventory at {inventoryPath}; the caller names a host and never deals with connections or credentials. "
   "listHosts shows the inventory. run starts a job of shell entries and waits for it; a job still running when "
   "the wait ends keeps going on the host and is followed with getJob. getFile and putFile move files between this "
-  "workstation and a host. enrollHost gives Claude its account on a new host. Linux hosts only so far; the "
-  "firewall goes through the sonicwall MCP. A host missing from the inventory may be a Proxmox guest: check "
-  "Proxmox before asking the owner."))
+  "workstation and a host. enrollHost gives Claude its account on a new host. Linux hosts run bash or sh over "
+  "SSH; Windows hosts run PowerShell 5.1 over WinRM. The firewall goes through the sonicwall MCP. A host missing "
+  "from the inventory may be a Proxmox guest: check Proxmox before asking the owner."))
 
 
 def inventory():
@@ -78,19 +82,18 @@ def connectionTo(host):
     raise ToolError(f"{host.name} is the firewall; use the sonicwall MCP")
   if host.operatingSystem == "appliance":
     raise ToolError(f"{host.name} is an appliance; facet has no access to it")
-  if host.operatingSystem == "windows":
-    raise ToolError(f"{host.name} runs Windows, which facet does not reach yet")
   with connectionsLock:
     existing = connections.get(host.name)
     if existing is None or existing.host != host:
       if existing is not None:
         existing.close()
-      connections[host.name] = SSHConnection(host)
+      connections[host.name] = WinRMConnection(host) if host.operatingSystem == "windows" else SSHConnection(host)
     return connections[host.name]
 
 
 def jobsOn(host):
-  return LinuxJobs(connectionTo(host))
+  connection = connectionTo(host)
+  return WindowsJobs(connection) if host.operatingSystem == "windows" else LinuxJobs(connection)
 
 
 def parseJobID(jobID):
@@ -123,16 +126,21 @@ def listHosts() -> list[dict]:
 
 @server.tool()
 def run(hosts: list[str], commands: list[str], wait: int = 60, outputLimit: int = defaultOutputLimit) -> list[dict]:
-  """Runs commands on each named host (in parallel across hosts) as Claude's account, stdin closed; use sudo,
-  which needs no password, for root.
+  """Runs commands on each named host (in parallel across hosts) as Claude's account, stdin closed.
 
-  commands is an ordered list of entries run in one shell (the host's bash or sh), starting in Claude's home with
-  no positional parameters, so cd, variables, functions, and shell options such as set -e carry from entry to
-  entry. An entry is one line or a whole multi-line script, sent to the
-  host exactly as written: no quoting layer, heredocs work. Every entry must parse on its own (an if and its fi
-  belong in one entry; bash entries are checked with extglob on); if one does not, nothing runs. Entries may set
-  traps or exec; the job's bookkeeping happens outside their shell. An entry's exit code is its last command's, so use && or
-  set -e inside an entry to stop at an earlier failure. The job stops after the first entry that exits non-zero.
+  commands is an ordered list of entries run in one shell, starting in Claude's home, so the working folder,
+  variables, functions, and shell options carry from entry to entry. An entry is one line or a whole multi-line
+  script, sent to the host exactly as written: no quoting layer. Every entry must parse on its own (a block and its
+  end belong in one entry); if one does not, nothing runs. The job stops after the first entry that fails.
+
+  Linux: the host's bash or sh, no positional parameters; use sudo, which needs no password, for root. Bash
+  entries are parse-checked with extglob on. An entry fails when its last command does (use && or set -e for
+  earlier stops; set -e carries into later entries). Entries may set traps or exec; the bookkeeping is outside
+  their shell.
+
+  Windows: PowerShell 5.1 as an administrator. An entry fails (exit 1) when it throws or writes a PowerShell error;
+  otherwise its exit code is the last native program's $LASTEXITCODE. A native program's stderr is reported as
+  stderr but is not a failure. Objects are formatted as text; warnings go to stderr. exit N ends the job with N.
 
   Waits up to wait seconds (0 to 1500). A job still running then comes back with state running and keeps going on
   the host; follow it with getJob. Each entry's stdout and stderr come back as at most outputLimit bytes: the whole
@@ -197,9 +205,10 @@ def listJobs(host: str) -> list[dict]:
 
 @server.tool()
 def cancelJob(jobID: str) -> dict:
-  """Stops a running job: SIGTERM to its process group, then SIGKILL after 10 seconds if any of the group remains.
-  A command run through sudo is in its own group; sudo passes SIGTERM on to it, but SIGKILL cannot be passed on.
-  Returns the job's state and exit codes; the stopped entry shows 143, or null when it had to be killed."""
+  """Stops a running job and returns its state and exit codes. Linux: SIGTERM to its process group, then SIGKILL
+  after 10 seconds if any of the group remains; the stopped entry shows 143, or null when it had to be killed. A
+  command run through sudo is in its own group; sudo passes SIGTERM on to it, but SIGKILL cannot be passed on.
+  Windows: the entries' process tree is killed at once (Windows has no polite stop for it)."""
   jobs, jobName = parseJobID(jobID)
   try:
     return jobs.cancel(jobName)
@@ -209,13 +218,18 @@ def cancelJob(jobID: str) -> dict:
 
 @server.tool()
 def getFile(host: str, remotePath: str, localPath: str, overwrite: bool = False, sudo: bool = False) -> dict:
-  """Copies a file from a host to this workstation. remotePath is absolute, or relative to Claude's home (~/ works);
-  localPath must be absolute, and missing local folders are created. The copy lands under a temporary name and is
-  moved into place whole. An existing localPath is replaced only with overwrite. sudo reads the file as root, for
-  files Claude's account cannot read. Folders are refused; archive one with run first. Returns host, remotePath,
+  """Copies a file from a host to this workstation. remotePath is absolute (a drive path on Windows), or relative to
+  Claude's home (~/ works); localPath must be absolute, and missing local folders are created. The copy lands under
+  a temporary name and is moved into place whole. An existing localPath is replaced only with overwrite. On Linux,
+  sudo reads the file as root, for files Claude's account cannot read; on Windows Claude is already an
+  administrator and sudo is refused. Folders are refused; archive one with run first. Returns host, remotePath,
   localPath, bytes."""
-  connection = connectionTo(resolveHost(host))
+  target = resolveHost(host)
+  connection = connectionTo(target)
   try:
+    if target.operatingSystem == "windows":
+      refuseSudoOnWindows(target, sudo)
+      return windowsFiles.getFile(connection, remotePath, localPath, overwrite)
     return linuxFiles.getFile(connection, remotePath, localPath, overwrite, sudo)
   except hostFailures as error:
     raise ToolError(str(error)) from error
@@ -228,28 +242,74 @@ def putFile(host: str, localPath: str, remotePath: str, overwrite: bool = False,
   overwrite. The file is written beside the target under a temporary name and renamed into place, so a failed
   transfer leaves the old file; a symlink is followed to the file it names. Without sudo the file is written as
   Claude's account and an existing file keeps its mode. With sudo it is written as root: an existing file keeps its
-  owner and mode, a new one is root:root with mode 644 (change either with run). Returns host, remotePath,
-  localPath, bytes."""
-  connection = connectionTo(resolveHost(host))
+  owner and mode, a new one is root:root with mode 644 (change either with run). On Windows the file is written by
+  Claude's administrator account and an existing file's ACL is copied to its replacement; sudo is refused. Returns
+  host, remotePath, localPath, bytes."""
+  target = resolveHost(host)
+  connection = connectionTo(target)
   try:
+    if target.operatingSystem == "windows":
+      refuseSudoOnWindows(target, sudo)
+      return windowsFiles.putFile(connection, localPath, remotePath, overwrite)
     return linuxFiles.putFile(connection, localPath, remotePath, overwrite, sudo)
   except hostFailures as error:
     raise ToolError(str(error)) from error
 
 
+def refuseSudoOnWindows(host, sudo):
+  if sudo:
+    raise ToolError(f"{host.name} runs Windows, where Claude's account is already an administrator; leave sudo off")
+
+
+def ownerLogin(host, ownerCredential):
+  if not ownerCredential:
+    raise ToolError(f"enrolling {host.name} needs ownerCredential, the owner's Credential Manager entry for it")
+  return readGenericCredential(ownerCredential)
+
+
+def enrollOnHost(host, ownerCredential):
+  if host.operatingSystem == "linux" and not host.domain:
+    return linuxEnrollment.enrollLinuxHost(host, ownerLogin(host, ownerCredential), ownerCredential)
+  if host.operatingSystem == "linux":
+    return linuxEnrollment.enrollDomainLinux(host, ownerLogin(host, ownerCredential), ownerCredential)
+  if host.operatingSystem == "windows" and not host.domain:
+    return windowsEnrollment.enrollStandalone(host, ownerLogin(host, ownerCredential), ownerCredential)
+  if host.operatingSystem == "windows" and hasGenericCredential(host.credentialTarget):
+    return windowsEnrollment.verifyDomainMember(host)
+  if host.operatingSystem == "windows":
+    result = windowsEnrollment.enrollDomain(host, ownerLogin(host, ownerCredential), ownerCredential)
+    deleteGenericCredential(ownerCredential)
+    result["deletedOwnerCredential"] = ownerCredential
+    return result
+  raise ToolError(f"{host.name} ({host.operatingSystem}) cannot be enrolled")
+
+
 @server.tool()
-def enrollHost(host: str, ownerCredential: str) -> dict:
-  """Gives Claude its own account on a Linux host that is not in a domain. Logs in once with ownerCredential, the
-  name of the owner's Credential Manager entry for the host (ssh/<address>, or proxmoxProvision/<address>, whose
-  root@pam is the Linux root), as root or through sudo with that password. Installs sudo with apt-get when it is
-  missing, creates the local claude account (or keeps it) with a new ed25519 key as its only authorized key and
-  passwordless sudo, logs in as claude to confirm sudo works, and saves the key as claude/<address>. Running it
-  again replaces the key. A host key never seen before is trusted and added to known_hosts; a changed one is
-  refused. The owner's entry is left in place. Returns host, account, credential, createdAccount, installedSudo,
-  recordedHostKey."""
+def enrollHost(host: str, ownerCredential: str = "") -> dict:
+  """Gives Claude its own account on a host. ownerCredential names the owner's Credential Manager entry with a login
+  for the host (ssh/<address>, proxmoxProvision/<address> whose root@pam is the Linux root, or a Windows
+  administrator); it is used once, and kept unless noted below. Returns host, account, credential, createdAccount,
+  and what else changed.
+
+  Linux outside a domain: as root (directly or through sudo with the owner's password) installs sudo with apt-get
+  when missing, creates the local claude account with a new ed25519 key as its only authorized key and passwordless
+  sudo, confirms it, and saves the key as claude/<address>. A never-seen host key is trusted and recorded; a
+  changed one is refused.
+
+  Windows domain controller, before the domain is enrolled: with the owner's domain admin login, creates (or resets)
+  the domain account claude in the Service Accounts OU (password never expires) in Domain Admins and Server Admins,
+  confirms it, saves it as claude/<domain>, and deletes the owner's entry. Windows domain member afterwards: no
+  ownerCredential; confirms the domain account is an administrator there.
+
+  Linux domain member: through the owner's login as root, gives the domain account passwordless sudo, then confirms
+  it logs in with claude/<domain>. Windows outside a domain: through the owner's administrator login, creates (or
+  resets) a local claude administrator, sets LocalAccountTokenFilterPolicy so it is elevated over WinRM, confirms it,
+  and saves it as claude/<address>. Running enrollment again replaces Claude's key or password."""
   target = resolveHost(host)
+  if target.credentialTarget is None:
+    raise ToolError(f"{target.name} ({target.operatingSystem}) has no Claude account to enroll")
   try:
-    result = linuxEnrollment.enrollLinuxHost(target, readGenericCredential(ownerCredential), ownerCredential)
+    result = enrollOnHost(target, ownerCredential)
   except hostFailures as error:
     raise ToolError(str(error)) from error
   with connectionsLock:

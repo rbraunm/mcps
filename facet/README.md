@@ -1,12 +1,13 @@
 # facet
 
 The base layer for reaching the home lab's hosts. The caller names a host and what to run there; facet picks the
-transport and Claude's login from the inventory, so connection details never reach the conversation. Servers for
-deeper work on one product (the SonicWall, later Active Directory) sit beside it and can import `facetClient`.
+transport (SSH for Linux, WinRM for Windows) and Claude's login from the inventory, so connection details never reach
+the conversation. Servers for deeper work on one product (the SonicWall, later Active Directory) sit beside it and
+can import `facetClient`.
 
 | Package | Role |
 |---|---|
-| `python/facetClient` | Credential Manager access (`credentials.py`), the inventory (`inventory.py`), SSH connections (`sshConnection.py`), jobs on Linux hosts (`linuxJobs.py`), bounded output decoding (`jobOutput.py`), file transfer with Linux hosts (`linuxFiles.py`), and enrollment (`linuxEnrollment.py`) |
+| `python/facetClient` | Credential Manager access (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/facetMcp` | The `facet` MCP server |
 
 ## Tools
@@ -20,14 +21,16 @@ deeper work on one product (the SonicWall, later Active Directory) sit beside it
 | `cancelJob` | Stops a running job |
 | `getFile` | Copies a file from a host to this workstation |
 | `putFile` | Copies a file from this workstation to a host |
-| `enrollHost` | Gives Claude its own account on a Linux host, using the owner's stored login once |
-
-Linux hosts only so far; Windows (WinRM) is next.
+| `enrollHost` | Gives Claude its own account on a host, using the owner's stored login once |
 
 ## Jobs
 
 Every `run` is a job on the host, so nothing is lost when a tool call ends, Claude Code moves it to the
-background, or the server restarts:
+background, or the server restarts. The entries run in one shell, in order, and the job stops after the first
+entry that fails; facet checks every entry parses before anything runs. A supervisor process runs the entries
+shell and does the bookkeeping, so nothing an entry does (traps, `exec`, `exit`) can lose the record.
+
+**Linux**
 
 1. One SSH command writes the entries and two scripts into `~/.facet/jobs/<jobName>/` (mode 700), checks every
    entry with `<shell> -n` (`bash -O extglob -n` on bash hosts), and refuses to start if any entry does not parse.
@@ -37,19 +40,36 @@ background, or the server restarts:
    `<n>.exit`, and stops after the first entry that exits non-zero. Shell state, including options like `set -e`,
    carries from entry to entry.
 3. When the entries shell ends, the supervisor records the exit code of an entry that ended it without being
-   recorded (`exit`, `exec`, a fatal signal) and writes `finished`. Entries run outside the supervisor's shell, so
-   their traps and `exec` cannot stop the bookkeeping.
-4. facet reads the folder over SFTP. It checks whether the supervisor is alive before listing the folder:
-   `cancelled` gives cancelled, `finished` and the exit codes give completed or failed, and an unfinished job is
-   running while its supervisor lives and lost otherwise.
+   recorded (`exit`, `exec`, a fatal signal) and writes `finished`.
+4. facet reads the folder over SFTP, checking whether the supervisor is alive before listing the folder.
 
-`cancelJob` first confirms that the recorded pid is still this job's supervisor (its `/proc/<pid>/cmdline` names
-the job), so a pid reused after a reboot is never signalled. It then sends SIGTERM to the job's process group
-(the stopped entry records 143) and, if any of the group is still there after 10 seconds, SIGKILL. A command run
-through sudo sits in its own group: sudo passes SIGTERM on to it but cannot pass on SIGKILL.
+`cancelJob` first confirms the recorded pid is still this job's supervisor (its `/proc/<pid>/cmdline` names the
+job), so a pid reused after a reboot is never signalled. It then sends SIGTERM to the job's process group (the
+stopped entry records 143) and, if any of the group remains after 10 seconds, SIGKILL. A command run through sudo
+sits in its own group: sudo passes SIGTERM on to it but cannot pass on SIGKILL.
+
+**Windows** (Windows PowerShell 5.1)
+
+1. One WinRM call writes the entries (UTF-8 with a byte-order mark, which 5.1 needs), the entries script, and the
+   supervisor into `%LOCALAPPDATA%\facet\jobs\<jobName>\` of Claude's profile, parses every entry with the
+   PowerShell parser, and starts the supervisor through `Win32_Process.Create` (hidden). A process started inside
+   the WinRM shell would be killed when the shell closes; one started through WMI is not.
+2. The supervisor (`runner.ps1`) starts the entries script in a separate PowerShell with no window and waits for
+   it. The entries script dot-sources each entry in one session, starting in Claude's profile folder, and routes
+   its streams: output objects are formatted as text into `<n>.stdout`; PowerShell errors, warnings, verbose, and
+   debug records, and native programs' stderr go to `<n>.stderr`.
+3. An entry fails (exit 1) when it throws or writes a PowerShell error. Otherwise its exit code is the last native
+   program's `$LASTEXITCODE`. A native program's stderr is not a failure: git, robocopy, and the like write progress
+   there. `exit N` in an entry ends the job with N, which the supervisor records.
+4. facet reads the job in one WinRM call that waits on the host and returns the state, texts, sizes, and the exact
+   output ranges facet shows.
+
+`cancelJob` confirms the supervisor's pid still names the job, then kills the entries' process tree at once
+(Windows has no polite stop for a console process tree); the supervisor records the finish.
+
+**Both**
 
 Starting a job prunes that host's jobs that finished more than 7 days ago, and lost jobs whose folders are that old.
-
 A job ID is `<host>/<jobName>`; facet keeps no job records of its own.
 
 Each stream comes back as at most `outputLimit` bytes: whole, or its start and end around a
@@ -61,36 +81,37 @@ no progress notifications, since one that arrives after the result makes Claude 
 
 ## Files
 
-`getFile` and `putFile` move one file; a folder is archived with `run` first. A remote path is absolute or relative
-to Claude's home (`~/` works); a local path must be absolute. Neither replaces an existing file without `overwrite`.
+`getFile` and `putFile` move one file; a folder is archived with `run` first. A remote path is absolute (a drive
+path on Windows) or relative to Claude's home (`~/` works); a local path must be absolute. Neither replaces an
+existing file without `overwrite`. Both directions write a temporary file and move it into place whole, so a failed
+transfer leaves the old file (or nothing), and sizes are checked before the move. Missing local folders are
+created; a remote folder must exist.
 
-| | Without `sudo` | With `sudo` |
-|---|---|---|
-| `getFile` | SFTP as Claude's account | `stat` then `cat` as root, streamed over the SSH channel |
-| `putFile` | SFTP to a temporary name beside the target, then renamed over it; an existing file keeps its mode | SFTP into `~/.facet/uploads`, then as root into a temporary file beside the target, renamed over it; an existing file keeps its owner and mode, a new one is `root:root 644` |
+| | Linux without `sudo` | Linux with `sudo` | Windows |
+|---|---|---|---|
+| `getFile` | SFTP as Claude's account | `stat` then `cat` as root, streamed over the SSH channel | 256 KiB base64 chunks over WinRM |
+| `putFile` | SFTP to a temporary name beside the target, renamed over it; an existing file keeps its mode | SFTP into `~/.facet/uploads`, then as root into a temporary file beside the target, renamed over it; an existing file keeps its owner and mode, a new one is `root:root 644` | chunks into a temporary file beside the target, which takes the existing file's ACL and is moved over it |
 
-Both directions write a temporary file and move it into place whole, so a failed transfer leaves the old file (or
-nothing). A remote symlink is followed to the file it names. Missing local folders are created; a remote folder
-must exist. Sizes are checked before the file moves into place.
+A Linux symlink is followed to the file it names. On Windows, `sudo` is refused (Claude's account is an
+administrator), and a share path is refused: a WinRM session cannot reach another machine (no second hop).
 
 ## Enrollment
 
-`enrollHost(host, ownerCredential)` sets up Claude's account on a Linux host that is not in a domain.
-`ownerCredential` names the owner's Credential Manager entry for the host: `ssh/<address>`, or
-`proxmoxProvision/<address>`, whose `root@pam` is the Linux root (any other realm or a domain account is refused).
+`enrollHost(host, ownerCredential)` sets up Claude's account. `ownerCredential` names the owner's Credential Manager
+entry with a login for the host; it is used once and kept, except where noted. The owner's password only ever
+travels as data (stdin for sudo, PSRP parameters on Windows), never as a command.
 
-1. Logs in with the owner's entry. A host key never seen before is trusted and appended to `known_hosts`; this is the
-   only place facet accepts an unknown key, and a changed key is refused here too.
-2. Uploads a setup script and runs it as root: directly for root, otherwise through `sudo -S` with the owner's
-   password on stdin. The script runs with stdin closed, so the password is never read as a command.
-3. As root: installs `sudo` with `apt-get` when it is missing (Proxmox VE ships without it), creates the local
-   `claude` account if needed, makes a new ed25519 key its only authorized key, and installs
-   `/etc/sudoers.d/claude` (`NOPASSWD: ALL`) after `visudo -c` passes.
-4. Logs in as `claude` with the new key and checks that `sudo -n` gives root.
-5. Saves the private key as `claude/<address>` (user `claude`).
+| Host | What enrollment does | Saved as |
+|---|---|---|
+| Linux, no domain | Logs in with the owner's entry (`ssh/<address>`, or `proxmoxProvision/<address>`, whose `root@pam` is the Linux root) and runs an uploaded script as root, directly or through `sudo -S` with the owner's password on stdin: installs `sudo` with `apt-get` when missing (Proxmox VE ships without it), creates the local `claude` account with a new ed25519 key as its only authorized key, and installs `/etc/sudoers.d/claude` (`NOPASSWD: ALL`) after `visudo -c`. Then logs in as `claude` and checks `sudo -n` gives root. | `claude/<address>`, user `claude`, the private key |
+| Windows domain controller, before the domain is enrolled | With the owner's domain admin login over WinRM: creates (or resets) the domain account `claude` in the `Service Accounts` OU (password never expires, since the domain's passwords expire), adds it to Domain Admins and, when it exists, Server Admins (the group the Linux domain members admit). Logs in as it and checks it is an elevated administrator, saves it, then deletes the owner's entry. | `claude/<domain>`, user `claude@<domain>`, the password |
+| Windows domain member | Nothing to create; logs in with `claude/<domain>` and checks it is an elevated administrator. | (the domain entry) |
+| Linux domain member | Through the owner's login as root: checks sssd resolves `claude@<domain>` to the same account as `claude`, and installs `/etc/sudoers.d/claude`. Then logs in with the domain password and checks `sudo -n`. | (the domain entry) |
+| Windows, no domain | With the owner's administrator login over WinRM: creates (or resets) a local `claude` administrator and sets `LocalAccountTokenFilterPolicy` so a local administrator is elevated over WinRM. Logs in as it and checks. | `claude/<address>`, user `claude`, the password |
 
-Running it again replaces the key. The owner's entry stays; removing it is part of the credential cleanup, since
-other scripts in operations still use it.
+A host key never seen before is trusted and appended to `known_hosts` during Linux enrollment; this is the only
+place facet accepts an unknown key, and a changed key is refused there too. Running enrollment again replaces
+Claude's key or password.
 
 ## Inventory
 
@@ -106,8 +127,9 @@ missing required field is an error.
 | `purpose` | all, optional | what the host is for |
 
 Claude's login is the Credential Manager entry `claude/<domain>` for a domain member and `claude/<address>`
-otherwise. A Linux entry holds an OpenSSH ed25519 private key (or a password); its user name is the account. SSH
-checks host keys against `%USERPROFILE%\.ssh\known_hosts` and refuses unknown or changed keys.
+otherwise. A Linux entry holds an OpenSSH ed25519 private key or a password; a Windows entry holds a password. SSH
+checks host keys against `%USERPROFILE%\.ssh\known_hosts` and refuses unknown or changed keys. WinRM uses HTTP on
+port 5985 with NTLM and message encryption.
 
 ## Setup
 
@@ -118,7 +140,9 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 ```
 
-Tests (the runner and launcher scripts run under Git for Windows' bash):
+Tests: the Linux runner and launcher scripts run under Git for Windows' bash, and the Windows job and transfer
+scripts run under this machine's Windows PowerShell 5.1 (jobs start hidden through `Win32_Process.Create`, as they
+do remotely):
 
 ```powershell
 cd python

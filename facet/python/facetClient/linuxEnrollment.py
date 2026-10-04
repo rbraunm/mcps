@@ -8,7 +8,7 @@ import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from facetClient.credentials import writeGenericCredential
+from facetClient.credentials import readGenericCredential, writeGenericCredential
 from facetClient.sshConnection import ConnectionFailure, SSHConnection, knownHostsPath, privateKeyPrefix
 
 accountName = "claude"
@@ -100,8 +100,7 @@ def enrollLinuxHost(host, ownerLogin, ownerSource):
   if host.operatingSystem != "linux":
     raise EnrollmentError(f"{host.name} is not a Linux host")
   if host.domain:
-    raise EnrollmentError(f"{host.name} is joined to {host.domain}; domain members use the domain account, whose "
-      "enrollment is not built yet")
+    raise EnrollmentError(f"{host.name} is joined to {host.domain}; domain members use the domain account")
   storedUserName, secret = ownerLogin
   ownerUser = linuxUserName(storedUserName)
   privateKey, publicKey = newKeyPair()
@@ -124,3 +123,50 @@ def enrollLinuxHost(host, ownerLogin, ownerSource):
   return {"host": host.name, "account": accountName, "credential": host.credentialTarget,
     "createdAccount": "createdAccount" in changes, "installedSudo": "installedSudo" in changes,
     "recordedHostKey": not wasKnown}
+
+
+def domainSudoScript(qualifiedName):
+  """Root's part on a domain member: confirms sssd resolves the domain account by its short name, then grants it
+  passwordless sudo under that name."""
+  sudoersPath = f"/etc/sudoers.d/{accountName}"
+  return f"""set -e
+uid=$(getent passwd {shlex.quote(qualifiedName)} | cut -d: -f3 || true)
+[ -n "$uid" ] || {{ echo "sssd does not resolve {qualifiedName}" >&2; exit 32; }}
+shortUID=$(getent passwd {accountName} | cut -d: -f3 || true)
+[ "$shortUID" = "$uid" ] || {{ echo "{accountName} resolves to another account than {qualifiedName}" >&2; exit 33; }}
+printf '%s\n' '{accountName} ALL=(ALL) NOPASSWD: ALL' > {sudoersPath}.facet
+chmod 440 {sudoersPath}.facet
+visudo -cqf {sudoersPath}.facet
+mv -f {sudoersPath}.facet {sudoersPath}
+"""
+
+
+def verifyDomainLinux(host):
+  """Logs in with the domain credential and confirms passwordless sudo gives root."""
+  claude = SSHConnection(host)
+  try:
+    exitCode, output, errors = claude.execute("sudo -n id -un")
+  finally:
+    claude.close()
+  if exitCode != 0 or output.strip() != b"root":
+    raise EnrollmentError(f"Claude's domain account on {host.name} cannot use sudo (exit {exitCode}): "
+      + errors.decode("utf-8", errors="replace").strip())
+  return {"host": host.name, "account": readGenericCredential(host.credentialTarget)[0], "credential":
+    host.credentialTarget, "createdAccount": False}
+
+
+def enrollDomainLinux(host, ownerLogin, ownerSource):
+  """Gives the domain account passwordless sudo on a domain-joined Linux host, as root through the owner's login."""
+  if not host.domain:
+    raise EnrollmentError(f"{host.name} is not in a domain")
+  qualifiedName = readGenericCredential(host.credentialTarget)[0]
+  storedUserName, secret = ownerLogin
+  ownerUser = linuxUserName(storedUserName)
+  owner = SSHConnection(host, login=(ownerUser, secret), acceptNewHostKey=True)
+  try:
+    runAsRoot(owner, ownerUser, secret, domainSudoScript(qualifiedName))
+  finally:
+    owner.close()
+  result = verifyDomainLinux(host)
+  log.info("enrolled %s for %s using %s", host.name, qualifiedName, ownerSource)
+  return result

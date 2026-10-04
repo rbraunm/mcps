@@ -9,7 +9,7 @@ from facetClient.jobOutput import boundedText
 
 jobsFolder = ".facet/jobs"
 jobNamePattern = re.compile(r"^\d{8}T\d{6}Z-[0-9a-f]{6}$")
-entryFilePattern = re.compile(r"^(\d+)\.sh$")
+entryFilePattern = re.compile(r"^(\d+)\.(sh|ps1)$")
 retentionMinutes = 7 * 24 * 60
 pollSeconds = 0.25
 livenessCheckSeconds = 2
