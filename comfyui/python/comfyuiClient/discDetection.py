@@ -5,7 +5,6 @@ import numpy
 
 from comfyuiClient import imageOperations
 
-borderShare = 0.02
 foregroundTolerance = 0.1
 radiusShares = (0.2, 0.5)
 rayCount = 720
@@ -43,12 +42,8 @@ def circleText(circle):
 
 
 def borderMedian(rgb):
-  """The background colour: the median of the ring 2% of the short side wide around the frame."""
-  height, width = rgb.shape[:2]
-  band = max(1, round(min(width, height) * borderShare))
-  ring = numpy.concatenate([rgb[:band].reshape(-1, 3), rgb[-band:].reshape(-1, 3),
-    rgb[band:-band, :band].reshape(-1, 3), rgb[band:-band, -band:].reshape(-1, 3)])
-  return numpy.median(ring, axis=0)
+  """The background colour: the median of the border ring's pixels."""
+  return numpy.median(imageOperations.borderPixels(rgb), axis=0)
 
 
 def rimFeatures(rgb, background):

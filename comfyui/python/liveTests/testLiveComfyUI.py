@@ -20,7 +20,7 @@ import requests
 from PIL import Image
 
 import liveFixtures
-from comfyuiClient import windowsProcesses, workflowGraphs
+from comfyuiClient import discDetection, windowsProcesses, workflowGraphs
 from liveFixtures import LiveServer, imageSeamRatios, textureWorkflow, tilingSeamRatio
 
 startingMessage = (0, None, "starting ComfyUI 0.38.0")
@@ -232,6 +232,36 @@ class LiveRunWorkflowImageTests(unittest.TestCase):
       "scale": 10.779, "staged": f"mcp/{hashlib.sha256(stagedPath.read_bytes()).hexdigest()[:16]}.png"})
     self.assertEqual((queuedGraph["load"]["inputs"]["image"], (output["width"], output["height"]), pixelDifference,
       imageCount), (staged["staged"], (1024, 1008), 0, 1))
+
+
+class LiveCutOutTests(unittest.TestCase):
+  def testBackgroundRemovalOfARedDiscOnWhiteFindsTheDiscWithIoUOfAtLeast098AndCutsAlongItsMask(self):
+    folder = Path(tempfile.mkdtemp())
+    self.addCleanup(shutil.rmtree, folder)
+    sourcePath = folder / "redDisc.png"
+    coverage = discDetection.circleCoverage((768, 768), (384.0, 384.0, 240.0))[..., None]
+    source = numpy.round((1 - coverage) * 255 + coverage * numpy.array([200, 20, 30])).astype(numpy.uint8)
+    Image.fromarray(source, "RGB").save(sourcePath)
+    with LiveServer() as server:
+      started = time.monotonic()
+      isError, result, imageCount, progress = server.call("cutOut", {"source": str(sourcePath),
+        "destination": str(folder / "redDiscCut.png"), "alpha": "backgroundRemoval"})
+      seconds = time.monotonic() - started
+    if isError:
+      self.fail(result)
+    with Image.open(result["mask"]) as maskImage, Image.open(result["path"]) as cutImage:
+      mask = numpy.asarray(maskImage.convert("RGB"))[..., 0]
+      cut = numpy.asarray(cutImage)
+    disc, found = coverage[..., 0] >= 0.5, mask >= 128
+    intersectionOverUnion = float((disc & found).sum() / (disc | found).sum())
+    left, top, right, bottom = result["subjectBox"]
+    print(f"\nbackground removal of a 768 px red disc with a ComfyUI start: {seconds:.1f} s; mask IoU "
+      f"{intersectionOverUnion:.4f}; subject {result['subjectBox']}")
+    self.assertEqual((imageCount, progress[0], progress[-1][2].startswith("mask done in"), (result["width"],
+      result["height"]), cut.shape), (1, startingMessage, True, (right - left, bottom - top), (bottom - top, right - left, 4)))
+    self.assertGreaterEqual(intersectionOverUnion, 0.98)
+    self.assertEqual((bool((cut[..., 3] == mask[top:bottom, left:right]).all()),
+      bool((cut[..., :3][cut[..., 3] > 0] == source[top:bottom, left:right][cut[..., 3] > 0]).all())), (True, True))
 
 
 class LiveCancelTests(unittest.TestCase):

@@ -8,7 +8,7 @@ is logged and counted.
 
 | Package | Role |
 |---|---|
-| `python/comfyuiClient` | The root layout (`toolingLayout.py`), the manifest (`toolingManifest.py`), status (`toolingStatus.py`), sync (`toolingSync.py`), the ComfyUI child (`comfyProcess.py`, `windowsProcesses.py`), its HTTP API (`comfyAPI.py`), graph builders (`workflowGraphs.py`), runs and job folders (`generationRuns.py`, `jobFolders.py`), image reading, alpha-weighted Lanczos, and cover crops (`imageOperations.py`), coin rim detection and the disc cut (`discDetection.py`), destination checks and atomic writes (`outputFiles.py`), contact sheets, icon reviews, and previews (`previewSheets.py`), the machine profile (`machineProfile.py`), and logging (`toolingLog.py`); no MCP imports |
+| `python/comfyuiClient` | The root layout (`toolingLayout.py`), the manifest (`toolingManifest.py`), status (`toolingStatus.py`), sync (`toolingSync.py`), the ComfyUI child (`comfyProcess.py`, `windowsProcesses.py`), its HTTP API (`comfyAPI.py`), graph builders (`workflowGraphs.py`), runs and job folders (`generationRuns.py`, `jobFolders.py`), image reading, alpha-weighted Lanczos, cover crops, and cutouts (max-channel or mask alpha, trimming, the contain fit, the push-pull bleed) (`imageOperations.py`), coin rim detection and the disc cut (`discDetection.py`), destination checks and atomic writes (`outputFiles.py`), contact sheets, icon reviews, and previews (`previewSheets.py`), the machine profile (`machineProfile.py`), and logging (`toolingLog.py`); no MCP imports |
 | `python/comfyuiMcp` | The `comfyui` MCP server |
 | `customNodes/comfyuiMcpNodes` | The only custom nodes the server's ComfyUI loads: `SeamlessTilingModel` and `SeamlessTilingVAE` |
 
@@ -23,14 +23,16 @@ is logged and counted.
 | `describeNodes` | `/object_info` of 1-20 node classes, for writing a `runWorkflow` graph; starts ComfyUI | Each class's entry; an unknown class is refused by name |
 | `generateImages` | Makes images from 1-16 labelled prompts with `zImage` (Z-Image Turbo, text only) or `klein` (FLUX.2 klein 4B with 0-3 reference images), 1-8 variants each (16 images at most), every subject sharing each variant's seed | A contact sheet in prompt order (a row per prompt and a column per variant; with one variant, a grid of up to four columns), then `job`, `folder`, `model`, `seconds`, `images` (`label`, `seed`, `path`, `width`, `height`, `seconds`), `references` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`) |
 | `cutMedallion` | Cuts a round coin out of an image into a square RGBA PNG icon (16-256 px), transparent outside the disc, written to 1-4 destinations | A review (the source with the cut circle drawn on it beside the icon at 20, 28, 32, 46, and 48 px on black and white, plus 32 px magnified), then `circle`, `residual`, `rimCoverage`, `size`, `bytes`, `destinations` |
+| `cutOut` | Cuts a subject out of an opaque image into an RGBA `.png` or `.webp`: alpha from the brightest channel over black (`maxChannel`) or from BiRefNet's mask (`backgroundRemoval`, in ComfyUI), trimmed to the subject, optionally contain-fitted into a box standing on its bottom margin, optionally made binary, with the colour under transparency bled from the edge | A preview over dark, light, and a checkerboard, then `path`, `width`, `height`, `bytes`, `transparentShare`, `subjectBox`, `scale`, `blackPoint` (`maxChannel`), `job` and `mask` (`backgroundRemoval`) |
 | `exportImage` | Crops an image to an exact size around a focus point and scales it down into `.png`, `.jpg`, or `.webp` with no metadata; refuses to upscale | A preview, then `path`, `width`, `height`, `bytes`, `scale` |
 | `reviewIcons` | Shows 1-10 icons at true pixel size: each of 1-8 sizes on each of 1-4 backgrounds, plus 32 px magnified | The PNG sheet, then `rows` (the paths) and `columns` |
 | `runWorkflow` | Runs an API-format graph (1-200 nodes) with 0-8 staged images; the fallback for what no tool covers. Output nodes other than `SaveImage`, `SaveImageAdvanced`, and `PreviewImage` are refused | A contact sheet, then `job`, `folder`, `promptID`, `outputs` (`nodeID`, `path`, `width`, `height`), `seconds`, `images` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`); more than 40 saved files end in an error naming the job folder |
 
 Every tool refuses arguments it does not take, and refuses to run once the server's code changes on disk ("reconnect
 with /mcp to load it"). Tools that use ComfyUI or its install hold one lock; a call that finds it held reports
-`waiting for another comfyui call` and waits. The finishing tools (`cutMedallion`, `exportImage`, `reviewIcons`) run on
-the CPU, never start ComfyUI, and do not hold the lock.
+`waiting for another comfyui call` and waits. The finishing tools (`cutMedallion`, `exportImage`, `reviewIcons`, and
+`cutOut` with `maxChannel`) run on the CPU, never start ComfyUI, and do not hold the lock; `cutOut` with
+`backgroundRemoval` holds it while BiRefNet makes the mask.
 
 ## Asset recipes
 
@@ -38,6 +40,8 @@ the CPU, never start ComfyUI, and do not hold the lock.
 |---|---|
 | Heritage medallion (whole coin) | `generateImages(klein, references=[todSheet.png])`, prompting one coin in the reference's style with the heritage's emblem, then `cutMedallion` into both gender folders of the icon pack (`race/male/<heritage>.png`, `race/female/<heritage>.png`) at 128 px, then `reviewIcons` beside the existing Throne of Destiny medallions cut the same way |
 | Hero art | `generateImages(zImage, width=1920, height=832)`, then `exportImage` to `.webp` at the size the site settles on |
+| Hall crystal | `generateImages(zImage, width=832, height=960)`, prompting "... isolated on pure black", then `cutOut(box=[440, 480], anchor=bottom, margin=10)`: `backgroundRemoval` for a painted crystal, whose dark heart must stay opaque, and `maxChannel` only for a subject that is all glow, since it makes everything dark translucent |
+| Foliage or cutout card | `generateImages(zImage)`, prompting "... on a plain flat gray background", then `cutOut(backgroundRemoval, box=[256, 256], anchor=bottom, alphaThreshold=0.5)` for zonewright's alpha-tested cutout material |
 | Concept or reference art | `generateImages(zImage)`, or `generateImages(klein)` with the owner's references |
 
 ## Tooling
@@ -265,6 +269,30 @@ On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 we
   klein's coins, coverage was 0.91-0.997 and the residual 2.7-7.3 px at 1024 px. `circle` replaces the detection.
 - **exportImage** crops the largest box of the target aspect around the focus, clamped to the image, and refuses an
   upscale ("would upscale 1.14x; generate larger") and transparency into JPEG.
+- **cutOut** takes an opaque source (one with transparent pixels is refused: cutOut makes the alpha) and builds alpha
+  one of two ways:
+  - `maxChannel` treats the subject as light on black. The black point is the brightest channel value in the frame's
+    outer 2% ring: generated "pure black" grounds carry noise of a few levels, which the ring's brightest pixel bounds
+    (a lower percentile left specks that stretched the trim to the frame's edges). Levels map the black point to 0, alpha
+    is the brightest channel left, and colour is divided by it, so the cutout laid over black is the levelled source
+    exactly, and over pure black the source itself. A black point over 16/255 is refused as a background that is not
+    black. Everything dark becomes translucent, so this suits glow, not a painted subject with dark parts.
+  - `backgroundRemoval` runs BiRefNet (`LoadBackgroundRemovalModel`, `RemoveBackground`, `MaskToImage`, `SaveImage`)
+    on the source staged at its own size, since `RemoveBackground` squeezes its input to 1024x1024 and returns the mask
+    at the input's size; the mask's red channel is the alpha, and the source keeps its colour. The mask stays in the
+    call's job folder. BiRefNet's mask is soft: inside a crystal it measured mostly 254/255 and down to 221/255, so pass
+    `alphaThreshold` where the subject must be fully opaque.
+
+  Alpha that would quantize to 0 is 0. The cutout is trimmed to the bounds of its visible pixels (with
+  `alphaThreshold`, of the pixels at or above it). With `box`, the subject is contain-fitted into the box less `margin`
+  on every side with alpha-weighted Lanczos, centred, or with `anchor=bottom` centred across and standing `margin` px
+  above the bottom; an enlargement is refused ("would upscale 1.40x; generate larger or pass a smaller box"). Without
+  `box` it keeps its pixels with `margin` px of transparency around it. `alphaThreshold` then makes alpha binary.
+  Last, a push-pull bleed fills the colour under every transparent pixel from the nearest visible ones, alpha-weighted
+  through a 2x2 pyramid, since linear filtering (zonewright's textures, a browser scaling the image) blends a
+  transparent texel's colour into the edge; WebP is written with `exact` so the encoder keeps it. On the 832x960 ruby
+  crystal cut into 440x480 standing 10 px up, `maxChannel` found a black point of 9/255 and a subject of 275x820 px in
+  0.4 s; `backgroundRemoval` took 16.9 s with a ComfyUI start (1.8 s in ComfyUI, 1.5 s warm).
 - **reviewIcons** lays each icon out at true pixel size; a sheet over 1568 px on a side, which Claude would see scaled,
   is refused. A row is at least 152 px high for the 4x panel, so a call shows at most ten icons, and fewer at sizes over
   128 px.
@@ -277,6 +305,7 @@ On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 we
 | `cutMedallion` review | PNG, true pixel size | 380-583 KB of base64 |
 | `reviewIcons` sheet | PNG, true pixel size | four icons: 149 KB of base64 |
 | `exportImage` preview | JPEG q90, at most 1024 px | |
+| `cutOut` preview | JPEG q90, at most 1024 px: the cutout over dark, light, and a checkerboard | 440x480 crystals: 55-73 KB of base64 |
 
 ## Runs and job folders
 
@@ -291,14 +320,25 @@ On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 we
   and reported with ComfyUI's last output.
 - Cancelling a call posts its prompt IDs to `/api/jobs/cancel` (the running one is interrupted, pending ones dropped),
   marks `job.json` cancelled with the finished prompts kept, and only then frees the lock.
-- Each generating call writes `<root>\ComfyUI\output\mcp\<UTC yyyymmdd-HHMMSS-ffffff>-<tool>\`: ComfyUI's PNGs, whose
-  `prompt` chunk holds the full graph, and `job.json` with `tool`, `arguments`, `comfyuiVersion`, `launchFlags`,
+- Each call that runs a graph (`generateImages`, `runWorkflow`, `cutOut` with `backgroundRemoval`) writes
+  `<root>\ComfyUI\output\mcp\<UTC yyyymmdd-HHMMSS-ffffff>-<tool>\`: ComfyUI's PNGs, whose `prompt` chunk holds the full
+  graph, and `job.json` with `tool`, `arguments`, `comfyuiVersion`, `launchFlags`,
   `models` (key: SHA-256), `state` (`running`, `complete`, `failed`, `cancelled`), and `prompts` (each one's identity,
   `promptID`, `outputs`, `seconds`). Nothing prunes job folders; the status reports their count and bytes.
 - Staged images must be RGB, RGBA, or L without transparency (an alpha channel or a tRNS colour key with any
   transparent pixel is refused, never flattened). They are turned upright by their EXIF orientation, scaled with
   Lanczos to a 1024 px long side, and centre-cropped to multiples of 16; `scale` shows how far a small source was
-  enlarged.
+  enlarged. A `cutOut` source is staged at its own size instead, since its mask must match it pixel for pixel.
+
+## Staleness
+
+| What changed | Noticed by | Effect |
+|---|---|---|
+| The server's own code | Size and modification time of every module it loaded, checked on every call | Every tool refuses: "reconnect with /mcp to load it" |
+| Custom node code | Size and modification time of `customNodes\**\*.py`, against ComfyUI's start | The next ComfyUI call restarts it; `customNodesCurrent` in the status |
+| Launch settings | The pinned version and the profile's `launchFlags`, against ComfyUI's start | The next ComfyUI call restarts it |
+| Tooling | The manifest, read on every call, and the install and model states | ComfyUI calls refuse with the state and point to `syncTooling` |
+| Machine profile | Its format, ComfyUI version, benchmarked models' hashes, and hardware fingerprint | ComfyUI calls refuse with the reasons and "run profileMachine" |
 
 ## Fallback
 
@@ -331,7 +371,9 @@ a tool.
 | A body cut short raises `ChunkedEncodingError`, not `ConnectionError` | Both are a lost connection |
 | Seamless tiling works on convolutional models only | SDXL only |
 | SDXL at 512 px is not coherent | The benchmark uses it for timing only; the seam test runs at 1024 px |
-
+| Masks are inverted against alpha (`LoadImage` gives 1 - alpha) | The cutout graph saves BiRefNet's mask as an image and the server builds alpha from it |
+| `RemoveBackground` squeezes its input to 1024x1024 and returns the mask at the input's size | A `cutOut` source is staged at its own size |
+| BiRefNet's mask stays under 1 inside a subject (mostly 254/255) | `alphaThreshold` for a fully opaque cutout |
 
 ## Setup
 
@@ -344,8 +386,10 @@ python -m venv .venv
 
 Tier-1 tests need no GPU: real files, a real 7z built with System32's `tar.exe`, real child processes in a Job Object
 (a fake portable whose interpreter is Python's own venv launcher and whose `main.py` is a stub serving recorded
-ComfyUI 0.38 payloads, which completes queued prompts by writing solid PNGs), synthetic coins of known geometry for the
-rim detection and the finishing tools, and the real registry. Network peers are replaced by local HTTP servers on 127.0.0.1, for
+ComfyUI 0.38 payloads, which completes queued prompts by writing solid PNGs, or for a background removal a mask of
+the loaded image's middle), synthetic coins of known geometry for the rim detection and the finishing tools, synthetic
+emissive and masked subjects for the cutouts (the max-channel round trip, the trim and fit, the bleed), and the real
+registry. Network peers are replaced by local HTTP servers on 127.0.0.1, for
 download retries and for ComfyUI's job API; the run and profiler tests also replace the ComfyUI child with a stand-in
 (`tests\comfyDoubles.py`). The tests that start the stub ComfyUI fail at once while any ComfyUI runs, since the server
 refuses to start one then, so close your own ComfyUI and run one tier-1 suite at a time.
@@ -359,8 +403,9 @@ Tier-2 tests run the real server on the real install and GPU: startup and stop, 
 restart, cancelling, `runWorkflow` counting and image staging, `generateImages` (zImage variants, the same seed giving
 identical pixels after `stopComfyUI`, and klein with a 95x94 reference staged by content), the seam trio (the tiled SDXL graph tiles, the same graph
 without the nodes does not, and tiling again still does), the seamless encode (a VAE round trip of a wrapping texture
-misses its edges no more than its interior, while the plain encoder misses them more), and the tiled-decoding
-refusal. They need `comfyuiRoot`, every pin installed, a machine profile, and no other ComfyUI running; their outputs
+misses its edges no more than its interior, while the plain encoder misses them more), the tiled-decoding refusal,
+and `cutOut` with `backgroundRemoval` (BiRefNet's mask of a red disc on white within IoU 0.98 of the disc; measured
+0.9996, and the cutout follows the mask pixel for pixel). They need `comfyuiRoot`, every pin installed, a machine profile, and no other ComfyUI running; their outputs
 land in `<root>\ComfyUI\output\mcp`.
 
 ```powershell
@@ -381,6 +426,7 @@ claude mcp add --scope user comfyui --env comfyuiRoot=<ComfyUI portable folder> 
 A missing `comfyuiRoot` or `LOCALAPPDATA` stops the server at start, naming the variable.
 
 The logs are in `%LOCALAPPDATA%\comfyui\logs`, rotated daily and kept 90 days: `comfyui.log` records sync actions,
-download URLs, retries, ComfyUI starts, stops, restarts and crashes, prompt IDs, per-prompt seconds, files written, and
-cancels, and the files the finishing tools write, never prompt text; `comfyuiProcess.log` is ComfyUI's own output; `runWorkflow.log` holds one line per
-`runWorkflow` call.
+download URLs, retries, ComfyUI starts, stops, restarts and crashes, jobs with their labels, seeds, and prompt IDs,
+per-prompt seconds, cancels, each cutout's subject box, scale, and black point, and every file written, never prompt
+text; `comfyuiProcess.log` is ComfyUI's own output; `runWorkflow.log` holds one line per `runWorkflow` call, its graph
+and images.

@@ -71,6 +71,10 @@ reviewSizesRange = (1, 8)
 reviewSizeRange = (8, 256)
 reviewBackgroundsRange = (1, 4)
 colorPattern = re.compile(r"#[0-9a-fA-F]{6}")
+cutOutFormats = {".png": "PNG", ".webp": "WEBP"}
+cutOutBoxRange = (16, 4096)
+cutOutMarginRange = (0, 512)
+alphaThresholdRange = (0.05, 0.95)
 
 
 def requiredSetting(name):
@@ -112,9 +116,10 @@ server = MCPServer(name="comfyui", lifespan=lifespan, instructions=(
   "Purpose-built tools come first; runWorkflow is the fallback for what no tool covers: it is logged and counted in "
   "getToolingStatus, and when it covers the same kind of job twice, propose a tool. describeNodes shows node classes' "
   "inputs for writing such a graph. Make images with generateImages, then finish them into files at absolute "
-  "destinations with cutMedallion (round icons) and exportImage (crops at exact sizes); reviewIcons shows icons at the "
-  "sizes they are displayed. The README's asset recipes say which tools make each kind of asset. Batch work by model, "
-  "since switching model families reloads 7-15 GB, and judge results in pictures."))
+  "destinations with cutMedallion (round icons), cutOut (a subject on transparency, fitted to a box), and exportImage "
+  "(crops at exact sizes); reviewIcons shows icons at the sizes they are displayed. The README's asset recipes say "
+  "which tools make each kind of asset. Batch work by model, since switching model families reloads 7-15 GB, and judge "
+  "results in pictures."))
 
 
 def loadedServerSources():
@@ -720,6 +725,123 @@ def cutMedallion(source: str, destinations: list[str], size: int = 128, circle: 
   return [Image(data=review, format="png"), {"circle": [round(value, 1) for value in chosenCircle],
     "residual": residual, "rimCoverage": rimCoverage, "size": size, "bytes": len(data),
     "destinations": [str(path) for path in destinationPaths]}]
+
+
+def readCutOutSource(source, destination, quality, overwrite):
+  """The source as RGBA floats, the checked destination, and its image format; a transparent source is refused."""
+  sourcePath = outputFiles.requireSourceFile(source, "source")
+  destinationPath = outputFiles.checkDestination(destination, tuple(cutOutFormats), overwrite)
+  imageFormat = cutOutFormats[destinationPath.suffix.lower()]
+  if imageFormat == "PNG" and quality is not None:
+    raise ValueError("quality is for .webp; PNG is lossless")
+  rgba = imageOperations.readImage(sourcePath)
+  if imageOperations.hasTransparency(rgba):
+    raise ValueError(f"{sourcePath} has transparent pixels; cutOut makes the alpha, so flatten it first")
+  return sourcePath, rgba, destinationPath, imageFormat
+
+
+async def removeBackground(context, sourcePath, rgba, arguments):
+  """The job folder and the foreground mask BiRefNet saves there for the source, staged at its own size, since the
+  mask comes back at the size of the image it is given."""
+  async with heldComfyLock(context):
+    try:
+      with reportedAsToolError():
+        manifest = toolingManifest.loadManifest(toolingLayout.manifestPath)
+        files = workflowGraphs.modelFiles(manifest["models"])
+        modelKeys = workflowGraphs.modelKeysOf(workflowGraphs.backgroundRemovalGraph(files, "sample.png", "sample"),
+          manifest["models"])
+        await anyio.to_thread.run_sync(requireInstalled, manifest, modelKeys)
+        with reportedFileErrors():
+          staged = await anyio.to_thread.run_sync(jobFolders.writeStagedImage, layout.stagedInputFolder,
+            imageOperations.toImage(rgba[..., :3]))
+        settings = await anyio.to_thread.run_sync(prepareComfyUI, "cutOut", manifest, modelKeys,
+          progressReporter(context))
+        jobName = jobFolders.newJobName("cutOut")
+        with reportedFileErrors():
+          record = jobFolders.JobRecord(layout.jobsFolder / jobName, "cutOut", arguments, settings.comfyuiVersion,
+            settings.launchFlags, {key: manifest["models"][key]["sha256"] for key in modelKeys})
+        log.info("cutOut job %s: background removal of %s, staged as %s", jobName, sourcePath, staged)
+        runner = generationRuns.PromptRunner(comfy.client, comfy, "cutOut", record, layout.outputFolder,
+          generationDeadlineSeconds, context.report_progress)
+        with reportedWithJobFolder(record.folder):
+          [result] = await runner.run([generationRuns.PromptRun("mask", {"label": "mask"},
+            workflowGraphs.backgroundRemovalGraph(files, staged, jobFolders.filenamePrefix(record.folder, "mask")))])
+    finally:
+      comfy.markUsed()
+  if len(result["outputs"]) != 1:
+    raise ToolError(f"the background removal saved {len(result['outputs'])} files, not one; they are in {record.folder}")
+  return jobName, record.folder, result["outputs"][0]["path"]
+
+
+def readMaskCutout(rgba, maskPath):
+  return imageOperations.maskCutout(rgba, imageOperations.readImage(maskPath))
+
+
+def writeCutOut(cutout, box, anchor, margin, alphaThreshold, destinationPath, imageFormat, quality):
+  finished, bounds, scale = imageOperations.finishCutout(cutout, box, anchor, margin, alphaThreshold)
+  data = imageOperations.encodeImage(imageOperations.toImage(finished), imageFormat,
+    None if imageFormat == "PNG" else (defaultQuality if quality is None else quality))
+  outputFiles.writeDestinations([destinationPath], data)
+  return data, writtenImage(data), bounds, scale
+
+
+@guardedTool()
+async def cutOut(context: Context, source: str, destination: str, alpha: Literal["backgroundRemoval", "maxChannel"],
+    box: list[int] | None = None, anchor: Literal["center", "bottom"] = "center", margin: int = 0,
+    alphaThreshold: float | None = None, quality: int | None = None, overwrite: bool = False):
+  """Cut a subject out of an opaque image (absolute path; RGB, RGBA without transparency, or L, turned upright by its
+  EXIF orientation) into an RGBA file at destination (.png, or .webp with quality 50-100, default 90), with no
+  metadata. alpha maxChannel lifts an emissive subject off black: the border ring's brightest channel value is the black
+  point, levels map it to 0, alpha is the brightest channel left and colour is divided by it, so the cutout laid over
+  black is the levelled source exactly and every background pixel at or under the black point is transparent; a black
+  point over 16/255 is refused (the background is not black). alpha backgroundRemoval runs BiRefNet in ComfyUI on the
+  source at its own size (starting ComfyUI if needed) and takes alpha from its mask, saved in a job folder
+  (ComfyUI\\output\\mcp\\<job>). The cutout is trimmed to its subject (the pixels at alphaThreshold or above, or every
+  visible one), then with box [width, height] (each 16-4096) contain-fitted (an enlargement is refused) inside margin
+  (0-512) px on every side, centred, or with anchor bottom centred across and standing margin px above the bottom;
+  without box it keeps its size with margin px of transparency around it. alphaThreshold (0.05-0.95) makes alpha
+  binary after the fit; without it soft alpha is kept. Colour under transparent pixels is filled from the nearest
+  visible colours, so linear filtering never darkens the edge. destination is absolute in an existing folder; an
+  existing file is replaced only with overwrite. Returns a preview over dark, light, and a checkerboard, and path,
+  width, height, bytes, transparentShare (of the written pixels), subjectBox (left, top, right, bottom in source
+  pixels), scale, blackPoint (maxChannel, in levels of 255), and job and mask (backgroundRemoval); the others are
+  null."""
+  if box is not None:
+    if len(box) != 2:
+      raise ToolError(f"box {box} must be [width, height]")
+    requireInRange("box width", box[0], cutOutBoxRange)
+    requireInRange("box height", box[1], cutOutBoxRange)
+  requireInRange("margin", margin, cutOutMarginRange)
+  if box is not None and 2 * margin >= min(box):
+    raise ToolError(f"margin is {margin}; for box {box} it must be at most {(min(box) - 1) // 2}")
+  if alphaThreshold is not None:
+    requireInRange("alphaThreshold", alphaThreshold, alphaThresholdRange)
+  if quality is not None:
+    requireInRange("quality", quality, qualityRange)
+  with reportedFileErrors():
+    sourcePath, rgba, destinationPath, imageFormat = await anyio.to_thread.run_sync(readCutOutSource, source,
+      destination, quality, overwrite)
+  job = jobFolder = maskPath = blackPoint = None
+  if alpha == "maxChannel":
+    with reportedFileErrors():
+      cutout, blackPoint = await anyio.to_thread.run_sync(imageOperations.maxChannelCutout, rgba)
+  else:
+    job, jobFolder, maskPath = await removeBackground(context, sourcePath, rgba, {"source": str(sourcePath),
+      "destination": str(destinationPath), "alpha": alpha, "box": box, "anchor": anchor, "margin": margin,
+      "alphaThreshold": alphaThreshold, "quality": quality})
+    with reportedWithJobFolder(jobFolder):
+      cutout = await anyio.to_thread.run_sync(readMaskCutout, rgba, maskPath)
+  with reportedFileErrors():
+    data, written, bounds, scale = await anyio.to_thread.run_sync(writeCutOut, cutout, box, anchor, margin,
+      alphaThreshold, destinationPath, imageFormat, quality)
+  height, width = written.shape[:2]
+  log.info("cutOut %s with %s: subject %s at scale %.3f, black point %s, into %s", sourcePath, alpha, bounds, scale,
+    blackPoint, destinationPath)
+  preview = await anyio.to_thread.run_sync(previewSheets.imagePreview, written)
+  return [Image(data=preview, format="jpeg"), {"path": str(destinationPath), "width": width, "height": height,
+    "bytes": len(data), "transparentShare": round(float((written[..., 3] == 0).mean()), 3), "subjectBox": list(bounds),
+    "scale": round(scale, 3), "blackPoint": blackPoint, "job": job,
+    "mask": None if maskPath is None else str(maskPath)}]
 
 
 @guardedTool()

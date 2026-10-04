@@ -1,4 +1,5 @@
-"""Image reading, alpha-weighted Lanczos, compositing, and cover crops on real arrays and files. Nothing is replaced."""
+"""Image reading, alpha-weighted Lanczos, compositing, cover crops, and cutouts (max-channel and mask alpha, trimming,
+fitting, thresholds, and the bleed) on real arrays and files. Nothing is replaced."""
 import shutil
 import tempfile
 import unittest
@@ -141,6 +142,153 @@ class ReadImageTests(unittest.TestCase):
     oneTranslucent[1, 1, 3] = 254 / 255
     self.assertEqual((imageOperations.hasTransparency(opaque), imageOperations.hasTransparency(oneTranslucent)),
       (False, True))
+
+
+def opaque(rgb):
+  return numpy.concatenate([rgb, numpy.ones(rgb.shape[:2] + (1,))], axis=2)
+
+
+def framedSubject(rgb, frame):
+  """rgb inside a black frame frame px wide, opaque."""
+  return opaque(numpy.pad(rgb, ((frame, frame), (frame, frame), (0, 0))))
+
+
+def redRectangle(size, bounds, alpha=1.0):
+  """A transparent size (width, height) image with an opaque red rectangle at bounds (left, top, right, bottom)."""
+  rgba = numpy.zeros((size[1], size[0], 4))
+  left, top, right, bottom = bounds
+  rgba[top:bottom, left:right] = (1, 0, 0, alpha)
+  return rgba
+
+
+def boundsAtLeast(alpha, level):
+  rows, columns = numpy.flatnonzero((alpha >= level).any(axis=1)), numpy.flatnonzero((alpha >= level).any(axis=0))
+  return int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1
+
+
+class MaxChannelTests(unittest.TestCase):
+  def testOnPureBlackAlphaIsTheBrightestChannelAndTheCutoutOverBlackIsTheSourceExactly(self):
+    random = numpy.random.default_rng(5)
+    subject = random.integers(0, 256, (40, 48, 3)) / 255
+    subject[5:9, 5:9] = 0
+    source = framedSubject(subject, 4)
+    cutout, blackPoint = imageOperations.maxChannelCutout(source)
+    overBlack = imageOperations.composite(cutout, (0, 0, 0))
+    self.assertEqual((blackPoint, bool((cutout[..., 3] == source[..., :3].max(axis=2)).all()),
+      float(numpy.abs(overBlack - source[..., :3]).max()) < 1e-12, float(cutout[4 + 6, 4 + 6, 3])), (0, True, True, 0.0))
+
+  def testTheBorderBrightestValueAndEverythingDarkerBecomeTransparentAndTheRestIsLevelled(self):
+    subject = numpy.zeros((20, 20, 3))
+    subject[2, 3] = (9, 9, 9)
+    subject[4, 4] = (10, 0, 0)
+    subject[10, 10] = (200, 100, 50)
+    rgb = numpy.pad(subject, ((2, 2), (2, 2), (0, 0)))
+    rgb[0, 5] = (9, 3, 0)
+    rgb[23, 1] = (8, 8, 8)
+    cutout, blackPoint = imageOperations.maxChannelCutout(opaque(rgb / 255))
+    visible = sorted((int(row), int(column)) for row, column in zip(*numpy.nonzero(cutout[..., 3])))
+    self.assertEqual((blackPoint, visible), (9, [(6, 6), (12, 12)]))
+    self.assertEqual((round(float(cutout[6, 6, 3]), 12), cutout[6, 6, :3].round(12).tolist()), (round(1 / 246, 12),
+      [1.0, 0.0, 0.0]))
+    self.assertEqual((round(float(cutout[12, 12, 3]), 12), cutout[12, 12, :3].round(12).tolist()),
+      (round(191 / 246, 12), [1.0, round(91 / 191, 12), round(41 / 191, 12)]))
+
+  def testABorderBrighterThan16LevelsIsRefusedAnd16IsAccepted(self):
+    rgb = numpy.zeros((30, 30, 3))
+    rgb[0, 10] = (0, 16 / 255, 0)
+    _, blackPoint = imageOperations.maxChannelCutout(opaque(rgb))
+    rgb[29, 20] = (17 / 255, 0, 0)
+    with self.assertRaises(ValueError) as raised:
+      imageOperations.maxChannelCutout(opaque(rgb))
+    self.assertEqual((blackPoint, str(raised.exception)), (16, "the background is not black: the border's brightest "
+      "channel is 17/255, over 16/255; use alpha=backgroundRemoval"))
+
+
+class CutoutTests(unittest.TestCase):
+  def testAMaskCutoutTakesAlphaFromTheRedChannelAndRefusesAnotherSize(self):
+    source = opaque(numpy.full((4, 6, 3), 0.5))
+    mask = numpy.zeros((4, 6, 4))
+    mask[..., 0] = numpy.array([0, 0.25 / 255, 1 / 255, 0.5, 1, 1])
+    mask[..., 1] = 1
+    cutout = imageOperations.maskCutout(source, mask)
+    with self.assertRaises(ValueError) as raised:
+      imageOperations.maskCutout(source, numpy.zeros((4, 5, 4)))
+    self.assertEqual((cutout[0, :, 3].round(6).tolist(), cutout[0, :, 0].tolist()),
+      ([0.0, 0.0, round(1 / 255, 6), 0.5, 1.0, 1.0], [0.0, 0.0, 0.5, 0.5, 0.5, 0.5]))
+    self.assertEqual(str(raised.exception), "the mask is 5x4, not the source's 6x4")
+
+  def testTheSubjectBoxBoundsThePixelsAtTheLevelAndAnEmptyCutoutIsRefused(self):
+    alpha = numpy.zeros((50, 60))
+    alpha[10:30, 20:25] = 1
+    alpha[5, 40] = 0.1
+    with self.assertRaises(ValueError) as raised:
+      imageOperations.subjectBox(alpha, 0.5 + alpha.max())
+    self.assertEqual((imageOperations.subjectBox(alpha, imageOperations.visibleAlpha),
+      imageOperations.subjectBox(alpha, 0.5)), ((20, 5, 41, 30), (20, 10, 25, 30)))
+    self.assertEqual(str(raised.exception), "no pixel has alpha of at least 1.500; the cutout would be empty")
+
+  def testAFitContainsTheSubjectInsideTheMarginStandingOnItOrCentred(self):
+    source = redRectangle((300, 300), (30, 20, 130, 220))
+    bounds = (30, 20, 130, 220)
+    bottom, bottomScale = imageOperations.fitSubject(source, bounds, (64, 128), "bottom", 4)
+    centre, centreScale = imageOperations.fitSubject(source, bounds, (64, 128), "center", 4)
+    self.assertEqual((bottom.shape, bottomScale, boundsAtLeast(bottom[..., 3], 0.5)), ((128, 64, 4), 0.56, (4, 12, 60, 124)))
+    self.assertEqual((centre.shape, centreScale, boundsAtLeast(centre[..., 3], 0.5)), ((128, 64, 4), 0.56, (4, 8, 60, 120)))
+    visible = bottom[..., 3] >= imageOperations.visibleAlpha
+    self.assertLess(float(numpy.abs(bottom[visible][:, :3] - (1, 0, 0)).max()), 1e-6)
+
+  def testWithoutABoxTheSubjectKeepsItsPixelsInsideTheMargin(self):
+    source = redRectangle((40, 30), (10, 5, 20, 25))
+    source[10, 12] = (0, 0.5, 0, 0.5)
+    padded, scale = imageOperations.fitSubject(source, (10, 5, 20, 25), None, "bottom", 3)
+    self.assertEqual((padded.shape, scale, bool((padded[3:-3, 3:-3] == source[5:25, 10:20]).all()),
+      float(padded[:3].max()), float(padded[:, -3:].max())), ((26, 16, 4), 1.0, True, 0.0, 0.0))
+
+  def testAFitThatWouldEnlargeTheSubjectIsRefused(self):
+    with self.assertRaises(ValueError) as raised:
+      imageOperations.fitSubject(redRectangle((40, 40), (10, 10, 30, 30)), (10, 10, 30, 30), (64, 72), "center", 2)
+    self.assertEqual(str(raised.exception), "fitting the 20x20 subject into 60x68 would upscale 3.00x; generate larger or "
+      "pass a smaller box")
+
+  def testAThresholdMakesAlphaBinaryAndBlackensWhatItHides(self):
+    rgba = numpy.array([[[0.2, 0.4, 0.6, 0.1], [0.2, 0.4, 0.6, 0.5], [0.2, 0.4, 0.6, 0.9]]])
+    self.assertEqual(imageOperations.thresholdAlpha(rgba, 0.5).tolist(), [[[0.0, 0.0, 0.0, 0.0], [0.2, 0.4, 0.6, 1.0],
+      [0.2, 0.4, 0.6, 1.0]]])
+
+  def testTheBleedFillsTransparentPixelsOnlyWithVisibleColourAndChangesNothingVisible(self):
+    rgba = numpy.zeros((32, 32, 4))
+    rgba[..., :3] = (1, 0, 1)
+    rgba[:, :8] = (1, 0, 0, 1)
+    rgba[:, :8, 3] = numpy.linspace(0.2, 1, 32)[:, None]
+    bled = imageOperations.pushPullBleed(rgba)
+    self.assertEqual((bool((bled[:, 8:, :3] == (1, 0, 0)).all()), bool((bled[:, :8] == rgba[:, :8]).all()),
+      bool((bled[..., 3] == rgba[..., 3]).all())), (True, True, True))
+
+  def testTheBleedTakesTheColourOfTheNearestVisibleSide(self):
+    rgba = numpy.zeros((8, 32, 4))
+    rgba[:, :4] = (1, 0, 0, 1)
+    rgba[:, 28:] = (0, 0, 1, 1)
+    bled = imageOperations.pushPullBleed(rgba)
+    self.assertEqual([bled[0, column, :3].tolist() for column in (4, 15, 16, 27)], [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0],
+      [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
+    self.assertEqual((bool((bled[:, 4:16, :3] == (1, 0, 0)).all()), bool((bled[:, 16:28, :3] == (0, 0, 1)).all())),
+      (True, True))
+
+  def testAnAllTransparentImageHasNoColourToBleed(self):
+    with self.assertRaises(ValueError) as raised:
+      imageOperations.pushPullBleed(numpy.zeros((4, 4, 4)))
+    self.assertEqual(str(raised.exception), "every pixel is transparent; there is no colour to bleed")
+
+  def testFinishingTrimsAtTheThresholdWhenGivenAndAtVisibilityOtherwise(self):
+    cutout = redRectangle((80, 80), (10, 10, 70, 70), 0.1)
+    cutout[30:50, 35:45, 3] = 1
+    soft, softBounds, _ = imageOperations.finishCutout(cutout, None, "center", 0, None)
+    binary, binaryBounds, _ = imageOperations.finishCutout(cutout, None, "center", 2, 0.5)
+    self.assertEqual((softBounds, soft.shape, sorted(numpy.unique(soft[..., 3]).round(6).tolist())),
+      ((10, 10, 70, 70), (60, 60, 4), [0.1, 1.0]))
+    self.assertEqual((binaryBounds, binary.shape, sorted(numpy.unique(binary[..., 3]).tolist()),
+      boundsAtLeast(binary[..., 3], 1), bool((binary[..., :3] == (1, 0, 0)).all())),
+      ((35, 30, 45, 50), (24, 14, 4), [0.0, 1.0], (2, 2, 12, 22), True))
 
 
 if __name__ == "__main__":

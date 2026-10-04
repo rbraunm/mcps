@@ -161,6 +161,12 @@ def touch(path):
   os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns + 2_000_000_000))
 
 
+def boundsOf(isInside):
+  """(left, top, right, bottom) of the True pixels."""
+  rows, columns = numpy.flatnonzero(isInside.any(axis=1)), numpy.flatnonzero(isInside.any(axis=0))
+  return int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1
+
+
 class ServerToolsTests(unittest.TestCase):
   def setUp(self):
     self.folder = Path(tempfile.mkdtemp())
@@ -230,6 +236,16 @@ class ServerToolsTests(unittest.TestCase):
         "margin": {"default": 1, "title": "Margin", "type": "integer"},
         "overwrite": {"default": False, "title": "Overwrite", "type": "boolean"}},
         "required": ["source", "destinations"], "title": "cutMedallionArguments", "additionalProperties": False},
+      "cutOut": {"type": "object", "properties": {"source": {"title": "Source", "type": "string"},
+        "destination": {"title": "Destination", "type": "string"},
+        "alpha": {"enum": ["backgroundRemoval", "maxChannel"], "title": "Alpha", "type": "string"},
+        "box": {"anyOf": [{"items": {"type": "integer"}, "type": "array"}, {"type": "null"}], "default": None,
+        "title": "Box"}, "anchor": {"default": "center", "enum": ["center", "bottom"], "title": "Anchor", "type": "string"},
+        "margin": {"default": 0, "title": "Margin", "type": "integer"},
+        "alphaThreshold": {"anyOf": [{"type": "number"}, {"type": "null"}], "default": None, "title": "Alphathreshold"},
+        "quality": nullableInteger | {"title": "Quality"},
+        "overwrite": {"default": False, "title": "Overwrite", "type": "boolean"}},
+        "required": ["source", "destination", "alpha"], "title": "cutOutArguments", "additionalProperties": False},
       "reviewIcons": {"type": "object", "properties": {"paths": {"items": {"type": "string"}, "title": "Paths",
         "type": "array"}, "sizes": {"default": [20, 28, 32, 46, 48], "items": {"type": "integer"}, "title": "Sizes",
         "type": "array"}, "backgrounds": {"default": ["#000000", "#ffffff"], "items": {"type": "string"},
@@ -248,8 +264,11 @@ class ServerToolsTests(unittest.TestCase):
     self.assertEqual(self.server.call("stopComfyUI"), (False, json.dumps({"state": "notStarted"}, indent=2), []))
 
   def testComfyUIToolsOnAMissingRootSayRunSyncToolingAndRunWorkflowIsStillLoggedAndCounted(self):
+    sourcePath = self.folder / "crystal.png"
+    Image.new("RGB", (64, 64), (200, 30, 40)).save(sourcePath)
     calls = (("describeNodes", {"classTypes": ["KSampler"]}), ("runWorkflow", {"workflow": savingWorkflow}),
-      ("profileMachine", None), ("generateImages", {"model": "zImage", "prompts": [{"label": "hero", "prompt": "a hill"}]}))
+      ("profileMachine", None), ("generateImages", {"model": "zImage", "prompts": [{"label": "hero", "prompt": "a hill"}]}),
+      ("cutOut", {"source": str(sourcePath), "destination": str(self.folder / "cut.png"), "alpha": "backgroundRemoval"}))
 
     async def steps(client):
       return ([await callTool(client, name, arguments) for name, arguments in calls],
@@ -354,6 +373,20 @@ class ServerToolsTests(unittest.TestCase):
       ("reviewIcons", {"paths": [image], "sizes": [20, 20]}, "sizes [20, 20] repeat a size"),
       ("reviewIcons", {"paths": [image], "sizes": [300]}, "size is 300; it must be 8-256"),
       ("reviewIcons", {"paths": [image], "backgrounds": ["black"]}, "background 'black' must be #rrggbb"),
+      ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "box": [100]}, "box [100] must be "
+        "[width, height]"),
+      ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "box": [8, 64]}, "box width is 8; it must "
+        "be 16-4096"),
+      ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "box": [64, 5000]}, "box height is "
+        "5000; it must be 16-4096"),
+      ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "margin": 600}, "margin is 600; it must "
+        "be 0-512"),
+      ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "box": [64, 32], "margin": 16}, "margin "
+        "is 16; for box [64, 32] it must be at most 15"),
+      ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "alphaThreshold": 0.99}, "alphaThreshold "
+        "is 0.99; it must be 0.05-0.95"),
+      ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "quality": 101}, "quality is 101; it "
+        "must be 50-100"),
     ]
 
     async def steps(client):
@@ -513,7 +546,8 @@ class ServerToolsTests(unittest.TestCase):
 
 
 class ServerFinishingTests(unittest.TestCase):
-  """cutMedallion, exportImage, and reviewIcons through the server on synthetic images; no ComfyUI is involved."""
+  """cutMedallion, exportImage, reviewIcons, and cutOut with maxChannel through the server on synthetic images; no
+  ComfyUI is involved."""
 
   def setUp(self):
     self.folder = Path(tempfile.mkdtemp())
@@ -647,6 +681,69 @@ class ServerFinishingTests(unittest.TestCase):
       for _, reason in cases])
     self.assertEqual(sorted(path.name for path in self.folder.iterdir() if path.is_file()), ["coin.png", "cutout.png",
       "hero.png"])
+
+  def emissiveRectangle(self):
+    """An orange rectangle at (50, 40)-(150, 240) on a 300x300 black ground with noise up to 3/255."""
+    random = numpy.random.default_rng(8)
+    pixels = random.integers(0, 4, (300, 300, 3)).astype(numpy.uint8)
+    pixels[40:240, 50:150] = (200, 100, 50)
+    path = self.folder / "crystal.png"
+    Image.fromarray(pixels, "RGB").save(path)
+    return path
+
+  def testCutOutWithMaxChannelFitsTheSubjectStandingInTheBoxAndBleedsUnderTheTransparency(self):
+    sourcePath = self.emissiveRectangle()
+    destinations = [self.folder / "crystalCut.png", self.folder / "crystalCut.webp"]
+
+    async def steps(client):
+      return [await callImageTool(client, "cutOut", {"source": str(sourcePath), "destination": str(destination),
+        "alpha": "maxChannel", "box": [64, 128], "anchor": "bottom", "margin": 4} | extra)
+        for destination, extra in zip(destinations, ({}, {"quality": 80}))]
+
+    results = self.server.session(steps)
+    images = [decodedImage(path.read_bytes()) for path in destinations]
+    pixels = numpy.asarray(images[0])
+    self.assertEqual([(isError, result) for isError, result, _, _ in results], [(False, {"path": str(path), "width": 64,
+      "height": 128, "bytes": path.stat().st_size, "transparentShare": round(float((numpy.asarray(image)[..., 3] == 0).mean()),
+      3), "subjectBox": [50, 40, 150, 240], "scale": 0.56, "blackPoint": 3, "job": None, "mask": None})
+      for path, image in zip(destinations, images)])
+    self.assertEqual([(image.format, image.mode, image.size, sorted(set(image.info) & {"icc_profile", "exif", "xmp"}))
+      for image in images], [("PNG", "RGBA", (64, 128), []), ("WEBP", "RGBA", (64, 128), [])])
+    self.assertEqual((images[0].info, boundsOf(pixels[..., 3] >= 128), pixels[64, 32].tolist(), pixels[0, 0].tolist(),
+      pixels[127, 63].tolist()), ({}, (4, 12, 60, 124), [255, 126, 61, 199], [255, 126, 61, 0], [255, 126, 61, 0]))
+    self.assertEqual([(mimeType, decodedImage(preview).size) for _, _, (mimeType, preview), _ in results],
+      [("image/jpeg", (3 * 64 + 16, 128))] * 2)
+    self.assertEqual([line.split(" ", 2)[2] for line in self.server.logLines() if " cutOut " in line], [
+      f"INFO comfyuiMcp.server cutOut {sourcePath} with maxChannel: subject (50, 40, 150, 240) at scale 0.560, black "
+      f"point 3, into {destination}" for destination in destinations])
+
+  def testCutOutRefusesTransparencyANonBlackBackgroundQualityForPNGAndOtherFormats(self):
+    sourcePath = self.emissiveRectangle()
+    transparentPath = self.folder / "cutout.png"
+    Image.new("RGBA", (64, 64), (10, 20, 30, 128)).save(transparentPath)
+    whitePath = self.folder / "white.png"
+    Image.new("RGB", (64, 64), (255, 255, 255)).save(whitePath)
+    cases = [
+      ({"source": str(transparentPath), "destination": str(self.folder / "a.png"), "alpha": "maxChannel"},
+        f"{transparentPath} has transparent pixels; cutOut makes the alpha, so flatten it first"),
+      ({"source": str(whitePath), "destination": str(self.folder / "b.png"), "alpha": "maxChannel"},
+        "the background is not black: the border's brightest channel is 255/255, over 16/255; use "
+        "alpha=backgroundRemoval"),
+      ({"source": str(sourcePath), "destination": str(self.folder / "c.png"), "alpha": "maxChannel", "quality": 90},
+        "quality is for .webp; PNG is lossless"),
+      ({"source": str(sourcePath), "destination": str(self.folder / "d.jpg"), "alpha": "maxChannel"},
+        f"destination {self.folder / 'd.jpg'} must end in .png, .webp"),
+      ({"source": str(sourcePath), "destination": str(self.folder / "e.png"), "alpha": "maxChannel", "box": [400, 1000]},
+        "fitting the 100x200 subject into 400x1000 would upscale 4.00x; generate larger or pass a smaller box"),
+    ]
+
+    async def steps(client):
+      return [await callTool(client, "cutOut", arguments) for arguments, _ in cases]
+
+    self.assertEqual(self.server.session(steps), [(True, f"Error executing tool cutOut: {reason}", [])
+      for _, reason in cases])
+    self.assertEqual(sorted(path.name for path in self.folder.iterdir() if path.is_file()), ["coin.png", "crystal.png",
+      "cutout.png", "white.png"])
 
   def testReviewIconsShowsEachIconAtTruePixelSizeAndNamesRowsAndColumns(self):
     iconPath = self.folder / "red.png"
@@ -845,6 +942,47 @@ class ServerComfyUITests(unittest.TestCase):
       "prompt": "a cog"}], "references": [str(referencePath)]})
     self.assertEqual((isError, text, progress, self.server.layout.jobsFolder.exists()), (True, "Error executing tool "
       f"generateImages: image {referencePath} has transparent pixels; flatten it first", [], False))
+
+  def testCutOutWithBackgroundRemovalStagesTheSourceAtItsSizeAndTakesAlphaFromTheSavedMask(self):
+    modelPins = self.installModels(["birefnet"])
+    sourcePath = self.folder / "foliage.png"
+    rows, columns = numpy.mgrid[0:120, 0:200]
+    source = numpy.stack([rows * 2, columns, (rows + columns) % 256], axis=2).astype(numpy.uint8)
+    Image.fromarray(source, "RGB").save(sourcePath)
+    destination = self.folder / "foliageCut.png"
+
+    async def steps(client):
+      return await callImageTool(client, "cutOut", {"source": str(sourcePath), "destination": str(destination),
+        "alpha": "backgroundRemoval", "margin": 2})
+
+    isError, result, (mimeType, preview), progress = self.server.session(steps)
+    if isError:
+      self.fail(result)
+    jobFolder = self.server.layout.jobsFolder / result["job"]
+    [stagedPath] = list(self.server.layout.stagedInputFolder.iterdir())
+    [queued] = comfyFixtures.stubPrompts(self.server.layout)
+    written = decodedImage(destination.read_bytes())
+    pixels = numpy.asarray(written)
+    with Image.open(stagedPath) as staged:
+      stagedPixels = numpy.asarray(staged)
+    self.assertRegex(result["job"], r"\d{8}-\d{6}-\d{6}-cutOut")
+    self.assertEqual(result, {"path": str(destination), "width": 104, "height": 64, "bytes": destination.stat().st_size,
+      "transparentShare": round(1 - 100 * 60 / (104 * 64), 3), "subjectBox": [50, 30, 150, 90], "scale": 1.0,
+      "blackPoint": None, "job": result["job"], "mask": str(jobFolder / "mask_00001_.png")})
+    self.assertEqual(progress, [(0, None, "starting ComfyUI 0.38.0"), (0, 1, "mask queued (1 of 1)"),
+      (1, 1, f"mask done in {recordedSeconds} s (1 of 1)")])
+    self.assertEqual((queued["prompt"], bool((stagedPixels == source).all())), (workflowGraphs.backgroundRemovalGraph(
+      workflowGraphs.modelFiles(modelPins), f"mcp/{stagedPath.name}", f"mcp/{result['job']}/mask"), True))
+    self.assertEqual((written.mode, written.size, bool((pixels[2:-2, 2:-2, :3] == source[30:90, 50:150]).all()),
+      int(pixels[2:-2, 2:-2, 3].min()), int(pixels[:2, :, 3].max()), int(pixels[:, -2:, 3].max())),
+      ("RGBA", (104, 64), True, 255, 0, 0))
+    self.assertEqual(json.loads((jobFolder / "job.json").read_text(encoding="utf-8")), {"tool": "cutOut",
+      "arguments": {"source": str(sourcePath), "destination": str(destination), "alpha": "backgroundRemoval", "box": None,
+      "anchor": "center", "margin": 2, "alphaThreshold": None, "quality": None}, "comfyuiVersion": "0.38.0",
+      "launchFlags": [], "models": {"birefnet": modelPins["birefnet"]["sha256"]}, "state": "complete",
+      "prompts": [{"label": "mask", "promptID": queued["prompt_id"], "outputs": [{"nodeID": "save",
+      "file": "mask_00001_.png"}], "seconds": recordedSeconds}]})
+    self.assertEqual((mimeType, decodedImage(preview).size), ("image/jpeg", (3 * 104 + 16, 64)))
 
   def testEachComfyUICallRestartsTheIdleClock(self):
     async def steps(client):

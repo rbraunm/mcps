@@ -1,7 +1,9 @@
 """Stands in for ComfyUI's main.py in a fake portable tree: records how it was launched, prints like ComfyUI, and serves
 recorded 0.38 payloads on the --port it is given. stubBehaviour.json beside it picks the mode and the model files it
-lists. A queued prompt is recorded in stubPrompts.jsonl and completes at once: each SaveImage writes a solid PNG, as large
-as the graph's latent and coloured by its seed, into ComfyUI's output folder; mode truncatedImages cuts it in half."""
+lists. A queued prompt is recorded in stubPrompts.jsonl and completes at once: each SaveImage writes a PNG into ComfyUI's
+output folder, for a RemoveBackground graph a mask as large as its loaded image, white over the middle half of each side
+and black elsewhere, and for any other graph a solid image as large as its latent, coloured by its seed; mode
+truncatedImages cuts it in half."""
 import http.server
 import json
 import os
@@ -19,6 +21,7 @@ port = int(sys.argv[sys.argv.index("--port") + 1])
 launchesPath = folder / "stubLaunches.jsonl"
 promptsPath = folder / "stubPrompts.jsonl"
 outputFolder = folder / "output"
+inputFolder = folder / "input"
 queuedGraphs = {}
 launchNumber = len(launchesPath.read_text(encoding="utf-8").splitlines()) + 1 if launchesPath.exists() else 1
 with launchesPath.open("a", encoding="utf-8") as launches:
@@ -57,22 +60,34 @@ if mode == "foreignNode":
   objectInformation["SeamlessTilingModel"]["python_module"] = "custom_nodes.seamlessTiling"
 
 
-def writePNG(path, width, height, color):
-  """A solid RGB PNG, written with the standard library alone, since the fake portable's interpreter has no Pillow."""
+def writePNG(path, rows):
+  """An RGB PNG of rows of RGB bytes, written with the standard library alone, since the fake portable's interpreter has
+  no Pillow."""
   def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-  rows = (b"\x00" + bytes(color) * width) * height
-  data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-    + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+  header = struct.pack(">IIBBBBB", len(rows[0]) // 3, len(rows), 8, 2, 0, 0, 0)
+  pixels = zlib.compress(b"".join(b"\x00" + row for row in rows))
+  data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
   path.write_bytes(data[:len(data) // 2] if mode == "truncatedImages" else data)
+
+
+def savedRows(graph):
+  inputs = {entry["class_type"]: entry["inputs"] for entry in graph.values()}
+  if "RemoveBackground" in inputs:
+    width, height = struct.unpack(">II", (inputFolder / inputs["LoadImage"]["image"]).read_bytes()[16:24])
+    left, right, top, bottom = width // 4, width - width // 4, height // 4, height - height // 4
+    black, white = b"\x00\x00\x00", b"\xff\xff\xff"
+    middle = black * left + white * (right - left) + black * (width - right)
+    return [middle if top <= row < bottom else black * width for row in range(height)]
+  width, height = next((entry["width"], entry["height"]) for entry in inputs.values() if "batch_size" in entry)
+  seed = next(entry.get("seed", entry.get("noise_seed")) for entry in inputs.values()
+    if "seed" in entry or "noise_seed" in entry)
+  return [bytes((seed * 37 % 256, seed * 91 % 256, 128)) * width] * height
 
 
 def completedJob(promptID):
   graph = queuedGraphs[promptID]
-  inputs = [entry["inputs"] for entry in graph.values()]
-  width, height = next((entry["width"], entry["height"]) for entry in inputs if "batch_size" in entry)
-  seed = next(entry.get("seed", entry.get("noise_seed")) for entry in inputs if "seed" in entry or "noise_seed" in entry)
   outputs = {}
   for nodeID, entry in graph.items():
     if entry["class_type"] != "SaveImage":
@@ -80,7 +95,7 @@ def completedJob(promptID):
     subfolder, prefix = entry["inputs"]["filename_prefix"].rsplit("/", 1)
     fileName = f"{prefix}_00001_.png"
     (outputFolder / subfolder).mkdir(parents=True, exist_ok=True)
-    writePNG(outputFolder / subfolder / fileName, width, height, (seed * 37 % 256, seed * 91 % 256, 128))
+    writePNG(outputFolder / subfolder / fileName, savedRows(graph))
     outputs[nodeID] = {"images": [{"filename": fileName, "subfolder": subfolder.replace("/", "\\"), "type": "output"}]}
   recorded = json.loads(Path(behaviour["jobCompletedPath"]).read_text(encoding="utf-8"))
   return json.loads(json.dumps(recorded).replace(recorded["id"], promptID)) | {"outputs": outputs}
