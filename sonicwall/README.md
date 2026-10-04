@@ -5,7 +5,7 @@ its REST API (`https://192.0.2.1/api/sonicos`).
 
 | Package | Role |
 |---|---|
-| `python/sonicwallClient` | API session and staged-change transactions (`api.py`), Credential Manager access (`credentials.py`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
+| `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from Credential Manager through `facetClient`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
 | `python/sonicwallMcp` | The `sonicwall` MCP server: a list tool per object type, and create, modify, and delete for each |
 
 ## Tools
@@ -100,6 +100,7 @@ With Python 3.14, from this folder:
 
 ```powershell
 python -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ..\facet
 .venv\Scripts\python.exe -m pip install -e .
 ```
 

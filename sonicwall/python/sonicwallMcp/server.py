@@ -5,10 +5,10 @@ import requests
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from facetClient.credentials import CredentialError
 from sonicwallClient import changes, forwards, inventory
 from sonicwallClient.api import SonicwallError, SonicwallSession
 from sonicwallClient.changes import DivergenceError
-from sonicwallClient.credentials import CredentialError
 
 
 def requiredSetting(name):

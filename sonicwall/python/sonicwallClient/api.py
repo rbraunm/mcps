@@ -7,7 +7,7 @@ import requests
 import urllib3
 from requests.auth import HTTPDigestAuth
 
-from sonicwallClient.credentials import readGenericCredential
+from facetClient.credentials import readGenericCredential
 
 requestTimeoutSeconds = 30
 commitTimeoutSeconds = 120
