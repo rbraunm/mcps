@@ -5,24 +5,30 @@ import contextlib
 import copy
 import functools
 import inspect
+import io
 import logging
 import os
 import re
+import secrets
 import sys
 import threading
+import time
 from pathlib import Path
+from typing import Literal
 
 import anyio
 import anyio.from_thread
 import anyio.to_thread
+import numpy
 import PIL
 from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PillowImage
-from pydantic import ConfigDict
+from pydantic import BaseModel, ConfigDict
 
-from comfyuiClient import comfyAPI, comfyProcess, generationRuns, jobFolders, machineProfile, previewSheets, \
-  toolingLayout, toolingLog, toolingManifest, toolingStatus, toolingSync, workflowGraphs
+from comfyuiClient import comfyAPI, comfyProcess, discDetection, generationRuns, imageOperations, jobFolders, \
+  machineProfile, outputFiles, previewSheets, toolingLayout, toolingLog, toolingManifest, toolingStatus, toolingSync, \
+  workflowGraphs
 from comfyuiClient.comfyProcess import ComfyUIError, LaunchSettings
 from comfyuiClient.generationRuns import GenerationError
 from comfyuiClient.machineProfile import ProfileError
@@ -40,6 +46,31 @@ workflowNodeKeys = {"class_type", "inputs", "_meta"}
 saveNodeIDPattern = re.compile(r"[A-Za-z0-9_-]{1,64}")
 imagePlaceholderPattern = re.compile(r"\$image(\d+)")
 domainErrors = (ManifestError, SyncError, ComfyUIError, comfyAPI.ComfyAPIError, GenerationError, ProfileError)
+labelPattern = re.compile(r"[a-z][A-Za-z0-9]{0,47}")
+promptLengthRange = (1, 2000)
+promptsRange = (1, 16)
+variantsRange = (1, 8)
+generationImagesLimit = 16
+seedLimit = 2 ** 48
+sideRange = (256, 2048)
+sideMultiple = 16
+generationAreaLimit = 2_097_152
+generationSteps = {"zImage": ((4, 30), 8), "klein": ((2, 12), 4)}
+referencesRange = (0, 3)
+generationDeadlineSeconds = 600
+exportFormats = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
+exportSideRange = (16, 4096)
+focusRange = (0, 1)
+qualityRange = (50, 100)
+defaultQuality = 90
+destinationsRange = (1, 4)
+medallionSizeRange = (16, 256)
+medallionMarginRange = (0, 16)
+reviewPathsRange = (1, 24)
+reviewSizesRange = (1, 8)
+reviewSizeRange = (8, 256)
+reviewBackgroundsRange = (1, 4)
+colorPattern = re.compile(r"#[0-9a-fA-F]{6}")
 
 
 def requiredSetting(name):
@@ -80,8 +111,10 @@ server = MCPServer(name="comfyui", lifespan=lifespan, instructions=(
   "downloads the pinned models; it changes nothing else in the root, because the owner also uses that install by hand. "
   "Purpose-built tools come first; runWorkflow is the fallback for what no tool covers: it is logged and counted in "
   "getToolingStatus, and when it covers the same kind of job twice, propose a tool. describeNodes shows node classes' "
-  "inputs for writing such a graph. Batch work by model, since switching model families reloads 7-15 GB, and judge "
-  "results in pictures."))
+  "inputs for writing such a graph. Make images with generateImages, then finish them into files at absolute "
+  "destinations with cutMedallion (round icons) and exportImage (crops at exact sizes); reviewIcons shows icons at the "
+  "sizes they are displayed. The README's asset recipes say which tools make each kind of asset. Batch work by model, "
+  "since switching model families reloads 7-15 GB, and judge results in pictures."))
 
 
 def loadedServerSources():
@@ -157,6 +190,15 @@ def reportedAsToolError():
   try:
     yield
   except domainErrors as error:
+    raise ToolError(str(error)) from error
+
+
+@contextlib.contextmanager
+def reportedFileErrors():
+  """Refused paths, unreadable or unsuitable images, and failed writes, reported to the caller with their reason."""
+  try:
+    yield
+  except (ValueError, OSError) as error:
     raise ToolError(str(error)) from error
 
 
@@ -406,11 +448,9 @@ async def runWorkflow(context: Context, workflow: dict, images: list[str] = [], 
         manifest = toolingManifest.loadManifest(toolingLayout.manifestPath)
         modelKeys = workflowGraphs.modelKeysOf(workflow, manifest["models"])
         await anyio.to_thread.run_sync(requireInstalled, manifest, modelKeys)
-        try:
-          stagedImages = [await anyio.to_thread.run_sync(jobFolders.stageImage, layout.stagedInputFolder, Path(path))
+        with reportedFileErrors():
+          stagedImages = [await anyio.to_thread.run_sync(jobFolders.stageImage, layout.stagedInputFolder, path)
             for path in images]
-        except (ValueError, OSError) as error:
-          raise ToolError(str(error)) from error
         settings = await anyio.to_thread.run_sync(prepareComfyUI, "runWorkflow", manifest, modelKeys,
           progressReporter(context))
         described = await anyio.to_thread.run_sync(describeClasses, "runWorkflow",
@@ -435,8 +475,259 @@ async def runWorkflow(context: Context, workflow: dict, images: list[str] = [], 
   if not cells:
     return description
   sheet = await anyio.to_thread.run_sync(previewSheets.generationSheet, cells)
-  jobFolders.writeAtomically(record.folder / "sheet.jpg", sheet)
+  outputFiles.writeAtomically(record.folder / "sheet.jpg", sheet)
   return [Image(data=sheet, format="jpeg"), description]
+
+
+class PromptEntry(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+  label: str
+  prompt: str
+
+
+def subjectsOf(prompts):
+  """(label, stripped prompt) of each entry: labels match [a-z][A-Za-z0-9]{0,47} and are unique within the call."""
+  labels = [entry.label for entry in prompts]
+  for label in labels:
+    if not labelPattern.fullmatch(label):
+      raise ToolError(f"label {label!r} names files, so it must match {labelPattern.pattern}")
+  if len(set(labels)) != len(labels):
+    raise ToolError(f"labels {labels} repeat a label")
+  subjects = []
+  for entry in prompts:
+    prompt = entry.prompt.strip()
+    requireInRange(f"prompt {entry.label} length", len(prompt), promptLengthRange)
+    subjects.append((entry.label, prompt))
+  return subjects
+
+
+def requireGenerationSize(width, height):
+  for name, value in (("width", width), ("height", height)):
+    requireInRange(name, value, sideRange)
+    if value % sideMultiple:
+      raise ToolError(f"{name} is {value}; it must be a multiple of {sideMultiple}")
+  if width * height > generationAreaLimit:
+    raise ToolError(f"width x height is {width}x{height} = {width * height} pixels; it must be at most "
+      f"{generationAreaLimit}")
+
+
+def resolveSeed(seed, variants):
+  """The first variant's seed; variant k uses seed + k, so every subject in a call shares the variants' noise."""
+  if seed is None:
+    return secrets.randbelow(seedLimit - variantsRange[1])
+  if not 0 <= seed <= seedLimit - variants:
+    raise ToolError(f"seed is {seed}; with {variants} variants it must be 0-{seedLimit - variants}, since variant k "
+      "uses seed + k")
+  return seed
+
+
+def resolveSteps(model, steps):
+  stepsRange, defaultSteps = generationSteps[model]
+  if steps is None:
+    return defaultSteps
+  requireInRange(f"steps for {model}", steps, stepsRange)
+  return steps
+
+
+def generationGraph(model, files, prompt, referenceImages, width, height, seed, steps, filenamePrefix):
+  if model == "zImage":
+    return workflowGraphs.zImageGraph(files, prompt, width, height, seed, steps, filenamePrefix)
+  return workflowGraphs.kleinGraph(files, prompt, referenceImages, width, height, seed, steps, filenamePrefix)
+
+
+def describeGenerated(results):
+  """Each generated image's entry and its contact sheet cell."""
+  images = []
+  cells = []
+  for result in results:
+    if len(result["outputs"]) != 1:
+      raise ToolError(f"{result['label']} seed {result['seed']} saved {len(result['outputs'])} files, not one")
+    path = result["outputs"][0]["path"]
+    with PillowImage.open(path) as image:
+      image.load()
+      cells.append((image.copy(), f"{result['label']} {result['seed']}"))
+      width, height = image.size
+    images.append({"label": result["label"], "seed": result["seed"], "path": str(path), "width": width,
+      "height": height, "seconds": result["seconds"]})
+  return images, cells
+
+
+@guardedTool()
+async def generateImages(context: Context, model: Literal["zImage", "klein"], prompts: list[PromptEntry],
+    variants: int = 2, seed: int | None = None, width: int = 1024, height: int = 1024, steps: int | None = None,
+    references: list[str] = []):
+  """Generate images from text: model zImage (Z-Image Turbo, text only) or klein (FLUX.2 klein 4B, which also follows
+  0-3 reference images). prompts are 1-16 {label, prompt}: label names the files ([a-z][A-Za-z0-9]{0,47}, unique) and
+  prompt is 1-2000 characters. Each prompt gets variants (1-8) images, at most 16 in all; variant k uses seed + k, so
+  every subject in the call shares each variant's noise. seed is 0 to 2^48 - variants, or omitted for a random one,
+  which is reported. width and height are multiples of 16, 256-2048, at most 2,097,152 pixels. steps defaults to 8 for
+  zImage (4-30) and 4 for klein (2-12). references (klein only) are absolute paths of RGB, L, or fully opaque RGBA
+  images: each is scaled (Lanczos) to a 1024 px long side, cropped under 16 px to multiples of 16, and written to
+  ComfyUI's input folder as mcp/<sha256[:16]>.png; scale shows how far a small one was enlarged. Images are saved in
+  this call's job folder (ComfyUI\\output\\mcp\\<job>) as <label>-<seed>_00001_.png, whose PNG prompt chunk holds the
+  full graph. Returns a contact sheet (one row per prompt, one column per variant) and job, folder, model, seconds,
+  images (label, seed, path, width, height, seconds), and references (path, originalSize, preparedSize, scale, staged).
+  Starts ComfyUI if needed; each image has 600 s."""
+  requireInRange("prompts count", len(prompts), promptsRange)
+  requireInRange("variants", variants, variantsRange)
+  if len(prompts) * variants > generationImagesLimit:
+    raise ToolError(f"prompts x variants is {len(prompts)}x{variants} = {len(prompts) * variants}; it must be at most "
+      f"{generationImagesLimit}")
+  subjects = subjectsOf(prompts)
+  requireGenerationSize(width, height)
+  steps = resolveSteps(model, steps)
+  if model == "zImage" and references:
+    raise ToolError("references are for klein; zImage takes none")
+  requireInRange("references count", len(references), referencesRange)
+  seed = resolveSeed(seed, variants)
+  seeds = [seed + variant for variant in range(variants)]
+  started = time.monotonic()
+  async with heldComfyLock(context):
+    try:
+      with reportedAsToolError():
+        manifest = toolingManifest.loadManifest(toolingLayout.manifestPath)
+        files = workflowGraphs.modelFiles(manifest["models"])
+        modelKeys = workflowGraphs.modelKeysOf(generationGraph(model, files, subjects[0][1], references, width, height,
+          seed, steps, "sample"), manifest["models"])
+        await anyio.to_thread.run_sync(requireInstalled, manifest, modelKeys)
+        with reportedFileErrors():
+          stagedReferences = [await anyio.to_thread.run_sync(jobFolders.stageImage, layout.stagedInputFolder, path)
+            for path in references]
+        settings = await anyio.to_thread.run_sync(prepareComfyUI, "generateImages", manifest, modelKeys,
+          progressReporter(context))
+        jobName = jobFolders.newJobName("generateImages")
+        record = jobFolders.JobRecord(layout.jobsFolder / jobName, "generateImages", {"model": model,
+          "prompts": [{"label": label, "prompt": prompt} for label, prompt in subjects], "variants": variants,
+          "seed": seed, "width": width, "height": height, "steps": steps, "references": references},
+          settings.comfyuiVersion, settings.launchFlags, {key: manifest["models"][key]["sha256"] for key in modelKeys})
+        referenceImages = [staged["staged"] for staged in stagedReferences]
+        log.info("generateImages job %s: model %s, labels %s, seeds %s, %sx%s, %s steps, references %s", jobName, model,
+          [label for label, _ in subjects], seeds, width, height, steps, referenceImages)
+        runs = [generationRuns.PromptRun(f"{label} seed {imageSeed}", {"label": label, "seed": imageSeed},
+          generationGraph(model, files, prompt, referenceImages, width, height, imageSeed, steps,
+          jobFolders.filenamePrefix(record.folder, f"{label}-{imageSeed}"))) for label, prompt in subjects
+          for imageSeed in seeds]
+        runner = generationRuns.PromptRunner(comfy.client, comfy, "generateImages", record, layout.outputFolder,
+          generationDeadlineSeconds, context.report_progress)
+        results = await runner.run(runs)
+    finally:
+      comfy.markUsed()
+  images, cells = await anyio.to_thread.run_sync(describeGenerated, results)
+  sheet = await anyio.to_thread.run_sync(previewSheets.generationSheet, cells, variants if variants > 1 else None)
+  outputFiles.writeAtomically(record.folder / "sheet.jpg", sheet)
+  return [Image(data=sheet, format="jpeg"), {"job": jobName, "folder": str(record.folder), "model": model,
+    "seconds": round(time.monotonic() - started, 1), "images": images, "references": stagedReferences}]
+
+
+def writtenImage(data):
+  """Encoded image bytes back as RGBA floats, so a preview shows exactly what was written."""
+  with PillowImage.open(io.BytesIO(data)) as image:
+    return numpy.asarray(image.convert("RGBA"), dtype=numpy.float64) / 255
+
+
+@guardedTool()
+def exportImage(source: str, destination: str, width: int, height: int, focusX: float = 0.5, focusY: float = 0.5,
+    quality: int | None = None, overwrite: bool = False):
+  """Crop and scale an image to exactly width x height (each 16-4096) and write it to destination (.png, .jpg, .jpeg,
+  or .webp) with no metadata. The crop covers the target aspect, centred on focusX, focusY (0-1 across and down) as far
+  as the image allows, then Lanczos scales it down; an upscale is refused (generate larger instead). quality (50-100,
+  default 90) is for .jpg and .webp. Transparency is kept in PNG and WebP and refused for JPEG. destination is absolute
+  in an existing folder; an existing file is replaced only with overwrite. Returns a preview (over dark, light, and a
+  checkerboard when transparent) and path, width, height, bytes, and scale (output pixels per source pixel)."""
+  requireInRange("width", width, exportSideRange)
+  requireInRange("height", height, exportSideRange)
+  requireInRange("focusX", focusX, focusRange)
+  requireInRange("focusY", focusY, focusRange)
+  if quality is not None:
+    requireInRange("quality", quality, qualityRange)
+  with reportedFileErrors():
+    sourcePath = outputFiles.requireSourceFile(source, "source")
+    destinationPath = outputFiles.checkDestination(destination, tuple(exportFormats), overwrite)
+    imageFormat = exportFormats[destinationPath.suffix.lower()]
+    if imageFormat == "PNG" and quality is not None:
+      raise ToolError("quality is for .jpg, .jpeg, and .webp; PNG is lossless")
+    rgba = imageOperations.readImage(sourcePath)
+    keepsTransparency = imageOperations.hasTransparency(rgba)
+    if keepsTransparency and imageFormat == "JPEG":
+      raise ToolError(f"{sourcePath} has transparent pixels, which JPEG cannot hold; export to .png or .webp")
+    sourceWidth, sourceHeight = imageOperations.imageSize(rgba)
+    box, reduction = imageOperations.coverBox((sourceWidth, sourceHeight), (width, height), focusX, focusY)
+    if reduction < 1:
+      raise ToolError(f"exporting {sourceWidth}x{sourceHeight} to {width}x{height} would upscale {1 / reduction:.2f}x; "
+        "generate larger")
+    exported = imageOperations.resizePremultiplied(rgba, (width, height), box)
+    data = imageOperations.encodeImage(imageOperations.toImage(exported if keepsTransparency else exported[..., :3]),
+      imageFormat, None if imageFormat == "PNG" else (defaultQuality if quality is None else quality))
+    outputFiles.writeDestination(destinationPath, data)
+  preview = previewSheets.imagePreview(writtenImage(data))
+  return [Image(data=preview, format="jpeg"), {"path": str(destinationPath), "width": width, "height": height,
+    "bytes": len(data), "scale": round(1 / reduction, 3)}]
+
+
+@guardedTool()
+def cutMedallion(source: str, destinations: list[str], size: int = 128, circle: list[float] | None = None,
+    margin: int = 1, overwrite: bool = False):
+  """Cut a round coin out of an image into a square RGBA PNG icon, transparent outside the disc, and write the same file
+  to each of 1-4 destinations (absolute .png paths in existing folders, such as both gender folders of an icon pack;
+  existing files are replaced only with overwrite). The disc spans size - 2 * margin pixels of a size x size icon (size
+  16-256, margin 0-16 and at most size / 4). The rim is where the coin, brighter or more coloured than what lies
+  outside it, ends: a drop shadow only darkens the background, so it is left out, and a coin seen slightly from below
+  is cut at its face. The rim is fitted by least squares; a fit whose rim is found within 3% of the circle on under 85%
+  of it, or that runs past the image, is refused, and so is an image with no rim. circle [cx, cy, r] in source pixels
+  (pixel i spans i to i+1) replaces the detection. Returns a review (the source with the circle drawn on it, and the
+  icon at 20, 28, 32, 46, and 48 px on black and white plus 32 px magnified) and circle, residual (RMS px from the
+  circle), rimCoverage (share of the circle where the rim was found), size, bytes, and destinations; residual and
+  rimCoverage are null for a given circle."""
+  requireInRange("destinations count", len(destinations), destinationsRange)
+  requireInRange("size", size, medallionSizeRange)
+  requireInRange("margin", margin, medallionMarginRange)
+  if 4 * margin > size:
+    raise ToolError(f"margin is {margin}; for size {size} it must be at most {size // 4}")
+  if circle is not None and len(circle) != 3:
+    raise ToolError(f"circle {circle} must be [cx, cy, r]")
+  with reportedFileErrors():
+    sourcePath = outputFiles.requireSourceFile(source, "source")
+    destinationPaths = [outputFiles.checkDestination(destination, (".png",), overwrite) for destination in destinations]
+    outputFiles.requireDistinct(destinationPaths)
+    rgba = imageOperations.readImage(sourcePath)
+    if circle is None:
+      detection = discDetection.findDisc(rgba)
+      chosenCircle = detection["circle"]
+      residual, rimCoverage = round(detection["residual"], 2), round(detection["rimCoverage"], 3)
+    else:
+      chosenCircle, residual, rimCoverage = tuple(circle), None, None
+      discDetection.requireInside(chosenCircle, imageOperations.imageSize(rgba))
+    data = imageOperations.encodeImage(imageOperations.toImage(discDetection.cutDisc(rgba, chosenCircle, size, margin)),
+      "PNG")
+    for path in destinationPaths:
+      outputFiles.writeDestination(path, data)
+  review = previewSheets.medallionReview(rgba, chosenCircle, writtenImage(data), destinationPaths[0].stem)
+  return [Image(data=review, format="png"), {"circle": [round(value, 1) for value in chosenCircle],
+    "residual": residual, "rimCoverage": rimCoverage, "size": size, "bytes": len(data),
+    "destinations": [str(path) for path in destinationPaths]}]
+
+
+@guardedTool()
+def reviewIcons(paths: list[str], sizes: list[int] = list(previewSheets.reviewSizes),
+    backgrounds: list[str] = list(previewSheets.reviewBackgrounds)):
+  """A review sheet of 1-24 icons (absolute paths of RGB, RGBA, or L images) at true pixel size: one row per icon, each
+  of sizes (1-8 distinct, each 8-256 px) on each of backgrounds (1-4 #rrggbb), then 32 px magnified 4x
+  nearest-neighbour on the first background. A sheet over 1568 px on a side is refused, since it would be shown
+  scaled; split the call. Returns the PNG sheet and rows (the paths, top to bottom) and columns (left to right)."""
+  requireInRange("paths count", len(paths), reviewPathsRange)
+  requireInRange("sizes count", len(sizes), reviewSizesRange)
+  for size in sizes:
+    requireInRange("size", size, reviewSizeRange)
+  if len(set(sizes)) != len(sizes):
+    raise ToolError(f"sizes {sizes} repeat a size")
+  requireInRange("backgrounds count", len(backgrounds), reviewBackgroundsRange)
+  for background in backgrounds:
+    if not colorPattern.fullmatch(background):
+      raise ToolError(f"background {background!r} must be #rrggbb")
+  with reportedFileErrors():
+    icons = [(imageOperations.readImage(outputFiles.requireSourceFile(path, "icon")), Path(path).stem) for path in paths]
+    sheet = previewSheets.iconReviewSheet(icons, sizes, backgrounds)
+  return [Image(data=sheet, format="png"), {"rows": paths, "columns": previewSheets.reviewColumns(sizes, backgrounds)}]
 
 
 serverSourcePaths = loadedServerSources()

@@ -43,12 +43,19 @@ def installStubComfyUI(layout, mode, modelFiles):
   shutil.copyfile(testsFolder / "stubComfyUI.py", layout.mainPath)
   (layout.comfyuiFolder / "stubBehaviour.json").write_text(json.dumps({"mode": mode, "modelFiles": modelFiles,
     "systemStatisticsPath": str(testsFolder / "payloads" / "systemStatistics.json"),
-    "objectInformationPath": str(testsFolder / "fixtures" / "objectInformation038.json")}), encoding="utf-8")
+    "objectInformationPath": str(testsFolder / "fixtures" / "objectInformation038.json"),
+    "jobCompletedPath": str(testsFolder / "payloads" / "jobCompleted.json")}), encoding="utf-8")
 
 
 def stubLaunches(layout):
   return [json.loads(line) for line in
     (layout.comfyuiFolder / "stubLaunches.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def stubPrompts(layout):
+  """Every POST /prompt body the stub ComfyUI received, in order."""
+  return [json.loads(line) for line in
+    (layout.comfyuiFolder / "stubPrompts.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
 def requireNoComfyUIRunning():

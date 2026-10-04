@@ -7,7 +7,7 @@ import anyio.to_thread
 import numpy
 from PIL import Image
 
-from comfyuiClient import generationRuns, jobFolders, windowsProcesses, workflowGraphs
+from comfyuiClient import generationRuns, jobFolders, outputFiles, windowsProcesses, workflowGraphs
 from comfyuiClient.comfyProcess import ComfyUIError, ComfyUIRefused, LaunchSettings
 
 log = logging.getLogger(__name__)
@@ -154,7 +154,7 @@ class MachineProfiler:
       "launchFlags": list(chooseLaunchFlags(benchmarks)),
       "benchmarks": benchmarks,
     }
-    jobFolders.writeAtomically(self.layout.machineProfilePath, (json.dumps(profile, indent=2) + "\n").encode("utf-8"))
+    outputFiles.writeAtomically(self.layout.machineProfilePath, (json.dumps(profile, indent=2) + "\n").encode("utf-8"))
     log.info("machine profile written: launch flags %s; benchmarks %s", profile["launchFlags"], benchmarks)
     return profile
 

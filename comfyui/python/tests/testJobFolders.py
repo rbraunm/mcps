@@ -1,6 +1,5 @@
-"""Image staging, job.json, job folder usage, and contact sheets, on real files. Nothing is replaced."""
+"""Image staging, job.json, and job folder usage, on real files. Nothing is replaced."""
 import hashlib
-import io
 import json
 import shutil
 import tempfile
@@ -9,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from comfyuiClient import jobFolders, previewSheets
+from comfyuiClient import jobFolders
 
 
 class JobFoldersTests(unittest.TestCase):
@@ -84,15 +83,6 @@ class JobFoldersTests(unittest.TestCase):
       (jobsFolder / name / "image.png").write_bytes(b"x" * size)
     (jobsFolder / "job2" / "job.json").write_bytes(b"y" * 7)
     self.assertEqual(jobFolders.jobsUsage(jobsFolder), {"count": 2, "bytes": 357})
-
-  def testSheetSizesFollowTheCellCount(self):
-    cell = Image.new("RGB", (1024, 768), (90, 140, 60))
-    sizes = []
-    for count in (1, 2, 5, 16):
-      with Image.open(io.BytesIO(previewSheets.generationSheet([(cell, f"cell{index}") for index in range(count)]))) as sheet:
-        sizes.append((sheet.format, sheet.size))
-    self.assertEqual(sizes, [("JPEG", (512, 532)), ("JPEG", (1024, 532)), ("JPEG", (1536, 1064)),
-      ("JPEG", (1488, 1568))])
 
 
 if __name__ == "__main__":

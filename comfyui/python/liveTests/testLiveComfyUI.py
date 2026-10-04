@@ -3,7 +3,9 @@ set to the install:
 
   ..\\.venv\\Scripts\\python.exe -m unittest discover -s liveTests -p "test*.py"
 """
+import base64
 import hashlib
+import io
 import json
 import shutil
 import subprocess
@@ -22,6 +24,7 @@ from comfyuiClient import windowsProcesses, workflowGraphs
 from liveFixtures import LiveServer, imageSeamRatios, textureWorkflow, tilingSeamRatio
 
 startingMessage = (0, None, "starting ComfyUI 0.38.0")
+heroPrompt = "a painterly fantasy landscape of rolling green hills under a pale sky, no text"
 seamlessEncodeEdgeRatio = 1.08
 plainEncodeEdgeRatio = 1.3
 
@@ -123,6 +126,85 @@ class LiveSeamlessTilingTests(unittest.TestCase):
       isError, text, _, _ = server.call("runWorkflow", {"workflow": workflow})
     self.assertEqual((isError, text), (True, "Error executing tool runWorkflow: workflow: VAEDecodeTiled (node decode) "
       "raised RuntimeError: tiled VAE coding breaks seamless tiling; lower the size"))
+
+
+def imagePixels(path):
+  with Image.open(path) as image:
+    return numpy.asarray(image.convert("RGB"), dtype=numpy.int16)
+
+
+def decodedSize(base64Text):
+  with Image.open(io.BytesIO(base64.b64decode(base64Text))) as image:
+    return image.format, image.size
+
+
+class LiveGenerationTests(unittest.TestCase):
+  def testZImageAt512StartsComfyUIAndReturnsTheSheetAndBothVariants(self):
+    with LiveServer() as server:
+      started = time.monotonic()
+      isError, result, images, progress = server.callForImages("generateImages", {"model": "zImage",
+        "prompts": [{"label": "hero", "prompt": heroPrompt}], "variants": 2, "seed": 1000, "width": 512, "height": 512})
+      seconds = time.monotonic() - started
+    if isError:
+      self.fail(result)
+    [(mimeType, sheet)] = images
+    print(f"\nzImage 512 px, two variants with a ComfyUI start: {seconds:.1f} s; per image "
+      f"{[image['seconds'] for image in result['images']]} s in ComfyUI; sheet {len(sheet)} base64 characters")
+    self.assertEqual(progress[:2], [startingMessage, (0, 2, "hero seed 1000 queued (1 of 2)")])
+    self.assertEqual([(image["label"], image["seed"], image["width"], image["height"], Path(image["path"]).name)
+      for image in result["images"]], [("hero", 1000, 512, 512, "hero-1000_00001_.png"),
+      ("hero", 1001, 512, 512, "hero-1001_00001_.png")])
+    self.assertEqual((mimeType, decodedSize(sheet), (Path(result["folder"]) / "sheet.jpg").is_file()),
+      ("image/jpeg", ("JPEG", (1024, 532)), True))
+    self.assertGreater(int(numpy.abs(imagePixels(result["images"][0]["path"]) -
+      imagePixels(result["images"][1]["path"])).max()), 32)
+
+  def testTheSameSeedAfterStopComfyUIGivesTheSamePixels(self):
+    arguments = {"model": "zImage", "prompts": [{"label": "hero", "prompt": heroPrompt}], "variants": 1, "seed": 4242,
+      "width": 512, "height": 512}
+    with LiveServer() as server:
+      isError, first, _, _ = server.call("generateImages", arguments)
+      stopped = server.call("stopComfyUI")[1]
+      started = time.monotonic()
+      isErrorAgain, second, _, progress = server.call("generateImages", arguments)
+      secondSeconds = time.monotonic() - started
+    if isError or isErrorAgain:
+      self.fail((first, second))
+    difference = numpy.abs(imagePixels(first["images"][0]["path"]) - imagePixels(second["images"][0]["path"]))
+    print(f"\ndeterminism: max difference {int(difference.max())}/255, mean {difference.mean():.4f}, "
+      f"{int((difference > 0).sum())} differing channel values; rerun with a fresh ComfyUI {secondSeconds:.1f} s")
+    self.assertEqual((stopped["state"], progress[0], first["images"][0]["seed"], second["images"][0]["seed"]),
+      ("stopped", startingMessage, 4242, 4242))
+    self.assertEqual(int(difference.max()), 0)
+
+  def testKleinWithASmallReferenceStagesItByContentAndReportsItsScale(self):
+    folder = Path(tempfile.mkdtemp())
+    self.addCleanup(shutil.rmtree, folder)
+    referencePath = folder / "medallion.png"
+    rows, columns = numpy.mgrid[0:94, 0:95]
+    disc = (numpy.hypot(columns - 47, rows - 47) < 40)[..., None]
+    Image.fromarray(numpy.where(disc, numpy.array([200, 160, 40]), numpy.array([130, 95, 50])).astype(numpy.uint8),
+      "RGB").save(referencePath)
+    with LiveServer() as server:
+      started = time.monotonic()
+      isError, result, _, _ = server.call("generateImages", {"model": "klein", "prompts": [{"label": "medallion",
+        "prompt": "the same gold coin with a raised rim, front view"}], "variants": 1, "seed": 7, "width": 512,
+        "height": 512, "references": [str(referencePath)]})
+      seconds = time.monotonic() - started
+    if isError:
+      self.fail(result)
+    [reference] = result["references"]
+    stagedPath = liveFixtures.realLayout.stagedInputFolder / reference["staged"].split("/", 1)[1]
+    [image] = result["images"]
+    with Image.open(image["path"]) as saved:
+      queuedGraph = json.loads(saved.text["prompt"])
+      savedSize = saved.size
+    print(f"\nklein 512 px with one reference and a ComfyUI start: {seconds:.1f} s ({image['seconds']} s in ComfyUI); "
+      f"staged {reference['staged']}")
+    self.assertEqual(reference, {"path": str(referencePath), "originalSize": [95, 94], "preparedSize": [1024, 1008],
+      "scale": 10.779, "staged": f"mcp/{hashlib.sha256(stagedPath.read_bytes()).hexdigest()[:16]}.png"})
+    self.assertEqual((queuedGraph["load0"]["inputs"]["image"], savedSize, (image["width"], image["height"])),
+      (reference["staged"], (512, 512), (512, 512)))
 
 
 class LiveRunWorkflowImageTests(unittest.TestCase):

@@ -8,7 +8,7 @@ is logged and counted.
 
 | Package | Role |
 |---|---|
-| `python/comfyuiClient` | The root layout (`toolingLayout.py`), the manifest (`toolingManifest.py`), status (`toolingStatus.py`), sync (`toolingSync.py`), the ComfyUI child (`comfyProcess.py`, `windowsProcesses.py`), its HTTP API (`comfyAPI.py`), graph builders (`workflowGraphs.py`), runs and job folders (`generationRuns.py`, `jobFolders.py`), contact sheets (`previewSheets.py`), the machine profile (`machineProfile.py`), and logging (`toolingLog.py`); no MCP imports |
+| `python/comfyuiClient` | The root layout (`toolingLayout.py`), the manifest (`toolingManifest.py`), status (`toolingStatus.py`), sync (`toolingSync.py`), the ComfyUI child (`comfyProcess.py`, `windowsProcesses.py`), its HTTP API (`comfyAPI.py`), graph builders (`workflowGraphs.py`), runs and job folders (`generationRuns.py`, `jobFolders.py`), image reading, alpha-weighted Lanczos, and cover crops (`imageOperations.py`), coin rim detection and the disc cut (`discDetection.py`), destination checks and atomic writes (`outputFiles.py`), contact sheets, icon reviews, and previews (`previewSheets.py`), the machine profile (`machineProfile.py`), and logging (`toolingLog.py`); no MCP imports |
 | `python/comfyuiMcp` | The `comfyui` MCP server |
 | `customNodes/comfyuiMcpNodes` | The only custom nodes the server's ComfyUI loads: `SeamlessTilingModel` and `SeamlessTilingVAE` |
 
@@ -21,11 +21,24 @@ is logged and counted.
 | `profileMachine` | Benchmarks the launch flag candidates on fresh ComfyUI starts and writes the machine profile that every start takes its flags from | The profile: `profileFormat`, `comfyuiVersion`, `benchmarkModels`, `hardware`, `launchFlags`, `benchmarks` (`flags`, `usable`, `startSeconds`, `familySeconds`, `reason`) |
 | `stopComfyUI` | Stops the ComfyUI child now | `state` `stopped` with `pid`, `exitCode`, `uptimeSeconds`, or `notStarted` |
 | `describeNodes` | `/object_info` of 1-20 node classes, for writing a `runWorkflow` graph; starts ComfyUI | Each class's entry; an unknown class is refused by name |
+| `generateImages` | Makes images from 1-16 labelled prompts with `zImage` (Z-Image Turbo, text only) or `klein` (FLUX.2 klein 4B with 0-3 reference images), 1-8 variants each (16 images at most), every subject sharing each variant's seed | A contact sheet (a row per prompt, a column per variant), then `job`, `folder`, `model`, `seconds`, `images` (`label`, `seed`, `path`, `width`, `height`, `seconds`), `references` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`) |
+| `cutMedallion` | Cuts a round coin out of an image into a square RGBA PNG icon (16-256 px), transparent outside the disc, written to 1-4 destinations | A review (the source with the cut circle drawn on it beside the icon at 20, 28, 32, 46, and 48 px on black and white, plus 32 px magnified), then `circle`, `residual`, `rimCoverage`, `size`, `bytes`, `destinations` |
+| `exportImage` | Crops an image to an exact size around a focus point and scales it down into `.png`, `.jpg`, or `.webp` with no metadata; refuses to upscale | A preview, then `path`, `width`, `height`, `bytes`, `scale` |
+| `reviewIcons` | Shows 1-24 icons at true pixel size: each of 1-8 sizes on each of 1-4 backgrounds, plus 32 px magnified | The PNG sheet, then `rows` (the paths) and `columns` |
 | `runWorkflow` | Runs an API-format graph (1-200 nodes) with 0-8 staged images; the fallback for what no tool covers. Output nodes other than `SaveImage`, `SaveImageAdvanced`, and `PreviewImage` are refused | A contact sheet, then `job`, `folder`, `promptID`, `outputs` (`nodeID`, `path`, `width`, `height`), `seconds`, `images` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`); more than 40 saved files end in an error naming the job folder |
 
 Every tool refuses arguments it does not take, and refuses to run once the server's code changes on disk ("reconnect
 with /mcp to load it"). Tools that use ComfyUI or its install hold one lock; a call that finds it held reports
-`waiting for another comfyui call` and waits.
+`waiting for another comfyui call` and waits. The finishing tools (`cutMedallion`, `exportImage`, `reviewIcons`) run on
+the CPU, never start ComfyUI, and do not hold the lock.
+
+## Asset recipes
+
+| Asset | Recipe |
+|---|---|
+| Heritage medallion (whole coin) | `generateImages(klein, references=[todSheet.png])`, prompting one coin in the reference's style with the heritage's emblem, then `cutMedallion` into both gender folders of the icon pack (`race/male/<heritage>.png`, `race/female/<heritage>.png`) at 128 px, then `reviewIcons` beside the existing Throne of Destiny medallions cut the same way |
+| Hero art | `generateImages(zImage, width=1920, height=832)`, then `exportImage` to `.webp` at the size the site settles on |
+| Concept or reference art | `generateImages(zImage)`, or `generateImages(klein)` with the owner's references |
 
 ## Tooling
 
@@ -210,6 +223,56 @@ and `launchFlags` that are not one of the candidates (they are appended to Comfy
 On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 weights and an fp32 VAE, and
 `--force-fp16` won narrowly: 16.4 s of warm runs against 17.0 s.
 
+## Images
+
+### Generation
+
+- **Labels** name the files: `[a-z][A-Za-z0-9]{0,47}`, unique within a call. Prompts are stripped and 1-2000
+  characters.
+- **Seeds.** Variant k of every prompt uses `seed + k`, so a column of the sheet shares its noise across the set.
+  `seed` runs 0 to 2^48 minus the variant count; an omitted seed is drawn at random and reported. A seed reproduces its
+  image exactly: zImage at 512 px gave identical pixels after `stopComfyUI` and a fresh start.
+- **Sizes** are multiples of 16, 256-2048 a side, at most 2,097,152 pixels; steps default to 8 for zImage (4-30) and 4
+  for klein (2-12). Each image has 600 s.
+- **References** (klein only) are staged as `runWorkflow` images are (below) and chained into both conditionings
+  through `ReferenceLatent`. `scale` shows how far a small source was enlarged: a 95x94 original is scaled 10.779x.
+- **Files.** Each image is `<root>\ComfyUI\output\mcp\<job>\<label>-<seed>_00001_.png`, its PNG `prompt` chunk the full
+  graph; `job.json` records the arguments (seed and steps resolved) and each prompt's seed, prompt ID, file, and
+  seconds, and the contact sheet is kept as `sheet.jpg`.
+- **Timings** on this workstation (RTX 2080 Ti, `--force-fp16`): zImage at 512 px 5.2 s warm and 10.1 s for the first
+  image after a start (ComfyUI starts in 10-12 s); klein at 1024 px with one reference 10-14 s an image, six images and
+  a start in 85 s.
+
+### Finishing
+
+- **Destinations** are absolute paths in existing folders, with the suffixes each tool names; folders are never
+  created, and an existing file is replaced only with `overwrite` (logged as a warning). Files are written beside the
+  destination and renamed into place, and carry no metadata: no generation graph, ICC profile, or EXIF.
+- **Sources** are RGB, RGBA, or L images; palette and bilevel images are refused. Scaling is Lanczos with colour weighted
+  by alpha, so a transparent pixel's colour never bleeds into the edge.
+- **cutMedallion** finds the coin's rim as the edge where the coin, brighter or more coloured than whatever lies outside
+  it, ends. The background is the median of the frame's outer 2%; a shadow only darkens it, so its edges do not count,
+  and a coin seen slightly from below is cut at its face. The centre is searched on a grid around the foreground's
+  centroid for the circles with the strongest such edges, the radius is the median of each of 720 rays' outermost
+  strong edge, and three least-squares (Kasa) passes fit the circle to each ray's outermost strong edge within 3% of
+  it. `rimCoverage` is the share of rays that found the rim there, and a fit under 85% is refused (an ellipse of 0.93 or
+  narrower falls under); `residual` is the RMS distance of those edges from the circle. The disc is cut with 4x4
+  supersampled edge coverage and scaled so it spans `size - 2 * margin` pixels. On the Throne of Destiny medallions and
+  klein's coins, coverage was 0.91-0.997 and the residual 2.7-7.3 px at 1024 px. `circle` replaces the detection.
+- **exportImage** crops the largest box of the target aspect around the focus, clamped to the image, and refuses an
+  upscale ("would upscale 1.14x; generate larger") and transparency into JPEG.
+- **reviewIcons** lays each icon out at true pixel size; a sheet over 1568 px on a side, which Claude would see scaled,
+  is refused (ten icons fit at the default sizes).
+
+### Inline images
+
+| Image | Format | Measured |
+|---|---|---|
+| Contact sheet | JPEG q88, at most 1568 px, cells at most 512 px with a `label seed` strip | six 1024 px images: 434 KB of base64 |
+| `cutMedallion` review | PNG, true pixel size | 380-583 KB of base64 |
+| `reviewIcons` sheet | PNG, true pixel size | four icons: 149 KB of base64 |
+| `exportImage` preview | JPEG q90, at most 1024 px | |
+
 ## Runs and job folders
 
 - A call queues all its prompts up front under its own prompt IDs (UUIDs), then follows them in order with
@@ -275,7 +338,8 @@ python -m venv .venv
 
 Tier-1 tests need no GPU: real files, a real 7z built with System32's `tar.exe`, real child processes in a Job Object
 (a fake portable whose interpreter is Python's own venv launcher and whose `main.py` is a stub serving recorded
-ComfyUI 0.38 payloads), and the real registry. Network peers are replaced by local HTTP servers on 127.0.0.1, for
+ComfyUI 0.38 payloads, which completes queued prompts by writing solid PNGs), synthetic coins of known geometry for the
+rim detection and the finishing tools, and the real registry. Network peers are replaced by local HTTP servers on 127.0.0.1, for
 download retries and for ComfyUI's job API; the run and profiler tests also replace the ComfyUI child with a stand-in
 (`tests\comfyDoubles.py`). The tests that start the stub ComfyUI fail at once while any ComfyUI runs, since the server
 refuses to start one then, so close your own ComfyUI and run one tier-1 suite at a time.
@@ -286,7 +350,8 @@ cd python
 ```
 
 Tier-2 tests run the real server on the real install and GPU: startup and stop, crash and recovery, the custom node
-restart, cancelling, `runWorkflow` counting and image staging, the seam trio (the tiled SDXL graph tiles, the same graph
+restart, cancelling, `runWorkflow` counting and image staging, `generateImages` (zImage variants, the same seed giving
+identical pixels after `stopComfyUI`, and klein with a 95x94 reference staged by content), the seam trio (the tiled SDXL graph tiles, the same graph
 without the nodes does not, and tiling again still does), the seamless encode (a VAE round trip of a wrapping texture
 misses its edges no more than its interior, while the plain encoder misses them more), and the tiled-decoding
 refusal. They need `comfyuiRoot`, every pin installed, a machine profile, and no other ComfyUI running; their outputs
@@ -311,5 +376,5 @@ A missing `comfyuiRoot` or `LOCALAPPDATA` stops the server at start, naming the 
 
 The logs are in `%LOCALAPPDATA%\comfyui\logs`, rotated daily and kept 90 days: `comfyui.log` records sync actions,
 download URLs, retries, ComfyUI starts, stops, restarts and crashes, prompt IDs, per-prompt seconds, files written, and
-cancels, never prompt text; `comfyuiProcess.log` is ComfyUI's own output; `runWorkflow.log` holds one line per
+cancels, and the files the finishing tools write, never prompt text; `comfyuiProcess.log` is ComfyUI's own output; `runWorkflow.log` holds one line per
 `runWorkflow` call.

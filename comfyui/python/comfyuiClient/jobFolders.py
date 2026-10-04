@@ -2,9 +2,10 @@ import datetime
 import hashlib
 import io
 import json
-import os
 
 from PIL import Image
+
+from comfyuiClient.outputFiles import requireSourceFile, writeAtomically
 
 stagedLongSide = 1024
 stagedMultiple = 16
@@ -17,12 +18,6 @@ def newJobName(toolName):
 def filenamePrefix(jobFolder, name):
   """A SaveImage filename_prefix that saves into jobFolder, relative to ComfyUI's output folder."""
   return f"{jobFolder.parent.name}/{jobFolder.name}/{name}"
-
-
-def writeAtomically(path, data):
-  temporaryPath = path.with_name(f"{path.name}.tmp-{os.getpid()}")
-  temporaryPath.write_bytes(data)
-  os.replace(temporaryPath, path)
 
 
 class JobRecord:
@@ -55,12 +50,9 @@ class JobRecord:
     self.write()
 
 
-def stageImage(stagingFolder, sourcePath):
+def stageImage(stagingFolder, source):
   """Prepare a source image for LoadImage: Lanczos to a 1024 px long side, centre-cropped to multiples of 16."""
-  if not sourcePath.is_absolute():
-    raise ValueError(f"image path {str(sourcePath)!r} must be absolute")
-  if not sourcePath.is_file():
-    raise ValueError(f"image {sourcePath} does not exist")
+  sourcePath = requireSourceFile(source, "image")
   with Image.open(sourcePath) as image:
     image.load()
     if image.mode == "RGBA":

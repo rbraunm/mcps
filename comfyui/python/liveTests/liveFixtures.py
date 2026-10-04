@@ -168,8 +168,8 @@ class LiveServer:
         time.sleep(0.5)
       shutil.rmtree(self.folder, ignore_errors=True)
 
-  def call(self, toolName, arguments=None):
-    """(isError, the JSON result or error text, the image count, progress) of one call."""
+  def callForImages(self, toolName, arguments=None):
+    """(isError, the JSON result or error text, each image's (MIME type, base64 text), progress) of one call."""
     progress = []
 
     async def record(done, total, message):
@@ -177,11 +177,16 @@ class LiveServer:
 
     result = self.portal.call(self.client.call_tool, toolName, arguments, callTimeoutSeconds, record)
     texts = [block.text for block in result.content if block.type == "text"]
-    images = [block for block in result.content if block.type == "image"]
+    images = [(block.mime_type, block.data) for block in result.content if block.type == "image"]
     if len(texts) != 1:
       raise AssertionError(f"{toolName} returned {result.content}")
     payload = texts[0] if result.is_error else json.loads(texts[0])
-    return result.is_error, payload, len(images), progress
+    return result.is_error, payload, images, progress
+
+  def call(self, toolName, arguments=None):
+    """(isError, the JSON result or error text, the image count, progress) of one call."""
+    isError, payload, images, progress = self.callForImages(toolName, arguments)
+    return isError, payload, len(images), progress
 
   def runWorkflowCalls(self):
     path = self.logFolder / "runWorkflow.log"
