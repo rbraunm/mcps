@@ -49,8 +49,8 @@ class OutputFilesTests(unittest.TestCase):
   def testWritingReplacesAtomicallyLeavesNoTemporaryFileAndWarnsOnReplacing(self):
     path = self.folder / "icon.png"
     with self.assertLogs("comfyuiClient.outputFiles", "INFO") as logged:
-      outputFiles.writeDestinations([path], b"first")
-      outputFiles.writeDestinations([path], b"second!")
+      outputFiles.writeDestinations([path], b"first", False)
+      outputFiles.writeDestinations([path], b"second!", True)
     self.assertEqual((path.read_bytes(), [entry.name for entry in self.folder.iterdir()]), (b"second!", ["icon.png"]))
     self.assertEqual(logged.output, [f"INFO:comfyuiClient.outputFiles:wrote {path} (5 bytes)",
       f"WARNING:comfyuiClient.outputFiles:replaced {path} (7 bytes)"])
@@ -59,7 +59,7 @@ class OutputFilesTests(unittest.TestCase):
     kept = self.folder / "male.png"
     kept.write_bytes(b"old")
     with self.assertRaises(FileNotFoundError):
-      outputFiles.writeDestinations([kept, self.folder / "removed" / "female.png"], b"new")
+      outputFiles.writeDestinations([kept, self.folder / "removed" / "female.png"], b"new", True)
     self.assertEqual((kept.read_bytes(), [entry.name for entry in self.folder.iterdir()]), (b"old", ["male.png"]))
 
   def testAFailedRenameLeavesNoTemporaryFileAndLogsOnlyTheDestinationsWritten(self):
@@ -67,9 +67,19 @@ class OutputFilesTests(unittest.TestCase):
     held.write_bytes(b"old")
     with held.open("rb"), self.assertLogs("comfyuiClient.outputFiles", "INFO") as logged, \
         self.assertRaises(PermissionError):
-      outputFiles.writeDestinations([first, held], b"new")
+      outputFiles.writeDestinations([first, held], b"new", True)
     self.assertEqual((first.read_bytes(), held.read_bytes(), sorted(entry.name for entry in self.folder.iterdir())),
       (b"new", b"old", ["first.png", "held.png"]))
+    self.assertEqual(logged.output, [f"INFO:comfyuiClient.outputFiles:wrote {first} (3 bytes)"])
+
+  def testWithoutOverwriteADestinationThatAppearedSinceTheCheckIsKeptAndRefused(self):
+    first, appeared = self.folder / "male.png", self.folder / "female.png"
+    appeared.write_bytes(b"theirs")
+    with self.assertLogs("comfyuiClient.outputFiles", "INFO") as logged:
+      refusal = self.refusal(outputFiles.writeDestinations, [first, appeared], b"new", False)
+    self.assertEqual((refusal, first.read_bytes(), appeared.read_bytes(), sorted(entry.name for entry in
+      self.folder.iterdir())), (f"destination {appeared} exists; pass overwrite=true to replace it", b"new", b"theirs",
+      ["female.png", "male.png"]))
     self.assertEqual(logged.output, [f"INFO:comfyuiClient.outputFiles:wrote {first} (3 bytes)"])
 
   def testAFailedAtomicWriteLeavesTheFileAndNoTemporaryFile(self):

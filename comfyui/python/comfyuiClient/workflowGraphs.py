@@ -73,13 +73,17 @@ def sdxlTextureGraph(modelFiles, prompt, negativePrompt, size, seed, steps, guid
   }
 
 
-def backgroundRemovalGraph(modelFiles, sourceImage, filenamePrefix):
+def backgroundRemovalGraph(modelFiles, sourceImage, sourceSize, filenamePrefix):
   """The foreground mask as an image (red = 1 keeps), so alpha is built from it outside ComfyUI's inverted masks."""
+  width, height = sourceSize
   return {
     "model": node("LoadBackgroundRemovalModel", bg_removal_name=modelFiles["birefnet"]),
     "image": node("LoadImage", image=sourceImage),
     "mask": node("RemoveBackground", bg_removal_model=["model", 0], image=["image", 0]),
-    "asImage": node("MaskToImage", mask=["mask", 0]),
+    # SaveImage truncates to 8 bits; half a level added first (clamped at 1) makes it round, so 0.999 saves as 255.
+    "halfLevel": node("SolidMask", value=0.5 / 255, width=width, height=height),
+    "rounded": node("MaskComposite", destination=["mask", 0], source=["halfLevel", 0], x=0, y=0, operation="add"),
+    "asImage": node("MaskToImage", mask=["rounded", 0]),
     "save": node("SaveImage", images=["asImage", 0], filename_prefix=filenamePrefix),
   }
 
@@ -91,7 +95,7 @@ def requiredNodeClasses():
     zImageGraph(sampleFiles, "sample", 512, 512, 0, 8, "sample"),
     kleinGraph(sampleFiles, "sample", ["sample.png"], 512, 512, 0, 4, "sample"),
     sdxlTextureGraph(sampleFiles, "sample", "sample", 512, 0, 10, 6.5, "sample"),
-    backgroundRemovalGraph(sampleFiles, "sample.png", "sample"),
+    backgroundRemovalGraph(sampleFiles, "sample.png", (512, 512), "sample"),
   ]
   return sorted({entry["class_type"] for graph in graphs for entry in graph.values()})
 

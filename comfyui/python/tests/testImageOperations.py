@@ -1,5 +1,6 @@
 """Image reading, alpha-weighted Lanczos, compositing, cover crops, and cutouts (max-channel and mask alpha, trimming,
 fitting, thresholds, and the bleed) on real arrays and files. Nothing is replaced."""
+import io
 import shutil
 import tempfile
 import unittest
@@ -240,7 +241,7 @@ class CutoutTests(unittest.TestCase):
   def testWithoutABoxTheSubjectKeepsItsPixelsInsideTheMargin(self):
     source = redRectangle((40, 30), (10, 5, 20, 25))
     source[10, 12] = (0, 0.5, 0, 0.5)
-    padded, scale = imageOperations.fitSubject(source, (10, 5, 20, 25), None, "bottom", 3)
+    padded, scale = imageOperations.fitSubject(source, (10, 5, 20, 25), None, None, 3)
     self.assertEqual((padded.shape, scale, bool((padded[3:-3, 3:-3] == source[5:25, 10:20]).all()),
       float(padded[:3].max()), float(padded[:, -3:].max())), ((26, 16, 4), 1.0, True, 0.0, 0.0))
 
@@ -252,8 +253,17 @@ class CutoutTests(unittest.TestCase):
 
   def testAThresholdMakesAlphaBinaryAndBlackensWhatItHides(self):
     rgba = numpy.array([[[0.2, 0.4, 0.6, 0.1], [0.2, 0.4, 0.6, 0.5], [0.2, 0.4, 0.6, 0.9]]])
-    self.assertEqual(imageOperations.thresholdAlpha(rgba, 0.5).tolist(), [[[0.0, 0.0, 0.0, 0.0], [0.2, 0.4, 0.6, 1.0],
-      [0.2, 0.4, 0.6, 1.0]]])
+    self.assertEqual(imageOperations.thresholdAlpha(rgba, 0.5, False).tolist(), [[[0.0, 0.0, 0.0, 0.0],
+      [0.2, 0.4, 0.6, 1.0], [0.2, 0.4, 0.6, 1.0]]])
+
+  def testAThresholdedEmissiveCutoutKeepsItsShadingAsItLooksOverBlack(self):
+    subject = numpy.array([[[136, 52, 47], [40, 20, 10]], [[255, 128, 0], [255, 128, 0]]]) / 255
+    cutout, _ = imageOperations.maxChannelCutout(framedSubject(subject, 2))
+    finished, bounds, _ = imageOperations.finishCutout(cutout, True, None, None, 0, 0.5)
+    bledUnderTheDimPixel = (subject[0, 0] + subject[1, 0] + subject[1, 1]) / 3
+    self.assertEqual((bounds, finished[..., 3].tolist()), ((2, 2, 4, 4), [[1.0, 0.0], [1.0, 1.0]]))
+    self.assertEqual(finished[..., :3].round(12).tolist(), [[subject[0, 0].round(12).tolist(),
+      bledUnderTheDimPixel.round(12).tolist()], [subject[1, 0].round(12).tolist(), subject[1, 1].round(12).tolist()]])
 
   def testTheBleedFillsTransparentPixelsOnlyWithVisibleColourAndChangesNothingVisible(self):
     rgba = numpy.zeros((32, 32, 4))
@@ -274,6 +284,26 @@ class CutoutTests(unittest.TestCase):
     self.assertEqual((bool((bled[:, 4:16, :3] == (1, 0, 0)).all()), bool((bled[:, 16:28, :3] == (0, 0, 1)).all())),
       (True, True))
 
+  def testTheBleedWeightsEachVisiblePixelByItsAlpha(self):
+    rgba = numpy.zeros((2, 2, 4))
+    rgba[0, 0] = (1, 1, 1, 1)
+    rgba[0, 1] = (0, 0, 0, 0.1)
+    bled = imageOperations.pushPullBleed(rgba)
+    self.assertEqual((bled[1, :, :3].round(12).tolist(), bool((bled[0] == rgba[0]).all())),
+      ([[round(1 / 1.1, 12)] * 3] * 2, True))
+
+  def testWebPKeepsTheBledColourUnderTransparentPixels(self):
+    rgba = numpy.zeros((64, 64, 4))
+    rgba[:, :16] = (1, 0, 0, 1)
+    rgba[:, 48:] = (0, 0, 1, 1)
+    bled = numpy.round(imageOperations.pushPullBleed(rgba) * 255)
+    with Image.open(io.BytesIO(imageOperations.encodeImage(imageOperations.toImage(bled / 255), "WEBP", 80))) as image:
+      decoded = numpy.asarray(image.convert("RGBA")).astype(numpy.float64)
+    # Four pixels clear of where the red and blue bleeds meet, lossy coding moves the colour at most two levels.
+    redSideError = float(numpy.abs(decoded[:, 16:28] - bled[:, 16:28]).max())
+    blueSideError = float(numpy.abs(decoded[:, 36:48] - bled[:, 36:48]).max())
+    self.assertEqual((float(decoded[:, 16:48, 3].max()), redSideError <= 2, blueSideError <= 2), (0.0, True, True))
+
   def testAnAllTransparentImageHasNoColourToBleed(self):
     with self.assertRaises(ValueError) as raised:
       imageOperations.pushPullBleed(numpy.zeros((4, 4, 4)))
@@ -282,13 +312,21 @@ class CutoutTests(unittest.TestCase):
   def testFinishingTrimsAtTheThresholdWhenGivenAndAtVisibilityOtherwise(self):
     cutout = redRectangle((80, 80), (10, 10, 70, 70), 0.1)
     cutout[30:50, 35:45, 3] = 1
-    soft, softBounds, _ = imageOperations.finishCutout(cutout, None, "center", 0, None)
-    binary, binaryBounds, _ = imageOperations.finishCutout(cutout, None, "center", 2, 0.5)
+    soft, softBounds, _ = imageOperations.finishCutout(cutout, False, None, None, 0, None)
+    binary, binaryBounds, _ = imageOperations.finishCutout(cutout, False, None, None, 2, 0.5)
     self.assertEqual((softBounds, soft.shape, sorted(numpy.unique(soft[..., 3]).round(6).tolist())),
       ((10, 10, 70, 70), (60, 60, 4), [0.1, 1.0]))
     self.assertEqual((binaryBounds, binary.shape, sorted(numpy.unique(binary[..., 3]).tolist()),
       boundsAtLeast(binary[..., 3], 1), bool((binary[..., :3] == (1, 0, 0)).all())),
       ((35, 30, 45, 50), (24, 14, 4), [0.0, 1.0], (2, 2, 12, 22), True))
+
+  def testAThresholdAfterABoxFitLeavesOnlyOpaqueAndTransparentPixels(self):
+    cutout = redRectangle((300, 300), (30, 20, 130, 220), 0.8)
+    soft, _ = imageOperations.fitSubject(cutout, (30, 20, 130, 220), (64, 128), "center", 4)
+    binary, bounds, scale = imageOperations.finishCutout(cutout, False, (64, 128), "center", 4, 0.5)
+    self.assertEqual((bounds, scale, binary.shape, sorted(numpy.unique(binary[..., 3]).tolist()),
+      boundsAtLeast(binary[..., 3], 1), len(numpy.unique(soft[..., 3])) > 2), ((30, 20, 130, 220), 0.56, (128, 64, 4),
+      [0.0, 1.0], (4, 8, 60, 120), True))
 
 
 if __name__ == "__main__":

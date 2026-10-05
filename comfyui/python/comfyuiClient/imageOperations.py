@@ -99,9 +99,7 @@ def withAlpha(rgb, alpha):
 
 
 def maxChannelCutout(rgba):
-  """An emissive subject lifted off black, and its black point in levels of 255: the border ring's brightest channel
-  value, which and everything darker becomes transparent. Levels map the black point to 0, alpha is the brightest
-  channel left, and colour is divided by it, so the result laid over black is the levelled source exactly."""
+  """An emissive subject lifted off black, alpha its brightest channel over the border ring's peak; and that peak."""
   rgb = rgba[..., :3]
   blackPoint = round(float(borderPixels(rgb).max()) * 255)
   if blackPoint > blackPointLimit:
@@ -129,8 +127,7 @@ def subjectBox(alpha, level):
 
 
 def fitPlacement(subjectSize, box, anchor, margin):
-  """The scale that contains the subject in box less margin on every side, and the subject's top-left there: centred,
-  or centred across with its bottom margin px above the box's bottom."""
+  """The scale containing the subject in box less margin, and its top-left: centred, or standing margin px up."""
   width, height = subjectSize
   boxWidth, boxHeight = box
   scale = min((boxWidth - 2 * margin) / width, (boxHeight - 2 * margin) / height)
@@ -139,8 +136,7 @@ def fitPlacement(subjectSize, box, anchor, margin):
 
 
 def fitSubject(rgba, bounds, box, anchor, margin):
-  """The subject cut out at bounds and contain-fitted into box (alpha-weighted Lanczos, never enlarged), or at its own
-  size padded by margin when box is None; and its scale."""
+  """The subject at bounds contain-fitted into box, or padded by margin when box is None; and its scale."""
   left, top, right, bottom = bounds
   subject = rgba[top:bottom, left:right]
   if box is None:
@@ -154,9 +150,11 @@ def fitSubject(rgba, bounds, box, anchor, margin):
     (boxWidth - placedLeft) / scale, (boxHeight - placedTop) / scale)), scale
 
 
-def thresholdAlpha(rgba, threshold):
-  """Binary alpha: opaque where alpha is at least threshold, transparent with black colour elsewhere."""
-  return withAlpha(rgba[..., :3], (rgba[..., 3] >= threshold).astype(numpy.float64))
+def thresholdAlpha(rgba, threshold, isEmissive):
+  """Binary alpha at threshold, black under what it hides; an emissive cutout stays as it looks over black."""
+  # An emissive cutout's colour is divided by its alpha; made opaque unchanged, every pixel would be full brightness.
+  rgb = rgba[..., :3] * rgba[..., 3:] if isEmissive else rgba[..., :3]
+  return withAlpha(rgb, (rgba[..., 3] >= threshold).astype(numpy.float64))
 
 
 def sumBlocks(values):
@@ -167,8 +165,7 @@ def sumBlocks(values):
 
 
 def pushPullBleed(rgba):
-  """Colour under transparent pixels filled from the nearest visible ones, alpha-weighted, through a 2x2 pyramid;
-  visible pixels and all alpha are unchanged."""
+  """Colour under transparent pixels filled, alpha-weighted, from the nearest visible ones via a 2x2 pyramid."""
   # Linear filtering (zonewright's textures, browsers scaling an image) mixes a transparent texel's colour into the edge.
   hidden = rgba[..., 3] < visibleAlpha
   if hidden.all():
@@ -186,11 +183,10 @@ def pushPullBleed(rgba):
   return numpy.concatenate([numpy.where(hidden[..., None], filled, rgba[..., :3]), rgba[..., 3:]], axis=2)
 
 
-def finishCutout(cutout, box, anchor, margin, alphaThreshold):
-  """A cutout trimmed to its subject (the pixels at alphaThreshold or above, or every visible one), fitted, made binary
-  with alphaThreshold, and bled; with the subject's bounds in source pixels and its scale."""
+def finishCutout(cutout, isEmissive, box, anchor, margin, alphaThreshold):
+  """The cutout trimmed, fitted, thresholded, and bled; with the subject's bounds in source pixels and its scale."""
   bounds = subjectBox(cutout[..., 3], visibleAlpha if alphaThreshold is None else alphaThreshold)
   fitted, scale = fitSubject(cutout, bounds, box, anchor, margin)
   if alphaThreshold is not None:
-    fitted = thresholdAlpha(fitted, alphaThreshold)
+    fitted = thresholdAlpha(fitted, alphaThreshold, isEmissive)
   return pushPullBleed(fitted), bounds, scale

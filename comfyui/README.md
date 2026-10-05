@@ -23,7 +23,7 @@ is logged and counted.
 | `describeNodes` | `/object_info` of 1-20 node classes, for writing a `runWorkflow` graph; starts ComfyUI | Each class's entry; an unknown class is refused by name |
 | `generateImages` | Makes images from 1-16 labelled prompts with `zImage` (Z-Image Turbo, text only) or `klein` (FLUX.2 klein 4B with 0-3 reference images), 1-8 variants each (16 images at most), every subject sharing each variant's seed | A contact sheet in prompt order (a row per prompt and a column per variant; with one variant, a grid of up to four columns), then `job`, `folder`, `model`, `seconds`, `images` (`label`, `seed`, `path`, `width`, `height`, `seconds`), `references` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`) |
 | `cutMedallion` | Cuts a round coin out of an image into a square RGBA PNG icon (16-256 px), transparent outside the disc, written to 1-4 destinations | A review (the source with the cut circle drawn on it beside the icon at 20, 28, 32, 46, and 48 px on black and white, plus 32 px magnified), then `circle`, `residual`, `rimCoverage`, `size`, `bytes`, `destinations` |
-| `cutOut` | Cuts a subject out of an opaque image into an RGBA `.png` or `.webp`: alpha from the brightest channel over black (`maxChannel`) or from BiRefNet's mask (`backgroundRemoval`, in ComfyUI), trimmed to the subject, optionally contain-fitted into a box standing on its bottom margin, optionally made binary, with the colour under transparency bled from the edge | A preview over dark, light, and a checkerboard, then `path`, `width`, `height`, `bytes`, `transparentShare`, `subjectBox`, `scale`, `blackPoint` (`maxChannel`), `job` and `mask` (`backgroundRemoval`) |
+| `cutOut` | Cuts a subject out of an opaque image into an RGBA `.png` or `.webp`: alpha from the brightest channel over black (`maxChannel`) or from BiRefNet's mask (`backgroundRemoval`, in ComfyUI), trimmed to the subject, optionally contain-fitted into a box, centred or (`anchor=bottom`) standing on its bottom margin, optionally made binary, with the colour under transparency bled from the edge | A preview over dark, light, and a checkerboard, then `path`, `width`, `height`, `bytes`, `transparentShare`, `subjectBox`, `scale`, `blackPoint` (`maxChannel`), `job` and `mask` (`backgroundRemoval`) |
 | `exportImage` | Crops an image to an exact size around a focus point and scales it down into `.png`, `.jpg`, or `.webp` with no metadata; refuses to upscale | A preview, then `path`, `width`, `height`, `bytes`, `scale` |
 | `reviewIcons` | Shows 1-10 icons at true pixel size: each of 1-8 sizes on each of 1-4 backgrounds, plus 32 px magnified | The PNG sheet, then `rows` (the paths) and `columns` |
 | `runWorkflow` | Runs an API-format graph (1-200 nodes) with 0-8 staged images; the fallback for what no tool covers. Output nodes other than `SaveImage`, `SaveImageAdvanced`, and `PreviewImage` are refused | A contact sheet, then `job`, `folder`, `promptID`, `outputs` (`nodeID`, `path`, `width`, `height`), `seconds`, `images` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`); more than 40 saved files end in an error naming the job folder |
@@ -277,17 +277,22 @@ On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 we
     is the brightest channel left, and colour is divided by it, so the cutout laid over black is the levelled source
     exactly, and over pure black the source itself. A black point over 16/255 is refused as a background that is not
     black. Everything dark becomes translucent, so this suits glow, not a painted subject with dark parts.
-  - `backgroundRemoval` runs BiRefNet (`LoadBackgroundRemovalModel`, `RemoveBackground`, `MaskToImage`, `SaveImage`)
-    on the source staged at its own size, since `RemoveBackground` squeezes its input to 1024x1024 and returns the mask
-    at the input's size; the mask's red channel is the alpha, and the source keeps its colour. The mask stays in the
-    call's job folder. BiRefNet's mask is soft: inside a crystal it measured mostly 254/255 and down to 221/255, so pass
+  - `backgroundRemoval` runs BiRefNet (`LoadBackgroundRemovalModel`, `RemoveBackground`, then `SolidMask` and
+    `MaskComposite` adding half a level, `MaskToImage`, `SaveImage`) on the source staged at its own size, since
+    `RemoveBackground` squeezes its input to 1024x1024 and returns the mask at the input's size; the mask's red channel
+    is the alpha, and the source keeps its colour. `SaveImage` truncates to 8 bits, so without the half level a mask
+    just under 1 saved as 254: the red disc's inside came out 93% at 254, and rounded it is 99% at 255. The mask stays
+    in the call's job folder. BiRefNet can still stay just under 1 inside a subject: rounded, crystal 9101's mask is 98%
+    at 255, but crystal 9100's lower part stayed at 253-254 (21% of its subject, 66% at 255), so pass
     `alphaThreshold` where the subject must be fully opaque.
 
   Alpha that would quantize to 0 is 0. The cutout is trimmed to the bounds of its visible pixels (with
   `alphaThreshold`, of the pixels at or above it). With `box`, the subject is contain-fitted into the box less `margin`
   on every side with alpha-weighted Lanczos, centred, or with `anchor=bottom` centred across and standing `margin` px
   above the bottom; an enlargement is refused ("would upscale 1.40x; generate larger or pass a smaller box"). Without
-  `box` it keeps its pixels with `margin` px of transparency around it. `alphaThreshold` then makes alpha binary.
+  `box` it keeps its pixels with `margin` px of transparency around it, and `anchor` is refused. `alphaThreshold` then
+  makes alpha binary; an opaque `maxChannel` pixel takes the colour it had over black, since its divided colour would
+  be at full brightness (on crystal 9100 the opaque pixels' brightest channel spans 121-255 instead of all 255).
   Last, a push-pull bleed fills the colour under every transparent pixel from the nearest visible ones, alpha-weighted
   through a 2x2 pyramid, since linear filtering (zonewright's textures, a browser scaling the image) blends a
   transparent texel's colour into the edge; WebP is written with `exact` so the encoder keeps it. On the 832x960 ruby
@@ -373,7 +378,8 @@ a tool.
 | SDXL at 512 px is not coherent | The benchmark uses it for timing only; the seam test runs at 1024 px |
 | Masks are inverted against alpha (`LoadImage` gives 1 - alpha) | The cutout graph saves BiRefNet's mask as an image and the server builds alpha from it |
 | `RemoveBackground` squeezes its input to 1024x1024 and returns the mask at the input's size | A `cutOut` source is staged at its own size |
-| BiRefNet's mask stays under 1 inside a subject (mostly 254/255) | `alphaThreshold` for a fully opaque cutout |
+| `SaveImage` truncates to 8 bits instead of rounding | The cutout graph adds half a level to the mask first, so it rounds |
+| BiRefNet's mask can stay just under 1 inside a subject (253-254 over a fifth of a crystal) | `alphaThreshold` for a fully opaque cutout |
 
 ## Setup
 
@@ -386,7 +392,8 @@ python -m venv .venv
 
 Tier-1 tests need no GPU: real files, a real 7z built with System32's `tar.exe`, real child processes in a Job Object
 (a fake portable whose interpreter is Python's own venv launcher and whose `main.py` is a stub serving recorded
-ComfyUI 0.38 payloads, which completes queued prompts by writing solid PNGs, or for a background removal a mask of
+ComfyUI 0.38 payloads, which completes queued prompts (at once, or after 3 s in progress for the lock and cancel
+tests) by writing solid PNGs, or for a background removal a mask of
 the loaded image's middle), synthetic coins of known geometry for the rim detection and the finishing tools, synthetic
 emissive and masked subjects for the cutouts (the max-channel round trip, the trim and fit, the bleed), and the real
 registry. Network peers are replaced by local HTTP servers on 127.0.0.1, for

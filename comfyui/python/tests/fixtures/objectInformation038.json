@@ -1001,6 +1001,94 @@
       "image loader"
     ]
   },
+  "MaskComposite": {
+    "api_node": false,
+    "category": "image/mask",
+    "deprecated": false,
+    "description": "",
+    "dev_only": false,
+    "display_name": "Combine Masks",
+    "essentials_category": null,
+    "experimental": false,
+    "has_intermediate_output": false,
+    "input": {
+      "required": {
+        "destination": [
+          "MASK",
+          {}
+        ],
+        "operation": [
+          "COMBO",
+          {
+            "multiselect": false,
+            "options": [
+              "multiply",
+              "add",
+              "subtract",
+              "and",
+              "or",
+              "xor"
+            ]
+          }
+        ],
+        "source": [
+          "MASK",
+          {}
+        ],
+        "x": [
+          "INT",
+          {
+            "default": 0,
+            "max": 16384,
+            "min": 0,
+            "step": 1
+          }
+        ],
+        "y": [
+          "INT",
+          {
+            "default": 0,
+            "max": 16384,
+            "min": 0,
+            "step": 1
+          }
+        ]
+      }
+    },
+    "input_order": {
+      "required": [
+        "destination",
+        "source",
+        "x",
+        "y",
+        "operation"
+      ]
+    },
+    "is_input_list": false,
+    "name": "MaskComposite",
+    "output": [
+      "MASK"
+    ],
+    "output_is_list": [
+      false
+    ],
+    "output_matchtypes": null,
+    "output_name": [
+      "MASK"
+    ],
+    "output_node": false,
+    "output_tooltips": [
+      null
+    ],
+    "price_badge": null,
+    "python_module": "comfy_extras.nodes_mask",
+    "search_aliases": [
+      "combine masks",
+      "blend masks",
+      "layer masks",
+      "masks composition"
+    ]
+  },
   "MaskToImage": {
     "api_node": false,
     "category": "image/mask",
@@ -1593,6 +1681,74 @@
     "output_node": false,
     "python_module": "custom_nodes.comfyuiMcpNodes",
     "search_aliases": []
+  },
+  "SolidMask": {
+    "api_node": false,
+    "category": "image/mask",
+    "deprecated": false,
+    "description": "",
+    "dev_only": false,
+    "display_name": "Create Solid Mask",
+    "essentials_category": null,
+    "experimental": false,
+    "has_intermediate_output": false,
+    "input": {
+      "required": {
+        "height": [
+          "INT",
+          {
+            "default": 512,
+            "max": 16384,
+            "min": 1,
+            "step": 1
+          }
+        ],
+        "value": [
+          "FLOAT",
+          {
+            "default": 1.0,
+            "max": 1.0,
+            "min": 0.0,
+            "step": 0.01
+          }
+        ],
+        "width": [
+          "INT",
+          {
+            "default": 512,
+            "max": 16384,
+            "min": 1,
+            "step": 1
+          }
+        ]
+      }
+    },
+    "input_order": {
+      "required": [
+        "value",
+        "width",
+        "height"
+      ]
+    },
+    "is_input_list": false,
+    "name": "SolidMask",
+    "output": [
+      "MASK"
+    ],
+    "output_is_list": [
+      false
+    ],
+    "output_matchtypes": null,
+    "output_name": [
+      "MASK"
+    ],
+    "output_node": false,
+    "output_tooltips": [
+      null
+    ],
+    "price_badge": null,
+    "python_module": "comfy_extras.nodes_mask",
+    "search_aliases": null
   },
   "UNETLoader": {
     "category": "model/loaders",

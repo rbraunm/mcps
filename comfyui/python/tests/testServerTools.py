@@ -240,7 +240,8 @@ class ServerToolsTests(unittest.TestCase):
         "destination": {"title": "Destination", "type": "string"},
         "alpha": {"enum": ["backgroundRemoval", "maxChannel"], "title": "Alpha", "type": "string"},
         "box": {"anyOf": [{"items": {"type": "integer"}, "type": "array"}, {"type": "null"}], "default": None,
-        "title": "Box"}, "anchor": {"default": "center", "enum": ["center", "bottom"], "title": "Anchor", "type": "string"},
+        "title": "Box"}, "anchor": {"anyOf": [{"enum": ["center", "bottom"], "type": "string"}, {"type": "null"}],
+        "default": None, "title": "Anchor"},
         "margin": {"default": 0, "title": "Margin", "type": "integer"},
         "alphaThreshold": {"anyOf": [{"type": "number"}, {"type": "null"}], "default": None, "title": "Alphathreshold"},
         "quality": nullableInteger | {"title": "Quality"},
@@ -379,6 +380,8 @@ class ServerToolsTests(unittest.TestCase):
         "be 16-4096"),
       ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "box": [64, 5000]}, "box height is "
         "5000; it must be 16-4096"),
+      ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "anchor": "bottom"}, "anchor bottom "
+        "places the subject in a box; pass box or leave anchor out"),
       ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "margin": 600}, "margin is 600; it must "
         "be 0-512"),
       ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "box": [64, 32], "margin": 16}, "margin "
@@ -669,7 +672,7 @@ class ServerFinishingTests(unittest.TestCase):
       ({"source": str(transparentPath), "destination": str(self.folder / "cutout.jpg"), "width": 32, "height": 32},
         f"{transparentPath} has transparent pixels, which JPEG cannot hold; export to .png or .webp"),
       ({"source": str(sourcePath), "destination": str(self.folder / "hero2.png"), "width": 32, "height": 32,
-        "quality": 90}, "quality is for .jpg, .jpeg, and .webp; PNG is lossless"),
+        "quality": 90}, "quality is for .jpg, .jpeg, .webp; PNG is lossless"),
       ({"source": str(sourcePath), "destination": str(self.folder / "hero.gif"), "width": 32, "height": 32},
         f"destination {self.folder / 'hero.gif'} must end in .png, .jpg, .jpeg, .webp"),
     ]
@@ -704,9 +707,8 @@ class ServerFinishingTests(unittest.TestCase):
     images = [decodedImage(path.read_bytes()) for path in destinations]
     pixels = numpy.asarray(images[0])
     self.assertEqual([(isError, result) for isError, result, _, _ in results], [(False, {"path": str(path), "width": 64,
-      "height": 128, "bytes": path.stat().st_size, "transparentShare": round(float((numpy.asarray(image)[..., 3] == 0).mean()),
-      3), "subjectBox": [50, 40, 150, 240], "scale": 0.56, "blackPoint": 3, "job": None, "mask": None})
-      for path, image in zip(destinations, images)])
+      "height": 128, "bytes": path.stat().st_size, "transparentShare": 0.152, "subjectBox": [50, 40, 150, 240],
+      "scale": 0.56, "blackPoint": 3, "job": None, "mask": None}) for path in destinations])
     self.assertEqual([(image.format, image.mode, image.size, sorted(set(image.info) & {"icc_profile", "exif", "xmp"}))
       for image in images], [("PNG", "RGBA", (64, 128), []), ("WEBP", "RGBA", (64, 128), [])])
     self.assertEqual((images[0].info, boundsOf(pixels[..., 3] >= 128), pixels[64, 32].tolist(), pixels[0, 0].tolist(),
@@ -717,7 +719,7 @@ class ServerFinishingTests(unittest.TestCase):
       f"INFO comfyuiMcp.server cutOut {sourcePath} with maxChannel: subject (50, 40, 150, 240) at scale 0.560, black "
       f"point 3, into {destination}" for destination in destinations])
 
-  def testCutOutRefusesTransparencyANonBlackBackgroundQualityForPNGAndOtherFormats(self):
+  def testCutOutRefusesTransparencyANonBlackBackgroundQualityForPNGOtherFormatsAndAnEnlargement(self):
     sourcePath = self.emissiveRectangle()
     transparentPath = self.folder / "cutout.png"
     Image.new("RGBA", (64, 64), (10, 20, 30, 128)).save(transparentPath)
@@ -744,6 +746,26 @@ class ServerFinishingTests(unittest.TestCase):
       for _, reason in cases])
     self.assertEqual(sorted(path.name for path in self.folder.iterdir() if path.is_file()), ["coin.png", "crystal.png",
       "cutout.png", "white.png"])
+
+  def testCutOutRefusesAnExistingDestinationUnlessToldToReplaceIt(self):
+    sourcePath = self.emissiveRectangle()
+    destination = self.folder / "crystalCut.png"
+    destination.write_bytes(b"old")
+    arguments = {"source": str(sourcePath), "destination": str(destination), "alpha": "maxChannel"}
+
+    async def steps(client):
+      refused = await callTool(client, "cutOut", arguments)
+      kept = destination.read_bytes()
+      return refused, kept, await callImageTool(client, "cutOut", arguments | {"overwrite": True})
+
+    refused, kept, (isError, result, _, _) = self.server.session(steps)
+    replacedBytes = destination.read_bytes()
+    self.assertEqual((refused, kept), ((True, f"Error executing tool cutOut: destination {destination} exists; pass "
+      "overwrite=true to replace it", []), b"old"))
+    self.assertEqual((isError, result["subjectBox"], decodedImage(replacedBytes).size), (False, [50, 40, 150, 240],
+      (100, 200)))
+    self.assertEqual([line.split(" ", 2)[2] for line in self.server.logLines() if "replaced" in line],
+      [f"WARNING comfyuiClient.outputFiles replaced {destination} ({len(replacedBytes)} bytes)"])
 
   def testReviewIconsShowsEachIconAtTruePixelSizeAndNamesRowsAndColumns(self):
     iconPath = self.folder / "red.png"
@@ -972,17 +994,105 @@ class ServerComfyUITests(unittest.TestCase):
     self.assertEqual(progress, [(0, None, "starting ComfyUI 0.38.0"), (0, 1, "mask queued (1 of 1)"),
       (1, 1, f"mask done in {recordedSeconds} s (1 of 1)")])
     self.assertEqual((queued["prompt"], bool((stagedPixels == source).all())), (workflowGraphs.backgroundRemovalGraph(
-      workflowGraphs.modelFiles(modelPins), f"mcp/{stagedPath.name}", f"mcp/{result['job']}/mask"), True))
+      workflowGraphs.modelFiles(modelPins), f"mcp/{stagedPath.name}", (200, 120), f"mcp/{result['job']}/mask"), True))
     self.assertEqual((written.mode, written.size, bool((pixels[2:-2, 2:-2, :3] == source[30:90, 50:150]).all()),
       int(pixels[2:-2, 2:-2, 3].min()), int(pixels[:2, :, 3].max()), int(pixels[:, -2:, 3].max())),
       ("RGBA", (104, 64), True, 255, 0, 0))
     self.assertEqual(json.loads((jobFolder / "job.json").read_text(encoding="utf-8")), {"tool": "cutOut",
       "arguments": {"source": str(sourcePath), "destination": str(destination), "alpha": "backgroundRemoval", "box": None,
-      "anchor": "center", "margin": 2, "alphaThreshold": None, "quality": None}, "comfyuiVersion": "0.38.0",
+      "anchor": None, "margin": 2, "alphaThreshold": None, "quality": None}, "comfyuiVersion": "0.38.0",
       "launchFlags": [], "models": {"birefnet": modelPins["birefnet"]["sha256"]}, "state": "complete",
       "prompts": [{"label": "mask", "promptID": queued["prompt_id"], "outputs": [{"nodeID": "save",
       "file": "mask_00001_.png"}], "seconds": recordedSeconds}]})
     self.assertEqual((mimeType, decodedImage(preview).size), ("image/jpeg", (3 * 104 + 16, 64)))
+
+  def glowingSquare(self):
+    """A bright square on an 80x60 black ground, which both alpha methods can cut."""
+    pixels = numpy.zeros((60, 80, 3), numpy.uint8)
+    pixels[20:40, 30:50] = (230, 180, 90)
+    path = self.folder / "glow.png"
+    Image.fromarray(pixels, "RGB").save(path)
+    return path
+
+  def testABackgroundRemovalWaitsForTheLockAMaxChannelCutOutDoesNotAndEachRestartsTheIdleClock(self):
+    self.installModels(["birefnet"], "slowJobs")
+    sourcePath = self.glowingSquare()
+
+    async def steps(client):
+      finished = []
+      progress = {name: [] for name in ("first", "second", "glow")}
+      firstQueued = anyio.Event()
+
+      async def cut(name, alpha):
+        async def record(done, total, message):
+          progress[name].append((done, total, message))
+          if name == "first" and message == "mask queued (1 of 1)":
+            firstQueued.set()
+
+        result = await client.call_tool("cutOut", {"source": str(sourcePath),
+          "destination": str(self.folder / f"{name}Cut.png"), "alpha": alpha}, progress_callback=record)
+        finished.append((name, result.is_error))
+
+      async with anyio.create_task_group() as group:
+        group.start_soon(cut, "first", "backgroundRemoval")
+        await firstQueued.wait()
+        group.start_soon(cut, "second", "backgroundRemoval")
+        group.start_soon(cut, "glow", "maxChannel")
+      process = json.loads((await callTool(client, "getToolingStatus"))[1])["process"]
+      return finished, progress, process["idleSeconds"]
+
+    finished, progress, idleSeconds = self.server.session(steps)
+    run = [(0, 1, "mask queued (1 of 1)"), (0, 1, "mask running (1 of 1)"),
+      (1, 1, f"mask done in {recordedSeconds} s (1 of 1)")]
+    self.assertEqual(finished, [("glow", False), ("first", False), ("second", False)])
+    self.assertEqual(progress, {"first": [(0, None, "starting ComfyUI 0.38.0")] + run,
+      "second": [(0, None, waitingMessage)] + run, "glow": []})
+    # ComfyUI started over two 3 s jobs ago, so only the second call's end can make it this fresh.
+    self.assertLessEqual(idleSeconds, 1)
+
+  def testACancelledBackgroundRemovalMarksItsJobCancelledCancelsItsPromptAndFreesTheLock(self):
+    self.installModels(["birefnet"], "slowJobs")
+    sourcePath = self.glowingSquare()
+
+    async def steps(client):
+      scope = anyio.CancelScope()
+
+      async def cancelOnceQueued(done, total, message):
+        if message == "mask queued (1 of 1)":
+          scope.cancel()
+
+      with scope:
+        await client.call_tool("cutOut", {"source": str(sourcePath), "destination": str(self.folder / "cancelled.png"),
+          "alpha": "backgroundRemoval"}, progress_callback=cancelOnceQueued)
+      after = await callImageTool(client, "cutOut", {"source": str(sourcePath),
+        "destination": str(self.folder / "after.png"), "alpha": "backgroundRemoval"})
+      return scope.cancelled_caught, after
+
+    cancelled, (isError, result, _, _) = self.server.session(steps)
+    [cancelledFolder] = [folder for folder in self.server.layout.jobsFolder.iterdir() if folder.name != result["job"]]
+    cancelledPrompt, _ = comfyFixtures.stubPrompts(self.server.layout)
+    record = json.loads((cancelledFolder / "job.json").read_text(encoding="utf-8"))
+    self.assertEqual((cancelled, isError, record["state"], record["prompts"], (self.folder / "cancelled.png").exists(),
+      (self.folder / "after.png").exists()), (True, False, "cancelled", [], False, True))
+    self.assertEqual(comfyFixtures.stubCancels(self.server.layout), [{"job_ids": [cancelledPrompt["prompt_id"]]}])
+
+  def testAnUnreadableMaskIsReportedWithItsReasonAndTheJobFolder(self):
+    self.installModels(["birefnet"], "truncatedImages")
+    destination = self.folder / "glowCut.png"
+    isError, text, _ = self.server.call("cutOut", {"source": str(self.glowingSquare()), "destination": str(destination),
+      "alpha": "backgroundRemoval"})
+    [jobFolder] = list(self.server.layout.jobsFolder.iterdir())
+    self.assertEqual((isError, text, destination.exists()), (True, "Error executing tool cutOut: image file is "
+      f"truncated; the job's files are in {jobFolder}", False))
+
+  def testAMaskOfAnotherSizeIsReportedWithTheJobFolder(self):
+    self.installModels(["birefnet"], "narrowMasks")
+    destination = self.folder / "glowCut.png"
+    isError, text, _ = self.server.call("cutOut", {"source": str(self.glowingSquare()), "destination": str(destination),
+      "alpha": "backgroundRemoval"})
+    [jobFolder] = list(self.server.layout.jobsFolder.iterdir())
+    self.assertEqual((isError, text, destination.exists()), (True, "Error executing tool cutOut: the mask is 79x60, "
+      f"not the source's 80x60; the job's files are in {jobFolder}", False))
 
   def testEachComfyUICallRestartsTheIdleClock(self):
     async def steps(client):

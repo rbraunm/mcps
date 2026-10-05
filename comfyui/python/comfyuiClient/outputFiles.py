@@ -52,7 +52,7 @@ def requireDistinct(paths):
     raise ValueError(f"destinations {[str(path) for path in paths]} name the same file more than once")
 
 
-def writeDestinations(paths, data):
+def writeDestinations(paths, data, overwrite):
   """Every file is written beside its destination before any is renamed into place, so a failed write changes none."""
   existing = {path for path in paths if path.exists()}
   temporaryPaths = [temporaryPathFor(path) for path in paths]
@@ -60,7 +60,14 @@ def writeDestinations(paths, data):
     for temporaryPath in temporaryPaths:
       temporaryPath.write_bytes(data)
     for temporaryPath, path in zip(temporaryPaths, paths):
-      os.replace(temporaryPath, path)
+      if overwrite:
+        os.replace(temporaryPath, path)
+      else:
+        try:
+          # On Windows os.rename refuses an existing file, so one that appeared since checkDestination is kept.
+          os.rename(temporaryPath, path)
+        except FileExistsError:
+          raise ValueError(f"destination {path} exists; pass overwrite=true to replace it") from None
       if path in existing:
         log.warning("replaced %s (%s bytes)", path, len(data))
       else:

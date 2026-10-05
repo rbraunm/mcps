@@ -646,6 +646,23 @@ def writtenImage(data):
     return numpy.asarray(image.convert("RGBA"), dtype=numpy.float64) / 255
 
 
+def encodingQuality(imageFormat, quality, formats):
+  """The quality to encode imageFormat with: none for PNG, which refuses one, else quality or the default."""
+  if imageFormat != "PNG":
+    return defaultQuality if quality is None else quality
+  if quality is not None:
+    lossySuffixes = [suffix for suffix, name in formats.items() if name != "PNG"]
+    raise ValueError(f"quality is for {', '.join(lossySuffixes)}; PNG is lossless")
+  return None
+
+
+def writeImage(values, destinationPaths, imageFormat, quality, overwrite):
+  """RGB or RGBA floats encoded and written to every destination; the bytes written."""
+  data = imageOperations.encodeImage(imageOperations.toImage(values), imageFormat, quality)
+  outputFiles.writeDestinations(destinationPaths, data, overwrite)
+  return data
+
+
 @guardedTool()
 def exportImage(source: str, destination: str, width: int, height: int, focusX: float = 0.5, focusY: float = 0.5,
     quality: int | None = None, overwrite: bool = False):
@@ -665,8 +682,7 @@ def exportImage(source: str, destination: str, width: int, height: int, focusX: 
     sourcePath = outputFiles.requireSourceFile(source, "source")
     destinationPath = outputFiles.checkDestination(destination, tuple(exportFormats), overwrite)
     imageFormat = exportFormats[destinationPath.suffix.lower()]
-    if imageFormat == "PNG" and quality is not None:
-      raise ToolError("quality is for .jpg, .jpeg, and .webp; PNG is lossless")
+    encodedQuality = encodingQuality(imageFormat, quality, exportFormats)
     rgba = imageOperations.readImage(sourcePath)
     keepsTransparency = imageOperations.hasTransparency(rgba)
     if keepsTransparency and imageFormat == "JPEG":
@@ -677,9 +693,8 @@ def exportImage(source: str, destination: str, width: int, height: int, focusX: 
       raise ToolError(f"exporting {sourceWidth}x{sourceHeight} to {width}x{height} would upscale {1 / reduction:.2f}x; "
         "generate larger")
     exported = imageOperations.resizePremultiplied(rgba, (width, height), box)
-    data = imageOperations.encodeImage(imageOperations.toImage(exported if keepsTransparency else exported[..., :3]),
-      imageFormat, None if imageFormat == "PNG" else (defaultQuality if quality is None else quality))
-    outputFiles.writeDestinations([destinationPath], data)
+    data = writeImage(exported if keepsTransparency else exported[..., :3], [destinationPath], imageFormat,
+      encodedQuality, overwrite)
   preview = previewSheets.imagePreview(writtenImage(data))
   return [Image(data=preview, format="jpeg"), {"path": str(destinationPath), "width": width, "height": height,
     "bytes": len(data), "scale": round(1 / reduction, 3)}]
@@ -718,9 +733,7 @@ def cutMedallion(source: str, destinations: list[str], size: int = 128, circle: 
     else:
       chosenCircle, residual, rimCoverage = tuple(circle), None, None
       discDetection.requireInside(chosenCircle, imageOperations.imageSize(rgba))
-    data = imageOperations.encodeImage(imageOperations.toImage(discDetection.cutDisc(rgba, chosenCircle, size, margin)),
-      "PNG")
-    outputFiles.writeDestinations(destinationPaths, data)
+    data = writeImage(discDetection.cutDisc(rgba, chosenCircle, size, margin), destinationPaths, "PNG", None, overwrite)
   review = previewSheets.medallionReview(rgba, chosenCircle, writtenImage(data), destinationPaths[0].stem)
   return [Image(data=review, format="png"), {"circle": [round(value, 1) for value in chosenCircle],
     "residual": residual, "rimCoverage": rimCoverage, "size": size, "bytes": len(data),
@@ -728,32 +741,34 @@ def cutMedallion(source: str, destinations: list[str], size: int = 128, circle: 
 
 
 def readCutOutSource(source, destination, quality, overwrite):
-  """The source as RGBA floats, the checked destination, and its image format; a transparent source is refused."""
+  """The source as RGBA floats, the checked destination, its format and encoding quality; refuses transparency."""
   sourcePath = outputFiles.requireSourceFile(source, "source")
   destinationPath = outputFiles.checkDestination(destination, tuple(cutOutFormats), overwrite)
   imageFormat = cutOutFormats[destinationPath.suffix.lower()]
-  if imageFormat == "PNG" and quality is not None:
-    raise ValueError("quality is for .webp; PNG is lossless")
+  encodedQuality = encodingQuality(imageFormat, quality, cutOutFormats)
   rgba = imageOperations.readImage(sourcePath)
   if imageOperations.hasTransparency(rgba):
     raise ValueError(f"{sourcePath} has transparent pixels; cutOut makes the alpha, so flatten it first")
-  return sourcePath, rgba, destinationPath, imageFormat
+  return sourcePath, rgba, destinationPath, imageFormat, encodedQuality
+
+
+def stageSource(rgba):
+  return jobFolders.writeStagedImage(layout.stagedInputFolder, imageOperations.toImage(rgba[..., :3]))
 
 
 async def removeBackground(context, sourcePath, rgba, arguments):
-  """The job folder and the foreground mask BiRefNet saves there for the source, staged at its own size, since the
-  mask comes back at the size of the image it is given."""
+  """The job name, its folder, and the mask BiRefNet saved there for the source, staged at its own size to match."""
+  sourceSize = imageOperations.imageSize(rgba)
   async with heldComfyLock(context):
     try:
       with reportedAsToolError():
         manifest = toolingManifest.loadManifest(toolingLayout.manifestPath)
         files = workflowGraphs.modelFiles(manifest["models"])
-        modelKeys = workflowGraphs.modelKeysOf(workflowGraphs.backgroundRemovalGraph(files, "sample.png", "sample"),
-          manifest["models"])
+        modelKeys = workflowGraphs.modelKeysOf(workflowGraphs.backgroundRemovalGraph(files, "sample.png", sourceSize,
+          "sample"), manifest["models"])
         await anyio.to_thread.run_sync(requireInstalled, manifest, modelKeys)
         with reportedFileErrors():
-          staged = await anyio.to_thread.run_sync(jobFolders.writeStagedImage, layout.stagedInputFolder,
-            imageOperations.toImage(rgba[..., :3]))
+          staged = await anyio.to_thread.run_sync(stageSource, rgba)
         settings = await anyio.to_thread.run_sync(prepareComfyUI, "cutOut", manifest, modelKeys,
           progressReporter(context))
         jobName = jobFolders.newJobName("cutOut")
@@ -765,7 +780,8 @@ async def removeBackground(context, sourcePath, rgba, arguments):
           generationDeadlineSeconds, context.report_progress)
         with reportedWithJobFolder(record.folder):
           [result] = await runner.run([generationRuns.PromptRun("mask", {"label": "mask"},
-            workflowGraphs.backgroundRemovalGraph(files, staged, jobFolders.filenamePrefix(record.folder, "mask")))])
+            workflowGraphs.backgroundRemovalGraph(files, staged, sourceSize, jobFolders.filenamePrefix(record.folder,
+            "mask")))])
     finally:
       comfy.markUsed()
   if len(result["outputs"]) != 1:
@@ -777,17 +793,9 @@ def readMaskCutout(rgba, maskPath):
   return imageOperations.maskCutout(rgba, imageOperations.readImage(maskPath))
 
 
-def writeCutOut(cutout, box, anchor, margin, alphaThreshold, destinationPath, imageFormat, quality):
-  finished, bounds, scale = imageOperations.finishCutout(cutout, box, anchor, margin, alphaThreshold)
-  data = imageOperations.encodeImage(imageOperations.toImage(finished), imageFormat,
-    None if imageFormat == "PNG" else (defaultQuality if quality is None else quality))
-  outputFiles.writeDestinations([destinationPath], data)
-  return data, writtenImage(data), bounds, scale
-
-
 @guardedTool()
 async def cutOut(context: Context, source: str, destination: str, alpha: Literal["backgroundRemoval", "maxChannel"],
-    box: list[int] | None = None, anchor: Literal["center", "bottom"] = "center", margin: int = 0,
+    box: list[int] | None = None, anchor: Literal["center", "bottom"] | None = None, margin: int = 0,
     alphaThreshold: float | None = None, quality: int | None = None, overwrite: bool = False):
   """Cut a subject out of an opaque image (absolute path; RGB, RGBA without transparency, or L, turned upright by its
   EXIF orientation) into an RGBA file at destination (.png, or .webp with quality 50-100, default 90), with no
@@ -798,11 +806,12 @@ async def cutOut(context: Context, source: str, destination: str, alpha: Literal
   source at its own size (starting ComfyUI if needed) and takes alpha from its mask, saved in a job folder
   (ComfyUI\\output\\mcp\\<job>). The cutout is trimmed to its subject (the pixels at alphaThreshold or above, or every
   visible one), then with box [width, height] (each 16-4096) contain-fitted (an enlargement is refused) inside margin
-  (0-512) px on every side, centred, or with anchor bottom centred across and standing margin px above the bottom;
-  without box it keeps its size with margin px of transparency around it. alphaThreshold (0.05-0.95) makes alpha
-  binary after the fit; without it soft alpha is kept. Colour under transparent pixels is filled from the nearest
-  visible colours, so linear filtering never darkens the edge. destination is absolute in an existing folder; an
-  existing file is replaced only with overwrite. Returns a preview over dark, light, and a checkerboard, and path,
+  (0-512) px on every side, centred (anchor center, the default) or with anchor bottom centred across and standing
+  margin px above the bottom; without box (which anchor needs) it keeps its size with margin px of transparency around
+  it. alphaThreshold (0.05-0.95) makes alpha binary after the fit, an opaque maxChannel pixel showing the levelled
+  source (the cutout over black); without it soft alpha is kept. Colour under transparent pixels is filled from the
+  nearest visible colours, so linear filtering never darkens the edge. destination is absolute in an existing folder;
+  an existing file is replaced only with overwrite. Returns a preview over dark, light, and a checkerboard, and path,
   width, height, bytes, transparentShare (of the written pixels), subjectBox (left, top, right, bottom in source
   pixels), scale, blackPoint (maxChannel, in levels of 255), and job and mask (backgroundRemoval); the others are
   null."""
@@ -811,6 +820,9 @@ async def cutOut(context: Context, source: str, destination: str, alpha: Literal
       raise ToolError(f"box {box} must be [width, height]")
     requireInRange("box width", box[0], cutOutBoxRange)
     requireInRange("box height", box[1], cutOutBoxRange)
+    anchor = "center" if anchor is None else anchor
+  elif anchor is not None:
+    raise ToolError(f"anchor {anchor} places the subject in a box; pass box or leave anchor out")
   requireInRange("margin", margin, cutOutMarginRange)
   if box is not None and 2 * margin >= min(box):
     raise ToolError(f"margin is {margin}; for box {box} it must be at most {(min(box) - 1) // 2}")
@@ -819,8 +831,8 @@ async def cutOut(context: Context, source: str, destination: str, alpha: Literal
   if quality is not None:
     requireInRange("quality", quality, qualityRange)
   with reportedFileErrors():
-    sourcePath, rgba, destinationPath, imageFormat = await anyio.to_thread.run_sync(readCutOutSource, source,
-      destination, quality, overwrite)
+    sourcePath, rgba, destinationPath, imageFormat, encodedQuality = await anyio.to_thread.run_sync(readCutOutSource,
+      source, destination, quality, overwrite)
   job = jobFolder = maskPath = blackPoint = None
   if alpha == "maxChannel":
     with reportedFileErrors():
@@ -832,8 +844,11 @@ async def cutOut(context: Context, source: str, destination: str, alpha: Literal
     with reportedWithJobFolder(jobFolder):
       cutout = await anyio.to_thread.run_sync(readMaskCutout, rgba, maskPath)
   with reportedFileErrors():
-    data, written, bounds, scale = await anyio.to_thread.run_sync(writeCutOut, cutout, box, anchor, margin,
-      alphaThreshold, destinationPath, imageFormat, quality)
+    finished, bounds, scale = await anyio.to_thread.run_sync(imageOperations.finishCutout, cutout,
+      alpha == "maxChannel", box, anchor, margin, alphaThreshold)
+    data = await anyio.to_thread.run_sync(writeImage, finished, [destinationPath], imageFormat, encodedQuality,
+      overwrite)
+  written = await anyio.to_thread.run_sync(writtenImage, data)
   height, width = written.shape[:2]
   log.info("cutOut %s with %s: subject %s at scale %.3f, black point %s, into %s", sourcePath, alpha, bounds, scale,
     blackPoint, destinationPath)

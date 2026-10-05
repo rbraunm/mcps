@@ -44,7 +44,8 @@ def installStubComfyUI(layout, mode, modelFiles):
   (layout.comfyuiFolder / "stubBehaviour.json").write_text(json.dumps({"mode": mode, "modelFiles": modelFiles,
     "systemStatisticsPath": str(testsFolder / "payloads" / "systemStatistics.json"),
     "objectInformationPath": str(testsFolder / "fixtures" / "objectInformation038.json"),
-    "jobCompletedPath": str(testsFolder / "payloads" / "jobCompleted.json")}), encoding="utf-8")
+    "jobCompletedPath": str(testsFolder / "payloads" / "jobCompleted.json"),
+    "jobInProgressPath": str(testsFolder / "payloads" / "jobInProgress.json")}), encoding="utf-8")
 
 
 def stubLaunches(layout):
@@ -56,6 +57,12 @@ def stubPrompts(layout):
   """Every POST /prompt body the stub ComfyUI received, in order."""
   return [json.loads(line) for line in
     (layout.comfyuiFolder / "stubPrompts.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def stubCancels(layout):
+  """Every POST /api/jobs/cancel body the stub ComfyUI received, in order."""
+  return [json.loads(line) for line in
+    (layout.comfyuiFolder / "stubCancels.jsonl").read_text(encoding="utf-8").splitlines()]
 
 
 def requireNoComfyUIRunning():

@@ -136,13 +136,16 @@ class WorkflowGraphsTests(unittest.TestCase):
     })
     self.assertEqual(graphProblems(graph), [])
 
-  def testBackgroundRemovalGraphSavesTheMaskAsAnImageAndIsValid(self):
-    graph = workflowGraphs.backgroundRemovalGraph(modelFiles, "mcp/source.png", "mcp/job/mask")
+  def testBackgroundRemovalGraphSavesTheMaskRaisedHalfALevelAsAnImageAndIsValid(self):
+    graph = workflowGraphs.backgroundRemovalGraph(modelFiles, "mcp/source.png", (832, 960), "mcp/job/mask")
     self.assertEqual(graph, {
       "model": {"class_type": "LoadBackgroundRemovalModel", "inputs": {"bg_removal_name": "birefnet.safetensors"}},
       "image": {"class_type": "LoadImage", "inputs": {"image": "mcp/source.png"}},
       "mask": {"class_type": "RemoveBackground", "inputs": {"bg_removal_model": ["model", 0], "image": ["image", 0]}},
-      "asImage": {"class_type": "MaskToImage", "inputs": {"mask": ["mask", 0]}},
+      "halfLevel": {"class_type": "SolidMask", "inputs": {"value": 0.5 / 255, "width": 832, "height": 960}},
+      "rounded": {"class_type": "MaskComposite", "inputs": {"destination": ["mask", 0], "source": ["halfLevel", 0],
+        "x": 0, "y": 0, "operation": "add"}},
+      "asImage": {"class_type": "MaskToImage", "inputs": {"mask": ["rounded", 0]}},
       "save": {"class_type": "SaveImage", "inputs": {"images": ["asImage", 0], "filename_prefix": "mcp/job/mask"}},
     })
     self.assertEqual(graphProblems(graph), [])
@@ -162,15 +165,16 @@ class WorkflowGraphsTests(unittest.TestCase):
   def testRequiredNodeClassesAreEveryClassTheBuildersUse(self):
     self.assertEqual(workflowGraphs.requiredNodeClasses(), ["CFGGuider", "CLIPLoader", "CLIPTextEncode",
       "CheckpointLoaderSimple", "ConditioningZeroOut", "EmptyFlux2LatentImage", "EmptyLatentImage", "EmptySD3LatentImage",
-      "Flux2Scheduler", "KSampler", "KSamplerSelect", "LoadBackgroundRemovalModel", "LoadImage", "MaskToImage",
-      "ModelSamplingAuraFlow", "RandomNoise", "ReferenceLatent", "RemoveBackground", "SamplerCustomAdvanced", "SaveImage",
-      "SeamlessTilingModel", "SeamlessTilingVAE", "UNETLoader", "VAEDecode", "VAEEncode", "VAELoader"])
+      "Flux2Scheduler", "KSampler", "KSamplerSelect", "LoadBackgroundRemovalModel", "LoadImage", "MaskComposite",
+      "MaskToImage", "ModelSamplingAuraFlow", "RandomNoise", "ReferenceLatent", "RemoveBackground",
+      "SamplerCustomAdvanced", "SaveImage", "SeamlessTilingModel", "SeamlessTilingVAE", "SolidMask", "UNETLoader",
+      "VAEDecode", "VAEEncode", "VAELoader"])
 
   def testModelKeysOfAGraphAreThePinsItLoads(self):
     self.assertEqual([workflowGraphs.modelKeysOf(graph, manifest["models"]) for graph in (
       workflowGraphs.zImageGraph(modelFiles, "a", 512, 512, 1, 8, "p"), kleinGraph(1),
       workflowGraphs.sdxlTextureGraph(modelFiles, "a", "b", 512, 1, 10, 6.5, "p"),
-      workflowGraphs.backgroundRemovalGraph(modelFiles, "mcp/source.png", "p"))], [
+      workflowGraphs.backgroundRemovalGraph(modelFiles, "mcp/source.png", (64, 64), "p"))], [
       ["flux1VAE", "qwen3TextEncoder", "zImageTurbo"], ["flux2VAE", "klein4B", "qwen3TextEncoder"], ["sdxlBase"],
       ["birefnet"]])
 

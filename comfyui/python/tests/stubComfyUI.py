@@ -1,9 +1,10 @@
 """Stands in for ComfyUI's main.py in a fake portable tree: records how it was launched, prints like ComfyUI, and serves
 recorded 0.38 payloads on the --port it is given. stubBehaviour.json beside it picks the mode and the model files it
-lists. A queued prompt is recorded in stubPrompts.jsonl and completes at once: each SaveImage writes a PNG into ComfyUI's
-output folder, for a RemoveBackground graph a mask as large as its loaded image, white over the middle half of each side
-and black elsewhere, and for any other graph a solid image as large as its latent, coloured by its seed; mode
-truncatedImages cuts it in half."""
+lists. A queued prompt is recorded in stubPrompts.jsonl and completes at once (in mode slowJobs, after 3 s in progress):
+each SaveImage writes a PNG into ComfyUI's output folder, for a RemoveBackground graph a mask as large as its loaded
+image (in mode narrowMasks, a column narrower), white over the middle half of each side and black elsewhere, and for any
+other graph a solid image as large as its latent, coloured by its seed; mode truncatedImages cuts it in half. Each
+cancel request is recorded in stubCancels.jsonl."""
 import http.server
 import json
 import os
@@ -20,9 +21,12 @@ mode = behaviour["mode"]
 port = int(sys.argv[sys.argv.index("--port") + 1])
 launchesPath = folder / "stubLaunches.jsonl"
 promptsPath = folder / "stubPrompts.jsonl"
+cancelsPath = folder / "stubCancels.jsonl"
+slowJobSeconds = 3
 outputFolder = folder / "output"
 inputFolder = folder / "input"
 queuedGraphs = {}
+queuedTimes = {}
 launchNumber = len(launchesPath.read_text(encoding="utf-8").splitlines()) + 1 if launchesPath.exists() else 1
 with launchesPath.open("a", encoding="utf-8") as launches:
   launches.write(json.dumps({"executable": sys.executable, "argv": sys.argv, "utf8Mode": sys.flags.utf8_mode,
@@ -61,8 +65,7 @@ if mode == "foreignNode":
 
 
 def writePNG(path, rows):
-  """An RGB PNG of rows of RGB bytes, written with the standard library alone, since the fake portable's interpreter has
-  no Pillow."""
+  """An RGB PNG of rows of RGB bytes, written with the standard library, since the fake portable has no Pillow."""
   def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
@@ -76,6 +79,8 @@ def savedRows(graph):
   inputs = {entry["class_type"]: entry["inputs"] for entry in graph.values()}
   if "RemoveBackground" in inputs:
     width, height = struct.unpack(">II", (inputFolder / inputs["LoadImage"]["image"]).read_bytes()[16:24])
+    if mode == "narrowMasks":
+      width -= 1
     left, right, top, bottom = width // 4, width - width // 4, height // 4, height - height // 4
     black, white = b"\x00\x00\x00", b"\xff\xff\xff"
     middle = black * left + white * (right - left) + black * (width - right)
@@ -84,6 +89,11 @@ def savedRows(graph):
   seed = next(entry.get("seed", entry.get("noise_seed")) for entry in inputs.values()
     if "seed" in entry or "noise_seed" in entry)
   return [bytes((seed * 37 % 256, seed * 91 % 256, 128)) * width] * height
+
+
+def recordedJob(path, promptID):
+  recorded = json.loads(Path(path).read_text(encoding="utf-8"))
+  return json.loads(json.dumps(recorded).replace(recorded["id"], promptID))
 
 
 def completedJob(promptID):
@@ -97,8 +107,7 @@ def completedJob(promptID):
     (outputFolder / subfolder).mkdir(parents=True, exist_ok=True)
     writePNG(outputFolder / subfolder / fileName, savedRows(graph))
     outputs[nodeID] = {"images": [{"filename": fileName, "subfolder": subfolder.replace("/", "\\"), "type": "output"}]}
-  recorded = json.loads(Path(behaviour["jobCompletedPath"]).read_text(encoding="utf-8"))
-  return json.loads(json.dumps(recorded).replace(recorded["id"], promptID)) | {"outputs": outputs}
+  return recordedJob(behaviour["jobCompletedPath"], promptID) | {"outputs": outputs}
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -123,7 +132,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
     if self.path.startswith("/models/"):
       return self.answer(behaviour["modelFiles"].get(urllib.parse.unquote(self.path.rsplit("/", 1)[1]), []))
     if self.path.startswith("/api/jobs/") and self.path.rsplit("/", 1)[1] in queuedGraphs:
-      return self.answer(completedJob(self.path.rsplit("/", 1)[1]))
+      promptID = self.path.rsplit("/", 1)[1]
+      if mode == "slowJobs" and time.monotonic() - queuedTimes[promptID] < slowJobSeconds:
+        return self.answer(recordedJob(behaviour["jobInProgressPath"], promptID))
+      return self.answer(completedJob(promptID))
     if self.path.startswith("/api/jobs/") and mode == "dieMidJob" and launchNumber == 1:
       say("stub dying")
       os._exit(5)
@@ -138,8 +150,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
       with promptsPath.open("a", encoding="utf-8") as prompts:
         prompts.write(json.dumps(body) + "\n")
       queuedGraphs[body["prompt_id"]] = body["prompt"]
+      queuedTimes[body["prompt_id"]] = time.monotonic()
       return self.answer({"prompt_id": body["prompt_id"], "number": len(queuedGraphs), "node_errors": {}})
     if self.path == "/api/jobs/cancel":
+      with cancelsPath.open("a", encoding="utf-8") as cancels:
+        cancels.write(json.dumps(body) + "\n")
       return self.answer({"cancelled": False})
     self.answer({"error": "not found"}, 404)
 
