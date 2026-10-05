@@ -1,41 +1,41 @@
 {
-  "create_time": 1791149530815,
-  "execution_end_time": 1791149539569,
-  "execution_start_time": 1791149530816,
+  "create_time": 1791230338886,
+  "execution_end_time": 1791230353051,
+  "execution_start_time": 1791230338887,
   "execution_status": {
     "completed": true,
     "messages": [
       [
         "execution_start",
         {
-          "prompt_id": "587bc6d4-4564-45ba-b576-f05cf0847179",
-          "timestamp": 1791149530816
+          "prompt_id": "9103754b-c018-404c-a6f9-f898a6b82296",
+          "timestamp": 1791230338887
         }
       ],
       [
         "execution_cached",
         {
           "nodes": [],
-          "prompt_id": "587bc6d4-4564-45ba-b576-f05cf0847179",
-          "timestamp": 1791149530818
+          "prompt_id": "9103754b-c018-404c-a6f9-f898a6b82296",
+          "timestamp": 1791230338888
         }
       ],
       [
         "execution_success",
         {
-          "prompt_id": "587bc6d4-4564-45ba-b576-f05cf0847179",
-          "timestamp": 1791149539569
+          "prompt_id": "9103754b-c018-404c-a6f9-f898a6b82296",
+          "timestamp": 1791230353051
         }
       ]
     ],
     "status_str": "success"
   },
-  "id": "587bc6d4-4564-45ba-b576-f05cf0847179",
+  "id": "9103754b-c018-404c-a6f9-f898a6b82296",
   "outputs": {
     "save": {
       "images": [
         {
-          "filename": "texture1_00003_.png",
+          "filename": "texture1_00004_.png",
           "subfolder": "mcp\\recordFixtures",
           "type": "output"
         }
@@ -44,7 +44,7 @@
   },
   "outputs_count": 1,
   "preview_output": {
-    "filename": "texture1_00003_.png",
+    "filename": "texture1_00004_.png",
     "mediaType": "images",
     "nodeId": "save",
     "subfolder": "mcp\\recordFixtures",
@@ -56,7 +56,7 @@
   "workflow": {
     "extra_data": {
       "client_id": "recordFixtures",
-      "create_time": 1791149530815
+      "create_time": 1791230338886
     },
     "prompt": {
       "checkpoint": {
@@ -149,12 +149,14 @@
           "model": [
             "checkpoint",
             0
-          ]
+          ],
+          "tiling": "both"
         }
       },
       "tileVAE": {
         "class_type": "SeamlessTilingVAE",
         "inputs": {
+          "tiling": "both",
           "vae": [
             "checkpoint",
             2

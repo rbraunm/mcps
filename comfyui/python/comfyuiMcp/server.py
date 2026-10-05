@@ -528,6 +528,8 @@ class PromptEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
   label: str
   prompt: str
+  startImage: str | None = None
+  likeness: float | None = None
 
 
 def subjectsOf(prompts):
@@ -574,10 +576,23 @@ def resolveSteps(model, steps):
   return steps
 
 
-def generationGraph(model, files, prompt, referenceImages, width, height, seed, steps, filenamePrefix):
+def generationGraph(model, files, prompt, referenceImages, width, height, seed, steps, filenamePrefix, start=None):
   if model == "zImage":
     return workflowGraphs.zImageGraph(files, prompt, width, height, seed, steps, filenamePrefix)
-  return workflowGraphs.kleinGraph(files, prompt, referenceImages, width, height, seed, steps, filenamePrefix)
+  if start is None:
+    return workflowGraphs.kleinGraph(files, prompt, referenceImages, width, height, seed, steps, filenamePrefix)
+  return workflowGraphs.kleinGraph(files, prompt, referenceImages, width, height, seed, steps, filenamePrefix,
+    start["staged"], round(1 - start["likeness"], 4))
+
+
+def stageStartImage(source, width, height, likeness):
+  """A klein start image staged like a reference; it sets the output size, so it must prepare to width x height."""
+  staged = jobFolders.stageImage(layout.stagedInputFolder, source)
+  if staged["preparedSize"] != [width, height]:
+    preparedWidth, preparedHeight = staged["preparedSize"]
+    raise ValueError(f"startImage {staged['path']} prepares to {preparedWidth}x{preparedHeight}; pass width "
+      f"{preparedWidth} and height {preparedHeight}")
+  return staged | {"likeness": likeness}
 
 
 def describeGenerated(results):
@@ -602,8 +617,11 @@ async def generateImages(context: Context, model: Literal["zImage", "klein"], pr
     variants: int = 2, seed: int | None = None, width: int = 1024, height: int = 1024, steps: int | None = None,
     references: list[str] = []):
   """Generate images from text: model zImage (Z-Image Turbo, text only) or klein (FLUX.2 klein 4B, which also follows
-  0-3 reference images). prompts are 1-16 {label, prompt}: label names the files ([a-z][A-Za-z0-9]{0,47}, unique) and
-  prompt is 1-2000 characters. Each prompt gets variants (1-8) images, at most 16 in all; variant k uses seed + k, so
+  0-3 reference images). prompts are 1-16 {label, prompt, startImage, likeness}: label names the files
+  ([a-z][A-Za-z0-9]{0,47}, unique) and prompt is 1-2000 characters. startImage (klein only) is an absolute path of an
+  image to refine, prepared like a reference, which must prepare to width x height; likeness (0-0.9, default 0.5) keeps
+  that much of it: sampling runs only the last 1 - likeness of the steps from it, so a refinement can feed the next.
+  Each prompt gets variants (1-8) images, at most 16 in all; variant k uses seed + k, so
   every subject in the call shares each variant's noise. seed is 0 to 2^48 - variants, or omitted for a random one,
   which is reported. width and height are multiples of 16, 256-2048, at most 2,097,152 pixels. steps defaults to 8 for
   zImage (4-30) and 4 for klein (2-12). references (klein only) are absolute paths of RGB, RGBA, or L images without
@@ -624,6 +642,9 @@ async def generateImages(context: Context, model: Literal["zImage", "klein"], pr
   steps = resolveSteps(model, steps)
   if model == "zImage" and references:
     raise ToolError("references are for klein; zImage takes none")
+  if model == "zImage" and any(entry.startImage is not None for entry in prompts):
+    raise ToolError("startImage is for klein; zImage takes none")
+  likenesses = startLikenesses(prompts)
   requireInRange("references count", len(references), referencesRange)
   seed = resolveSeed(seed, variants)
   seeds = [seed + variant for variant in range(variants)]
@@ -639,12 +660,15 @@ async def generateImages(context: Context, model: Literal["zImage", "klein"], pr
         with reportedFileErrors():
           stagedReferences = [await anyio.to_thread.run_sync(jobFolders.stageImage, layout.stagedInputFolder, path)
             for path in references]
+          starts = {entry.label: None if entry.startImage is None else await anyio.to_thread.run_sync(
+            stageStartImage, entry.startImage, width, height, likeness) for entry, likeness in zip(prompts, likenesses)}
         settings = await anyio.to_thread.run_sync(prepareComfyUI, "generateImages", manifest, modelKeys,
           progressReporter(context))
         jobName = jobFolders.newJobName("generateImages")
         with reportedFileErrors():
           record = jobFolders.JobRecord(layout.jobsFolder / jobName, "generateImages", {"model": model,
-            "prompts": [{"label": label, "prompt": prompt} for label, prompt in subjects], "variants": variants,
+            "prompts": [{"label": label, "prompt": prompt, "startImage": entry.startImage, "likeness": likeness}
+            for (label, prompt), entry, likeness in zip(subjects, prompts, likenesses)], "variants": variants,
             "seed": seed, "width": width, "height": height, "steps": steps, "references": references},
             settings.comfyuiVersion, settings.launchFlags, {key: manifest["models"][key]["sha256"] for key in modelKeys})
         referenceImages = [staged["staged"] for staged in stagedReferences]
@@ -652,7 +676,7 @@ async def generateImages(context: Context, model: Literal["zImage", "klein"], pr
           [label for label, _ in subjects], seeds, width, height, steps, referenceImages)
         runs = [generationRuns.PromptRun(f"{label} seed {imageSeed}", {"label": label, "seed": imageSeed},
           generationGraph(model, files, prompt, referenceImages, width, height, imageSeed, steps,
-          jobFolders.filenamePrefix(record.folder, f"{label}-{imageSeed}"))) for label, prompt in subjects
+          jobFolders.filenamePrefix(record.folder, f"{label}-{imageSeed}"), starts[label])) for label, prompt in subjects
           for imageSeed in seeds]
         runner = generationRuns.PromptRunner(comfy.client, comfy, "generateImages", record, layout.outputFolder,
           generationDeadlineSeconds, context.report_progress)

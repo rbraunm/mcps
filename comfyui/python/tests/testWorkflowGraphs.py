@@ -177,12 +177,27 @@ class WorkflowGraphsTests(unittest.TestCase):
       "sampler: colour is not an input",
     ])
 
+  def testKleinGraphFromAStartImageEncodesItAndRunsTheLastDenoiseShareOfTheSteps(self):
+    graph = workflowGraphs.kleinGraph(modelFiles, "a gold medallion", ["mcp/reference0.png"], 1024, 768, 42, 4,
+      "mcp/job/medallion-42", "mcp/start.png", 0.6)
+    expected = expectedKleinGraph(1)
+    del expected["latent"]
+    expected |= {
+      "start": {"class_type": "LoadImage", "inputs": {"image": "mcp/start.png"}},
+      "latent": {"class_type": "VAEEncode", "inputs": {"pixels": ["start", 0], "vae": ["vae", 0]}},
+      "denoise": {"class_type": "SplitSigmasDenoise", "inputs": {"sigmas": ["scheduler", 0], "denoise": 0.6}},
+    }
+    expected["sampler"]["inputs"]["sigmas"] = ["denoise", 1]
+    self.assertEqual(graph, expected)
+    self.assertEqual(graphProblems(graph), [])
+
   def testRequiredNodeClassesAreEveryClassTheBuildersUse(self):
     self.assertEqual(workflowGraphs.requiredNodeClasses(), ["CFGGuider", "CLIPLoader", "CLIPTextEncode",
       "CheckpointLoaderSimple", "ConditioningZeroOut", "EmptyFlux2LatentImage", "EmptyLatentImage", "EmptySD3LatentImage",
       "Flux2Scheduler", "KSampler", "KSamplerSelect", "LoadBackgroundRemovalModel", "LoadImage", "MaskComposite",
       "MaskToImage", "ModelSamplingAuraFlow", "RandomNoise", "ReferenceLatent", "RemoveBackground",
-      "SamplerCustomAdvanced", "SaveImage", "SeamlessTilingModel", "SeamlessTilingVAE", "SolidMask", "UNETLoader",
+      "SamplerCustomAdvanced", "SaveImage", "SeamlessTilingModel", "SeamlessTilingVAE", "SolidMask", "SplitSigmasDenoise",
+      "UNETLoader",
       "VAEDecode", "VAEEncode", "VAELoader"])
 
   def testModelKeysOfAGraphAreThePinsItLoads(self):

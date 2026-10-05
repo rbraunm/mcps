@@ -1,15 +1,15 @@
 {
-  "create_time": 1791149545445,
-  "execution_end_time": 1791149547486,
-  "execution_start_time": 1791149545446,
+  "create_time": 1791230361443,
+  "execution_end_time": 1791230363490,
+  "execution_start_time": 1791230361444,
   "execution_status": {
     "completed": false,
     "messages": [
       [
         "execution_start",
         {
-          "prompt_id": "8db38942-9ea6-4060-bb87-b2a5ee75dea4",
-          "timestamp": 1791149545446
+          "prompt_id": "81722057-48f6-4e88-9915-ff0d2721b308",
+          "timestamp": 1791230361444
         }
       ],
       [
@@ -23,8 +23,8 @@
             "negative",
             "latent"
           ],
-          "prompt_id": "8db38942-9ea6-4060-bb87-b2a5ee75dea4",
-          "timestamp": 1791149545447
+          "prompt_id": "81722057-48f6-4e88-9915-ff0d2721b308",
+          "timestamp": 1791230361445
         }
       ],
       [
@@ -33,14 +33,14 @@
           "executed": [],
           "node_id": "sampler",
           "node_type": "KSampler",
-          "prompt_id": "8db38942-9ea6-4060-bb87-b2a5ee75dea4",
-          "timestamp": 1791149547486
+          "prompt_id": "81722057-48f6-4e88-9915-ff0d2721b308",
+          "timestamp": 1791230363490
         }
       ]
     ],
     "status_str": "error"
   },
-  "id": "8db38942-9ea6-4060-bb87-b2a5ee75dea4",
+  "id": "81722057-48f6-4e88-9915-ff0d2721b308",
   "outputs": {},
   "outputs_count": 0,
   "previewable_outputs_count": 0,
@@ -49,7 +49,7 @@
   "workflow": {
     "extra_data": {
       "client_id": "recordFixtures",
-      "create_time": 1791149545445
+      "create_time": 1791230361443
     },
     "prompt": {
       "checkpoint": {
@@ -142,12 +142,14 @@
           "model": [
             "checkpoint",
             0
-          ]
+          ],
+          "tiling": "both"
         }
       },
       "tileVAE": {
         "class_type": "SeamlessTilingVAE",
         "inputs": {
+          "tiling": "both",
           "vae": [
             "checkpoint",
             2

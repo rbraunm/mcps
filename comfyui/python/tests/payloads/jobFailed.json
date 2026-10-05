@@ -1,6 +1,6 @@
 {
-  "create_time": 1791149547657,
-  "execution_end_time": 1791149547772,
+  "create_time": 1791230363839,
+  "execution_end_time": 1791230364101,
   "execution_error": {
     "current_inputs": {
       "overlap": [
@@ -19,53 +19,53 @@
         512
       ],
       "vae": [
-        "<comfy.sd.VAE object at 0x000001CD1CDFD810>"
+        "<comfy.sd.VAE object at 0x000001BB79B8D810>"
       ]
     },
     "current_outputs": [
       "save",
       "latent",
+      "decode",
       "tileVAE",
-      "vae",
-      "decode"
+      "vae"
     ],
     "exception_message": "tiled VAE coding breaks seamless tiling; lower the size\n",
     "exception_type": "RuntimeError",
     "executed": [
       "latent",
-      "tileVAE",
-      "vae"
+      "vae",
+      "tileVAE"
     ],
     "node_id": "decode",
     "node_type": "VAEDecodeTiled",
-    "prompt_id": "da6f2382-ff74-4c7b-ae4a-2ba1bdf73600",
-    "timestamp": 1791149547772,
+    "prompt_id": "48f5562b-1fb2-4612-87f2-09cc5e2335c2",
+    "timestamp": 1791230364101,
     "traceback": [
       "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\execution.py\", line 547, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
       "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\execution.py\", line 352, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
       "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\execution.py\", line 326, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n",
       "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\execution.py\", line 314, in process_inputs\n    result = f(**inputs)\n",
       "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\nodes.py\", line 379, in decode\n    images = vae.decode_tiled(latent, tile_x=tile_size // compression, tile_y=tile_size // compression, overlap=overlap // compression, tile_t=temporal_size, overlap_t=temporal_overlap)\n",
-      "  File \"C:\\Users\\owner\\git\\github\\rbraunm\\mcps\\comfyui\\customNodes\\comfyuiMcpNodes\\__init__.py\", line 77, in refuseTiledCoding\n    raise RuntimeError(tiledCodingRefusal)\n"
+      "  File \"C:\\Users\\owner\\git\\github\\rbraunm\\mcps\\comfyui\\customNodes\\comfyuiMcpNodes\\__init__.py\", line 91, in refuseTiledCoding\n    raise RuntimeError(tiledCodingRefusal)\n"
     ]
   },
-  "execution_start_time": 1791149547658,
+  "execution_start_time": 1791230363840,
   "execution_status": {
     "completed": false,
     "messages": [
       [
         "execution_start",
         {
-          "prompt_id": "da6f2382-ff74-4c7b-ae4a-2ba1bdf73600",
-          "timestamp": 1791149547658
+          "prompt_id": "48f5562b-1fb2-4612-87f2-09cc5e2335c2",
+          "timestamp": 1791230363840
         }
       ],
       [
         "execution_cached",
         {
           "nodes": [],
-          "prompt_id": "da6f2382-ff74-4c7b-ae4a-2ba1bdf73600",
-          "timestamp": 1791149547659
+          "prompt_id": "48f5562b-1fb2-4612-87f2-09cc5e2335c2",
+          "timestamp": 1791230363842
         }
       ],
       [
@@ -88,41 +88,41 @@
               512
             ],
             "vae": [
-              "<comfy.sd.VAE object at 0x000001CD1CDFD810>"
+              "<comfy.sd.VAE object at 0x000001BB79B8D810>"
             ]
           },
           "current_outputs": [
             "save",
             "latent",
+            "decode",
             "tileVAE",
-            "vae",
-            "decode"
+            "vae"
           ],
           "exception_message": "tiled VAE coding breaks seamless tiling; lower the size\n",
           "exception_type": "RuntimeError",
           "executed": [
             "latent",
-            "tileVAE",
-            "vae"
+            "vae",
+            "tileVAE"
           ],
           "node_id": "decode",
           "node_type": "VAEDecodeTiled",
-          "prompt_id": "da6f2382-ff74-4c7b-ae4a-2ba1bdf73600",
-          "timestamp": 1791149547772,
+          "prompt_id": "48f5562b-1fb2-4612-87f2-09cc5e2335c2",
+          "timestamp": 1791230364101,
           "traceback": [
             "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\execution.py\", line 547, in execute\n    output_data, output_ui, has_subgraph, has_pending_tasks = await get_output_data(prompt_id, unique_id, obj, input_data_all, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
             "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\execution.py\", line 352, in get_output_data\n    return_values = await _async_map_node_over_list(prompt_id, unique_id, obj, input_data_all, obj.FUNCTION, allow_interrupt=True, execution_block_cb=execution_block_cb, pre_execute_cb=pre_execute_cb, v3_data=v3_data)\n                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n",
             "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\execution.py\", line 326, in _async_map_node_over_list\n    await process_inputs(input_dict, i)\n",
             "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\execution.py\", line 314, in process_inputs\n    result = f(**inputs)\n",
             "  File \"C:\\Users\\owner\\ComfyUI\\ComfyUI\\nodes.py\", line 379, in decode\n    images = vae.decode_tiled(latent, tile_x=tile_size // compression, tile_y=tile_size // compression, overlap=overlap // compression, tile_t=temporal_size, overlap_t=temporal_overlap)\n",
-            "  File \"C:\\Users\\owner\\git\\github\\rbraunm\\mcps\\comfyui\\customNodes\\comfyuiMcpNodes\\__init__.py\", line 77, in refuseTiledCoding\n    raise RuntimeError(tiledCodingRefusal)\n"
+            "  File \"C:\\Users\\owner\\git\\github\\rbraunm\\mcps\\comfyui\\customNodes\\comfyuiMcpNodes\\__init__.py\", line 91, in refuseTiledCoding\n    raise RuntimeError(tiledCodingRefusal)\n"
           ]
         }
       ]
     ],
     "status_str": "error"
   },
-  "id": "da6f2382-ff74-4c7b-ae4a-2ba1bdf73600",
+  "id": "48f5562b-1fb2-4612-87f2-09cc5e2335c2",
   "outputs": {},
   "outputs_count": 0,
   "previewable_outputs_count": 0,
@@ -131,7 +131,7 @@
   "workflow": {
     "extra_data": {
       "client_id": "recordFixtures",
-      "create_time": 1791149547657
+      "create_time": 1791230363839
     },
     "prompt": {
       "decode": {
@@ -172,6 +172,7 @@
       "tileVAE": {
         "class_type": "SeamlessTilingVAE",
         "inputs": {
+          "tiling": "both",
           "vae": [
             "vae",
             0

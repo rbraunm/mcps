@@ -27,8 +27,10 @@ def zImageGraph(modelFiles, prompt, width, height, seed, steps, filenamePrefix):
   }
 
 
-def kleinGraph(modelFiles, prompt, referenceImages, width, height, seed, steps, filenamePrefix):
-  """referenceImages are input-folder names (mcp/<hash>.png); each is chained into both conditionings."""
+def kleinGraph(modelFiles, prompt, referenceImages, width, height, seed, steps, filenamePrefix, startImage=None,
+    denoise=1.0):
+  """referenceImages are input-folder names (mcp/<hash>.png); each is chained into both conditionings. startImage, an
+  input-folder name, makes it image to image: sampling runs only the last denoise share of the steps from it."""
   graph = {
     "unet": node("UNETLoader", unet_name=modelFiles["klein4B"], weight_dtype="default"),
     "clip": node("CLIPLoader", clip_name=modelFiles["qwen3TextEncoder"], type="flux2", device="default"),
@@ -44,15 +46,22 @@ def kleinGraph(modelFiles, prompt, referenceImages, width, height, seed, steps, 
     graph[f"negative{index + 1}"] = node("ReferenceLatent", conditioning=[f"negative{index}", 0],
       latent=[f"encode{index}", 0])
   lastIndex = len(referenceImages)
+  if startImage is None:
+    graph["latent"] = node("EmptyFlux2LatentImage", width=width, height=height, batch_size=1)
+    sigmas = ["scheduler", 0]
+  else:
+    graph["start"] = node("LoadImage", image=startImage)
+    graph["latent"] = node("VAEEncode", pixels=["start", 0], vae=["vae", 0])
+    graph["denoise"] = node("SplitSigmasDenoise", sigmas=["scheduler", 0], denoise=denoise)
+    sigmas = ["denoise", 1]
   return graph | {
-    "latent": node("EmptyFlux2LatentImage", width=width, height=height, batch_size=1),
     "scheduler": node("Flux2Scheduler", steps=steps, width=width, height=height),
     "samplerSelect": node("KSamplerSelect", sampler_name="euler"),
     "noise": node("RandomNoise", noise_seed=seed),
     "guider": node("CFGGuider", model=["unet", 0], positive=[f"positive{lastIndex}", 0],
       negative=[f"negative{lastIndex}", 0], cfg=1.0),
     "sampler": node("SamplerCustomAdvanced", noise=["noise", 0], guider=["guider", 0], sampler=["samplerSelect", 0],
-      sigmas=["scheduler", 0], latent_image=["latent", 0]),
+      sigmas=sigmas, latent_image=["latent", 0]),
     "decode": node("VAEDecode", samples=["sampler", 0], vae=["vae", 0]),
     "save": node("SaveImage", images=["decode", 0], filename_prefix=filenamePrefix),
   }
@@ -104,6 +113,7 @@ def requiredNodeClasses():
   graphs = [
     zImageGraph(sampleFiles, "sample", 512, 512, 0, 8, "sample"),
     kleinGraph(sampleFiles, "sample", ["sample.png"], 512, 512, 0, 4, "sample"),
+    kleinGraph(sampleFiles, "sample", [], 512, 512, 0, 4, "sample", "sample.png", 0.5),
     sdxlTextureGraph(sampleFiles, "sample", "sample", (512, 512), "both", 0, 10, 6.5, "sample"),
     sdxlTextureGraph(sampleFiles, "sample", "sample", (512, 512), "both", 0, 10, 6.5, "sample", "sample.png", 0.5),
     backgroundRemovalGraph(sampleFiles, "sample.png", (512, 512), "sample"),

@@ -220,7 +220,8 @@ class ServerToolsTests(unittest.TestCase):
     overwrite = {"default": False, "title": "Overwrite", "type": "boolean"}
     self.assertEqual(self.server.session(steps), noArguments | {
       "generateImages": {"type": "object", "$defs": {"PromptEntry": {"additionalProperties": False, "properties": {
-        "label": {"title": "Label", "type": "string"}, "prompt": {"title": "Prompt", "type": "string"}},
+        "label": {"title": "Label", "type": "string"}, "prompt": {"title": "Prompt", "type": "string"},
+        "startImage": nullableString | {"title": "Startimage"}, "likeness": nullableNumber | {"title": "Likeness"}},
         "required": ["label", "prompt"], "title": "PromptEntry", "type": "object"}}, "properties": {
         "model": {"enum": ["zImage", "klein"], "title": "Model", "type": "string"},
         "prompts": {"items": {"$ref": "#/$defs/PromptEntry"}, "title": "Prompts", "type": "array"},
@@ -398,6 +399,12 @@ class ServerToolsTests(unittest.TestCase):
       ("generateImages", {"model": "klein", "prompts": [prompt], "steps": 13}, "steps for klein is 13; it must be 2-12"),
       ("generateImages", {"model": "zImage", "prompts": [prompt], "references": [image]}, "references are for klein; "
         "zImage takes none"),
+      ("generateImages", {"model": "zImage", "prompts": [prompt | {"startImage": image}]}, "startImage is for klein; "
+        "zImage takes none"),
+      ("generateImages", {"model": "klein", "prompts": [prompt | {"likeness": 0.5}]}, "prompt gear: likeness is for a "
+        "startImage"),
+      ("generateImages", {"model": "klein", "prompts": [prompt | {"startImage": image, "likeness": 0.95}]}, "prompt gear "
+        "likeness is 0.95; it must be 0-0.9"),
       ("generateImages", {"model": "klein", "prompts": [prompt], "references": [image] * 4}, "references count is 4; it "
         "must be 0-3"),
       ("generateImages", {"model": "zImage", "prompts": [prompt], "seed": 2 ** 48 - 1}, "seed is 281474976710655; with "
@@ -992,8 +999,9 @@ class ServerComfyUITests(unittest.TestCase):
     self.assertEqual([body["prompt"] for body in queued], [workflowGraphs.kleinGraph(files, prompt, [staged], 512, 768,
       seed, 4, f"mcp/{result['job']}/{label}-{seed}") for label, prompt, seed in runs])
     self.assertEqual(json.loads((jobFolder / "job.json").read_text(encoding="utf-8")), {"tool": "generateImages",
-      "arguments": {"model": "klein", "prompts": [{"label": "gearKnight", "prompt": "a cog wheel enclosing a visor"},
-      {"label": "undead", "prompt": "a crowned skull"}], "variants": 2, "seed": 5, "width": 512, "height": 768,
+      "arguments": {"model": "klein", "prompts": [{"label": "gearKnight", "prompt": "a cog wheel enclosing a visor",
+      "startImage": None, "likeness": None}, {"label": "undead", "prompt": "a crowned skull", "startImage": None,
+      "likeness": None}], "variants": 2, "seed": 5, "width": 512, "height": 768,
       "steps": 4, "references": [str(referencePath)]}, "comfyuiVersion": "0.38.0", "launchFlags": [],
       "models": {key: modelPins[key]["sha256"] for key in ("flux2VAE", "klein4B", "qwen3TextEncoder")},
       "state": "complete", "prompts": [{"label": label, "seed": seed, "promptID": body["prompt_id"],
