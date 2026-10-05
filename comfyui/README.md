@@ -47,7 +47,7 @@ ComfyUI, and do not hold the lock; `cutOut` with `backgroundRemoval` holds it wh
 | Hall crystal | `generateImages(zImage, width=832, height=960)`, prompting "... isolated on pure black", then `cutOut(box=[440, 480], anchor=bottom, margin=10)`: `backgroundRemoval` for a painted crystal, whose dark heart must stay opaque, and `maxChannel` only for a subject that is all glow, since it makes everything dark translucent |
 | Foliage or cutout card | `generateImages(zImage)`, prompting "... on a plain flat gray background", then `cutOut(backgroundRemoval)` into a power-of-two `box`, as EQ's cards are: 256x256 (two thirds of them) or 512x512, 256x512 and 128x256 for tall plants. A ground-rooted plant takes `anchor=bottom, margin=0`, so it runs off the bottom edge; a branch or canopy card `anchor=center` with `margin` 2-6. Soft alpha is kept unless zonewright's alpha test needs `alphaThreshold=0.5`; `opaqueShare` should land in EQ's 0.13-0.61 (median 0.34) and `partialShare` near its 0.12. Other cutouts keep their own boxes (crystals 440x480) |
 | Ground pair with a transition | `generateTextures(surface=ground)` for each ground, 2-4 variants; `finishTexture(surface=ground, brightness=<material table>, worldUnitsPerRepeat=16)` at 256, or with a zone's textures as `guide`; `deriveNormalMap` on each; `stitchTransition(own, neighbor)` (soft, the EQG default) and `deriveNormalMap(tiling=horizontal)` on the strip. In zonewright: `createMaterial` for the three, `projectUVs` at the bases' repeat, and `paintTransition` with `worldUnitsPerRepeat` = the bases' repeat and `width` = repeat x strip height / strip width, which is the repeat itself for a square strip (16 and 16 for EQG ground) |
-| Building texture set | `generateTextures` per surface (`wall`, `roof`, `trim`), with the zone's own building textures (below) as `startImage` where a texture should keep their layout, then `finishTexture` with the same textures as `guide` at the zone's own sizes (256x256 walls and roofs, 256x64 or 256x128 trims), `deriveNormalMap` on each (`tiling=horizontal` for trims), and `stitchTransition(own=<wall or foundation>, neighbor=<street ground>)` for a wall-foot strip, ground at the bottom, as EQG's are |
+| Building texture set | `generateTextures` per surface (`wall`, `roof`, `trim`), with the zone's own building textures (below) as `startImage` where a texture should keep their layout (likeness 0.35 kept Qeynos's shingle rows and rubble stones), and a flat tiling layout sketch as `startImage` (likeness 0.45) for regular structure that text alone turns into abstract patterns, such as half-timbering; trims at `aspect=2:1`, since 1024x256 comes out as blurred stripes. Then `finishTexture` with the same textures as `guide` at the zone's own sizes (256x256 walls and roofs, 256x64 or 256x128 trims), `deriveNormalMap` on each (`tiling=horizontal` for trims), and `stitchTransition(own=<wall or foundation>, neighbor=<street ground>)` for a wall-foot strip, ground at the bottom, as EQG's are |
 | Unique building pieces (doors, windows, shop fronts, signs) | Not tiling textures: `generateImages(klein, references=[up to three of the zone's textures])` for the zone's style, or `zImage`, prompting one straight-on piece filling the frame; `exportImage` to power-of-two sizes (a door 128x256, a window 128x128 or 256x256); a hanging sign generated "... on a plain flat gray background" and `cutOut(backgroundRemoval, box=[256, 128])` for its alpha |
 | A zone's guide textures | zonewright's `findAssets` (kind texture, zone, and a need such as "plaster wall") lists a zone's textures with their uses; `getAsset` gives each one's `file`, the extracted DDS or BMP under `%LOCALAPPDATA%\zonewright\catalog\textures\<sha256[:12]>\`, which Pillow reads. Pass those paths as `guide` (opaque, any size; palette BMPs are read too) and, for tiling ones with the right aspect, as `startImage` |
 | Concept or reference art | `generateImages(zImage)`, or `generateImages(klein)` with the owner's references |
@@ -345,6 +345,12 @@ whose seam ratio (zonewright's measure, on the generated image) is over 1.5 on a
 each one; its files stay in the job folder. The returned measures are taken on the wrap-downsample to the finished
 size, next to EQ's medians for the surface.
 
+On this workstation (RTX 2080 Ti, `--force-fp16`, 30 steps) a 1024x1024 texture takes 21-30 s, 1024x512 12-15 s, and
+1024x256 8-11 s; six walls with a ComfyUI start took 177 s. SDXL is not coherent at 1024x256 (262,144 pixels, a
+quarter of its training size): trims there came out as blurred stripes, while 1024x512 held carved moldings. Text
+alone does not lay out regular structure either: "half-timbered wall" gave abstract crack and lattice patterns, and a
+tiling layout sketch (flat plaster with a timber grid) as `startImage` gave a clean timber frame.
+
 ### Finishing
 
 `finishTexture` takes a source whose sides are powers of two and that tiles where its surface (or `tiling`) says, and:
@@ -362,7 +368,10 @@ Every step changes luma by the same amount in each channel or scales chroma arou
 saturation hold exactly before the 8-bit write. Targets come from the argument if given, else the guides (the median of
 each over the guides, each guide measured the same way after a wrap-downsample to the finished long side if larger),
 else the surface's defaults (`eqgDefault`); brightness has no default, since it belongs to the material. A result
-that pushes more than 1% of channel values out of range, or that does not tile, is refused.
+that pushes more than 1% of channel values out of range, or that does not tile, is refused; a guide set of very
+saturated textures (Qeynos's orange woods measure 0.56-0.79) can do that, and a saturation or contrast argument eases
+it. Classic guides also bring classic large-scale shading: Qeynos's walls measure 0.04-0.11 against EQG's 0.019.
+`finishTexture` takes about 1 s, `deriveNormalMap` and `stitchTransition` 0.1 s.
 
 ### Texture targets
 
