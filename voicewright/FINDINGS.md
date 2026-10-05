@@ -5,6 +5,9 @@ sources under `sources\`, scripts under `scripts\`, logs under `logs\`.
 
 ## Setup
 
+Everything below was uninstalled when the project was filed away (venvs, weights, the uv-managed Python 3.12,
+caches); it records how to stand it back up.
+
 | Item | Value |
 |---|---|
 | Machine | Desktop, RTX 2080 Ti 11 GB (Turing, sm_75), driver 610.62, ~2.6 GB VRAM already used by the desktop |
@@ -62,7 +65,9 @@ character and for each situation. Trakanon does not get the "undead dragon, big"
   word-checked and the pick per line is recorded with its reason (`picks.json`).
 - Renders stay reproducible (seeded randomness, seeded Praat), but that is bookkeeping, not the design.
 
-Trakanon is the first: `voices\trakanon\review.html`. Lessons from building it, checked on spectrograms:
+Trakanon is the first: `voices\trakanon\review.html`. The owner's verdict: better than the raw TTS, but kind of
+basic. The project was filed away at this point, with an open-ended future and its engines uninstalled.
+Lessons from building it, checked on spectrograms:
 - Hiss after every unvoiced consonant fills the line with broadband haze; venom has to follow sibilants only
   (high-band energy ratio on unvoiced frames, about 9% of a line against 35% unvoiced).
 - Layers with sharp pulses (the rattle) must join after the drive stage, or the drive splatters them across the band.
