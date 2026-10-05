@@ -1,0 +1,27 @@
+{
+  "npcID": "trakanon",
+  "reference": "voices/trakanon/candidates/cand_3.wav",
+  "lines": [
+    {"lineID": "lairAwakening", "situation": "stirring in his lair as a raid crosses into it",
+     "spokenText": "Another thief crawls down into Sebilis. Look well upon me. The Iksar gave me this rot, and I have outlived their empire.",
+     "direction": "very slow, low and cold, savoring every word", "takes": 3},
+    {"lineID": "hailDismissal", "situation": "hailed by a mortal he cannot be bothered with",
+     "spokenText": "Be gone. Go talk to a tree if you have a need to hear your own voice. I have Iksar to deal with. Them and that coward Kurn.",
+     "direction": "cold, contemptuous, unhurried, dismissive", "takes": 3},
+    {"lineID": "willNotEvade", "situation": "in melee, dragging a fleeing player back to him",
+     "spokenText": "You will not evade me, adventurer!",
+     "direction": "sudden, forceful, snarling menace", "takes": 3},
+    {"lineID": "poisonBark", "situation": "breathing poison over the raid",
+     "spokenText": "Choke on it!",
+     "direction": "savage, spat out, vicious", "takes": 3},
+    {"lineID": "furyRoar", "situation": "the raid has broken through and he rears up in rage",
+     "spokenText": "Sebilis is mine! You think your trinkets will finish what an empire could not?",
+     "direction": "towering rage, loud, roaring", "takes": 3},
+    {"lineID": "rotLament", "situation": "alone in the dark between raids",
+     "spokenText": "My scales fall away like leaves, and still this heart will not be still. The Ring of Scale has forgotten me. Veeshan has forgotten me.",
+     "direction": "weary and bitter, very slow, low, almost a whisper", "takes": 3},
+    {"lineID": "deathRattle", "situation": "brought down, his last breath",
+     "spokenText": "Kill me, then. I have died before... and I came back hungrier.",
+     "direction": "dying, weak and breathless, but defiant", "takes": 3}
+  ]
+}

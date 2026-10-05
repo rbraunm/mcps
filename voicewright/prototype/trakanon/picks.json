@@ -1,0 +1,9 @@
+{
+  "lairAwakening": {"take": 2, "why": "slowest and lowest take (2.1 words/s, 80 Hz) with the narrowest pitch range: cold and savoring"},
+  "hailDismissal": {"take": 3, "why": "flattest dynamics and unhurried: bored contempt"},
+  "willNotEvade": {"take": 1, "why": "the most forceful read: loudest with the widest pitch swing"},
+  "poisonBark": {"take": 3, "why": "spat out flat; take 1 lost the 'ch' after processing ('Shock on it'), take 2 shrieks near 300 Hz"},
+  "furyRoar": {"take": 1, "why": "loud with a wide pitch range, and slower than take 3, so the rage has weight"},
+  "rotLament": {"take": 2, "why": "quiet and flat: the weary one"},
+  "deathRattle": {"take": 3, "why": "the weakest and lowest take (69 Hz, quietest)"}
+}
