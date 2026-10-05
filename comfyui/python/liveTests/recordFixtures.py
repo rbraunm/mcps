@@ -68,15 +68,16 @@ def main():
     writePayload("nodeInformationKSampler", client.getJSON("/object_info/KSampler"))
     writePayload("nodeInformationUnknown", client.getJSON("/object_info/NoSuchNode"))
 
-    refused = workflowGraphs.sdxlTextureGraph(files, "stone", "text", 512, 1, 10, 6.5, "mcp/recordFixtures/refused")
+    refused = workflowGraphs.sdxlTextureGraph(files, "stone", "text", (512, 512), "both", 1, 10, 6.5,
+      "mcp/recordFixtures/refused")
     refused["checkpoint"]["inputs"]["ckpt_name"] = "missing.safetensors"
     refused["sampler"]["inputs"]["steps"] = 0
     writePayload("promptRefusedNodes", rawPrompt(client, refused)[1])
     writePayload("promptRefusedNoOutputs", rawPrompt(client, {"vae": workflowGraphs.node("VAELoader",
       vae_name=files["flux1VAE"])})[1])
 
-    first, second, third, fourth = (workflowGraphs.sdxlTextureGraph(files, "a weathered stone wall", "text", 768, seed,
-      20, 6.5, f"mcp/recordFixtures/texture{seed}") for seed in (1, 2, 3, 4))
+    first, second, third, fourth = (workflowGraphs.sdxlTextureGraph(files, "a weathered stone wall", "text", (768, 768),
+      "both", seed, 20, 6.5, f"mcp/recordFixtures/texture{seed}") for seed in (1, 2, 3, 4))
     firstID, secondID, thirdID, fourthID = (str(uuid.uuid4()) for _ in range(4))
     acceptedStatus = client.send("POST", "/prompt", {"prompt": first, "prompt_id": firstID, "client_id": recordClientID})
     writePayload("promptAccepted", acceptedStatus.json())
@@ -103,7 +104,7 @@ def main():
 
     failing = {
       "vae": workflowGraphs.node("VAELoader", vae_name=files["flux1VAE"]),
-      "tileVAE": workflowGraphs.node("SeamlessTilingVAE", vae=["vae", 0]),
+      "tileVAE": workflowGraphs.node("SeamlessTilingVAE", vae=["vae", 0], tiling="both"),
       "latent": workflowGraphs.node("EmptySD3LatentImage", width=512, height=512, batch_size=1),
       "decode": workflowGraphs.node("VAEDecodeTiled", samples=["latent", 0], vae=["tileVAE", 0], tile_size=512, overlap=64,
         temporal_size=64, temporal_overlap=8),

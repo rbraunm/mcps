@@ -39,6 +39,7 @@ objectInformation = json.loads((Path(__file__).resolve().parent / "fixtures" / "
 recordedJob = json.loads((Path(__file__).resolve().parent / "payloads" / "jobCompleted.json").read_text(encoding="ascii"))
 recordedSeconds = round((recordedJob["execution_end_time"] - recordedJob["execution_start_time"]) / 1000, 1)
 reviewRowPixels = 740
+cutOutReference = {"opaqueShareMedian": 0.34, "opaqueShareP10P90": [0.13, 0.61], "partialShareMedian": 0.12}
 
 
 class StagedServer:
@@ -211,6 +212,12 @@ class ServerToolsTests(unittest.TestCase):
     noArguments = {name: {"type": "object", "properties": {}, "title": f"{name}Arguments", "additionalProperties": False}
       for name in ("getToolingStatus", "syncTooling", "profileMachine", "stopComfyUI")}
     nullableInteger = {"anyOf": [{"type": "integer"}, {"type": "null"}], "default": None}
+    nullableNumber = {"anyOf": [{"type": "number"}, {"type": "null"}], "default": None}
+    nullableString = {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None}
+    surface = {"enum": ["ground", "wall", "roof", "trim"], "title": "Surface", "type": "string"}
+    optionalTiling = {"anyOf": [{"enum": ["both", "horizontal"], "type": "string"}, {"type": "null"}], "default": None,
+      "title": "Tiling"}
+    overwrite = {"default": False, "title": "Overwrite", "type": "boolean"}
     self.assertEqual(self.server.session(steps), noArguments | {
       "generateImages": {"type": "object", "$defs": {"PromptEntry": {"additionalProperties": False, "properties": {
         "label": {"title": "Label", "type": "string"}, "prompt": {"title": "Prompt", "type": "string"}},
@@ -251,6 +258,46 @@ class ServerToolsTests(unittest.TestCase):
         "type": "array"}, "sizes": {"default": [20, 28, 32, 46, 48], "items": {"type": "integer"}, "title": "Sizes",
         "type": "array"}, "backgrounds": {"default": ["#000000", "#ffffff"], "items": {"type": "string"},
         "title": "Backgrounds", "type": "array"}}, "required": ["paths"], "title": "reviewIconsArguments",
+        "additionalProperties": False},
+      "generateTextures": {"type": "object", "$defs": {"TexturePromptEntry": {"additionalProperties": False,
+        "properties": {"label": {"title": "Label", "type": "string"}, "prompt": {"title": "Prompt", "type": "string"},
+        "startImage": nullableString | {"title": "Startimage"}, "likeness": nullableNumber | {"title": "Likeness"}},
+        "required": ["label", "prompt"], "title": "TexturePromptEntry", "type": "object"}}, "properties": {
+        "surface": surface, "prompts": {"items": {"$ref": "#/$defs/TexturePromptEntry"}, "title": "Prompts",
+        "type": "array"}, "variants": {"default": 2, "title": "Variants", "type": "integer"},
+        "seed": nullableInteger | {"title": "Seed"}, "tiling": optionalTiling,
+        "aspect": {"anyOf": [{"enum": ["4:1", "2:1"], "type": "string"}, {"type": "null"}], "default": None,
+        "title": "Aspect"}, "steps": {"default": 30, "title": "Steps", "type": "integer"},
+        "cfg": {"default": 6.5, "title": "Cfg", "type": "number"},
+        "negativePrompt": nullableString | {"title": "Negativeprompt"},
+        "worldUnitsPerRepeat": nullableNumber | {"title": "Worldunitsperrepeat"}},
+        "required": ["surface", "prompts"], "title": "generateTexturesArguments", "additionalProperties": False},
+      "finishTexture": {"type": "object", "properties": {"source": {"title": "Source", "type": "string"},
+        "destination": {"title": "Destination", "type": "string"}, "surface": surface,
+        "width": {"default": 256, "title": "Width", "type": "integer"}, "tiling": optionalTiling,
+        "guide": {"default": [], "items": {"type": "string"}, "title": "Guide", "type": "array"},
+        "brightness": nullableNumber | {"title": "Brightness"}, "contrast": nullableNumber | {"title": "Contrast"},
+        "saturation": nullableNumber | {"title": "Saturation"},
+        "largeScaleStd": nullableNumber | {"title": "Largescalestd"},
+        "worldUnitsPerRepeat": nullableNumber | {"title": "Worldunitsperrepeat"}, "overwrite": overwrite},
+        "required": ["source", "destination", "surface"], "title": "finishTextureArguments",
+        "additionalProperties": False},
+      "deriveNormalMap": {"type": "object", "properties": {"texture": {"title": "Texture", "type": "string"},
+        "destination": {"title": "Destination", "type": "string"},
+        "rmsTilt": {"default": 0.13, "title": "Rmstilt", "type": "number"},
+        "blurSigma": {"default": 0, "title": "Blursigma", "type": "number"},
+        "tiling": {"default": "both", "enum": ["both", "horizontal"], "title": "Tiling", "type": "string"},
+        "overwrite": overwrite}, "required": ["texture", "destination"], "title": "deriveNormalMapArguments",
+        "additionalProperties": False},
+      "stitchTransition": {"type": "object", "properties": {"ownTexture": {"title": "Owntexture", "type": "string"},
+        "neighborTexture": {"title": "Neighbortexture", "type": "string"},
+        "destination": {"title": "Destination", "type": "string"},
+        "style": {"default": "soft", "enum": ["soft", "hard"], "title": "Style", "type": "string"},
+        "boundary": {"default": 0.5, "title": "Boundary", "type": "number"},
+        "wander": {"default": 0.15, "title": "Wander", "type": "number"}, "ramp": nullableNumber | {"title": "Ramp"},
+        "seed": {"default": 0, "title": "Seed", "type": "integer"},
+        "worldUnitsPerRepeat": nullableNumber | {"title": "Worldunitsperrepeat"}, "overwrite": overwrite},
+        "required": ["ownTexture", "neighborTexture", "destination"], "title": "stitchTransitionArguments",
         "additionalProperties": False},
       "describeNodes": {"type": "object", "properties": {"classTypes": {"items": {"type": "string"},
         "title": "Classtypes", "type": "array"}}, "required": ["classTypes"], "title": "describeNodesArguments",
@@ -390,6 +437,45 @@ class ServerToolsTests(unittest.TestCase):
         "is 0.99; it must be 0.05-0.95"),
       ("cutOut", {"source": image, "destination": image, "alpha": "maxChannel", "quality": 101}, "quality is 101; it "
         "must be 50-100"),
+      ("generateTextures", {"surface": "ground", "prompts": []}, "prompts count is 0; it must be 1-16"),
+      ("generateTextures", {"surface": "wall", "prompts": [prompt], "aspect": "2:1"}, "aspect is for trim; wall textures "
+        "generate at 1024x1024"),
+      ("generateTextures", {"surface": "ground", "prompts": [prompt], "steps": 5}, "steps is 5; it must be 10-60"),
+      ("generateTextures", {"surface": "ground", "prompts": [prompt], "cfg": 12.5}, "cfg is 12.5; it must be 1-12"),
+      ("generateTextures", {"surface": "ground", "prompts": [prompt | {"likeness": 0.5}]}, "prompt gear: likeness is "
+        "for a startImage"),
+      ("generateTextures", {"surface": "ground", "prompts": [prompt | {"startImage": image, "likeness": 0.95}]},
+        "prompt gear likeness is 0.95; it must be 0-0.9"),
+      ("generateTextures", {"surface": "ground", "prompts": [prompt], "negativePrompt": "  "}, "negativePrompt length "
+        "is 0; it must be 1-2000"),
+      ("generateTextures", {"surface": "ground", "prompts": [prompt], "worldUnitsPerRepeat": 0.5}, "worldUnitsPerRepeat "
+        "is 0.5; it must be 1-1000"),
+      ("finishTexture", {"source": image, "destination": image, "surface": "ground", "width": 300, "brightness": 0.25},
+        "width is 300; it must be a power of two, 16-1024"),
+      ("finishTexture", {"source": image, "destination": image, "surface": "ground", "width": 2048, "brightness": 0.25},
+        "width is 2048; it must be a power of two, 16-1024"),
+      ("finishTexture", {"source": image, "destination": image, "surface": "ground", "guide": [image] * 17},
+        "guide count is 17; it must be 0-16"),
+      ("finishTexture", {"source": image, "destination": image, "surface": "ground", "brightness": 0.95},
+        "brightness is 0.95; it must be 0.05-0.9"),
+      ("finishTexture", {"source": image, "destination": image, "surface": "ground", "brightness": 0.25,
+        "largeScaleStd": 0.1}, "largeScaleStd is 0.1; it must be 0.004-0.08"),
+      ("finishTexture", {"source": image, "destination": image, "surface": "wall"}, "brightness is required without a "
+        "guide; the README's material table gives EQ's values"),
+      ("deriveNormalMap", {"texture": image, "destination": image, "rmsTilt": 0.5}, "rmsTilt is 0.5; it must be "
+        "0.02-0.4"),
+      ("deriveNormalMap", {"texture": image, "destination": image, "blurSigma": 2.5}, "blurSigma is 2.5; it must be "
+        "0-2"),
+      ("stitchTransition", {"ownTexture": image, "neighborTexture": image, "destination": image, "boundary": 0.8},
+        "boundary is 0.8; it must be 0.3-0.7"),
+      ("stitchTransition", {"ownTexture": image, "neighborTexture": image, "destination": image, "wander": 0.3},
+        "wander is 0.3; it must be 0-0.25"),
+      ("stitchTransition", {"ownTexture": image, "neighborTexture": image, "destination": image, "style": "hard",
+        "ramp": 0.2}, "ramp is for style soft; a hard border has a 2 px fringe"),
+      ("stitchTransition", {"ownTexture": image, "neighborTexture": image, "destination": image, "ramp": 0.05},
+        "ramp is 0.05; it must be 0.1-0.6"),
+      ("stitchTransition", {"ownTexture": image, "neighborTexture": image, "destination": image, "seed": -1},
+        "seed is -1; it must be 0-2147483647"),
     ]
 
     async def steps(client):
@@ -706,9 +792,16 @@ class ServerFinishingTests(unittest.TestCase):
     results = self.server.session(steps)
     images = [decodedImage(path.read_bytes()) for path in destinations]
     pixels = numpy.asarray(images[0])
+    alpha = pixels[..., 3]
     self.assertEqual([(isError, result) for isError, result, _, _ in results], [(False, {"path": str(path), "width": 64,
-      "height": 128, "bytes": path.stat().st_size, "transparentShare": 0.152, "subjectBox": [50, 40, 150, 240],
-      "scale": 0.56, "blackPoint": 3, "job": None, "mask": None}) for path in destinations])
+      "height": 128, "bytes": path.stat().st_size, "transparentShare": 0.152,
+      "opaqueShare": round(float((alpha >= 128).mean()), 3),
+      "partialShare": round(float(((alpha > 0) & (alpha < 255)).mean()), 3), "reference": cutOutReference,
+      "subjectBox": [50, 40, 150, 240], "scale": 0.56, "blackPoint": 3, "job": None, "mask": None})
+      for path in destinations])
+    # The orange subject's brightest channel is 200 of 255, so maxChannel leaves it translucent: partial, yet visible.
+    self.assertEqual((round(float((alpha >= 128).mean()), 3), round(float(((alpha > 0) & (alpha < 255)).mean()), 3)),
+      (0.766, 0.848))
     self.assertEqual([(image.format, image.mode, image.size, sorted(set(image.info) & {"icc_profile", "exif", "xmp"}))
       for image in images], [("PNG", "RGBA", (64, 128), []), ("WEBP", "RGBA", (64, 128), [])])
     self.assertEqual((images[0].info, boundsOf(pixels[..., 3] >= 128), pixels[64, 32].tolist(), pixels[0, 0].tolist(),
@@ -989,7 +1082,8 @@ class ServerComfyUITests(unittest.TestCase):
       stagedPixels = numpy.asarray(staged)
     self.assertRegex(result["job"], r"\d{8}-\d{6}-\d{6}-cutOut")
     self.assertEqual(result, {"path": str(destination), "width": 104, "height": 64, "bytes": destination.stat().st_size,
-      "transparentShare": round(1 - 100 * 60 / (104 * 64), 3), "subjectBox": [50, 30, 150, 90], "scale": 1.0,
+      "transparentShare": round(1 - 100 * 60 / (104 * 64), 3), "opaqueShare": round(100 * 60 / (104 * 64), 3),
+      "partialShare": 0.0, "reference": cutOutReference, "subjectBox": [50, 30, 150, 90], "scale": 1.0,
       "blackPoint": None, "job": result["job"], "mask": str(jobFolder / "mask_00001_.png")})
     self.assertEqual(progress, [(0, None, "starting ComfyUI 0.38.0"), (0, 1, "mask queued (1 of 1)"),
       (1, 1, f"mask done in {recordedSeconds} s (1 of 1)")])

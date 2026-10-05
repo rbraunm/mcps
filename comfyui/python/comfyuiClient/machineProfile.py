@@ -38,8 +38,8 @@ def benchmarkGraphs(modelPins, referenceImage, seed, prefixFor):
       prefixFor("zImage")),
     "klein": workflowGraphs.kleinGraph(files, benchmarkPrompt, [referenceImage], benchmarkSide, benchmarkSide, seed, 4,
       prefixFor("klein")),
-    "sdxlTexture": workflowGraphs.sdxlTextureGraph(files, benchmarkPrompt, benchmarkNegativePrompt, benchmarkSide, seed,
-      10, 6.5, prefixFor("sdxlTexture")),
+    "sdxlTexture": workflowGraphs.sdxlTextureGraph(files, benchmarkPrompt, benchmarkNegativePrompt,
+      (benchmarkSide, benchmarkSide), "both", seed, 10, 6.5, prefixFor("sdxlTexture")),
   }
 
 

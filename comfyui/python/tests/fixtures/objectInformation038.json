@@ -1620,19 +1620,29 @@
   },
   "SeamlessTilingModel": {
     "category": "advanced/seamless",
-    "description": "A copy of the model whose sampling wraps at the image edges, so the result tiles without a seam.",
+    "description": "A copy of the model whose sampling wraps at the image edges (both axes, or across x only), so the result tiles without a seam.",
     "display_name": "Seamless tiling (model)",
     "has_intermediate_output": false,
     "input": {
       "required": {
         "model": [
           "MODEL"
+        ],
+        "tiling": [
+          [
+            "both",
+            "horizontal"
+          ],
+          {
+            "default": "both"
+          }
         ]
       }
     },
     "input_order": {
       "required": [
-        "model"
+        "model",
+        "tiling"
       ]
     },
     "is_input_list": false,
@@ -1652,11 +1662,20 @@
   },
   "SeamlessTilingVAE": {
     "category": "advanced/seamless",
-    "description": "A copy of the VAE that wraps at the image edges when it decodes or encodes; it refuses tiled coding.",
+    "description": "A copy of the VAE that wraps at the image edges (both axes, or across x only) when it decodes or encodes; it refuses tiled coding.",
     "display_name": "Seamless tiling (VAE)",
     "has_intermediate_output": false,
     "input": {
       "required": {
+        "tiling": [
+          [
+            "both",
+            "horizontal"
+          ],
+          {
+            "default": "both"
+          }
+        ],
         "vae": [
           "VAE"
         ]
@@ -1664,7 +1683,8 @@
     },
     "input_order": {
       "required": [
-        "vae"
+        "vae",
+        "tiling"
       ]
     },
     "is_input_list": false,

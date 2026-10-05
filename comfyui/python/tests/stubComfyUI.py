@@ -2,11 +2,14 @@
 recorded 0.38 payloads on the --port it is given. stubBehaviour.json beside it picks the mode and the model files it
 lists. A queued prompt is recorded in stubPrompts.jsonl and completes at once (in mode slowJobs, after 3 s in progress):
 each SaveImage writes a PNG into ComfyUI's output folder, for a RemoveBackground graph a mask as large as its loaded
-image (in mode narrowMasks, a column narrower), white over the middle half of each side and black elsewhere, and for any
-other graph a solid image as large as its latent, coloured by its seed; mode truncatedImages cuts it in half. Each
-cancel request is recorded in stubCancels.jsonl."""
+image (in mode narrowMasks, a column narrower), white over the middle half of each side and black elsewhere, for a
+seamless tiling graph a striped texture as large as its latent or loaded image that wraps across x (and down y for
+tiling both) and is sloped where it does not wrap (in mode seamedTextures, sloped across x too), and for any other
+graph a solid image as large as its latent, coloured by its seed; mode truncatedImages cuts it in half. Each cancel
+request is recorded in stubCancels.jsonl."""
 import http.server
 import json
+import math
 import os
 import struct
 import sys
@@ -75,8 +78,34 @@ def writePNG(path, rows):
   path.write_bytes(data[:len(data) // 2] if mode == "truncatedImages" else data)
 
 
+def wave(count, cycles, amplitude, wraps):
+  """count levels of a sine of cycles periods that wraps exactly, or a slope across amplitude * 2 that does not."""
+  if wraps:
+    return [round(amplitude * math.sin(2 * math.pi * cycles * index / count)) for index in range(count)]
+  return [round(-amplitude + 2 * amplitude * index / (count - 1)) for index in range(count)]
+
+
+def textureRows(width, height, seed, tiling):
+  """Stripes of luma 128 +- 70 tinted (1, 0.8, 0.6), phase-shifted by the seed; a row is built once per level."""
+  shift = seed % width
+  columns = wave(width, 64, 40, True)
+  columns = columns[shift:] + columns[:shift]
+  if mode == "seamedTextures":
+    columns = [column + slope for column, slope in zip(columns, wave(width, 0, 20, False))]
+  offsets = wave(height, 32, 30, tiling == "both")
+  rowsByOffset = {offset: bytes(channel for column in columns for channel in (128 + column + offset,
+    round((128 + column + offset) * 0.8), round((128 + column + offset) * 0.6))) for offset in set(offsets)}
+  return [rowsByOffset[offset] for offset in offsets]
+
+
 def savedRows(graph):
   inputs = {entry["class_type"]: entry["inputs"] for entry in graph.values()}
+  if "SeamlessTilingModel" in inputs:
+    if "EmptyLatentImage" in inputs:
+      width, height = inputs["EmptyLatentImage"]["width"], inputs["EmptyLatentImage"]["height"]
+    else:
+      width, height = struct.unpack(">II", (inputFolder / inputs["LoadImage"]["image"]).read_bytes()[16:24])
+    return textureRows(width, height, inputs["KSampler"]["seed"], inputs["SeamlessTilingModel"]["tiling"])
   if "RemoveBackground" in inputs:
     width, height = struct.unpack(">II", (inputFolder / inputs["LoadImage"]["image"]).read_bytes()[16:24])
     if mode == "narrowMasks":

@@ -1,4 +1,5 @@
-"""Seamless tiling for convolutional models, with circular padding only inside the patched model's and VAE's calls."""
+"""Seamless tiling for convolutional models, with circular padding only inside the patched model's and VAE's calls: on
+both axes, or (tiling horizontal) across x only, with zero padding down y."""
 import contextlib
 import copy
 
@@ -8,6 +9,7 @@ from comfy.ldm.modules.diffusionmodules.model import Downsample
 
 tiledCodingRefusal = "tiled VAE coding breaks seamless tiling; lower the size"
 activeRefusal = "seamless tiling is already active on this model"
+tilingModes = ["both", "horizontal"]
 
 
 def convolutionLayers(module):
@@ -32,20 +34,27 @@ def downsampleLayers(module):
   return layers
 
 
-def circularConvolutionForward(layer):
+def wrappedPadding(input, left, right, top, bottom, tiling):
+  """Pad circularly on both axes, or circularly across x and with zeros down y for tiling horizontal."""
+  if tiling == "both":
+    return functional.pad(input, (left, right, top, bottom), mode="circular")
+  return functional.pad(functional.pad(input, (left, right, 0, 0), mode="circular"), (0, 0, top, bottom))
+
+
+def circularConvolutionForward(layer, tiling):
   paddingHeight, paddingWidth = layer.padding
 
   def convolutionForward(input, weight, bias):
-    padded = functional.pad(input, (paddingWidth, paddingWidth, paddingHeight, paddingHeight), mode="circular")
+    padded = wrappedPadding(input, paddingWidth, paddingWidth, paddingHeight, paddingHeight, tiling)
     return functional.conv2d(padded, weight, bias, layer.stride, 0, layer.dilation, layer.groups)
   return convolutionForward
 
 
-def circularDownsampleForward(layer):
+def circularDownsampleForward(layer, tiling):
   def downsampleForward(input, conv_carry_in=None, conv_carry_out=None):
     if input.ndim != 4:
       raise RuntimeError(f"seamless tiling encodes images only, not {input.ndim}-dimensional input")
-    return layer.conv(functional.pad(input, (0, 1, 0, 1), mode="circular"))
+    return layer.conv(wrappedPadding(input, 0, 1, 0, 1, tiling))
   return downsampleForward
 
 
@@ -64,12 +73,17 @@ def instanceOverrides(overrides):
       delattr(module, name)
 
 
-def circularPadding(module):
+def requireTiling(tiling):
+  if tiling not in tilingModes:
+    raise ValueError(f"tiling {tiling!r} must be one of {tilingModes}")
+
+
+def circularPadding(module, tiling):
   # ComfyUI's Conv2d forward paths all end in self._conv_forward(input, weight, bias), and Downsample.forward is what
   # pads before its unpadded Conv2d; an instance attribute of either name takes over from the class's method.
-  overrides = [(layer, "_conv_forward", circularConvolutionForward(layer)) for layer in convolutionLayers(module)
+  overrides = [(layer, "_conv_forward", circularConvolutionForward(layer, tiling)) for layer in convolutionLayers(module)
     if layer.padding != (0, 0)]
-  overrides += [(layer, "forward", circularDownsampleForward(layer)) for layer in downsampleLayers(module)]
+  overrides += [(layer, "forward", circularDownsampleForward(layer, tiling)) for layer in downsampleLayers(module)]
   return instanceOverrides(overrides)
 
 
@@ -80,14 +94,16 @@ def refuseTiledCoding(*arguments, **keywordArguments):
 class SeamlessTilingModel:
   @classmethod
   def INPUT_TYPES(cls):
-    return {"required": {"model": ("MODEL",)}}
+    return {"required": {"model": ("MODEL",), "tiling": (tilingModes, {"default": "both"})}}
 
   RETURN_TYPES = ("MODEL",)
   FUNCTION = "apply"
   CATEGORY = "advanced/seamless"
-  DESCRIPTION = "A copy of the model whose sampling wraps at the image edges, so the result tiles without a seam."
+  DESCRIPTION = ("A copy of the model whose sampling wraps at the image edges (both axes, or across x only), so the "
+    "result tiles without a seam.")
 
-  def apply(self, model):
+  def apply(self, model, tiling):
+    requireTiling(tiling)
     diffusionModel = model.model.diffusion_model
     convolutionLayers(diffusionModel)
     downsampleLayers(diffusionModel)
@@ -95,7 +111,7 @@ class SeamlessTilingModel:
     previousWrapper = patched.model_options.get("model_function_wrapper")
 
     def wrapper(applyModel, arguments):
-      with circularPadding(diffusionModel):
+      with circularPadding(diffusionModel, tiling):
         if previousWrapper is not None:
           return previousWrapper(applyModel, arguments)
         return applyModel(arguments["input"], arguments["timestep"], **arguments["c"])
@@ -106,14 +122,16 @@ class SeamlessTilingModel:
 class SeamlessTilingVAE:
   @classmethod
   def INPUT_TYPES(cls):
-    return {"required": {"vae": ("VAE",)}}
+    return {"required": {"vae": ("VAE",), "tiling": (tilingModes, {"default": "both"})}}
 
   RETURN_TYPES = ("VAE",)
   FUNCTION = "apply"
   CATEGORY = "advanced/seamless"
-  DESCRIPTION = "A copy of the VAE that wraps at the image edges when it decodes or encodes; it refuses tiled coding."
+  DESCRIPTION = ("A copy of the VAE that wraps at the image edges (both axes, or across x only) when it decodes or "
+    "encodes; it refuses tiled coding.")
 
-  def apply(self, vae):
+  def apply(self, vae, tiling):
+    requireTiling(tiling)
     firstStageModel = vae.first_stage_model
     convolutionLayers(firstStageModel)
     downsampleLayers(firstStageModel)
@@ -123,11 +141,11 @@ class SeamlessTilingVAE:
     # The class methods run on the copy, so their out-of-memory fallback to tiled coding reaches the refusal below:
     # tiles that each wrap on themselves would leave seams inside the image.
     def decode(*arguments, **keywordArguments):
-      with circularPadding(firstStageModel):
+      with circularPadding(firstStageModel, tiling):
         return vaeClass.decode(patched, *arguments, **keywordArguments)
 
     def encode(*arguments, **keywordArguments):
-      with circularPadding(firstStageModel):
+      with circularPadding(firstStageModel, tiling):
         return vaeClass.encode(patched, *arguments, **keywordArguments)
     patched.decode = decode
     patched.encode = encode

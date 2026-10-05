@@ -8,7 +8,7 @@ is logged and counted.
 
 | Package | Role |
 |---|---|
-| `python/comfyuiClient` | The root layout (`toolingLayout.py`), the manifest (`toolingManifest.py`), status (`toolingStatus.py`), sync (`toolingSync.py`), the ComfyUI child (`comfyProcess.py`, `windowsProcesses.py`), its HTTP API (`comfyAPI.py`), graph builders (`workflowGraphs.py`), runs and job folders (`generationRuns.py`, `jobFolders.py`), image reading, alpha-weighted Lanczos, cover crops, and cutouts (max-channel or mask alpha, trimming, the contain fit, the push-pull bleed) (`imageOperations.py`), coin rim detection and the disc cut (`discDetection.py`), destination checks and atomic writes (`outputFiles.py`), contact sheets, icon reviews, and previews (`previewSheets.py`), the machine profile (`machineProfile.py`), and logging (`toolingLog.py`); no MCP imports |
+| `python/comfyuiClient` | The root layout (`toolingLayout.py`), the manifest (`toolingManifest.py`), status (`toolingStatus.py`), sync (`toolingSync.py`), the ComfyUI child (`comfyProcess.py`, `windowsProcesses.py`), its HTTP API (`comfyAPI.py`), graph builders (`workflowGraphs.py`), runs and job folders (`generationRuns.py`, `jobFolders.py`), image reading, alpha-weighted Lanczos, cover crops, and cutouts (max-channel or mask alpha, trimming, the contain fit, the push-pull bleed) (`imageOperations.py`), coin rim detection and the disc cut (`discDetection.py`), destination checks and atomic writes (`outputFiles.py`), contact sheets, icon reviews, and previews (`previewSheets.py`), texture measures, wrap-aware resizing, finishing to targets, the palette transfer, normal maps, and transition strips (`textureOperations.py`), each texture surface's framing and EQ targets (`textureSurfaces.py`), the machine profile (`machineProfile.py`), and logging (`toolingLog.py`); no MCP imports |
 | `python/comfyuiMcp` | The `comfyui` MCP server |
 | `customNodes/comfyuiMcpNodes` | The only custom nodes the server's ComfyUI loads: `SeamlessTilingModel` and `SeamlessTilingVAE` |
 
@@ -22,17 +22,21 @@ is logged and counted.
 | `stopComfyUI` | Stops the ComfyUI child now | `state` `stopped` with `pid`, `exitCode`, `uptimeSeconds`, or `notStarted` |
 | `describeNodes` | `/object_info` of 1-20 node classes, for writing a `runWorkflow` graph; starts ComfyUI | Each class's entry; an unknown class is refused by name |
 | `generateImages` | Makes images from 1-16 labelled prompts with `zImage` (Z-Image Turbo, text only) or `klein` (FLUX.2 klein 4B with 0-3 reference images), 1-8 variants each (16 images at most), every subject sharing each variant's seed | A contact sheet in prompt order (a row per prompt and a column per variant; with one variant, a grid of up to four columns), then `job`, `folder`, `model`, `seconds`, `images` (`label`, `seed`, `path`, `width`, `height`, `seconds`), `references` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`) |
+| `generateTextures` | Makes seamless textures with SDXL and seamless tiling from 1-16 labelled prompts, 1-8 variants each, for a `surface` (`ground`, `wall`, `roof`, `trim`) that sets the framing, the negative prompt, and the tiling: 1024x1024 tiling both ways, or for trim 1024x256 (or 1024x512) tiling across only; a prompt's `startImage` with `likeness` makes it image to image | A contact sheet of the textures at the finished size (a quarter) tiled, then `job`, `folder`, `surface`, `tiling`, `size`, `finishedSize`, `seconds`, `images` (`label`, `seed`, `path`, `width`, `height`, `seconds`, `startImage`, `likeness`, `seamRatios`, and `finished`: `brightness`, `contrast`, `saturation`, `largeScaleStd`, `octaveShares`, `medianFrequency`, plus `texelsPerUnit` and `featureSizeUnits` with `worldUnitsPerRepeat`), `reference` (EQ's medians) |
 | `cutMedallion` | Cuts a round coin out of an image into a square RGBA PNG icon (16-256 px), transparent outside the disc, written to 1-4 destinations | A review (the source with the cut circle drawn on it beside the icon at 20, 28, 32, 46, and 48 px on black and white, plus 32 px magnified), then `circle`, `residual`, `rimCoverage`, `size`, `bytes`, `destinations` |
-| `cutOut` | Cuts a subject out of an opaque image into an RGBA `.png` or `.webp`: alpha from the brightest channel over black (`maxChannel`) or from BiRefNet's mask (`backgroundRemoval`, in ComfyUI), trimmed to the subject, optionally contain-fitted into a box, centred or (`anchor=bottom`) standing on its bottom margin, optionally made binary, with the colour under transparency bled from the edge | A preview over dark, light, and a checkerboard, then `path`, `width`, `height`, `bytes`, `transparentShare`, `subjectBox`, `scale`, `blackPoint` (`maxChannel`), `job` and `mask` (`backgroundRemoval`) |
+| `cutOut` | Cuts a subject out of an opaque image into an RGBA `.png` or `.webp`: alpha from the brightest channel over black (`maxChannel`) or from BiRefNet's mask (`backgroundRemoval`, in ComfyUI), trimmed to the subject, optionally contain-fitted into a box, centred or (`anchor=bottom`) standing on its bottom margin, optionally made binary, with the colour under transparency bled from the edge | A preview over dark, light, and a checkerboard, then `path`, `width`, `height`, `bytes`, `transparentShare`, `opaqueShare` (alpha at least 0.5), `partialShare` (alpha between 0 and 1), `reference` (EQ's foliage cards), `subjectBox`, `scale`, `blackPoint` (`maxChannel`), `job` and `mask` (`backgroundRemoval`) |
 | `exportImage` | Crops an image to an exact size around a focus point and scales it down into `.png`, `.jpg`, or `.webp` with no metadata; refuses to upscale | A preview, then `path`, `width`, `height`, `bytes`, `scale` |
+| `finishTexture` | Finishes a generated texture into an 8-bit RGB PNG at a power-of-two size: wrap-aware Lanczos, then contrast with the large-scale shading held under a ceiling, brightness, and saturation, each target from an argument, from a `guide` of 1-16 of a zone's own textures (whose palette it also takes on), or from the surface's EQ medians | A tiled preview, then `path`, `width`, `height`, `bytes`, `seamRatios`, `brightness`, `contrast`, `saturation`, `largeScaleStd`, `octaveShares`, `medianFrequency`, `clippedShare`, `targets` (each `value` and `source`: `argument`, `guide`, or `eqgDefault`), `guide`, `palette`, `texelsPerUnit`, `featureSizeUnits`, `reference` |
+| `deriveNormalMap` | Derives a DirectX normal map from a finished diffuse the way EQ's own are made, from wrapped central differences of its luma, with the strength solved for an RMS tilt | A preview (the map tiled, and the diffuse lit through it from the top-left), then `path`, `width`, `height`, `bytes`, `strength`, `rmsXY`, `meanBlue`, `seamRatios`, `reference` |
+| `stitchTransition` | Stitches a one-way transition strip for zonewright's `paintTransition` from two finished textures of one size, pixel for pixel through a soft (EQG) or hard (classic) mask: the neighbour at the bottom, the own texture at the top; ground to ground, or ground to wall for a wall-foot strip | A preview (own, strip, neighbour, mask, each 3 across), then `path`, `width`, `height`, `bytes`, `seamRatios` (along, across), `pureShare`, `rampShare`, `borderLengthRatio`, `reference`, `paintTransition` (`worldUnitsPerRepeat`, `width`, `widthPerRepeat`) |
 | `reviewIcons` | Shows 1-10 icons at true pixel size: each of 1-8 sizes on each of 1-4 backgrounds, plus 32 px magnified | The PNG sheet, then `rows` (the paths) and `columns` |
 | `runWorkflow` | Runs an API-format graph (1-200 nodes) with 0-8 staged images; the fallback for what no tool covers. Output nodes other than `SaveImage`, `SaveImageAdvanced`, and `PreviewImage` are refused | A contact sheet, then `job`, `folder`, `promptID`, `outputs` (`nodeID`, `path`, `width`, `height`), `seconds`, `images` (`path`, `originalSize`, `preparedSize`, `scale`, `staged`); more than 40 saved files end in an error naming the job folder |
 
 Every tool refuses arguments it does not take, and refuses to run once the server's code changes on disk ("reconnect
 with /mcp to load it"). Tools that use ComfyUI or its install hold one lock; a call that finds it held reports
-`waiting for another comfyui call` and waits. The finishing tools (`cutMedallion`, `exportImage`, `reviewIcons`, and
-`cutOut` with `maxChannel`) run on the CPU, never start ComfyUI, and do not hold the lock; `cutOut` with
-`backgroundRemoval` holds it while BiRefNet makes the mask.
+`waiting for another comfyui call` and waits. The finishing tools (`cutMedallion`, `exportImage`, `reviewIcons`,
+`finishTexture`, `deriveNormalMap`, `stitchTransition`, and `cutOut` with `maxChannel`) run on the CPU, never start
+ComfyUI, and do not hold the lock; `cutOut` with `backgroundRemoval` holds it while BiRefNet makes the mask.
 
 ## Asset recipes
 
@@ -41,7 +45,11 @@ with /mcp to load it"). Tools that use ComfyUI or its install hold one lock; a c
 | Heritage medallion (whole coin) | `generateImages(klein, references=[todSheet.png])`, prompting one coin in the reference's style with the heritage's emblem, then `cutMedallion` into both gender folders of the icon pack (`race/male/<heritage>.png`, `race/female/<heritage>.png`) at 128 px, then `reviewIcons` beside the existing Throne of Destiny medallions cut the same way |
 | Hero art | `generateImages(zImage, width=1920, height=832)`, then `exportImage` to `.webp` at the size the site settles on |
 | Hall crystal | `generateImages(zImage, width=832, height=960)`, prompting "... isolated on pure black", then `cutOut(box=[440, 480], anchor=bottom, margin=10)`: `backgroundRemoval` for a painted crystal, whose dark heart must stay opaque, and `maxChannel` only for a subject that is all glow, since it makes everything dark translucent |
-| Foliage or cutout card | `generateImages(zImage)`, prompting "... on a plain flat gray background", then `cutOut(backgroundRemoval, box=[256, 256], anchor=bottom, alphaThreshold=0.5)` for zonewright's alpha-tested cutout material |
+| Foliage or cutout card | `generateImages(zImage)`, prompting "... on a plain flat gray background", then `cutOut(backgroundRemoval)` into a power-of-two `box`, as EQ's cards are: 256x256 (two thirds of them) or 512x512, 256x512 and 128x256 for tall plants. A ground-rooted plant takes `anchor=bottom, margin=0`, so it runs off the bottom edge; a branch or canopy card `anchor=center` with `margin` 2-6. Soft alpha is kept unless zonewright's alpha test needs `alphaThreshold=0.5`; `opaqueShare` should land in EQ's 0.13-0.61 (median 0.34) and `partialShare` near its 0.12. Other cutouts keep their own boxes (crystals 440x480) |
+| Ground pair with a transition | `generateTextures(surface=ground)` for each ground, 2-4 variants; `finishTexture(surface=ground, brightness=<material table>, worldUnitsPerRepeat=16)` at 256, or with a zone's textures as `guide`; `deriveNormalMap` on each; `stitchTransition(own, neighbor)` (soft, the EQG default) and `deriveNormalMap(tiling=horizontal)` on the strip. In zonewright: `createMaterial` for the three, `projectUVs` at the bases' repeat, and `paintTransition` with `worldUnitsPerRepeat` = the bases' repeat and `width` = repeat x strip height / strip width, which is the repeat itself for a square strip (16 and 16 for EQG ground) |
+| Building texture set | `generateTextures` per surface (`wall`, `roof`, `trim`), with the zone's own building textures (below) as `startImage` where a texture should keep their layout, then `finishTexture` with the same textures as `guide` at the zone's own sizes (256x256 walls and roofs, 256x64 or 256x128 trims), `deriveNormalMap` on each (`tiling=horizontal` for trims), and `stitchTransition(own=<wall or foundation>, neighbor=<street ground>)` for a wall-foot strip, ground at the bottom, as EQG's are |
+| Unique building pieces (doors, windows, shop fronts, signs) | Not tiling textures: `generateImages(klein, references=[up to three of the zone's textures])` for the zone's style, or `zImage`, prompting one straight-on piece filling the frame; `exportImage` to power-of-two sizes (a door 128x256, a window 128x128 or 256x256); a hanging sign generated "... on a plain flat gray background" and `cutOut(backgroundRemoval, box=[256, 128])` for its alpha |
+| A zone's guide textures | zonewright's `findAssets` (kind texture, zone, and a need such as "plaster wall") lists a zone's textures with their uses; `getAsset` gives each one's `file`, the extracted DDS or BMP under `%LOCALAPPDATA%\zonewright\catalog\textures\<sha256[:12]>\`, which Pillow reads. Pass those paths as `guide` (opaque, any size; palette BMPs are read too) and, for tiling ones with the right aspect, as `startImage` |
 | Concept or reference art | `generateImages(zImage)`, or `generateImages(klein)` with the owner's references |
 
 ## Tooling
@@ -197,11 +205,13 @@ ComfyUI starts on the first call that needs it, as a child of this server:
 
 ### Custom nodes
 
-`customNodes\comfyuiMcpNodes` holds `seamlessTiling` v2. `SeamlessTilingModel(model)` returns a clone whose sampling
-runs inside circular padding: every padded `Conv2d` of the diffusion model gets an instance `_conv_forward` that pads
-circularly, for the duration of that sampling call only. `SeamlessTilingVAE(vae)` returns a copy whose `decode` and
-`encode` do the same on the VAE; the encoder's `Downsample` layers, which pad right and bottom with zeros by hand before
-an unpadded stride-2 `Conv2d`, get an instance `forward` that pads circularly instead. Its tiled coding methods raise
+`customNodes\comfyuiMcpNodes` holds `seamlessTiling` v2. `SeamlessTilingModel(model, tiling)` returns a clone whose
+sampling runs inside circular padding: every padded `Conv2d` of the diffusion model gets an instance `_conv_forward`
+that pads circularly, for the duration of that sampling call only. `SeamlessTilingVAE(vae, tiling)` returns a copy whose
+`decode` and `encode` do the same on the VAE; the encoder's `Downsample` layers, which pad right and bottom with zeros
+by hand before an unpadded stride-2 `Conv2d`, get an instance `forward` that pads circularly instead. `tiling` is
+`both` (the default) or `horizontal`, which pads circularly across x and with zeros down y, for trims that repeat
+along their length only. Its tiled coding methods raise
 `tiled VAE coding breaks seamless tiling; lower the size` (ComfyUI falls back to tiled coding when it runs out of
 memory, and tiles that each wrap on themselves leave seams). A model given `SeamlessTilingModel` twice is refused when
 it samples: `seamless tiling is already active on this model`. Nothing shared changes outside a call, so ComfyUI's
@@ -312,6 +322,102 @@ On this workstation (RTX 2080 Ti, ComfyUI 0.38.0) both candidates loaded fp16 we
 | `exportImage` preview | JPEG q90, at most 1024 px | |
 | `cutOut` preview | JPEG q90, at most 1024 px: the cutout over dark, light, and a checkerboard | 440x480 crystals: 55-73 KB of base64 |
 
+## Textures
+
+### Generation
+
+`generateTextures` runs the tiled SDXL graph (`dpmpp_2m`, Karras, 30 steps, cfg 6.5 by default) at 1024 px wide, since
+a 4x wrap-aware downsample to 256 puts SDXL's 20-60 px features at EQ's 5-15 px. Each surface puts its framing before
+the prompt and has its own default negative prompt (all of them: seams, border, frame, text, watermark, perspective,
+vanishing point, horizon, uneven lighting, gradient, vignette, cast shadows, specular highlights):
+
+| Surface | Framing | Negative adds | Tiling | Size, finished size |
+|---|---|---|---|---|
+| `ground` | orthographic top-down view, flat even diffuse lighting, uniform fine detail | large objects, single focal object | both | 1024x1024, 256x256 |
+| `wall` | straight-on front elevation of a flat wall surface | windows, doors, people, plants, sky, ground, roof | both | 1024x1024, 256x256 |
+| `roof` | straight-on view of a roof covering laid in even horizontal rows | sky, chimney, gutter, walls, windows | both | 1024x1024, 256x256 |
+| `trim` | a horizontal architectural band running left to right, straight-on | sky, walls, windows, people | horizontal | 1024x256, 256x64 (`aspect=2:1`: 1024x512, 256x128) |
+
+`tiling` overrides the surface's. A `startImage` must tile where the texture tiles and have the generation's aspect; it
+is wrap-resized (Lanczos) to the generation size, staged like a reference, encoded through `SeamlessTilingVAE`, and
+sampled from at denoise 1 - `likeness` (0.5 by default), so the result keeps its layout and still tiles. A texture
+whose seam ratio (zonewright's measure, on the generated image) is over 1.5 on an axis it tiles fails the call, naming
+each one; its files stay in the job folder. The returned measures are taken on the wrap-downsample to the finished
+size, next to EQ's medians for the surface.
+
+### Finishing
+
+`finishTexture` takes a source whose sides are powers of two and that tiles where its surface (or `tiling`) says, and:
+
+1. wrap-resizes it (Lanczos, the tiling axes padded by wrapping) to `width` and the height that keeps its aspect;
+2. with a `guide`, maps its colours onto the guides': the Monge-Kantorovich linear transfer (Pitié and Kokaram 2007),
+   the affine map in CIELAB (D65) that gives the texture the guides' pooled mean and covariance while moving its
+   colours least;
+3. sets the contrast (luma deviation) and holds the large-scale deviation (luma blurred with wrap at sigma = short
+   side / 16) at or under `largeScaleStd`, alternating the two until both hold, since EQ's textures carry almost no
+   large-scale shading;
+4. shifts luma to the brightness, then scales chroma (luma kept) to the mean HSV saturation.
+
+Every step changes luma by the same amount in each channel or scales chroma around luma, so contrast, brightness, and
+saturation hold exactly before the 8-bit write. Targets come from the argument if given, else the guides (the median of
+each over the guides, each guide measured the same way after a wrap-downsample to the finished long side if larger),
+else the surface's defaults (`eqgDefault`); brightness has no default, since it belongs to the material. A result
+that pushes more than 1% of channel values out of range, or that does not tile, is refused.
+
+### Texture targets
+
+EQ's medians, measured by `textureOperations.measureTexture` on the extracted textures behind zonewright's committed
+catalog (`catalog\measured\zone_*.json`; a texture at most 256 px on its long side, larger ones wrap-downsampled):
+ground is solid, mostly flat zone geometry (at least 60% flat, 1% of the zone's area, under 20% on objects), walls are
+square textures that tile and lie at least 80% on vertical faces, roofs are square tiling textures named roof, shingle,
+or thatch on at least 50% sloped faces, and trims are textures at least twice as wide as tall that tile across only and
+lie at least 60% on vertical faces; each used on at least 0.05% of a zone's textured area and opaque.
+
+| Surface | Textures | Brightness | Contrast | Saturation | largeScaleStd | Median frequency | Defaults (contrast, saturation, largeScaleStd) |
+|---|---|---|---|---|---|---|---|
+| ground (EQG) | 150 | 0.32 stored, 0.25 effective | 0.058 | 0.297 | 0.010 | 29.6 | 0.07, 0.297, 0.014 (the texture survey's EQG ground) |
+| wall (EQG) | 394 | 0.334 | 0.079 | 0.272 | 0.0187 | 21.2 | the medians |
+| roof (EQG) | 17 | 0.276 | 0.092 | 0.302 | 0.0138 | 17.0 | the medians |
+| trim (both eras; EQG has only 8) | 44 | 0.281 | 0.113 | 0.136 | 0.0395 | 11.8 | the medians |
+
+Classic for comparison: ground 316 (contrast 0.072, largeScaleStd 0.016), walls 870 (0.102, 0.029), roofs 35 (0.101,
+0.026, median frequency 7: big shingles). zonewright exports `Opaque_MaxCB1`, which multiplies the diffuse by no
+coverage map, so a diffuse carries its final brightness: the effective one, about 0.78 of the stored EQG value under
+MPL coverage.
+
+Brightness by material without a guide (classic ground, and EQ's effective median 0.25):
+
+| Material | Brightness |
+|---|---|
+| Grass | 0.20-0.28 |
+| Dirt, mud | 0.13-0.34 |
+| Rock, cobbles | 0.16-0.35 |
+| Sand | 0.52-0.54 |
+| Snow | 0.76 |
+| Walls, roofs, trims | the medians above, or a guide |
+
+### Normal maps
+
+`deriveNormalMap` builds n = normalize(-k dL/dx, -k dL/dy, 1) from the sRGB luma L (0.299, 0.587, 0.114), optionally
+blurred with wrap, with central differences that wrap on the tiling axes (one-sided at the top and bottom rows for
+`tiling=horizontal`), and stores it as n * 0.5 + 0.5 in 8-bit RGB with blue: the DirectX convention (green points down
+the image) that 4120 of 4322 EQ normal maps pass. k is bisected so the RMS of the unit normals' x and y is `rmsTilt`
+(0.13, EQG ground's 0.12/0.14); EQ's own k has median 7 (p10-p90 2.3-16.7). A diffuse that needs k outside 1-40 is
+refused as too flat or too busy.
+
+### Transition strips
+
+`stitchTransition` stitches the two textures pixel for pixel, unshifted, as EQ's strips are: mask 1 is the own texture
+(the top rows, away from the border), 0 the neighbour (the bottom rows, on the border, which zonewright's export puts at
+the strip's last file row). The border runs at `boundary` of the height from the bottom along a curve of integer
+frequencies 1 to width / 4 with seeded phases, so it repeats exactly across the width, scaled to wander up to `wander`.
+`soft` (EQG) ramps across `ramp` of the height with per-pixel grain (half smooth wrapping noise, half white noise)
+inside the ramp, which leaves about 10% of the ramp's pixels pure, as EQG's 3-31%; `hard` (classic) cuts a ragged
+border (amplitude f^-0.5) with a 2 px smoothstep fringe. The last 1/16 of the rows at each edge are pure, so the band
+(boundary +- wander +- half the ramp or fringe) must stay inside them. Ground to ground is a ground transition;
+ground as neighbour and a wall or foundation as own is a wall-foot strip, ground at the bottom and wall at the top, as
+every EQG wall-foot strip measured is.
+
 ## Runs and job folders
 
 - A call queues all its prompts up front under its own prompt IDs (UUIDs), then follows them in order with
@@ -393,8 +499,9 @@ python -m venv .venv
 Tier-1 tests need no GPU: real files, a real 7z built with System32's `tar.exe`, real child processes in a Job Object
 (a fake portable whose interpreter is Python's own venv launcher and whose `main.py` is a stub serving recorded
 ComfyUI 0.38 payloads, which completes queued prompts (at once, or after 3 s in progress for the lock and cancel
-tests) by writing solid PNGs, or for a background removal a mask of
-the loaded image's middle), synthetic coins of known geometry for the rim detection and the finishing tools, synthetic
+tests) by writing solid PNGs, for a seamless tiling graph striped textures that wrap where the graph tiles, or for a
+background removal a mask of the loaded image's middle), synthetic textures (noise and waves that wrap exactly) for
+the texture maths and tools, synthetic coins of known geometry for the rim detection and the finishing tools, synthetic
 emissive and masked subjects for the cutouts (the max-channel round trip, the trim and fit, the bleed), and the real
 registry. Network peers are replaced by local HTTP servers on 127.0.0.1, for
 download retries and for ComfyUI's job API; the run and profiler tests also replace the ComfyUI child with a stand-in
@@ -410,8 +517,9 @@ Tier-2 tests run the real server on the real install and GPU: startup and stop, 
 restart, cancelling, `runWorkflow` counting and image staging, `generateImages` (zImage variants, the same seed giving
 identical pixels after `stopComfyUI`, and klein with a 95x94 reference staged by content), the seam trio (the tiled SDXL graph tiles, the same graph
 without the nodes does not, and tiling again still does), the seamless encode (a VAE round trip of a wrapping texture
-misses its edges no more than its interior, while the plain encoder misses them more), the tiled-decoding refusal,
-and `cutOut` with `backgroundRemoval` (BiRefNet's mask of a red disc on white within IoU 0.98 of the disc; measured
+misses its edges no more than its interior, while the plain encoder misses them more), horizontal tiling at 1024x256
+(seam across at most 1.5), `generateTextures` from text and from a start image (seams at most 1.5), the
+tiled-decoding refusal, and `cutOut` with `backgroundRemoval` (BiRefNet's mask of a red disc on white within IoU 0.98 of the disc; measured
 0.9996, and the cutout follows the mask pixel for pixel). They need `comfyuiRoot`, every pin installed, a machine profile, and no other ComfyUI running; their outputs
 land in `<root>\ComfyUI\output\mcp`.
 

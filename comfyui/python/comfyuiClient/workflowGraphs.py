@@ -58,16 +58,26 @@ def kleinGraph(modelFiles, prompt, referenceImages, width, height, seed, steps, 
   }
 
 
-def sdxlTextureGraph(modelFiles, prompt, negativePrompt, size, seed, steps, guidanceScale, filenamePrefix):
-  return {
+def sdxlTextureGraph(modelFiles, prompt, negativePrompt, size, tiling, seed, steps, guidanceScale, filenamePrefix,
+    startImage=None, denoise=1.0):
+  """size is (width, height); tiling is both or horizontal; startImage, an input-folder name, makes it image to image."""
+  width, height = size
+  graph = {
     "checkpoint": node("CheckpointLoaderSimple", ckpt_name=modelFiles["sdxlBase"]),
-    "tileModel": node("SeamlessTilingModel", model=["checkpoint", 0]),
-    "tileVAE": node("SeamlessTilingVAE", vae=["checkpoint", 2]),
+    "tileModel": node("SeamlessTilingModel", model=["checkpoint", 0], tiling=tiling),
+    "tileVAE": node("SeamlessTilingVAE", vae=["checkpoint", 2], tiling=tiling),
     "positive": node("CLIPTextEncode", clip=["checkpoint", 1], text=prompt),
     "negative": node("CLIPTextEncode", clip=["checkpoint", 1], text=negativePrompt),
-    "latent": node("EmptyLatentImage", width=size, height=size, batch_size=1),
+  }
+  if startImage is None:
+    graph["latent"] = node("EmptyLatentImage", width=width, height=height, batch_size=1)
+  else:
+    graph["load"] = node("LoadImage", image=startImage)
+    graph["latent"] = node("VAEEncode", pixels=["load", 0], vae=["tileVAE", 0])
+  return graph | {
     "sampler": node("KSampler", model=["tileModel", 0], seed=seed, steps=steps, cfg=guidanceScale, sampler_name="dpmpp_2m",
-      scheduler="karras", positive=["positive", 0], negative=["negative", 0], latent_image=["latent", 0], denoise=1.0),
+      scheduler="karras", positive=["positive", 0], negative=["negative", 0], latent_image=["latent", 0],
+      denoise=denoise),
     "decode": node("VAEDecode", samples=["sampler", 0], vae=["tileVAE", 0]),
     "save": node("SaveImage", images=["decode", 0], filename_prefix=filenamePrefix),
   }
@@ -94,7 +104,8 @@ def requiredNodeClasses():
   graphs = [
     zImageGraph(sampleFiles, "sample", 512, 512, 0, 8, "sample"),
     kleinGraph(sampleFiles, "sample", ["sample.png"], 512, 512, 0, 4, "sample"),
-    sdxlTextureGraph(sampleFiles, "sample", "sample", 512, 0, 10, 6.5, "sample"),
+    sdxlTextureGraph(sampleFiles, "sample", "sample", (512, 512), "both", 0, 10, 6.5, "sample"),
+    sdxlTextureGraph(sampleFiles, "sample", "sample", (512, 512), "both", 0, 10, 6.5, "sample", "sample.png", 0.5),
     backgroundRemovalGraph(sampleFiles, "sample.png", (512, 512), "sample"),
   ]
   return sorted({entry["class_type"] for graph in graphs for entry in graph.values()})

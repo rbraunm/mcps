@@ -170,3 +170,19 @@ def imagePreview(rgba):
   for index, panel in enumerate(panels):
     sheet.paste(panel, (index * (size[0] + reviewGap), 0))
   return imageOperations.encodeImage(sheet, "JPEG", previewJPEGQuality)
+
+
+def panelsPreview(panels, isVertical):
+  """A JPEG of RGB float panels laid out down or across with gaps, scaled to at most 1024 px and never enlarged."""
+  images = [imageOperations.toImage(panel) for panel in panels]
+  if isVertical:
+    size = (max(image.width for image in images), sum(image.height for image in images) + reviewGap * (len(images) - 1))
+  else:
+    size = (sum(image.width for image in images) + reviewGap * (len(images) - 1), max(image.height for image in images))
+  sheet = Image.new("RGB", size, sheetBackground)
+  offset = 0
+  for image in images:
+    sheet.paste(image, (0, offset) if isVertical else (offset, 0))
+    offset += (image.height if isVertical else image.width) + reviewGap
+  sheet.thumbnail((previewLongEdge, previewLongEdge), Image.Resampling.LANCZOS)
+  return imageOperations.encodeImage(sheet, "JPEG", previewJPEGQuality)

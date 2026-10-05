@@ -15,10 +15,10 @@ import numpy
 from mcp import Client, StdioServerParameters
 from PIL import Image
 
-from comfyuiClient import toolingLayout, toolingManifest, toolingStatus, windowsProcesses, workflowGraphs
+from comfyuiClient import textureOperations, toolingLayout, toolingManifest, toolingStatus, windowsProcesses, \
+  workflowGraphs
 
-seamPercentile = 90
-tilingSeamRatio = 1.5
+tilingSeamRatio = textureOperations.tilingSeamRatio
 callTimeoutSeconds = 1800
 edgeBorderPixels = 4
 edgeInteriorMargin = 64
@@ -52,21 +52,9 @@ def requireLiveConditions():
     raise RuntimeError(f"the live tests refuse to run while a ComfyUI runs: {running}")
 
 
-def seamRatios(rgb):
-  """zonewright's seam measure: how much opposite edges differ, across x then y, against the 90th percentile of how
-  much neighbouring columns (rows) differ inside the image."""
-  ratios = []
-  for axis in (1, 0):
-    neighbors = numpy.abs(numpy.diff(rgb, axis=axis)).mean(axis=(0 if axis == 1 else 1, 2))
-    typical = float(numpy.percentile(neighbors, seamPercentile))
-    edge = float(numpy.abs(numpy.take(rgb, 0, axis=axis) - numpy.take(rgb, -1, axis=axis)).mean())
-    ratios.append(round(edge / typical, 2) if typical > 1e-6 else None)
-  return ratios
-
-
 def imageSeamRatios(path):
   with Image.open(path) as image:
-    return seamRatios(numpy.asarray(image.convert("RGB"), dtype=numpy.float64) / 255)
+    return textureOperations.seamRatios(numpy.asarray(image.convert("RGB"), dtype=numpy.float64) / 255)
 
 
 def edgeErrorRatios(sourcePath, outputPath):
@@ -96,7 +84,7 @@ def roundTripWorkflow(isTiledEncode):
   node = workflowGraphs.node
   return {
     "checkpoint": node("CheckpointLoaderSimple", ckpt_name=modelFiles["sdxlBase"]),
-    "tileVAE": node("SeamlessTilingVAE", vae=["checkpoint", 2]),
+    "tileVAE": node("SeamlessTilingVAE", vae=["checkpoint", 2], tiling="both"),
     "load": node("LoadImage", image="$image0"),
     "encode": node("VAEEncode", pixels=["load", 0], vae=["tileVAE", 0] if isTiledEncode else ["checkpoint", 2]),
     "decode": node("VAEDecode", samples=["encode", 0], vae=["tileVAE", 0]),
@@ -104,10 +92,10 @@ def roundTripWorkflow(isTiledEncode):
   }
 
 
-def textureWorkflow(seed, isTiled, size=1024, steps=20):
+def textureWorkflow(seed, isTiled, size=(1024, 1024), steps=20, tiling="both"):
   graph = workflowGraphs.sdxlTextureGraph(modelFiles, "seamless tileable texture of mossy cobblestones, top-down, even "
-    "lighting", "seams, border, frame, text, watermark, perspective, horizon, strong shadows, vignette", size, seed, steps,
-    6.5, "replacedByRunWorkflow")
+    "lighting", "seams, border, frame, text, watermark, perspective, horizon, strong shadows, vignette", size, tiling,
+    seed, steps, 6.5, "replacedByRunWorkflow")
   if isTiled:
     return graph
   del graph["tileModel"], graph["tileVAE"]

@@ -120,11 +120,12 @@ class WorkflowGraphsTests(unittest.TestCase):
         self.assertEqual(graphProblems(kleinGraph(referenceCount)), [])
 
   def testSDXLTextureGraphTilesTheModelAndVAEAndIsValid(self):
-    graph = workflowGraphs.sdxlTextureGraph(modelFiles, "cobblestones", "seams", 1024, 9, 30, 6.5, "mcp/job/cobble-9")
+    graph = workflowGraphs.sdxlTextureGraph(modelFiles, "cobblestones", "seams", (1024, 1024), "both", 9, 30, 6.5,
+      "mcp/job/cobble-9")
     self.assertEqual(graph, {
       "checkpoint": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "sd_xl_base_1.0.safetensors"}},
-      "tileModel": {"class_type": "SeamlessTilingModel", "inputs": {"model": ["checkpoint", 0]}},
-      "tileVAE": {"class_type": "SeamlessTilingVAE", "inputs": {"vae": ["checkpoint", 2]}},
+      "tileModel": {"class_type": "SeamlessTilingModel", "inputs": {"model": ["checkpoint", 0], "tiling": "both"}},
+      "tileVAE": {"class_type": "SeamlessTilingVAE", "inputs": {"vae": ["checkpoint", 2], "tiling": "both"}},
       "positive": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["checkpoint", 1], "text": "cobblestones"}},
       "negative": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["checkpoint", 1], "text": "seams"}},
       "latent": {"class_type": "EmptyLatentImage", "inputs": {"width": 1024, "height": 1024, "batch_size": 1}},
@@ -134,6 +135,20 @@ class WorkflowGraphsTests(unittest.TestCase):
       "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["sampler", 0], "vae": ["tileVAE", 0]}},
       "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "mcp/job/cobble-9"}},
     })
+    self.assertEqual(graphProblems(graph), [])
+
+  def testSDXLTextureGraphFromAStartImageEncodesItThroughTheTilingVAEAndDenoisesPartWay(self):
+    graph = workflowGraphs.sdxlTextureGraph(modelFiles, "a cornice", "seams", (1024, 256), "horizontal", 4, 30, 6.5,
+      "mcp/job/cornice-4", "mcp/start.png", 0.6)
+    self.assertEqual({nodeID: graph[nodeID] for nodeID in ("tileModel", "tileVAE", "load", "latent")}, {
+      "tileModel": {"class_type": "SeamlessTilingModel", "inputs": {"model": ["checkpoint", 0], "tiling": "horizontal"}},
+      "tileVAE": {"class_type": "SeamlessTilingVAE", "inputs": {"vae": ["checkpoint", 2], "tiling": "horizontal"}},
+      "load": {"class_type": "LoadImage", "inputs": {"image": "mcp/start.png"}},
+      "latent": {"class_type": "VAEEncode", "inputs": {"pixels": ["load", 0], "vae": ["tileVAE", 0]}},
+    })
+    self.assertEqual((graph["sampler"]["inputs"]["latent_image"], graph["sampler"]["inputs"]["denoise"], sorted(graph)),
+      (["latent", 0], 0.6, ["checkpoint", "decode", "latent", "load", "negative", "positive", "sampler", "save",
+      "tileModel", "tileVAE"]))
     self.assertEqual(graphProblems(graph), [])
 
   def testBackgroundRemovalGraphSavesTheMaskRaisedHalfALevelAsAnImageAndIsValid(self):
@@ -173,7 +188,7 @@ class WorkflowGraphsTests(unittest.TestCase):
   def testModelKeysOfAGraphAreThePinsItLoads(self):
     self.assertEqual([workflowGraphs.modelKeysOf(graph, manifest["models"]) for graph in (
       workflowGraphs.zImageGraph(modelFiles, "a", 512, 512, 1, 8, "p"), kleinGraph(1),
-      workflowGraphs.sdxlTextureGraph(modelFiles, "a", "b", 512, 1, 10, 6.5, "p"),
+      workflowGraphs.sdxlTextureGraph(modelFiles, "a", "b", (512, 512), "both", 1, 10, 6.5, "p"),
       workflowGraphs.backgroundRemovalGraph(modelFiles, "mcp/source.png", (64, 64), "p"))], [
       ["flux1VAE", "qwen3TextEncoder", "zImageTurbo"], ["flux2VAE", "klein4B", "qwen3TextEncoder"], ["sdxlBase"],
       ["birefnet"]])

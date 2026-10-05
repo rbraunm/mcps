@@ -51,9 +51,10 @@ class LiveStartupTests(unittest.TestCase):
       statusAfterStop = server.call("getToolingStatus")[1]["process"]
     print(f"\nfirst call with a ComfyUI start: {startSeconds:.1f} s; stopComfyUI after {stopped['uptimeSeconds']} s")
     self.assertEqual((isError, progress), (False, [startingMessage]))
+    tiling = [["both", "horizontal"], {"default": "both"}]
     self.assertEqual({name: (entry["python_module"], entry["input"]) for name, entry in described.items()}, {
-      "SeamlessTilingModel": ("custom_nodes.comfyuiMcpNodes", {"required": {"model": ["MODEL"]}}),
-      "SeamlessTilingVAE": ("custom_nodes.comfyuiMcpNodes", {"required": {"vae": ["VAE"]}}),
+      "SeamlessTilingModel": ("custom_nodes.comfyuiMcpNodes", {"required": {"model": ["MODEL"], "tiling": tiling}}),
+      "SeamlessTilingVAE": ("custom_nodes.comfyuiMcpNodes", {"required": {"vae": ["VAE"], "tiling": tiling}}),
     })
     self.assertEqual((status["process"]["state"], status["process"]["launchFlags"], status["process"]["customNodesCurrent"],
       status["machineProfile"]["state"]), ("running", profile["launchFlags"], True, "current"))
@@ -94,6 +95,20 @@ class LiveSeamlessTilingTests(unittest.TestCase):
     self.assertLessEqual(max(tiledAgain["seams"]), tilingSeamRatio)
 
 
+  def testHorizontalTilingWrapsAcrossOnly(self):
+    graph = textureWorkflow(54, True, size=(1024, 256), tiling="horizontal")
+    with LiveServer() as server:
+      started = time.monotonic()
+      isError, result, _, _ = server.call("runWorkflow", {"workflow": graph})
+      seconds = time.monotonic() - started
+    if isError:
+      self.fail(result)
+    [output] = result["outputs"]
+    seams = imageSeamRatios(output["path"])
+    print(f"\nhorizontal tiling at 1024x256: seams {seams}, {seconds:.1f} s, {output['path']}")
+    self.assertEqual((output["width"], output["height"]), (1024, 256))
+    self.assertLessEqual(seams[0], tilingSeamRatio)
+
   def testEncodingThroughTheSeamlessVAEMissesTheEdgesNoMoreThanTheInteriorAndThePlainVAEMissesThemMore(self):
     folder = Path(tempfile.mkdtemp())
     self.addCleanup(shutil.rmtree, folder)
@@ -116,7 +131,7 @@ class LiveSeamlessTilingTests(unittest.TestCase):
     node = workflowGraphs.node
     workflow = {
       "vae": node("VAELoader", vae_name=liveFixtures.modelFiles["flux1VAE"]),
-      "tileVAE": node("SeamlessTilingVAE", vae=["vae", 0]),
+      "tileVAE": node("SeamlessTilingVAE", vae=["vae", 0], tiling="both"),
       "latent": node("EmptySD3LatentImage", width=512, height=512, batch_size=1),
       "decode": node("VAEDecodeTiled", samples=["latent", 0], vae=["tileVAE", 0], tile_size=512, overlap=64,
         temporal_size=64, temporal_overlap=8),
@@ -205,6 +220,36 @@ class LiveGenerationTests(unittest.TestCase):
       "scale": 10.779, "staged": f"mcp/{hashlib.sha256(stagedPath.read_bytes()).hexdigest()[:16]}.png"})
     self.assertEqual((queuedGraph["load0"]["inputs"]["image"], savedSize, (image["width"], image["height"])),
       (reference["staged"], (512, 512), (512, 512)))
+
+
+class LiveTextureTests(unittest.TestCase):
+  def testGenerateTexturesFromTextAndFromAStartImageTile(self):
+    folder = Path(tempfile.mkdtemp())
+    self.addCleanup(shutil.rmtree, folder)
+    startPath = folder / "periodic.png"
+    liveFixtures.periodicTexture(256, 11).save(startPath)
+    calls = [("text", {"surface": "ground", "prompts": [{"label": "cobble", "prompt": "worn grey cobblestones with "
+      "moss in the joints"}], "variants": 1, "seed": 61, "worldUnitsPerRepeat": 16}),
+      ("startImage", {"surface": "wall", "prompts": [{"label": "plaster", "prompt": "rough whitewashed plaster wall",
+      "startImage": str(startPath), "likeness": 0.5}], "variants": 1, "seed": 62})]
+    results = {}
+    with LiveServer() as server:
+      for name, arguments in calls:
+        started = time.monotonic()
+        isError, result, imageCount, _ = server.call("generateTextures", arguments)
+        if isError:
+          self.fail(result)
+        results[name] = (result, imageCount, time.monotonic() - started)
+    for name, (result, _, seconds) in results.items():
+      [image] = result["images"]
+      print(f"\ngenerateTextures {name}: {seconds:.1f} s ({image['seconds']} s in ComfyUI), seams {image['seamRatios']}, "
+        f"finished {image['finished']}, {image['path']}")
+    for name, (result, imageCount, _) in results.items():
+      [image] = result["images"]
+      self.assertEqual((imageCount, image["width"], image["height"], result["finishedSize"]), (1, 1024, 1024,
+        [256, 256]))
+      self.assertLessEqual(max(image["seamRatios"]), tilingSeamRatio)
+    self.assertEqual(results["startImage"][0]["images"][0]["startImage"], str(startPath))
 
 
 class LiveRunWorkflowImageTests(unittest.TestCase):
