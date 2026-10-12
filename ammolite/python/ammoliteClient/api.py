@@ -67,6 +67,9 @@ class AmmoliteSession:
   def listServers(self):
     return self.call("GET", "/servers")["servers"]
 
+  def renameServer(self, server, name):
+    return self.call("PUT", f"/servers/{quote(server, safe='')}/name", json={"name": name})
+
   def instructions(self, server):
     return self.call("GET", f"/servers/{quote(server, safe='')}/instructions")["instructions"]
 

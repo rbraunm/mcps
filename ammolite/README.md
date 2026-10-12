@@ -17,6 +17,7 @@ site as the token's admin.
 | `uploadPackageVersion` | `POST /packages/<name>/versions` | uploads a file on this workstation as the package's newest version |
 | `deletePackageVersion` | `DELETE /packages/<name>/versions/<version>` | removes a version and its file |
 | `listServers` | `GET /servers` | every server with the packages attached to it |
+| `renameServer` | `PUT /servers/<name>/name` | renames a server |
 | `getServerInstructions` | `GET /servers/<name>/instructions` | a server's connection instructions (Markdown) |
 | `setServerInstructions` | `PUT /servers/<name>/instructions` | replaces them |
 | `attachPackage` | `PUT /servers/<name>/packages/<package>` | offers a package on a server's page |

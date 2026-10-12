@@ -61,6 +61,12 @@ def listServers() -> list[dict]:
 
 
 @server.tool()
+def renameServer(server: str, name: str) -> dict:
+  """Renames a server on the site (its world page, its listing, and what the API calls it)."""
+  return callSite(lambda session: session.renameServer(server, name))
+
+
+@server.tool()
 def getServerInstructions(server: str) -> str:
   """A server's connection instructions, the Markdown its page shows players beside its downloads."""
   return callSite(lambda session: session.instructions(server))

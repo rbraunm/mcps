@@ -78,6 +78,13 @@ class TestCalls(unittest.TestCase):
     client.instructions("Gates of Qeynos")
     self.assertEqual(urlsplit(transport.requests[0].url).path, "/api/admin/servers/Gates%20of%20Qeynos/instructions")
 
+  def testARenameSendsTheNewNameAsJSON(self):
+    client, transport = session([(200, {"renamed": {"from": "Nightseye", "to": "Khorium"}})])
+    client.renameServer("Nightseye", "Khorium")
+    self.assertEqual((transport.requests[0].method, urlsplit(transport.requests[0].url).path),
+                     ("PUT", "/api/admin/servers/Nightseye/name"))
+    self.assertEqual(json.loads(transport.bodies[0]), {"name": "Khorium"})
+
   def testInstructionsAreSentAsJSON(self):
     client, transport = session([(200, {"server": "Fordite", "instructions": "## Install\n"})])
     client.setInstructions("Fordite", "## Install\n")
