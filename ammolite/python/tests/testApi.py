@@ -95,6 +95,12 @@ class TestCalls(unittest.TestCase):
     self.assertEqual(json.loads(transport.bodies[0]),
                      {"name": "everquest-peridot", "label": "EverQuest for Peridot", "category": "Client Files"})
 
+  def testADeleteNamesThePackageInThePath(self):
+    client, transport = session([(200, {"deleted": {"package": "wow-1.12.1-pristine", "versions": 1}})])
+    self.assertEqual(client.deletePackage("wow-1.12.1-pristine"), {"deleted": {"package": "wow-1.12.1-pristine", "versions": 1}})
+    self.assertEqual((transport.requests[0].method, urlsplit(transport.requests[0].url).path),
+                     ("DELETE", "/api/admin/packages/wow-1.12.1-pristine"))
+
   def testInstructionsAreSentAsJSON(self):
     client, transport = session([(200, {"server": "Fordite", "instructions": "## Install\n"})])
     client.setInstructions("Fordite", "## Install\n")

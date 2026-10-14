@@ -15,6 +15,7 @@ site as the token's admin.
 |---|---|---|
 | `listPackages` | `GET /packages` | every package with its versions (file, size, SHA-256, source commit, download URL) and servers |
 | `createPackage` | `POST /packages` | creates an empty package with its label in an existing category |
+| `deletePackage` | `DELETE /packages/<name>` | deletes a package with its versions and files; refused while a server offers it |
 | `uploadPackageVersion` | `POST /packages/<name>/versions` | uploads a file on this workstation as the package's newest version |
 | `deletePackageVersion` | `DELETE /packages/<name>/versions/<version>` | removes a version and its file |
 | `listServers` | `GET /servers` | every server with the packages attached to it |

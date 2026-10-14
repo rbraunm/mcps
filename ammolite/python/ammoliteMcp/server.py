@@ -48,6 +48,13 @@ def createPackage(name: str, label: str, category: str) -> dict:
 
 
 @server.tool()
+def deletePackage(name: str) -> dict:
+  """Deletes a package with all its versions and their files. The site refuses while any server offers it; detach it
+  from those servers first."""
+  return callSite(lambda session: session.deletePackage(name))
+
+
+@server.tool()
 def uploadPackageVersion(package: str, version: str, filePath: str, fileName: str) -> dict:
   """Uploads a file on this workstation as a new version of a package; it becomes the newest version servers offer.
   version: letters and digits joined by dots, hyphens or underscores, such as 2026.10.11. fileName: the name players

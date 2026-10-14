@@ -56,6 +56,9 @@ class AmmoliteSession:
   def createPackage(self, name, label, category):
     return self.call("POST", "/packages", json={"name": name, "label": label, "category": category})
 
+  def deletePackage(self, name):
+    return self.call("DELETE", f"/packages/{quote(name, safe='')}")
+
   def uploadVersion(self, package, version, path, fileName):
     sha256 = fileSHA256(path)
     with open(path, "rb") as source:
