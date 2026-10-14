@@ -53,6 +53,9 @@ class AmmoliteSession:
   def listPackages(self):
     return self.call("GET", "/packages")["packages"]
 
+  def createPackage(self, name, label, category):
+    return self.call("POST", "/packages", json={"name": name, "label": label, "category": category})
+
   def uploadVersion(self, package, version, path, fileName):
     sha256 = fileSHA256(path)
     with open(path, "rb") as source:

@@ -41,6 +41,13 @@ def listPackages() -> list[dict]:
 
 
 @server.tool()
+def createPackage(name: str, label: str, category: str) -> dict:
+  """Creates an empty package. name: lowercase letters and digits joined by single dots or hyphens, such as
+  everquest-peridot. label: what players see. category: an existing category, such as Client Files."""
+  return callSite(lambda session: session.createPackage(name, label, category))
+
+
+@server.tool()
 def uploadPackageVersion(package: str, version: str, filePath: str, fileName: str) -> dict:
   """Uploads a file on this workstation as a new version of a package; it becomes the newest version servers offer.
   version: letters and digits joined by dots, hyphens or underscores, such as 2026.10.11. fileName: the name players

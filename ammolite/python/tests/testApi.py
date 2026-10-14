@@ -85,6 +85,16 @@ class TestCalls(unittest.TestCase):
                      ("PUT", "/api/admin/servers/Nightseye/name"))
     self.assertEqual(json.loads(transport.bodies[0]), {"name": "Khorium"})
 
+  def testACreatePostsTheNameLabelAndCategoryAsJSON(self):
+    created = {"name": "everquest-peridot", "label": "EverQuest for Peridot", "category": "Client Files",
+               "versions": [], "servers": []}
+    client, transport = session([(201, created)])
+    self.assertEqual(client.createPackage("everquest-peridot", "EverQuest for Peridot", "Client Files"), created)
+    self.assertEqual((transport.requests[0].method, urlsplit(transport.requests[0].url).path),
+                     ("POST", "/api/admin/packages"))
+    self.assertEqual(json.loads(transport.bodies[0]),
+                     {"name": "everquest-peridot", "label": "EverQuest for Peridot", "category": "Client Files"})
+
   def testInstructionsAreSentAsJSON(self):
     client, transport = session([(200, {"server": "Fordite", "instructions": "## Install\n"})])
     client.setInstructions("Fordite", "## Install\n")

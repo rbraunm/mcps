@@ -14,6 +14,7 @@ site as the token's admin.
 | Tool | Endpoint | Does |
 |---|---|---|
 | `listPackages` | `GET /packages` | every package with its versions (file, size, SHA-256, source commit, download URL) and servers |
+| `createPackage` | `POST /packages` | creates an empty package with its label in an existing category |
 | `uploadPackageVersion` | `POST /packages/<name>/versions` | uploads a file on this workstation as the package's newest version |
 | `deletePackageVersion` | `DELETE /packages/<name>/versions/<version>` | removes a version and its file |
 | `listServers` | `GET /servers` | every server with the packages attached to it |
