@@ -49,7 +49,7 @@ def systemInfo() -> dict:
 
 @server.tool()
 def listDHCPReservations() -> list[dict]:
-  """DHCP static reservations: name, IP, MAC, enabled, comment."""
+  """DHCP static reservations: name, IP, MAC, enabled, comment, and the DNS servers each hands out."""
   return readFromAppliance("dhcp-server/ipv4", inventory.dhcpReservations)
 
 
@@ -277,11 +277,12 @@ def createDHCPReservation(name: str, ip: str, mac: str, domainName: str, leaseTi
 
 @server.tool()
 def modifyDHCPReservation(ip: str, name: str, domainName: str, leaseTime: int, enabled: bool, comment: str,
-    dnsServer: str) -> dict:
-  """Replaces the settings of the reservation for ip; dnsServer is an IPv4 address or inherit. The IP and MAC
-  identify the reservation: delete and create it to change either."""
+    dnsServers: list[str]) -> dict:
+  """Replaces the settings of the reservation for ip. dnsServers is one to three IPv4 addresses (primary,
+  secondary, tertiary: unlisted ones are cleared) or exactly ["inherit"]. The IP and MAC identify the
+  reservation: delete and create it to change either."""
   return changeOnAppliance(changes.modifyDHCPReservation, ip, name=name, domainName=domainName,
-    leaseTime=leaseTime, enabled=enabled, comment=comment, dnsServer=dnsServer)
+    leaseTime=leaseTime, enabled=enabled, comment=comment, dnsServers=dnsServers)
 
 
 @server.tool()

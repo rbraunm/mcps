@@ -100,10 +100,20 @@ class TestDHCPReservations(unittest.TestCase):
   def testStaticScopesBecomeReservations(self):
     response = {"dhcp_server": {"ipv4": {"enable": True, "scope": {
       "static": [{"ip": "192.0.2.50", "mac": "BC2411AC0142", "enable": True, "name": "Game Host",
-        "lease_time": 1440, "comment": "reserved", "netmask": "255.255.255.0"}],
+        "lease_time": 1440, "comment": "reserved", "netmask": "255.255.255.0",
+        "dns": {"server": {"static": {"primary": "192.0.2.1", "secondary": "0.0.0.0", "tertiary": "0.0.0.0"}}}}],
       "dynamic": [{"from": "192.0.2.100", "to": "192.0.2.199"}]}}}}
     self.assertEqual(inventory.dhcpReservations(response), [
-      {"name": "Game Host", "ip": "192.0.2.50", "mac": "BC2411AC0142", "enabled": True, "comment": "reserved"}])
+      {"name": "Game Host", "ip": "192.0.2.50", "mac": "BC2411AC0142", "enabled": True, "comment": "reserved",
+        "dnsServers": ["192.0.2.1"]}])
+
+  def testDNSServersAreListedInOrderWithoutUnsetOnes(self):
+    static = {"primary": "192.0.2.1", "secondary": "198.51.100.11", "tertiary": "198.51.100.12"}
+    self.assertEqual(inventory.describeDNSServers({"dns": {"server": {"static": static}}}),
+      ["192.0.2.1", "198.51.100.11", "198.51.100.12"])
+    self.assertEqual(inventory.describeDNSServers({"dns": {"server": {"static": dict(static, tertiary="0.0.0.0")}}}),
+      ["192.0.2.1", "198.51.100.11"])
+    self.assertEqual(inventory.describeDNSServers({"dns": {"server": {"inherit": True}}}), ["inherit"])
 
 
 if __name__ == "__main__":

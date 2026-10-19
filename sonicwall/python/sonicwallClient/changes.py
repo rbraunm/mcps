@@ -356,10 +356,9 @@ def readDHCPReservation(session, ip):
 
 
 def describeReservation(scope):
-  dnsServer = scope["dns"]["server"]
   return dict(inventory.dhcpReservations({"dhcp_server": {"ipv4": {"scope": {"static": [scope]}}}})[0],
     domainName=scope["domain_name"], leaseTime=scope["lease_time"], gateway=scope["default_gateway"],
-    netmask=scope["netmask"], dnsServer="inherit" if dnsServer.get("inherit") else dnsServer["static"]["primary"])
+    netmask=scope["netmask"])
 
 
 def interfaceFor(session, ip):
@@ -372,9 +371,26 @@ def interfaceFor(session, ip):
   raise ValueError(f"no statically addressed interface has a subnet holding {ip}")
 
 
-def dnsCommand(ip, mac, dnsServer):
-  setting = "dns server inherit" if dnsServer == "inherit" else f"dns server static primary {ipaddress.IPv4Address(dnsServer)}"
-  return f"dhcp-server\nscope static {ip} {mac}\n{setting}\nexit\nexit"
+def checkDNSServers(dnsServers):
+  """One to three distinct IPv4 addresses, or exactly ["inherit"]."""
+  if isinstance(dnsServers, str):
+    raise ValueError(f"DNS servers are a list of addresses, not one string: {dnsServers!r}")
+  if list(dnsServers) == ["inherit"]:
+    return ["inherit"]
+  addresses = [str(ipaddress.IPv4Address(address)) for address in dnsServers]
+  if not 1 <= len(addresses) <= 3 or len(set(addresses)) != len(addresses) or inventory.unsetDNSServer in addresses:
+    raise ValueError(f"a reservation takes one to three distinct DNS servers, or inherit: {list(dnsServers)!r}")
+  return addresses
+
+
+def dnsCommand(ip, mac, dnsServers):
+  servers = checkDNSServers(dnsServers)
+  if servers == ["inherit"]:
+    settings = "dns server inherit"
+  else:
+    padded = servers + [inventory.unsetDNSServer] * (3 - len(servers))
+    settings = "\n".join(f"dns server static {role} {address}" for role, address in zip(("primary", "secondary", "tertiary"), padded))
+  return f"dhcp-server\nscope static {ip} {mac}\n{settings}\nexit\nexit"
 
 
 def createDHCPReservation(session, name, ip, mac, domainName, leaseTime, enabled, comment):
@@ -389,21 +405,22 @@ def createDHCPReservation(session, name, ip, mac, domainName, leaseTime, enabled
     session.request("POST", "dhcp-server/ipv4", {"dhcp_server": {"ipv4": {"scope": {"static": [scope]}}}})
   # The CLI only reaches a reservation once it is committed.
   with session.changes():
-    session.runCLI(dnsCommand(ip, mac, interface["ip"]))
+    session.runCLI(dnsCommand(ip, mac, [interface["ip"]]))
   expected = {"name": name, "ip": ip, "mac": mac, "enabled": enabled, "comment": comment, "domainName": domainName,
-    "leaseTime": leaseTime, "gateway": interface["ip"], "netmask": interface["netmask"], "dnsServer": interface["ip"]}
+    "leaseTime": leaseTime, "gateway": interface["ip"], "netmask": interface["netmask"], "dnsServers": [interface["ip"]]}
   return verify(describeReservation(readDHCPReservation(session, ip)), expected, f"DHCP reservation {ip}")
 
 
-def modifyDHCPReservation(session, ip, name, domainName, leaseTime, enabled, comment, dnsServer):
+def modifyDHCPReservation(session, ip, name, domainName, leaseTime, enabled, comment, dnsServers):
   """Changes everything but the IP and MAC, which identify the reservation (delete and create to move it)."""
+  dnsServers = checkDNSServers(dnsServers)
   current = readDHCPReservation(session, ip)
   scope = {key: current[key] for key in ("ip", "mac", "default_gateway", "netmask", "always_send_option")}
   scope.update({"name": checkName(name), "enable": enabled, "lease_time": leaseTime, "comment": comment, "domain_name": domainName})
   with session.changes():
     session.request("PUT", "dhcp-server/ipv4", {"dhcp_server": {"ipv4": {"scope": {"static": [scope]}}}})
-    session.runCLI(dnsCommand(ip, current["mac"], dnsServer))
-  expected = {"name": name, "enabled": enabled, "comment": comment, "domainName": domainName, "leaseTime": leaseTime, "dnsServer": dnsServer}
+    session.runCLI(dnsCommand(ip, current["mac"], dnsServers))
+  expected = {"name": name, "enabled": enabled, "comment": comment, "domainName": domainName, "leaseTime": leaseTime, "dnsServers": dnsServers}
   return verify(describeReservation(readDHCPReservation(session, ip)), expected, f"DHCP reservation {ip}")
 
 

@@ -13,7 +13,7 @@ its REST API (`https://192.0.2.1/api/sonicos`).
 | Tool | Endpoint | Returns |
 |---|---|---|
 | `systemInfo` | `version` | model, serial, firmware, uptime, last change |
-| `listDHCPReservations` | `dhcp-server/ipv4` (static scopes) | name, IP, MAC, enabled, comment |
+| `listDHCPReservations` | `dhcp-server/ipv4` (static scopes) | name, IP, MAC, enabled, comment, DNS servers (primary, secondary, tertiary, or `inherit`) |
 | `listAddressObjects` | `address-objects/ipv4` | name, zone, address (host, CIDR, range, or null for an unaddressed interface's objects) |
 | `listAddressGroups` | `address-groups/ipv4` | member objects and member groups |
 | `listServiceObjects` | `service-objects` | protocol and ports (`TCP 80`, `UDP 9200-9201`, `ICMP echo-request`) |
@@ -75,7 +75,7 @@ sends the CLI itself through `POST direct/cli` (plain text), staged and committe
 | Reading a missing item answers 200 with only a status block (`E_NO_CHANGE`), or 400 `E_NO_MATCH` | both raise `NotFoundError` |
 | `PUT` on an address or service group adds members and never removes them | members to drop are removed with `no address-object ...` / `no service-object ...` in the same transaction |
 | DHCP has no per-reservation endpoint: `dhcp-server/ipv4` is the only path (deeper ones answer "endpoint is too long") | POST creates, PUT edits (matched by IP and MAC, committed reservations only) |
-| A reservation's static DNS maps to `dns server primary <ip>`, which the CLI rejects, on create and edit | DNS is set with `dns server static primary <ip>` (or `dns server inherit`) through the CLI after the reservation is committed |
+| A reservation's static DNS maps to `dns server primary <ip>`, which the CLI rejects, on create and edit | DNS is set with one `dns server static primary|secondary|tertiary <ip>` command each (`0.0.0.0` clears one; a single combined line is refused with `E_EXTRA_TEXT`), or `dns server inherit`, through the CLI after the reservation is committed; a reservation reads back as a list of one to three servers |
 | A JSON `DELETE` of a reservation demands the full record | deleted with `no scope static <ip> <mac>` |
 
 A new reservation is therefore two commits (create, then DNS); if the second fails, the reservation stays
