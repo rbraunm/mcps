@@ -6,7 +6,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ammoliteClient.api import AmmoliteError, AmmoliteSession, credentialPath
-from facetClient.secretStore import SecretStoreError, addressSetting, workstationSetting
+from facetClient.secretStore import SecretStoreError
 
 
 def requiredSetting(name):
@@ -17,8 +17,6 @@ def requiredSetting(name):
 
 
 siteURL = requiredSetting("ammoliteURL")
-requiredSetting(addressSetting)
-requiredSetting(workstationSetting)
 server = MCPServer(name="ammolite", instructions=(
   f"Manages the ammolite site at {siteURL} through its admin API, as the admin whose API token OpenBao "
   f"holds under {credentialPath(siteURL)}; every change is audited on the site as that admin. Packages "

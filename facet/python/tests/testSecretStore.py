@@ -1,8 +1,8 @@
 import ssl
 import threading
 import unittest
-from unittest import mock
 
+from facetClient import secretStore
 from facetClient.credentials import CredentialError
 from facetClient.inventory import Host
 from facetClient.secretStore import (SecretDeniedError, SecretNotFoundError, SecretStore, SecretStoreError,
@@ -248,15 +248,14 @@ class ConstructionTests(unittest.TestCase):
     with self.assertRaises(SecretStoreError):
       SecretStore("https://corundum:8200", "")
 
-  def testDefaultStoreNeedsBothSettings(self):
-    with mock.patch.dict("os.environ", {}, clear=True):
-      with self.assertRaises(SecretStoreError) as caught:
-        defaultStore()
-    self.assertIn("facetOpenBaoAddress", str(caught.exception))
-    with mock.patch.dict("os.environ", {"facetOpenBaoAddress": "https://corundum:8200"}, clear=True):
-      with self.assertRaises(SecretStoreError) as caught:
-        defaultStore()
-    self.assertIn("facetWorkstation", str(caught.exception))
+  def testDefaultStoreIsCorundumWithTheWorkstationAppRole(self):
+    secretStore.defaultStoreInstance = None
+    try:
+      store = defaultStore()
+    finally:
+      secretStore.defaultStoreInstance = None
+    self.assertEqual(store.address, "https://corundum.lab.example.test")
+    self.assertEqual(store.appRoleTarget, "openbao/approle/workstation")
 
 
 if __name__ == "__main__":

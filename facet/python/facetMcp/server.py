@@ -13,12 +13,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient import hostHealth, linuxEnrollment, linuxFiles, windowsEnrollment, windowsFiles
 from facetClient.hostHealth import HealthError
-from facetClient.inventory import InventoryError, loadInventory
+from facetClient.inventory import InventoryError, defaultInventoryPath, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
 from facetClient.linuxFiles import FileTransferError
 from facetClient.linuxJobs import EntriesRejected, JobError, LinuxJobs
-from facetClient.secretStore import (SecretStoreError, addressSetting, checkedOwnerPath, deleteSecret, hasSecret,
-  readLogin, workstationSetting)
+from facetClient.secretStore import SecretStoreError, checkedOwnerPath, deleteSecret, hasSecret, readLogin
 from facetClient.sshConnection import ConnectionFailure, SSHConnection
 from facetClient.windowsEnrollment import WindowsEnrollmentError
 from facetClient.windowsJobs import WindowsJobs
@@ -51,9 +50,7 @@ def configureLogging(logDirectory):
     logging.getLogger(noisyLogger).setLevel(logging.WARNING)
 
 
-inventoryPath = requiredSetting("facetInventory")
-requiredSetting(addressSetting)
-requiredSetting(workstationSetting)
+inventoryPath = defaultInventoryPath
 configureLogging(os.path.join(requiredSetting("LOCALAPPDATA"), "facet", "logs"))
 log = logging.getLogger("facetMcp")
 connections = {}

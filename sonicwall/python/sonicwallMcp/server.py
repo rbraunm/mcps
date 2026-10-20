@@ -5,7 +5,7 @@ import requests
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from facetClient.secretStore import SecretStoreError, addressSetting, servicePath, workstationSetting
+from facetClient.secretStore import SecretStoreError, servicePath
 from sonicwallClient import changes, forwards, inventory
 from sonicwallClient.api import SonicwallError, SonicwallSession
 from sonicwallClient.changes import DivergenceError
@@ -19,8 +19,6 @@ def requiredSetting(name):
 
 
 host = requiredSetting("sonicwallHost")
-requiredSetting(addressSetting)
-requiredSetting(workstationSetting)
 server = MCPServer(name="sonicwall", instructions=(
   f"Reads the SonicWall at {host} (SonicOS 6.5) over its REST API, logged in as the administrator stored in "
   f"OpenBao under {servicePath(f'sonicwall/{host}')}. Each tool opens its own short API session. SonicOS allows "

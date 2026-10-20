@@ -162,7 +162,7 @@ Claude's key or password.
 
 ## Inventory
 
-`operations/hosts/inventory.yaml` maps host name to fields; Claude keeps it. A duplicate name, an unknown field, or a
+`inventory.yaml`, beside this README, maps host name to fields; Claude keeps it. A duplicate name, an unknown field, or a
 missing required field is an error.
 
 | Field | Hosts | Meaning |
@@ -196,8 +196,8 @@ and only transient failures (connection errors, HTTP 500, 502, 504) are retried,
 
 The one local secret is the AppRole credential in Windows Credential Manager under `openbao/approle/<workstation>`:
 user name is the role ID, password is the secret ID. The MCP servers that read secrets (facet, sonicwall, ammolite,
-fordite) take two settings: `facetOpenBaoAddress` (the `https://` address) and `facetWorkstation` (the AppRole name
-suffix, `workstation` on this machine). Each server refuses to start without them.
+fordite) take no settings for it: the address is `openBaoAddress` and the entry name `workstationName` (`workstation` on
+every machine; it only names the local entry) in `secretStore.py`.
 
 ## Setup
 
@@ -220,7 +220,7 @@ cd python
 Registered for Claude Code at user scope:
 
 ```powershell
-claude mcp add --scope user facet --env facetInventory=<operations>\hosts\inventory.yaml --env facetOpenBaoAddress=https://corundum.lab.example.test --env facetWorkstation=workstation -- <this folder>\.venv\Scripts\python.exe -m facetMcp
+claude mcp add --scope user facet -- <this folder>\.venv\Scripts\python.exe -m facetMcp
 ```
 
 The log is `%LOCALAPPDATA%\facet\logs\facet.log`, rotated daily and kept 90 days. It records hosts, job IDs, and

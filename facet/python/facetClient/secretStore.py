@@ -4,7 +4,6 @@ The standard library verifies TLS against the operating system's trust store, wh
 use its bundled list instead."""
 import json
 import logging
-import os
 import re
 import ssl
 import threading
@@ -17,8 +16,9 @@ from facetClient.credentials import CredentialError, readGenericCredential
 
 log = logging.getLogger(__name__)
 
-addressSetting = "facetOpenBaoAddress"
-workstationSetting = "facetWorkstation"
+openBaoAddress = "https://corundum.lab.example.test"
+# Only the name of the local Credential Manager entry (openbao/approle/<name>): every machine uses the same one.
+workstationName = "workstation"
 requestTimeoutSeconds = 15
 transientAttempts = 3
 transientBackoffSeconds = 1.0
@@ -75,9 +75,9 @@ class SecretStore:
   def __init__(self, address, workstation, sslContext=None, readAppRole=readGenericCredential, clock=time.monotonic,
       sleep=time.sleep):
     if not address.startswith("https://"):
-      raise SecretStoreError(f"{addressSetting} must be an https:// address, got {address!r}")
+      raise SecretStoreError(f"the OpenBao address must be an https:// address, got {address!r}")
     if not workstation:
-      raise SecretStoreError(f"{workstationSetting} must name this workstation's AppRole")
+      raise SecretStoreError("the workstation name must name this workstation's AppRole credential")
     self.address = address.rstrip("/")
     self.appRoleTarget = f"openbao/approle/{workstation}"
     self.readAppRole = readAppRole
@@ -226,18 +226,11 @@ defaultStoreLock = threading.Lock()
 defaultStoreInstance = None
 
 
-def requireSetting(name):
-  value = os.environ.get(name)
-  if not value:
-    raise SecretStoreError(f"the {name} environment variable is required (the OpenBao secret store setting)")
-  return value
-
-
 def defaultStore():
   global defaultStoreInstance
   with defaultStoreLock:
     if defaultStoreInstance is None:
-      defaultStoreInstance = SecretStore(requireSetting(addressSetting), requireSetting(workstationSetting))
+      defaultStoreInstance = SecretStore(openBaoAddress, workstationName)
     return defaultStoreInstance
 
 

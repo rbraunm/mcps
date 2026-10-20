@@ -1,6 +1,6 @@
 import unittest
 
-from facetClient.inventory import Host, InventoryError, parseInventory
+from facetClient.inventory import Host, InventoryError, defaultInventoryPath, loadInventory, parseInventory
 
 validInventory = """
 peridot:
@@ -20,6 +20,12 @@ tourmaline:
   os: appliance
   purpose: Home Assistant OS
 """
+
+
+class DefaultInventoryTests(unittest.TestCase):
+  def testTheDefaultPathIsTheInventoryBesideThePythonFolderAndLoads(self):
+    self.assertEqual(defaultInventoryPath.parts[-2:], ("facet", "inventory.yaml"))
+    self.assertIn("claudeperidot", loadInventory(defaultInventoryPath))
 
 
 class ParseInventoryTests(unittest.TestCase):
