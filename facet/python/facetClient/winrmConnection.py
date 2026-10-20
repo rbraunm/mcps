@@ -81,10 +81,13 @@ class WinRMConnection:
 
   def runScript(self, script, parameters=None):
     """Runs a PowerShell script with named parameters; returns its output as text. Raises WindowsCommandError if it
-    wrote errors. Parameters travel as data, never as script text; a script that may have run is never resent."""
+    wrote errors. Parameters travel as data, never as script text; a script that may have run is never resent.
+    The scripts run in a local scope: the pool's runspace is reused, and without it a script's variables, typed
+    parameters included, persist into every later script (a [string]$size left by one script made another's size
+    comparisons compare text)."""
     with self.lock:
       pipeline = PowerShell(self.activePool())
-      pipeline.add_script(script)
+      pipeline.add_script(script, use_local_scope=True)
       for name, value in (parameters or {}).items():
         pipeline.add_parameter(name, value)
       try:
