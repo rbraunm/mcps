@@ -22,6 +22,14 @@ class WindowsCommandError(Exception):
   pass
 
 
+def qualifiedUserName(userName):
+  """A bare local account name becomes .\name: in a logon session without credentials (an S4U scheduled task)
+  Windows' NTLM provider rejects it unqualified, while a domain or host qualified name is accepted."""
+  if "\\" in userName or "@" in userName:
+    return userName
+  return f".\{userName}"
+
+
 class WinRMConnection:
   def __init__(self, host, login=None):
     """login is (userName, password) to use instead of Claude's credential for the host."""
@@ -41,7 +49,7 @@ class WinRMConnection:
 
   def openPool(self):
     userName, password = self.credentials()
-    wsman = WSMan(self.host.address, username=userName, password=password, ssl=False, auth="ntlm",
+    wsman = WSMan(self.host.address, username=qualifiedUserName(userName), password=password, ssl=False, auth="ntlm",
       encryption="always", connection_timeout=connectTimeoutSeconds)
     pool = RunspacePool(wsman)
     try:

@@ -15,7 +15,7 @@ from pypsrp.exceptions import WinRMTransportError
 from facetClient.inventory import Host
 from facetClient import winrmConnection
 from facetClient.windowsJobs import WindowsJobs
-from facetClient.winrmConnection import WinRMConnection
+from facetClient.winrmConnection import WinRMConnection, qualifiedUserName
 
 endMarker = "FACET-END-OF-SCRIPT"
 
@@ -143,6 +143,23 @@ class DroppableConnectionPool:
     self.requireConnection()
     self.scripts.append(script)
     return ["done"]
+
+
+class UserNameQualificationTests(unittest.TestCase):
+  def testBareLocalAccountIsQualifiedWithTheLocalMachine(self):
+    self.assertEqual(qualifiedUserName("claude"), ".\claude")
+
+  def testDomainAndUPNAccountsAreLeftAlone(self):
+    self.assertEqual(qualifiedUserName("claude@lab.example.test"), "claude@lab.example.test")
+    self.assertEqual(qualifiedUserName("STRATA\claude"), "STRATA\claude")
+    self.assertEqual(qualifiedUserName(".\claude"), ".\claude")
+
+  def testConnectionOpensTheShellWithTheQualifiedName(self):
+    host = Host(name="local", address="localhost", operatingSystem="windows", shell=None, domain=None, purpose=None)
+    connection = WinRMConnection(host, login=("claude", "password"))
+    with mock.patch("facetClient.winrmConnection.WSMan") as wsman,         mock.patch("facetClient.winrmConnection.RunspacePool", side_effect=lambda manager: DroppableConnectionPool()):
+      connection.openPool()
+    self.assertEqual(wsman.call_args.kwargs["username"], ".\claude")
 
 
 class IdleCheckTimingTests(unittest.TestCase):
