@@ -14,6 +14,7 @@ from facetClient.sshConnection import ConnectionFailure
 
 connectTimeoutSeconds = 15
 idleCheckSeconds = 60
+localMachinePrefix = ".\\"
 transportFailures = (WinRMTransportError, WinRMError, requests.RequestException)
 log = logging.getLogger(__name__)
 
@@ -23,11 +24,12 @@ class WindowsCommandError(Exception):
 
 
 def qualifiedUserName(userName):
-  """A bare local account name becomes .\name: in a logon session without credentials (an S4U scheduled task)
-  Windows' NTLM provider rejects it unqualified, while a domain or host qualified name is accepted."""
+  """A bare local account name is qualified with the local machine (dot, backslash, name): in a logon session
+  without credentials (an S4U scheduled task) Windows' NTLM provider rejects it unqualified, while a domain or
+  host qualified name is accepted."""
   if "\\" in userName or "@" in userName:
     return userName
-  return f".\{userName}"
+  return localMachinePrefix + userName
 
 
 class WinRMConnection:
