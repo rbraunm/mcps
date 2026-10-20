@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import yaml
 
+from facetClient.secretStore import hostSecretPath
+
 hostNamePattern = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 requiredFields = {
   "linux": {"address", "os", "shell"},
@@ -57,11 +59,11 @@ class Host:
   services: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
   @property
-  def credentialTarget(self):
-    """Claude's credential: the domain account for a domain member, a per-host login otherwise."""
+  def credentialPath(self):
+    """The OpenBao path of Claude's login: the domain account for a domain member, a per-host login otherwise."""
     if self.operatingSystem in ("sonicos", "appliance"):
       return None
-    return f"claude/{self.domain or self.address}"
+    return hostSecretPath(self.domain or self.name, "claude")
 
   @property
   def transport(self):

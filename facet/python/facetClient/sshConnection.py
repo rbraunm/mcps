@@ -8,7 +8,7 @@ import time
 
 import paramiko
 
-from facetClient.credentials import CredentialError, readGenericCredential
+from facetClient.secretStore import SecretNotFoundError, readLogin
 
 knownHostsPath = os.path.join(os.path.expanduser("~"), ".ssh", "known_hosts")
 privateKeyPrefix = "-----BEGIN OPENSSH PRIVATE KEY-----"
@@ -51,8 +51,8 @@ class SSHConnection:
     if self.login is not None:
       return self.login
     try:
-      return readGenericCredential(self.host.credentialTarget)
-    except CredentialError as error:
+      return readLogin(self.host.credentialPath)
+    except SecretNotFoundError as error:
       raise ConnectionFailure(f"{self.host.name} is not enrolled: {error}") from error
 
   def openClient(self):
@@ -77,7 +77,7 @@ class SSHConnection:
         time.sleep(attempt)
       except paramiko.AuthenticationException as error:
         client.close()
-        whose = f"the login for {userName}" if self.login is not None else f"Claude's login ({self.host.credentialTarget})"
+        whose = f"the login for {userName}" if self.login is not None else f"Claude's login ({self.host.credentialPath})"
         raise ConnectionFailure(f"{self.host.name} rejected {whose}") from error
       except (paramiko.SSHException, EOFError) as error:
         client.close()

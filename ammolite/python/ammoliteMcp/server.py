@@ -5,8 +5,8 @@ import requests
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from ammoliteClient.api import AmmoliteError, AmmoliteSession, credentialTarget
-from facetClient.credentials import CredentialError
+from ammoliteClient.api import AmmoliteError, AmmoliteSession, credentialPath
+from facetClient.secretStore import SecretStoreError, addressSetting, workstationSetting
 
 
 def requiredSetting(name):
@@ -17,9 +17,11 @@ def requiredSetting(name):
 
 
 siteURL = requiredSetting("ammoliteURL")
+requiredSetting(addressSetting)
+requiredSetting(workstationSetting)
 server = MCPServer(name="ammolite", instructions=(
-  f"Manages the ammolite site at {siteURL} through its admin API, as the admin whose API token Windows Credential "
-  f"Manager holds under {credentialTarget(siteURL)}; every change is audited on the site as that admin. Packages "
+  f"Manages the ammolite site at {siteURL} through its admin API, as the admin whose API token OpenBao "
+  f"holds under {credentialPath(siteURL)}; every change is audited on the site as that admin. Packages "
   "(downloads such as client files and tool releases) keep every version; a server's page offers the newest version "
   "of each package attached to it, beside its connection instructions (Markdown). Packages are named by their name "
   "(clearcoat, motorcityonline-fordite), servers by their name (Fordite, Pyreal). A tool release published by "
@@ -29,7 +31,7 @@ server = MCPServer(name="ammolite", instructions=(
 def callSite(action):
   try:
     return action(AmmoliteSession(siteURL))
-  except (AmmoliteError, CredentialError, OSError, requests.RequestException) as error:
+  except (AmmoliteError, SecretStoreError, OSError, requests.RequestException) as error:
     raise ToolError(str(error)) from error
 
 

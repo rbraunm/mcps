@@ -7,7 +7,7 @@ import requests
 import urllib3
 from requests.auth import HTTPDigestAuth
 
-from facetClient.credentials import readGenericCredential
+from facetClient.secretStore import readLogin, servicePath
 
 requestTimeoutSeconds = 30
 commitTimeoutSeconds = 120
@@ -51,7 +51,7 @@ class SonicwallSession:
     })
 
   def __enter__(self):
-    userName, password = readGenericCredential(f"sonicwall/{self.host}")
+    userName, password = readLogin(servicePath(f"sonicwall/{self.host}"))
     response = self.http.post(f"{self.baseURL}/auth", auth=HTTPDigestAuth(userName, password),
       json={"override": False}, timeout=requestTimeoutSeconds)
     if not response.ok:

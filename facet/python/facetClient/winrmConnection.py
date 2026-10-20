@@ -9,7 +9,7 @@ from pypsrp.exceptions import AuthenticationError, WinRMError, WinRMTransportErr
 from pypsrp.powershell import PowerShell, RunspacePool
 from pypsrp.wsman import WSMan
 
-from facetClient.credentials import CredentialError, readGenericCredential
+from facetClient.secretStore import SecretNotFoundError, readLogin
 from facetClient.sshConnection import ConnectionFailure
 
 connectTimeoutSeconds = 15
@@ -35,8 +35,8 @@ class WinRMConnection:
     if self.login is not None:
       return self.login
     try:
-      return readGenericCredential(self.host.credentialTarget)
-    except CredentialError as error:
+      return readLogin(self.host.credentialPath)
+    except SecretNotFoundError as error:
       raise ConnectionFailure(f"{self.host.name} is not enrolled: {error}") from error
 
   def openPool(self):

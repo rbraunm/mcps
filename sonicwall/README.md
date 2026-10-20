@@ -5,7 +5,7 @@ its REST API (`https://192.0.2.1/api/sonicos`).
 
 | Package | Role |
 |---|---|
-| `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from Credential Manager through `facetClient`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
+| `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from OpenBao at `services/sonicwall/<host>` through `facetClient`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
 | `python/sonicwallMcp` | The `sonicwall` MCP server: a list tool per object type, and create, modify, and delete for each |
 
 ## Tools
@@ -114,5 +114,5 @@ cd python
 Registered for Claude Code at user scope:
 
 ```powershell
-claude mcp add --scope user sonicwall --env sonicwallHost=192.0.2.1 -- <this folder>\.venv\Scripts\python.exe -m sonicwallMcp
+claude mcp add --scope user sonicwall --env sonicwallHost=192.0.2.1 --env facetOpenBaoAddress=https://corundum.lab.example.test --env facetWorkstation=workstation -- <this folder>\.venv\Scripts\python.exe -m sonicwallMcp
 ```

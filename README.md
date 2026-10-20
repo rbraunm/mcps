@@ -5,10 +5,13 @@ setup, and registration in its README.
 
 | Folder | Server | What it does |
 |---|---|---|
-| `ammolite` | `ammolite` | The ammolite site's admin API: lists packages and servers, uploads and deletes package versions, sets a server's connection instructions, and attaches packages to servers, as the admin whose API token Credential Manager holds |
+| `ammolite` | `ammolite` | The ammolite site's admin API: lists packages and servers, uploads and deletes package versions, sets a server's connection instructions, and attaches packages to servers, as the admin whose API token OpenBao holds |
 | `comfyui` | `comfyui` | Runs the workstation's ComfyUI portable on its GPU, on 127.0.0.1 with launch flags from a benchmarked machine profile and only its own custom nodes; makes images from text and reference images and finishes them into game-ready icons, cutouts fitted to a box, and exact-size exports through purpose-built tools, with a logged `runWorkflow` fallback; keeps the install matched to its pinned version and models without touching anything else in an install the owner also uses by hand |
-| `facet` | `facet` | The base layer for the home lab's hosts: runs commands as jobs on any host in the inventory, choosing the transport and Claude's login itself; its `facetClient` package (credentials, inventory, connections) is shared with the other servers |
+| `facet` | `facet` | The base layer for the home lab's hosts: runs commands as jobs on any host in the inventory, choosing the transport and Claude's login itself; its `facetClient` package (the OpenBao secret store, inventory, connections) is shared with the other servers |
 | `sonicwall` | `sonicwall` | The SonicWall NSA 2600's configuration over the SonicOS API: lists every object type and port forward, checks WAN ports, and creates, modifies, and deletes objects in committed transactions |
+
+Claude's secrets (host logins, service logins and tokens) live in OpenBao, read through `facetClient.secretStore`;
+Windows Credential Manager holds only the workstation's AppRole credential. The path scheme is in `facet/README.md`.
 
 ## Elsewhere
 

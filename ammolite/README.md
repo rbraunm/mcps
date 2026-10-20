@@ -1,12 +1,12 @@
 # ammolite
 
 Tools for the ammolite site (`https://ammolite.unseencolor.com:1996`, repository `rbraunm/ammolite`) through its
-admin API (`/api/admin`), with an admin's API token from Windows Credential Manager. Every change is audited on the
+admin API (`/api/admin`), with an admin's API token from OpenBao. Every change is audited on the
 site as the token's admin.
 
 | Package | Role |
 |---|---|
-| `python/ammoliteClient` | The admin API session (`api.py`): the token from Credential Manager through `facetClient`, JSON calls, and uploads streamed from disk with their SHA-256 |
+| `python/ammoliteClient` | The admin API session (`api.py`): the token from OpenBao through `facetClient`, JSON calls, and uploads streamed from disk with their SHA-256 |
 | `python/ammoliteMcp` | The `ammolite` MCP server |
 
 ## Tools
@@ -30,8 +30,8 @@ A tool release published by GitHub Actions reaches the site through the release 
 
 ## Token
 
-The token is a generic credential named `ammoliteAPI/<site host>` (`ammoliteAPI/ammolite.unseencolor.com`), with the
-admin's username as its user name and the token as its password. Tokens are made on the site's admin API tokens page,
+The token is the OpenBao secret `services/ammoliteAPI/<site host>` (`services/ammoliteAPI/ammolite.unseencolor.com`),
+with the admin's username in `username` and the token in `password`. Tokens are made on the site's admin API tokens page,
 or on the site's host with `python -m ammolite.manage createAPIToken`, and revoked on that page.
 
 ## Setup
@@ -44,7 +44,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 ```
 
-Tests (the network and Credential Manager stood in for):
+Tests (the network and OpenBao stood in for):
 
 ```powershell
 cd python
@@ -54,5 +54,5 @@ cd python
 Registered for Claude Code at user scope:
 
 ```powershell
-claude mcp add --scope user ammolite --env ammoliteURL=https://ammolite.unseencolor.com:1996 -- <this folder>\.venv\Scripts\python.exe -m ammoliteMcp
+claude mcp add --scope user ammolite --env ammoliteURL=https://ammolite.unseencolor.com:1996 --env facetOpenBaoAddress=https://corundum.lab.example.test --env facetWorkstation=workstation -- <this folder>\.venv\Scripts\python.exe -m ammoliteMcp
 ```

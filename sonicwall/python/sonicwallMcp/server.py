@@ -5,7 +5,7 @@ import requests
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from facetClient.credentials import CredentialError
+from facetClient.secretStore import SecretStoreError, addressSetting, servicePath, workstationSetting
 from sonicwallClient import changes, forwards, inventory
 from sonicwallClient.api import SonicwallError, SonicwallSession
 from sonicwallClient.changes import DivergenceError
@@ -19,9 +19,11 @@ def requiredSetting(name):
 
 
 host = requiredSetting("sonicwallHost")
+requiredSetting(addressSetting)
+requiredSetting(workstationSetting)
 server = MCPServer(name="sonicwall", instructions=(
   f"Reads the SonicWall at {host} (SonicOS 6.5) over its REST API, logged in as the administrator stored in "
-  f"Windows Credential Manager under sonicwall/{host}. Each tool opens its own short API session. SonicOS allows "
+  f"OpenBao under {servicePath(f'sonicwall/{host}')}. Each tool opens its own short API session. SonicOS allows "
   "one configuration session per administrator, so a call fails while that administrator is logged in to the "
   "web UI. References to objects are names; a group's name is marked [group], in results and in arguments. "
   "Every create, modify, and delete is one committed change that is read back; a read-back that differs from "
@@ -33,7 +35,7 @@ def readFromAppliance(path, flatten):
   try:
     with SonicwallSession(host) as session:
       response = session.get(path)
-  except (SonicwallError, CredentialError, requests.RequestException) as error:
+  except (SonicwallError, SecretStoreError, requests.RequestException) as error:
     raise ToolError(str(error)) from error
   try:
     return flatten(response)
@@ -98,7 +100,7 @@ def readPortForwards():
   try:
     with SonicwallSession(host) as session:
       responses = [session.get(path) for path in paths]
-  except (SonicwallError, CredentialError, requests.RequestException) as error:
+  except (SonicwallError, SecretStoreError, requests.RequestException) as error:
     raise ToolError(str(error)) from error
   try:
     return forwards.portForwards(*responses)
@@ -131,7 +133,7 @@ def changeOnAppliance(change, *arguments, **settings):
       return change(session, *arguments, **settings)
   except DivergenceError as error:
     raise ToolError(f"DIVERGENCE (the change is committed): {error}") from error
-  except (SonicwallError, CredentialError, ValueError, requests.RequestException) as error:
+  except (SonicwallError, SecretStoreError, ValueError, requests.RequestException) as error:
     raise ToolError(str(error)) from error
 
 

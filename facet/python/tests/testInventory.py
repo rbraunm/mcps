@@ -36,11 +36,11 @@ class ParseInventoryTests(unittest.TestCase):
         shell=None, domain=None, purpose="Home Assistant OS"),
     })
 
-  def testCredentialIsTheDomainAccountForDomainMembersAndPerHostOtherwise(self):
+  def testCredentialPathIsTheDomainAccountForDomainMembersAndPerHostOtherwise(self):
     hosts = parseInventory(validInventory)
-    self.assertEqual(hosts["olivine"].credentialTarget, "claude/lab.example.test")
-    self.assertEqual(hosts["peridot"].credentialTarget, "claude/peridot.lab.example.test")
-    self.assertEqual([hosts[name].credentialTarget for name in ("sonicwall", "tourmaline")], [None, None])
+    self.assertEqual(hosts["olivine"].credentialPath, "hosts/lab.example.test/claude")
+    self.assertEqual(hosts["peridot"].credentialPath, "hosts/peridot/claude")
+    self.assertEqual([hosts[name].credentialPath for name in ("sonicwall", "tourmaline")], [None, None])
 
   def testTransportFollowsTheOperatingSystem(self):
     hosts = parseInventory(validInventory)

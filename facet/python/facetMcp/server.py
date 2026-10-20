@@ -12,13 +12,13 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient import hostHealth, linuxEnrollment, linuxFiles, windowsEnrollment, windowsFiles
-from facetClient.credentials import (CredentialError, deleteGenericCredential, hasGenericCredential,
-  readGenericCredential)
 from facetClient.hostHealth import HealthError
 from facetClient.inventory import InventoryError, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
 from facetClient.linuxFiles import FileTransferError
 from facetClient.linuxJobs import EntriesRejected, JobError, LinuxJobs
+from facetClient.secretStore import (SecretStoreError, addressSetting, checkedOwnerPath, deleteSecret, hasSecret,
+  readLogin, workstationSetting)
 from facetClient.sshConnection import ConnectionFailure, SSHConnection
 from facetClient.windowsEnrollment import WindowsEnrollmentError
 from facetClient.windowsJobs import WindowsJobs
@@ -29,7 +29,7 @@ defaultOutputLimit = 16384
 outputLimitRange = (256, 1048576)
 maximumParallelHosts = 16
 hostFailures = (JobError, FileTransferError, EnrollmentError, WindowsEnrollmentError, HealthError, ConnectionFailure,
-  CredentialError, WindowsCommandError, paramiko.SSHException, OSError, EOFError)
+  SecretStoreError, WindowsCommandError, paramiko.SSHException, OSError, EOFError)
 
 
 def requiredSetting(name):
@@ -52,6 +52,8 @@ def configureLogging(logDirectory):
 
 
 inventoryPath = requiredSetting("facetInventory")
+requiredSetting(addressSetting)
+requiredSetting(workstationSetting)
 configureLogging(os.path.join(requiredSetting("LOCALAPPDATA"), "facet", "logs"))
 log = logging.getLogger("facetMcp")
 connections = {}
@@ -142,14 +144,14 @@ def validateOutputLimit(outputLimit):
 @server.tool()
 def listHosts() -> list[dict]:
   """The inventory: each host's address, os, shell, domain, purpose, services (label to what checkHealth checks),
-  how facet reaches it, the Credential Manager entry holding Claude's login, and whether that entry exists
+  how facet reaches it, the OpenBao path holding Claude's login, and whether that secret exists
   (credentialStored). A domain member shares the domain entry, so its credentialStored says nothing about whether
   that host itself was enrolled."""
   return [{"name": host.name, "address": host.address, "os": host.operatingSystem, "shell": host.shell,
     "domain": host.domain, "purpose": host.purpose,
     "services": {label: list(identifiers) for label, identifiers in host.services}, "transport": host.transport,
-    "credential": host.credentialTarget,
-    "credentialStored": host.credentialTarget is not None and hasGenericCredential(host.credentialTarget)}
+    "credential": host.credentialPath,
+    "credentialStored": host.credentialPath is not None and hasSecret(host.credentialPath)}
     for host in inventory().values()]
 
 
@@ -321,8 +323,8 @@ def refuseSudoOnWindows(host, sudo):
 
 def ownerLogin(host, ownerCredential):
   if not ownerCredential:
-    raise ToolError(f"enrolling {host.name} needs ownerCredential, the owner's Credential Manager entry for it")
-  return readGenericCredential(ownerCredential)
+    raise ToolError(f"enrolling {host.name} needs ownerCredential, the OpenBao path of the owner's login for it (hosts/<host>/owner)")
+  return readLogin(checkedOwnerPath(host, ownerCredential))
 
 
 def enrollOnHost(host, ownerCredential):
@@ -334,40 +336,40 @@ def enrollOnHost(host, ownerCredential):
     return windowsEnrollment.enrollStandalone(host, ownerLogin(host, ownerCredential), ownerCredential)
   if host.operatingSystem == "windows" and ownerCredential:
     result = windowsEnrollment.enrollDomain(host, ownerLogin(host, ownerCredential), ownerCredential)
-    deleteGenericCredential(ownerCredential)
+    deleteSecret(ownerCredential)
     result["deletedOwnerCredential"] = ownerCredential
     return result
-  if host.operatingSystem == "windows" and hasGenericCredential(host.credentialTarget):
+  if host.operatingSystem == "windows" and hasSecret(host.credentialPath):
     return windowsEnrollment.verifyDomainMember(host)
   if host.operatingSystem == "windows":
-    raise ToolError(f"{host.credentialTarget} does not exist yet; enroll the domain on its controller with the "
+    raise ToolError(f"{host.credentialPath} does not exist yet; enroll the domain on its controller with the "
       "owner's domain admin login as ownerCredential")
   raise ToolError(f"{host.name} ({host.operatingSystem}) cannot be enrolled")
 
 
 @server.tool()
 def enrollHost(host: str, ownerCredential: str = "") -> dict:
-  """Gives Claude its own account on a host. ownerCredential names the owner's Credential Manager entry with a login
-  for the host (ssh/<address>, proxmoxProvision/<address> whose root@pam is the Linux root, or a Windows
-  administrator); it is used once, and kept unless noted below. Returns host, account, credential, createdAccount,
+  """Gives Claude its own account on a host. ownerCredential is the OpenBao path of the owner's login for
+  the host (hosts/<host>/owner: a Linux or Windows administrator, or on Proxmox the root@pam login that is the Linux
+  root); it is used once, and kept unless noted below. Returns host, account, credential, createdAccount,
   and what else changed.
 
   Linux outside a domain: as root (directly or through sudo with the owner's password) installs sudo with apt-get
   when missing, creates the local claude account with a new ed25519 key as its only authorized key and passwordless
-  sudo, confirms it, and saves the key as claude/<address>. A never-seen host key is trusted and recorded; a
+  sudo, confirms it, and saves the key at hosts/<host>/claude. A never-seen host key is trusted and recorded; a
   changed one is refused.
 
   Windows domain controller, given the owner's domain admin login: creates the domain account claude, or resets its
   password (to rotate or repair it), in the one OU named Service Accounts (password never expires), in Domain Admins
-  and Server Admins; confirms it, saves it as claude/<domain>, and deletes the owner's entry. Windows domain member
+  and Server Admins; confirms it, saves it at hosts/<domain>/claude, and deletes the owner's secret. Windows domain member
   without ownerCredential: confirms the domain account is an administrator there.
 
   Linux domain member: through the owner's login as root, gives the domain account passwordless sudo, then confirms
-  it logs in with claude/<domain>. Windows outside a domain: through the owner's administrator login, creates (or
+  it logs in with the domain account's secret at hosts/<domain>/claude. Windows outside a domain: through the owner's administrator login, creates (or
   resets) a local claude administrator, sets LocalAccountTokenFilterPolicy so it is elevated over WinRM, confirms it,
-  and saves it as claude/<address>. Running enrollment again replaces Claude's key or password."""
+  and saves it at hosts/<host>/claude. Running enrollment again replaces Claude's key or password."""
   target = resolveHost(host)
-  if target.credentialTarget is None:
+  if target.credentialPath is None:
     raise ToolError(f"{target.name} ({target.operatingSystem}) has no Claude account to enroll")
   try:
     result = enrollOnHost(target, ownerCredential)

@@ -1,11 +1,8 @@
 import io
-import secrets
-import subprocess
 import unittest
 
 import paramiko
 
-from facetClient.credentials import readGenericCredential, writeGenericCredential
 from facetClient.linuxEnrollment import EnrollmentError, linuxUserName, newKeyPair
 
 
@@ -28,15 +25,6 @@ class LinuxUserNameTests(unittest.TestCase):
     for name in ("admin@pve", "STRATA\\owner"):
       with self.assertRaises(EnrollmentError):
         linuxUserName(name)
-
-
-class CredentialRoundTripTests(unittest.TestCase):
-  def testWrittenKeyReadsBackExactly(self):
-    target = f"facetTest/{secrets.token_hex(6)}"
-    self.addCleanup(subprocess.run, ["cmdkey", f"/delete:{target}"], capture_output=True)
-    privateText, _ = newKeyPair()
-    writeGenericCredential(target, "claude", privateText, "facet test entry")
-    self.assertEqual(readGenericCredential(target), ("claude", privateText))
 
 
 if __name__ == "__main__":

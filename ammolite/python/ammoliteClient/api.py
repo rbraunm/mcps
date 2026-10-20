@@ -1,11 +1,11 @@
-"""The ammolite site's admin API, called with an API token kept in Windows Credential Manager."""
+"""The ammolite site's admin API, called with an API token kept in OpenBao."""
 import hashlib
 import os
 from urllib.parse import quote, urlsplit
 
 import requests
 
-from facetClient.credentials import readGenericCredential
+from facetClient.secretStore import readLogin, servicePath
 
 hashChunkBytes = 1024 * 1024
 jsonTimeoutSeconds = 30
@@ -17,8 +17,8 @@ class AmmoliteError(Exception):
   pass
 
 
-def credentialTarget(siteURL):
-  return f"ammoliteAPI/{urlsplit(siteURL).hostname}"
+def credentialPath(siteURL):
+  return servicePath(f"ammoliteAPI/{urlsplit(siteURL).hostname}")
 
 
 def fileSHA256(path):
@@ -34,7 +34,7 @@ class AmmoliteSession:
 
   def __init__(self, siteURL, transport=None):
     self.siteURL = siteURL.rstrip("/")
-    _, token = readGenericCredential(credentialTarget(siteURL))
+    _, token = readLogin(credentialPath(siteURL))
     self.session = requests.Session()
     self.session.headers["Authorization"] = f"Bearer {token}"
     if transport is not None:

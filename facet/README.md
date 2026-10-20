@@ -7,14 +7,14 @@ can import `facetClient`.
 
 | Package | Role |
 |---|---|
-| `python/facetClient` | Credential Manager access (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
+| `python/facetClient` | the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/facetMcp` | The `facet` MCP server |
 
 ## Tools
 
 | Tool | Does |
 |---|---|
-| `listHosts` | The inventory, with each host's services, transport, credential entry, and whether that entry exists (`credentialStored`; a domain member shares the domain entry) |
+| `listHosts` | The inventory, with each host's services, transport, the OpenBao path of Claude's login, and whether that secret exists (`credentialStored`) |
 | `run` | Starts a job of shell entries on one or more hosts in parallel and waits up to `wait` seconds for it |
 | `getJob` | A job's state and output, waiting up to `wait` seconds for it to finish |
 | `listJobs` | The jobs kept on a host |
@@ -144,17 +144,17 @@ ok, in words. A probe that does not report everything it was asked for is an err
 
 ## Enrollment
 
-`enrollHost(host, ownerCredential)` sets up Claude's account. `ownerCredential` names the owner's Credential Manager
-entry with a login for the host; it is used once and kept, except where noted. The owner's password only ever
+`enrollHost(host, ownerCredential)` sets up Claude's account. `ownerCredential` is the OpenBao path of the owner's login
+for the host, which must be `hosts/<host>/owner` (for example `hosts/onyx/owner`); it is used once and kept, except where noted. The owner's password only ever
 travels as data (stdin for sudo, PSRP parameters on Windows), never as a command.
 
 | Host | What enrollment does | Saved as |
 |---|---|---|
-| Linux, no domain | Logs in with the owner's entry (`ssh/<address>`, or `proxmoxProvision/<address>`, whose `root@pam` is the Linux root) and runs an uploaded script as root, directly or through `sudo -S` with the owner's password on stdin: installs `sudo` with `apt-get` when missing (Proxmox VE ships without it), creates the local `claude` account with a new ed25519 key as its only authorized key, and installs `/etc/sudoers.d/claude` (`NOPASSWD: ALL`) after `visudo -c`. Then logs in as `claude` and checks `sudo -n` gives root. | `claude/<address>`, user `claude`, the private key |
-| Windows domain controller, given the owner's domain admin login | Over WinRM: creates the domain account `claude`, or resets its password to rotate or repair it, in the one OU named `Service Accounts` (moving it there if needed; no such OU is an error), with a password that never expires (the domain's passwords expire), in Domain Admins and, when it exists, Server Admins (the group the Linux domain members admit). Logs in as it and checks it is an elevated administrator, saves it, then deletes the owner's entry. | `claude/<domain>`, user `claude@<domain>`, the password |
-| Windows domain member | Nothing to create; logs in with `claude/<domain>` and checks it is an elevated administrator. | (the domain entry) |
-| Linux domain member | Through the owner's login as root: checks sssd resolves `claude@<domain>` to the same account as `claude`, creates its home with `mkhomedir_helper` when the host never made one (a host joined without `pam_mkhomedir`), and installs `/etc/sudoers.d/claude`. Then logs in with the domain password and checks the home is writable (jobs live there) and `sudo -n` gives root. | (the domain entry) |
-| Windows, no domain | With the owner's administrator login over WinRM: creates (or resets) a local `claude` administrator and sets `LocalAccountTokenFilterPolicy` so a local administrator is elevated over WinRM. Logs in as it and checks. | `claude/<address>`, user `claude`, the password |
+| Linux, no domain | Logs in with the owner's secret (a Linux administrator, or on Proxmox the `root@pam` login, which is the Linux root) and runs an uploaded script as root, directly or through `sudo -S` with the owner's password on stdin: installs `sudo` with `apt-get` when missing (Proxmox VE ships without it), creates the local `claude` account with a new ed25519 key as its only authorized key, and installs `/etc/sudoers.d/claude` (`NOPASSWD: ALL`) after `visudo -c`. Then logs in as `claude` and checks `sudo -n` gives root. | `hosts/<host>/claude`, user `claude`, the private key |
+| Windows domain controller, given the owner's domain admin login | Over WinRM: creates the domain account `claude`, or resets its password to rotate or repair it, in the one OU named `Service Accounts` (moving it there if needed; no such OU is an error), with a password that never expires (the domain's passwords expire), in Domain Admins and, when it exists, Server Admins (the group the Linux domain members admit). Logs in as it and checks it is an elevated administrator, saves it, then deletes the owner's secret. | `hosts/<domain>/claude`, user `claude@<domain>`, the password |
+| Windows domain member | Nothing to create; logs in with the domain secret at `hosts/<domain>/claude` and checks it is an elevated administrator. | (that secret must already exist) |
+| Linux domain member | Through the owner's login as root: checks sssd resolves `claude@<domain>` to the same account as `claude`, creates its home with `mkhomedir_helper` when the host never made one (a host joined without `pam_mkhomedir`), and installs `/etc/sudoers.d/claude`. Then logs in with the domain password and checks the home is writable (jobs live there) and `sudo -n` gives root. | (that secret must already exist) |
+| Windows, no domain | With the owner's administrator login over WinRM: creates (or resets) a local `claude` administrator and sets `LocalAccountTokenFilterPolicy` so a local administrator is elevated over WinRM. Logs in as it and checks. | `hosts/<host>/claude`, user `claude`, the password |
 
 A host key never seen before is trusted and appended to `known_hosts` during Linux enrollment; this is the only
 place facet accepts an unknown key, and a changed key is refused there too. Running enrollment again replaces
@@ -174,10 +174,30 @@ missing required field is an error.
 | `purpose` | all, optional | what the host is for |
 | `services` | linux, windows, optional | label to what `checkHealth` checks: one identifier or a list (see Health) |
 
-Claude's login is the Credential Manager entry `claude/<domain>` for a domain member and `claude/<address>`
-otherwise. A Linux entry holds an OpenSSH ed25519 private key or a password; a Windows entry holds a password. SSH
+Claude's login is the OpenBao secret `hosts/<domain>/claude` for a domain member and `hosts/<host>/claude` otherwise, with fields `username` and `password`. A Linux secret holds an OpenSSH ed25519 private key or a password; a Windows secret holds a password. SSH
 checks host keys against `%USERPROFILE%\.ssh\known_hosts` and refuses unknown or changed keys. WinRM uses HTTP on
 port 5985 with NTLM and message encryption.
+
+## Secrets: OpenBao
+
+Claude's secrets live in OpenBao (`corundum`, KV v2 at `secret/`). `facetClient.secretStore` logs in with this
+workstation's AppRole on first use, keeps the client token in memory until shortly before its lease ends, and logs in
+again after that. Every secret is a set of fields; a login has `username`, `password`, and `comment`, and a private key
+is stored in `password`. TLS is verified against the system trust store (AGATE-CA). A failure is an error that names the
+reason (unreachable, sealed, login or permission denied, not found, malformed); nothing falls back to another source,
+and only transient failures (connection errors, HTTP 500, 502, 504) are retried, twice.
+
+| Path | Holds |
+|---|---|
+| `hosts/<host>/claude` | Claude's login on the inventory host `<host>`; a domain member shares the domain account at `hosts/<domain>/claude` (`hosts/lab.example.test/claude`) |
+| `hosts/<host>/owner` | the owner's login, for `enrollHost` only |
+| `hosts/<host>/zabbixPsk` | the host's Zabbix agent pre-shared key |
+| `services/<target>` | a service login or token; `<target>` is its former Credential Manager target with every character outside `A-Za-z0-9._-/` replaced by `_` (`sonicwall/192.0.2.1` is `services/sonicwall/192.0.2.1`), made by `servicePath` in `secretStore.py` |
+
+The one local secret is the AppRole credential in Windows Credential Manager under `openbao/approle/<workstation>`:
+user name is the role ID, password is the secret ID. The MCP servers that read secrets (facet, sonicwall, ammolite,
+fordite) take two settings: `facetOpenBaoAddress` (the `https://` address) and `facetWorkstation` (the AppRole name
+suffix, `workstation` on this machine). Each server refuses to start without them.
 
 ## Setup
 
@@ -200,7 +220,7 @@ cd python
 Registered for Claude Code at user scope:
 
 ```powershell
-claude mcp add --scope user facet --env facetInventory=<operations>\hosts\inventory.yaml -- <this folder>\.venv\Scripts\python.exe -m facetMcp
+claude mcp add --scope user facet --env facetInventory=<operations>\hosts\inventory.yaml --env facetOpenBaoAddress=https://corundum.lab.example.test --env facetWorkstation=workstation -- <this folder>\.venv\Scripts\python.exe -m facetMcp
 ```
 
 The log is `%LOCALAPPDATA%\facet\logs\facet.log`, rotated daily and kept 90 days. It records hosts, job IDs, and

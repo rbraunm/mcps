@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 from requests.adapters import BaseAdapter
 
-from ammoliteClient.api import AmmoliteError, AmmoliteSession, credentialTarget
+from ammoliteClient.api import AmmoliteError, AmmoliteSession, credentialPath
 
 siteURL = "https://ammolite.test:1996"
 token = "ammolite_test-token"
@@ -42,9 +42,9 @@ class RecordingTransport(BaseAdapter):
 
 def session(answers):
   transport = RecordingTransport(answers)
-  with mock.patch("ammoliteClient.api.readGenericCredential", return_value=("claude", token)) as reader:
+  with mock.patch("ammoliteClient.api.readLogin", return_value=("claude", token)) as reader:
     result = AmmoliteSession(siteURL, transport)
-  reader.assert_called_once_with("ammoliteAPI/ammolite.test")
+  reader.assert_called_once_with("services/ammoliteAPI/ammolite.test")
   return result, transport
 
 
@@ -121,7 +121,7 @@ class TestCalls(unittest.TestCase):
       client.listPackages()
 
   def testTheCredentialIsNamedForTheSitesHost(self):
-    self.assertEqual(credentialTarget("https://ammolite.unseencolor.com:1996"), "ammoliteAPI/ammolite.unseencolor.com")
+    self.assertEqual(credentialPath("https://ammolite.unseencolor.com:1996"), "services/ammoliteAPI/ammolite.unseencolor.com")
 
 
 if __name__ == "__main__":
