@@ -13,7 +13,7 @@ from facetClient.credentials import CredentialError, readGenericCredential
 from facetClient.sshConnection import ConnectionFailure
 
 connectTimeoutSeconds = 15
-idleCheckSeconds = 300
+idleCheckSeconds = 60
 transportFailures = (WinRMTransportError, WinRMError, requests.RequestException)
 log = logging.getLogger(__name__)
 
@@ -64,7 +64,9 @@ class WinRMConnection:
       log.warning("could not close the WinRM shell on %s (it may already be gone): %s", self.host.name, error)
 
   def activePool(self):
-    """The cached pool, checked with the host after idling (its shell expires there) and replaced when gone."""
+    """The cached pool, checked with the host after idling and replaced when gone. The check waits less than the
+    ~120 seconds after which Windows drops an idle connection: the encrypted session dies with it, and a command sent
+    over the dead connection fails with HTTP 400 (and may have run), where a probe that fails just opens a new pool."""
     if self.pool is not None and self.pool.state == RunspacePoolState.OPENED and (
         time.monotonic() - self.lastUsed > idleCheckSeconds):
       try:

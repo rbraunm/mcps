@@ -10,8 +10,10 @@ from types import SimpleNamespace
 from unittest import mock
 
 from pypsrp.complex_objects import PSInvocationState, RunspacePoolState
+from pypsrp.exceptions import WinRMTransportError
 
 from facetClient.inventory import Host
+from facetClient import winrmConnection
 from facetClient.windowsJobs import WindowsJobs
 from facetClient.winrmConnection import WinRMConnection
 
@@ -112,6 +114,74 @@ class RunspaceReuseTests(unittest.TestCase):
     self.connection.runScript("param([string]$size, [string]$overwrite) 0", {"size": "5", "overwrite": "keep"})
     result = jobs.read(jobName, 60, 16384)
     self.assertEqual([step["stdout"].strip() for step in result["steps"]], ["short"])
+
+
+class DroppableConnectionPool:
+  """A pool whose connection the host can drop while it idles: every request then fails like the host's HTTP 400."""
+  def __init__(self):
+    self.state = RunspacePoolState.OPENED
+    self.dropped = False
+    self.closed = False
+    self.scripts = []
+
+  def open(self):
+    pass
+
+  def is_alive(self, timeout=None):
+    self.requireConnection()
+    return True
+
+  def close(self):
+    self.closed = True
+    self.requireConnection()
+
+  def requireConnection(self):
+    if self.dropped:
+      raise WinRMTransportError("http", 400, "")
+
+  def run(self, script, parameters, useLocalScope):
+    self.requireConnection()
+    self.scripts.append(script)
+    return ["done"]
+
+
+class IdleCheckTimingTests(unittest.TestCase):
+  def testTheShellIsCheckedBeforeWindowsDropsAnIdleConnection(self):
+    hostDropsIdleConnectionsAfterSeconds = 120
+    self.assertLess(winrmConnection.idleCheckSeconds, hostDropsIdleConnectionsAfterSeconds)
+
+
+class IdleConnectionTests(unittest.TestCase):
+  def setUp(self):
+    self.pools = []
+    host = Host(name="local", address="localhost", operatingSystem="windows", shell=None, domain=None, purpose=None)
+    self.connection = WinRMConnection(host, login=("user", "password"))
+    patches = [mock.patch("facetClient.winrmConnection.WSMan"),
+      mock.patch("facetClient.winrmConnection.RunspacePool", side_effect=lambda wsman: self.newPool()),
+      mock.patch("facetClient.winrmConnection.PowerShell", FakePowerShell),
+      mock.patch("facetClient.winrmConnection.idleCheckSeconds", 0)]
+    for patch in patches:
+      patch.start()
+      self.addCleanup(patch.stop)
+
+  def newPool(self):
+    pool = DroppableConnectionPool()
+    self.pools.append(pool)
+    return pool
+
+  def testCommandAfterTheHostDroppedTheIdleConnectionRunsOnANewShell(self):
+    self.assertEqual(self.connection.runScript("first"), "done")
+    self.pools[0].dropped = True
+    self.assertEqual(self.connection.runScript("second"), "done")
+    self.assertEqual(len(self.pools), 2)
+    self.assertEqual(self.pools[1].scripts, ["second"])
+    self.assertTrue(self.pools[0].closed)
+
+  def testCommandOverAConnectionTheHostStillHoldsKeepsTheShell(self):
+    self.connection.runScript("first")
+    self.connection.runScript("second")
+    self.assertEqual(len(self.pools), 1)
+    self.assertEqual(self.pools[0].scripts, ["first", "second"])
 
 
 if __name__ == "__main__":
