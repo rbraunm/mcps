@@ -1,6 +1,4 @@
 """The ammolite MCP server: manages the ammolite site's packages and servers through its admin API."""
-import os
-
 import requests
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -9,14 +7,7 @@ from ammoliteClient.api import AmmoliteError, AmmoliteSession, credentialPath
 from facetClient.secretStore import SecretStoreError
 
 
-def requiredSetting(name):
-  value = os.environ.get(name)
-  if not value:
-    raise SystemExit(f"the ammolite MCP server needs the {name} environment variable")
-  return value
-
-
-siteURL = requiredSetting("ammoliteURL")
+siteURL = "https://ammolite.unseencolor.com:1996"
 server = MCPServer(name="ammolite", instructions=(
   f"Manages the ammolite site at {siteURL} through its admin API, as the admin whose API token OpenBao "
   f"holds under {credentialPath(siteURL)}; every change is audited on the site as that admin. Packages "
