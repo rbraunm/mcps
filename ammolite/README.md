@@ -54,5 +54,5 @@ cd python
 Registered for Claude Code at user scope:
 
 ```powershell
-claude mcp add --scope user ammolite --env ammoliteURL=https://ammolite.unseencolor.com:1996 -- <this folder>\.venv\Scripts\python.exe -m ammoliteMcp
+claude mcp add --scope user ammolite -- <this folder>\.venv\Scripts\python.exe -m ammoliteMcp
 ```

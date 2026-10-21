@@ -114,5 +114,5 @@ cd python
 Registered for Claude Code at user scope:
 
 ```powershell
-claude mcp add --scope user sonicwall --env sonicwallHost=192.0.2.1 -- <this folder>\.venv\Scripts\python.exe -m sonicwallMcp
+claude mcp add --scope user sonicwall -- <this folder>\.venv\Scripts\python.exe -m sonicwallMcp
 ```
