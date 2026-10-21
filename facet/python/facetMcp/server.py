@@ -12,10 +12,12 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient import hostHealth, linuxEnrollment, linuxFiles, windowsEnrollment, windowsFiles
+from facetClient.comwareJobs import ComwareConnection, ComwareJobs
 from facetClient.hostHealth import HealthError
 from facetClient.inventory import InventoryError, defaultInventoryPath, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
 from facetClient.linuxFiles import FileTransferError
+from facetClient.legacySSH import LegacySSHError
 from facetClient.linuxJobs import EntriesRejected, JobError, LinuxJobs
 from facetClient.secretStore import SecretStoreError, checkedOwnerPath, deleteSecret, hasSecret, readLogin
 from facetClient.sshConnection import ConnectionFailure, SSHConnection
@@ -28,7 +30,7 @@ defaultOutputLimit = 16384
 outputLimitRange = (256, 1048576)
 maximumParallelHosts = 16
 hostFailures = (JobError, FileTransferError, EnrollmentError, WindowsEnrollmentError, HealthError, ConnectionFailure,
-  SecretStoreError, WindowsCommandError, paramiko.SSHException, OSError, EOFError)
+  SecretStoreError, WindowsCommandError, LegacySSHError, paramiko.SSHException, OSError, EOFError)
 
 
 def requiredSetting(name):
@@ -63,7 +65,7 @@ server = MCPServer(name="facet", instructions=(
   "the wait ends keeps going on the host and is followed with getJob. getFile and putFile move files between this "
   "workstation and a host. checkHealth reports a host's CPU, memory, disks, and the services the inventory lists "
   "for it. enrollHost gives Claude its account on a new host. Linux hosts run bash or sh over "
-  "SSH; Windows hosts run PowerShell 5.1 over WinRM. The firewall goes through the sonicwall MCP. A host missing "
+  "SSH; Windows hosts run PowerShell 5.1 over WinRM; HPE 1920 switches take Comware command lines over SSH. The firewall goes through the sonicwall MCP. A host missing "
   "from the inventory may be a Proxmox guest: check Proxmox before asking the owner."))
 
 
@@ -86,6 +88,10 @@ def reachedTheSameWay(first, second):
   return dataclasses.replace(first, purpose=None, services=()) == dataclasses.replace(second, purpose=None, services=())
 
 
+connectionClasses = {"windows": WinRMConnection, "comware": ComwareConnection}
+jobClasses = {"windows": WindowsJobs, "comware": ComwareJobs}
+
+
 def connectionTo(host):
   if host.operatingSystem == "sonicos":
     raise ToolError(f"{host.name} is the firewall; use the sonicwall MCP")
@@ -95,7 +101,7 @@ def connectionTo(host):
     existing = connections.get(host.name)
     if existing is not None and reachedTheSameWay(existing.host, host):
       return existing
-    connection = WinRMConnection(host) if host.operatingSystem == "windows" else SSHConnection(host)
+    connection = connectionClasses.get(host.operatingSystem, SSHConnection)(host)
     connections[host.name] = connection
   if existing is not None:
     existing.close()
@@ -117,7 +123,7 @@ def closeConnections():
 
 def jobsOn(host):
   connection = connectionTo(host)
-  return WindowsJobs(connection) if host.operatingSystem == "windows" else LinuxJobs(connection)
+  return jobClasses.get(host.operatingSystem, LinuxJobs)(connection)
 
 
 def parseJobID(jobID):
@@ -173,6 +179,13 @@ def run(hosts: list[str], commands: list[str], wait: int = 60, outputLimit: int 
   warnings go to stderr; break or continue at an entry's top level ends that entry. exit N ends the entry with N, so
   only a non-zero N stops the job. Output written to the console directly (Out-Host, $Host.UI, [Console]::WriteLine)
   is not captured: return objects or use Write-Output or Write-Host.
+
+  Comware switch (HPE 1920): each entry is one CLI line, or several lines separated by newlines, typed into one
+  session so views carry from entry to entry (system-view, then interface ..., then the settings). Every job starts
+  in the user view with paging off. The switch has no exit codes: an entry fails (exitCode 1) when its output holds
+  a line starting with Error: or with % Unrecognized, Incomplete, Ambiguous, Wrong or Too many, and the job stops there. Changes are in the running configuration only; run
+  save (and answer its prompts as further entries) to keep them. Jobs on a switch run one at a time and are kept in
+  memory, so a facet restart loses them.
 
   Waits up to wait seconds (0 to 1500). A job still running then comes back with state running and keeps going on
   the host; follow it with getJob. Each entry's stdout and stderr come back as at most outputLimit bytes: the whole
@@ -258,6 +271,7 @@ def getFile(host: str, remotePath: str, localPath: str, overwrite: bool = False,
   administrator and sudo is refused. Folders are refused; archive one with run first. Returns host, remotePath,
   localPath, bytes."""
   target = resolveHost(host)
+  refuseOnSwitch(target, "copying files")
   connection = connectionTo(target)
   try:
     if target.operatingSystem == "windows":
@@ -279,6 +293,7 @@ def putFile(host: str, localPath: str, remotePath: str, overwrite: bool = False,
   replaced in one step (File.Replace keeps its ACL and attributes), a symbolic link is followed, and sudo is refused. Returns
   host, remotePath, localPath, bytes."""
   target = resolveHost(host)
+  refuseOnSwitch(target, "copying files")
   connection = connectionTo(target)
   try:
     if target.operatingSystem == "windows":
@@ -306,11 +321,17 @@ def checkHealth(host: str) -> dict:
   detail), failedUnits (Linux systemd units in the failed state, for information; they do not change the status),
   and problems (every item that is not ok, in words). Every item carries its own status."""
   target = resolveHost(host)
+  refuseOnSwitch(target, "a health check")
   connection = connectionTo(target)
   try:
     return hostHealth.checkHost(target, connection)
   except hostFailures as error:
     raise ToolError(str(error)) from error
+
+
+def refuseOnSwitch(host, what):
+  if host.operatingSystem == "comware":
+    raise ToolError(f"{host.name} is a switch; {what} does not apply to it (run takes Comware command lines)")
 
 
 def refuseSudoOnWindows(host, sudo):

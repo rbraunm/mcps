@@ -13,17 +13,19 @@ hostNamePattern = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 requiredFields = {
   "linux": {"address", "os", "shell"},
   "windows": {"address", "os"},
+  "comware": {"address", "os"},
   "sonicos": {"address", "os"},
   "appliance": {"address", "os"},
 }
 optionalFields = {
   "linux": {"domain", "purpose", "services"},
   "windows": {"domain", "purpose", "services"},
+  "comware": {"purpose"},
   "sonicos": {"purpose"},
   "appliance": {"purpose"},
 }
 linuxShells = {"bash", "sh"}
-transports = {"linux": "ssh", "windows": "winrm"}
+transports = {"linux": "ssh", "windows": "winrm", "comware": "ssh"}
 serviceNamePattern = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:$() -]*$")
 portPattern = re.compile(r"^(tcp|udp)/([0-9]{1,5})$")
 urlPattern = re.compile(r"^https?://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+$")

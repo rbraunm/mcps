@@ -1,13 +1,13 @@
 # facet
 
 The base layer for reaching the home lab's hosts. The caller names a host and what to run there; facet picks the
-transport (SSH for Linux, WinRM for Windows) and Claude's login from the inventory, so connection details never reach
+transport (SSH for Linux, WinRM for Windows, SSH with a Comware command line for HPE 1920 switches) and Claude's login from the inventory, so connection details never reach
 the conversation. Servers for deeper work on one product (the SonicWall, later Active Directory) sit beside it and
 can import `facetClient`.
 
 | Package | Role |
 |---|---|
-| `python/facetClient` | the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
+| `python/facetClient` | the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`, `comwareJobs.py`), the legacy SSH client the 1920 needs (`legacySSH.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/facetMcp` | The `facet` MCP server |
 
 ## Tools
@@ -23,6 +23,26 @@ can import `facetClient`.
 | `putFile` | Copies a file from this workstation to a host |
 | `checkHealth` | A host's CPU, memory, swap, disks, and the services the inventory lists for it, each with a status |
 | `enrollHost` | Gives Claude its own account on a host, using the owner's stored login once |
+
+## HPE 1920 switches (`os: comware`)
+
+The 1920 runs Comware 5.20, whose SSH server offers only `diffie-hellman-group14-sha1`, the `ssh-rsa` host key,
+`aes128-cbc` and `hmac-sha1`, which paramiko no longer implements. `legacySSH.py` is a minimal SSH 2 client for
+exactly those (password login, one shell channel, host key checked against `~/.ssh/known_hosts`); it refuses every
+other algorithm.
+
+- `run` takes CLI lines: each entry is one line, or several separated by newlines, typed into one session, so views
+  carry from entry to entry. Every job starts in the user view with paging off.
+- The 1920's normal command line has no configuration commands. Each job turns on its all-command mode first
+  (`_cmdline-mode on`, the developer mode HPE keeps hidden), with the password in OpenBao at
+  `hosts/<host>/developerMode`.
+- The switch has no exit codes: an entry fails (exitCode 1) when its output holds `Error:` or `% Unrecognized`,
+  `Incomplete`, `Ambiguous`, `Wrong` or `Too many`, and the job stops there.
+- Changes are in the running configuration only; `save`, then its prompts as further entries, keeps them.
+- Jobs run one at a time per switch and are kept in memory, so a facet restart loses them. `getFile`, `putFile`,
+  `checkHealth` and `enrollHost` do not apply.
+- Claude's login is a local user on the switch (OpenBao `hosts/<host>/claude`) with Management level and the SSH
+  service type.
 
 ## Jobs
 
@@ -168,7 +188,7 @@ missing required field is an error.
 | Field | Hosts | Meaning |
 |---|---|---|
 | `address` | all | DNS name or IP; for SSH it must match the host's `known_hosts` entry |
-| `os` | all | `linux`, `windows`, `sonicos` (the firewall, which facet refers to the sonicwall MCP), or `appliance` (listed only; facet has no access to it) |
+| `os` | all | `linux`, `windows`, `comware` (an HPE 1920 switch), `sonicos` (the firewall, which facet refers to the sonicwall MCP), or `appliance` (listed only; facet has no access to it) |
 | `shell` | linux | `bash` or `sh`: the shell that runs entries |
 | `domain` | linux, windows, optional | the AD domain the host is joined to |
 | `purpose` | all, optional | what the host is for |

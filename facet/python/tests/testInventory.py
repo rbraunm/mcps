@@ -15,6 +15,10 @@ olivine:
 sonicwall:
   address: 192.0.2.1
   os: sonicos
+switch:
+  address: 192.0.2.2
+  os: comware
+  purpose: managed switch
 tourmaline:
   address: tourmaline.lab.example.test
   os: appliance
@@ -38,6 +42,8 @@ class ParseInventoryTests(unittest.TestCase):
         shell=None, domain="lab.example.test", purpose=None),
       "sonicwall": Host(name="sonicwall", address="192.0.2.1", operatingSystem="sonicos", shell=None,
         domain=None, purpose=None),
+      "switch": Host(name="switch", address="192.0.2.2", operatingSystem="comware", shell=None, domain=None,
+        purpose="managed switch"),
       "tourmaline": Host(name="tourmaline", address="tourmaline.lab.example.test", operatingSystem="appliance",
         shell=None, domain=None, purpose="Home Assistant OS"),
     })
@@ -46,6 +52,8 @@ class ParseInventoryTests(unittest.TestCase):
     hosts = parseInventory(validInventory)
     self.assertEqual(hosts["olivine"].credentialPath, "hosts/lab.example.test/claude")
     self.assertEqual(hosts["peridot"].credentialPath, "hosts/peridot/claude")
+    self.assertEqual(hosts["switch"].credentialPath, "hosts/switch/claude")
+    self.assertEqual(hosts["switch"].transport, "ssh")
     self.assertEqual([hosts[name].credentialPath for name in ("sonicwall", "tourmaline")], [None, None])
 
   def testTransportFollowsTheOperatingSystem(self):
@@ -71,7 +79,7 @@ class ParseInventoryTests(unittest.TestCase):
 
   def testUnknownOperatingSystemIsRejected(self):
     self.assertRejected("a:\n  address: x\n  os: bsd\n",
-      "host a: os must be one of ['appliance', 'linux', 'sonicos', 'windows'], got 'bsd'")
+      "host a: os must be one of ['appliance', 'comware', 'linux', 'sonicos', 'windows'], got 'bsd'")
 
   def testUnsupportedShellIsRejected(self):
     self.assertRejected("a:\n  address: x\n  os: linux\n  shell: zsh\n",
