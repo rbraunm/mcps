@@ -78,4 +78,4 @@ Code carries almost no comments. No narrative comments and none that describe no
 - The top-level README lists every server here and the ones kept in other repos.
 - stdout is the MCP protocol channel; nothing else prints to it.
 - Expected tool failures raise `ToolError` with the reason; any other exception reaches the client with its reason hidden.
-- Secrets come from Windows Credential Manager, never from tool arguments, environment variables, or the repo.
+- Secrets come from OpenBao, never from tool arguments, environment variables, or the repo. Settings are fixed in the code (or a file in the repo), not read from environment variables.
