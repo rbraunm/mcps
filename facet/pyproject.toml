@@ -11,4 +11,4 @@ dependencies = ["cryptography==50.0.2", "mcp==2.2.0", "paramiko==5.0.0", "pypsrp
 
 [tool.setuptools.packages.find]
 where = ["python"]
-include = ["facetClient", "facetMcp", "sonicwallClient", "zabbixClient"]
+include = ["facetClient", "facetMcp", "grafanaClient", "sonicwallClient", "zabbixClient"]

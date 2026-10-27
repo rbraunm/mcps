@@ -3,14 +3,15 @@
 The home lab's MCP server. The caller names a host and what to run there; facet picks the
 transport (SSH for Linux, WinRM for Windows, SSH with a Comware command line for HPE 1920 switches) and Claude's login from the inventory, so connection details never reach
 the conversation. Deeper work on one product is a module of facet with its own client package and its own
-prefixed tools: the SonicWall (`sonicwall*`) and Zabbix (`zabbix*`). Other servers can import `facetClient`.
+prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`) and Grafana (`grafana*`). Other servers can import `facetClient`.
 
 | Package | Role |
 |---|---|
-| `python/facetClient` | the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`, `comwareJobs.py`), the legacy SSH client the 1920 needs (`legacySSH.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
+| `python/facetClient` | the time ranges tools take (`timeRange.py`), the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`, `comwareJobs.py`), the legacy SSH client the 1920 needs (`legacySSH.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from OpenBao at `services/sonicwall/<host>`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
 | `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at `services/zabbix/iolite`), open problems and their dispositions (`problems.py`), disabling, enabling and listing alerts (`alerts.py`), and numeric item data to CSV (`history.py`) |
-| `python/facetMcp` | The `facet` MCP server (`server.py`) and its SonicWall and Zabbix tools (`sonicwallTools.py`, `zabbixTools.py`) |
+| `python/grafanaClient` | Grafana API session as the service account `facet` (`api.py`, token from OpenBao at `services/grafana/facetToken`) and the logs in Loki through Grafana's data source proxy (`logs.py`) |
+| `python/facetMcp` | The `facet` MCP server (`server.py`) and its SonicWall, Zabbix and Grafana tools (`sonicwallTools.py`, `zabbixTools.py`, `grafanaTools.py`) |
 
 ## Tools
 
@@ -26,7 +27,7 @@ prefixed tools: the SonicWall (`sonicwall*`) and Zabbix (`zabbix*`). Other serve
 | `checkHealth` | A host's CPU, memory, swap, disks, and the services the inventory lists for it, each with a status |
 | `enrollHost` | Gives Claude its own account on a host, using the owner's stored login once |
 
-The SonicWall's tools are under [SonicWall](#sonicwall), Zabbix's under [Zabbix](#zabbix).
+The SonicWall's tools are under [SonicWall](#sonicwall), Zabbix's under [Zabbix](#zabbix), Grafana's under [Grafana](#grafana).
 
 ## HPE 1920 switches (`os: comware`)
 
@@ -337,6 +338,25 @@ StateRepository problem disables StateRepository on every Windows host, not ever
 exist now are disabled; hosts added later get the alert enabled. An alert made by nested discovery (a discovery rule
 that a discovery made, as the Proxmox template's per-node disks are) cannot be traced to its template through the API,
 so `allHosts` refuses it, and such alerts are never counted as another alert's copies.
+
+## Grafana
+
+The `grafana*` tools work on Grafana on selenite (`https://selenite.lab.example.test`) as its service account
+`facet` (Viewer), whose token is in OpenBao at `services/grafana/facetToken`. Every host ships its logs to Loki through
+Alloy, labelled `host` and `job` and, per source, `unit`, `filename`, `container`, `level` and so on; the tools query
+Loki through Grafana's data source proxy, so Grafana's login is the only one involved.
+
+| Tool | Does |
+|---|---|
+| `grafanaListLogSources` | Per host and job: the number of streams and every value of the other labels, optionally narrowed to some hosts or jobs; the first step to finding where a host's or service's logs are |
+| `grafanaLabelValues` | The values one label takes, optionally within a stream selector |
+| `grafanaQueryLogs` | Lines for a LogQL log query, grouped by stream with nanosecond UTC times; at most `limit` lines (up to 5000), newest or oldest first, with `limitReached` |
+| `grafanaQueryLogMetrics` | Time series for a LogQL metric query (`count_over_time`, `rate`, `sum by`), one point per `step`; refused above 20000 points |
+| `grafanaListDataSources` | Data sources with each one's health check; a failed check is reported for that source |
+
+A log query given to `grafanaQueryLogMetrics`, or a metric query given to `grafanaQueryLogs`, is refused and names the
+other tool. Times in every facet tool that takes a range (`zabbixGetHistory` too) are an ISO 8601 time with its offset
+or a duration back from now (`15m`, `6h`, `7d`, `2w`); `end` defaults to now.
 
 ## Secrets: OpenBao
 

@@ -85,7 +85,8 @@ def register(server):
   @server.tool()
   def zabbixGetHistory(itemIDs: list[str], start: str, outputPath: str, end: str | None = None,
       resolution: str = "auto", overwrite: bool = False) -> dict:
-    """Writes numeric items' values between start and end (ISO 8601 with offset; end defaults to now) to the CSV
+    """Writes numeric items' values between start and end (ISO 8601 with offset, or a duration back from now such as
+    24h or 7d; end defaults to now) to the CSV
     file outputPath (absolute, on this workstation; refused if it exists unless overwrite). resolution: raw (every
     value: time, itemID, host, name, units, value), hourly (trends: min, avg, max per hour instead of value), or auto
     (raw when the whole range is still within raw history, else hourly). Returns the path, the resolution used, and

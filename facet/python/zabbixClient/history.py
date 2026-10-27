@@ -4,12 +4,12 @@ import datetime
 import os
 import re
 
+from facetClient.timeRange import durationUnits, timeRange
 from zabbixClient.api import ZabbixError
 from zabbixClient.common import checkedChoice, hostIDs, isoTime
 
 numericTypes = {"0": "float", "3": "unsigned"}
 resolutions = ("auto", "raw", "hourly")
-durationUnits = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
 def durationSeconds(text):
@@ -40,16 +40,6 @@ def findItems(session, hosts=None, nameContains=None, keyContains=None, units=No
     "lastValue": item["lastvalue"] if item["lastclock"] != "0" else None,
     "lastTime": isoTime(item["lastclock"]) if item["lastclock"] != "0" else None} for item in items),
     key=lambda row: (row["host"], row["name"]))
-
-
-def parsedTime(label, text):
-  try:
-    moment = datetime.datetime.fromisoformat(text)
-  except ValueError as error:
-    raise ValueError(f"{label} is an ISO 8601 time with its offset: {error}") from error
-  if moment.tzinfo is None:
-    raise ValueError(f"{label} needs its UTC offset: {text}")
-  return moment
 
 
 def rawRetentionSeconds(session, item):
@@ -105,10 +95,7 @@ def writeHistory(session, itemIDs, start, end=None, resolution="auto", outputPat
     raise ValueError("no item IDs given")
   checkedOutputPath(outputPath, overwrite)
   now = now or datetime.datetime.now(datetime.UTC)
-  startTime = parsedTime("start", start)
-  endTime = parsedTime("end", end) if end else now
-  if startTime >= endTime:
-    raise ValueError(f"start {start} is not before end {endTime.isoformat()}")
+  startTime, endTime = timeRange(start, end, now)
   items = session.call("item.get", {"itemids": list(itemIDs), "output": ["itemid", "name", "units", "value_type",
     "history", "trends"], "selectHosts": ["host"], "templated": False})
   found = {item["itemid"]: item for item in items}
