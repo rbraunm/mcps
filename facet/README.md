@@ -9,7 +9,7 @@ prefixed tools: the SonicWall (`sonicwall*`) and Zabbix (`zabbix*`). Other serve
 |---|---|
 | `python/facetClient` | the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`, `comwareJobs.py`), the legacy SSH client the 1920 needs (`legacySSH.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from OpenBao at `services/sonicwall/<host>`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
-| `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at `services/zabbix/iolite`), open problems and their dispositions (`problems.py`), and disabling, enabling and listing alerts (`alerts.py`) |
+| `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at `services/zabbix/iolite`), open problems and their dispositions (`problems.py`), disabling, enabling and listing alerts (`alerts.py`), and numeric item data to CSV (`history.py`) |
 | `python/facetMcp` | The `facet` MCP server (`server.py`) and its SonicWall and Zabbix tools (`sonicwallTools.py`, `zabbixTools.py`) |
 
 ## Tools
@@ -304,6 +304,8 @@ JSON-RPC API, logged in per call as Claude's Zabbix user. Open problems and disa
 | `zabbixResolveProblems` | Settles problems with a disposition (below) |
 | `zabbixListDisabledAlerts` | Alerts disabled on hosts, with who disabled each and when from the audit log; sorted by when (oldest first), host or severity |
 | `zabbixEnableAlerts` | Turns disabled alerts back on, all or none |
+| `zabbixFindItems` | Numeric items on monitored hosts, filtered by host, name, key or units, with retention and last value |
+| `zabbixGetHistory` | Writes items' values over a time range to a local CSV file and returns per-item counts, minimum, maximum, average, first and last times |
 
 | Disposition | Zabbix action | Reason |
 |---|---|---|
@@ -311,6 +313,13 @@ JSON-RPC API, logged in per call as Claude's Zabbix user. Open problems and disa
 | `suppressed` | suppress until `suppressUntil` (ISO 8601 with offset, or `indefinitely`) plus message | required |
 | `fixed` | close plus message; refused, with nothing done, when any problem's alert does not allow manual close (most template alerts close only when their condition clears) | required |
 | `falsePositive` | disables the problem's alert on its host, or with `allHosts` every host's copy | none: Zabbix keeps none, and the alert shows in `zabbixListDisabledAlerts` |
+
+**Data for charts.** `zabbixGetHistory` writes to a file rather than returning values, since a week of one-minute data
+is about 10,000 rows per item; charts are drawn from the file. One row per value (`raw`: time, itemID, host, name,
+units, value) or per hour (`hourly`, from trends: min, avg, max in place of value); `auto` is raw when the whole range
+is still in raw history (the global housekeeping override, 90 days here, or the item's own setting) and hourly
+otherwise. Many template items store a value only when it changes (with a periodic heartbeat), so raw series are
+uneven in time and are drawn as steps. Times are UTC ISO 8601.
 
 Every write is read back: a reason that does not appear in the problem's history, or an alert whose status did not
 change, is an error.

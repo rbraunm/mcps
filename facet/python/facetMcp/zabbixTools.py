@@ -4,7 +4,7 @@ import logging
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
-from zabbixClient import alerts, problems
+from zabbixClient import alerts, history, problems
 from zabbixClient.api import ZabbixError, ZabbixSession, apiURL, loginPath
 
 log = logging.getLogger("facetMcp.zabbix")
@@ -12,14 +12,15 @@ instructions = (
   f"The zabbix tools work on the lab's Zabbix server ({apiURL}) as Claude's Zabbix user (OpenBao {loginPath}). Open "
   "problems and disabled alerts are both worklists: zabbixListProblems and zabbixListDisabledAlerts show them, "
   "zabbixResolveProblems settles problems with a disposition, and zabbixEnableAlerts turns disabled alerts back on. "
-  "A disabled alert should be a temporary condition.")
+  "A disabled alert should be a temporary condition. zabbixFindItems and zabbixGetHistory pull numeric data (power, "
+  "temperatures, load) into a local CSV file for charting.")
 
 
 def withZabbix(work):
   try:
     with ZabbixSession() as session:
       return work(session)
-  except (ZabbixError, SecretStoreError, ValueError) as error:
+  except (ZabbixError, SecretStoreError, ValueError, OSError) as error:
     raise ToolError(str(error)) from error
 
 
@@ -72,3 +73,22 @@ def register(server):
       log.info("zabbix alerts enabled: %s", ",".join(triggerIDs))
       return result
     return withZabbix(enable)
+
+  @server.tool()
+  def zabbixFindItems(hosts: list[str] | None = None, nameContains: str | None = None, keyContains: str | None = None,
+      units: str | None = None) -> list[dict]:
+    """Numeric items on monitored hosts: item ID, host, name, key, units, interval, history and trend retention, and
+    the last value and its time. Filters: Zabbix host names, case-insensitive name and key matches, exact units (W,
+    A, V; temperatures are in the units the template gives)."""
+    return withZabbix(lambda session: history.findItems(session, hosts, nameContains, keyContains, units))
+
+  @server.tool()
+  def zabbixGetHistory(itemIDs: list[str], start: str, outputPath: str, end: str | None = None,
+      resolution: str = "auto", overwrite: bool = False) -> dict:
+    """Writes numeric items' values between start and end (ISO 8601 with offset; end defaults to now) to the CSV
+    file outputPath (absolute, on this workstation; refused if it exists unless overwrite). resolution: raw (every
+    value: time, itemID, host, name, units, value), hourly (trends: min, avg, max per hour instead of value), or auto
+    (raw when the whole range is still within raw history, else hourly). Returns the path, the resolution used, and
+    per item its count, minimum, maximum, average, and first and last times."""
+    return withZabbix(lambda session: history.writeHistory(session, itemIDs, start, end, resolution, outputPath,
+      overwrite))
