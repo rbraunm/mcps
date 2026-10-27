@@ -2,7 +2,6 @@
 import atexit
 import dataclasses
 import logging
-import logging.handlers
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient import hostHealth, linuxEnrollment, linuxFiles, windowsEnrollment, windowsFiles
 from facetClient.comwareJobs import ComwareConnection, ComwareJobs
+from facetClient.dailyLog import DailyFileHandler
 from facetClient.hostHealth import HealthError
 from facetClient.inventory import InventoryError, defaultInventoryPath, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
@@ -43,8 +43,7 @@ def requiredSetting(name):
 
 def configureLogging(logDirectory):
   os.makedirs(logDirectory, exist_ok=True)
-  handler = logging.handlers.TimedRotatingFileHandler(os.path.join(logDirectory, "facet.log"), when="midnight",
-    backupCount=90, encoding="utf-8")
+  handler = DailyFileHandler(logDirectory)
   handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
   rootLogger = logging.getLogger()
   rootLogger.addHandler(handler)
