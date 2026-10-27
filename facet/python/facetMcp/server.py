@@ -24,6 +24,7 @@ from facetClient.sshConnection import ConnectionFailure, SSHConnection
 from facetClient.windowsEnrollment import WindowsEnrollmentError
 from facetClient.windowsJobs import WindowsJobs
 from facetClient.winrmConnection import WindowsCommandError, WinRMConnection
+from facetMcp import sonicwallTools
 
 maximumWaitSeconds = 1500
 defaultOutputLimit = 16384
@@ -65,8 +66,9 @@ server = MCPServer(name="facet", instructions=(
   "the wait ends keeps going on the host and is followed with getJob. getFile and putFile move files between this "
   "workstation and a host. checkHealth reports a host's CPU, memory, disks, and the services the inventory lists "
   "for it. enrollHost gives Claude its account on a new host. Linux hosts run bash or sh over "
-  "SSH; Windows hosts run PowerShell 5.1 over WinRM; HPE 1920 switches take Comware command lines over SSH. The firewall goes through the sonicwall MCP. A host missing "
-  "from the inventory may be a Proxmox guest: check Proxmox before asking the owner."))
+  "SSH; Windows hosts run PowerShell 5.1 over WinRM; HPE 1920 switches take Comware command lines over SSH. A host "
+  "missing from the inventory may be a Proxmox guest: check Proxmox before asking the owner. "
+  f"{sonicwallTools.instructions}"))
 
 
 def inventory():
@@ -94,7 +96,7 @@ jobClasses = {"windows": WindowsJobs, "comware": ComwareJobs}
 
 def connectionTo(host):
   if host.operatingSystem == "sonicos":
-    raise ToolError(f"{host.name} is the firewall; use the sonicwall MCP")
+    raise ToolError(f"{host.name} is the firewall; use the sonicwall tools")
   if host.operatingSystem == "appliance":
     raise ToolError(f"{host.name} is an appliance; facet has no access to it")
   with connectionsLock:
@@ -395,3 +397,6 @@ def enrollHost(host: str, ownerCredential: str = "") -> dict:
     raise ToolError(str(error)) from error
   forgetConnection(target.name)
   return result
+
+
+sonicwallTools.register(server)
