@@ -74,17 +74,23 @@ def loadedFile(path):
   return dashboard
 
 
-def waitFor(session, expected, clock=time.monotonic, sleep=time.sleep):
-  """Polls until Grafana holds each expected dashboard (uid to content, or None for removed); returns what it holds."""
+def serving(wanted):
+  return lambda answer: answer is not None and content(answer["dashboard"]) == wanted
+
+
+def released(answer):
+  return answer is not None and not answer["meta"].get("provisioned")
+
+
+def waitFor(session, checks, clock=time.monotonic, sleep=time.sleep):
+  """Polls until each UID's check passes on what Grafana serves for it (None when nothing); returns what it serves."""
   deadline = clock() + waitSeconds
-  pending = dict(expected)
+  pending = dict(checks)
   held = {}
   while pending:
-    for uid, wanted in list(pending.items()):
+    for uid, check in list(pending.items()):
       answer = stored(session, uid)
-      if wanted is None and answer is None:
-        del pending[uid]
-      elif wanted is not None and answer is not None and content(answer["dashboard"]) == wanted:
+      if check(answer):
         held[uid] = answer
         del pending[uid]
     if pending:
@@ -135,14 +141,14 @@ def deployDashboards(session, host, paths, clock=time.monotonic, sleep=time.slee
     remotePath = f"{provisioningFolder}/{name}"
     host.copy(path, remotePath)
     host.run(f"sudo chown root:grafana {shlex.quote(remotePath)} && sudo chmod 0644 {shlex.quote(remotePath)}")
-  held = waitFor(session, {uid: content(dashboard) for uid, dashboard in dashboards.items()}, clock, sleep)
+  held = waitFor(session, {uid: serving(content(dashboard)) for uid, dashboard in dashboards.items()}, clock, sleep)
   return [{"uid": uid, "title": answer["dashboard"]["title"], "version": answer["dashboard"]["version"],
     "file": answer["meta"]["provisionedExternalId"], "url": session.url + answer["meta"]["url"]}
     for uid, answer in held.items()]
 
 
 def removeDashboards(session, host, uids, clock=time.monotonic, sleep=time.sleep):
-  """Deletes the files of dashboards loaded from the provisioning folder and waits until Grafana drops them."""
+  """Deletes the files of dashboards loaded from the provisioning folder, then the dashboards Grafana keeps of them."""
   if not uids:
     raise ValueError("no UIDs given")
   files = {}
@@ -155,5 +161,11 @@ def removeDashboards(session, host, uids, clock=time.monotonic, sleep=time.sleep
     files[uid] = answer["meta"]["provisionedExternalId"]
   for name in files.values():
     host.run(f"sudo rm {shlex.quote(provisioningFolder + '/' + name)}")
-  waitFor(session, {uid: None for uid in files}, clock, sleep)
+  # The provider has disableDeletion: Grafana keeps a dashboard whose file is gone as an ordinary one, and refuses
+  # to delete it through the API while it is still provisioned.
+  waitFor(session, {uid: released for uid in files}, clock, sleep)
+  for uid in files:
+    session.call("DELETE", f"/api/dashboards/uid/{uid}")
+    if stored(session, uid) is not None:
+      raise GrafanaError(f"{uid} was deleted but Grafana still serves it")
   return [{"uid": uid, "removedFile": name} for uid, name in files.items()]

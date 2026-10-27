@@ -82,8 +82,8 @@ def register(server, hostConnection, hostFailures):
 
   @server.tool()
   def grafanaRemoveDashboards(uids: list[str]) -> list[dict]:
-    """Deletes the provisioning files of these dashboards on selenite and waits until Grafana drops them. Remove the
-    repo file as well, or a later deploy brings it back."""
+    """Deletes the provisioning files of these dashboards on selenite, waits (up to 2 minutes) until Grafana lets go
+    of them, then deletes the dashboards themselves. Remove the repo file as well, or a later deploy brings it back."""
     return withGrafana(lambda session: dashboards.removeDashboards(session, provisioning(), uids),
       hostFailures)
 

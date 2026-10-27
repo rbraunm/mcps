@@ -43,6 +43,12 @@ class StandInGrafana:
       annotationID = len(self.annotations) + 1
       self.annotations[annotationID] = dict(body, id=annotationID, login="sa-1-facet")
       return {"id": annotationID}
+    if method == "DELETE" and path.startswith("/api/dashboards/uid/"):
+      uid = path.rsplit("/", 1)[1]
+      if self.dashboards[uid][1]["provisioned"]:
+        raise GrafanaError(f"DELETE {path}: HTTP 400 provisioned dashboard cannot be deleted")
+      del self.dashboards[uid]
+      return {"uid": uid}
     if method == "DELETE":
       del self.annotations[int(path.rsplit("/", 1)[1])]
       return {}
@@ -50,7 +56,8 @@ class StandInGrafana:
 
 
 class StandInSelenite:
-  """The provisioning folder: a copied file becomes the served dashboard, a removed one disappears."""
+  """The provisioning folder under disableDeletion: a copied file becomes the served dashboard; a removed file's
+  dashboard stays, no longer provisioned."""
 
   def __init__(self, grafana, serveAfterPolls=0):
     self.grafana = grafana
@@ -58,6 +65,7 @@ class StandInSelenite:
     self.commands = []
     self.copies = []
     self.pending = []
+    self.removed = []
 
   def copy(self, localPath, remotePath):
     self.copies.append((os.path.basename(localPath), remotePath))
@@ -67,10 +75,7 @@ class StandInSelenite:
   def run(self, command):
     self.commands.append(command)
     if command.startswith("sudo rm "):
-      name = command.rsplit("/", 1)[1]
-      for uid, (dashboard, meta) in list(self.grafana.dashboards.items()):
-        if meta.get("provisionedExternalId") == name:
-          del self.grafana.dashboards[uid]
+      self.removed.append(command.rsplit("/", 1)[1])
     return b""
 
   def tick(self):
@@ -81,6 +86,10 @@ class StandInSelenite:
       self.grafana.dashboards[dashboard["uid"]] = (dict(dashboard, id=1, version=2), {"provisioned": True,
         "provisionedExternalId": name, "url": "/d/" + dashboard["uid"]})
     self.pending = []
+    for uid, (dashboard, meta) in self.grafana.dashboards.items():
+      if meta.get("provisionedExternalId") in self.removed:
+        self.grafana.dashboards[uid] = (dashboard, dict(meta, provisioned=False, provisionedExternalId=""))
+    self.removed = []
 
 
 class FakeClock:
@@ -155,14 +164,25 @@ class DeployTests(unittest.TestCase):
         dashboards.deployDashboards(grafana, selenite, [good, bad])
       self.assertEqual(selenite.copies, [])
 
-  def testRemoveDeletesTheProvisionedFileAndWaits(self):
+  def testRemoveDeletesTheFileThenTheDashboardGrafanaKeeps(self):
     grafana = StandInGrafana(provisioned=[("old.json", {"uid": "oldBoard", "title": "Old"})])
-    selenite = StandInSelenite(grafana)
+    selenite = StandInSelenite(grafana, serveAfterPolls=2)
     timer = FakeClock(selenite)
     self.assertEqual(dashboards.removeDashboards(grafana, selenite, ["oldBoard"], timer.clock, timer.sleep),
       [{"uid": "oldBoard", "removedFile": "old.json"}])
     self.assertEqual(selenite.commands, ["sudo rm /var/lib/grafana/dashboards/strata/old.json"])
+    self.assertEqual([call[:2] for call in grafana.calls if call[0] == "DELETE"], [("DELETE", "/api/dashboards/uid/oldBoard")])
     self.assertNotIn("oldBoard", grafana.dashboards)
+    self.assertEqual(timer.now, 9.0)
+
+  def testRemoveDeletesNothingWhileGrafanaStillProvisionsIt(self):
+    grafana = StandInGrafana(provisioned=[("old.json", {"uid": "oldBoard", "title": "Old"})])
+    selenite = StandInSelenite(grafana, serveAfterPolls=1000)
+    timer = FakeClock(selenite)
+    with self.assertRaisesRegex(GrafanaError, "did not pick up oldBoard within 120 seconds"):
+      dashboards.removeDashboards(grafana, selenite, ["oldBoard"], timer.clock, timer.sleep)
+    self.assertEqual([call for call in grafana.calls if call[0] == "DELETE"], [])
+    self.assertIn("oldBoard", grafana.dashboards)
 
   def testRemoveRefusesADashboardMadeInGrafana(self):
     grafana = StandInGrafana(made=[{"uid": "handMade", "title": "Hand made"}])
