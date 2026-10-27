@@ -23,13 +23,19 @@ class ProblemListTests(unittest.TestCase):
     return StandInZabbix(
       problem_get=lambda parameters: [record for record in problemRecords
         if "eventids" not in parameters or record["eventid"] in parameters["eventids"]],
-      trigger_get=lambda parameters: [triggers[triggerID] for triggerID in parameters["triggerids"]],
+      trigger_get=lambda parameters: [triggers[triggerID] for triggerID in parameters["triggerids"]
+        if triggerID in triggers],
       user_get=lambda parameters: [{"userid": "3", "username": "claude"}],
       host_get=lambda parameters: [{"hostid": "10806", "host": "onyx"}])
 
   def testProblemsOfDisabledAlertsAreLeftOut(self):
     session = self.standIn([problem("1", "100", 3, 1000, "on"), problem("2", "200", 4, 1000, "off")],
       [hostTrigger("100", "onyx"), hostTrigger("200", "geode", status="1")])
+    self.assertEqual([row["eventID"] for row in problems.listProblems(session)], ["1"])
+
+  def testProblemsOfDeletedAlertsAreLeftOut(self):
+    session = self.standIn([problem("1", "100", 3, 1000, "kept"), problem("2", "300", 3, 1000, "deleted")],
+      [hostTrigger("100", "onyx")])
     self.assertEqual([row["eventID"] for row in problems.listProblems(session)], ["1"])
 
   def testSeveritySortIsHighestThenOldest(self):

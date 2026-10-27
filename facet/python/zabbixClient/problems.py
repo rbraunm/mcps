@@ -40,14 +40,16 @@ def problemRow(problem, trigger, userNames):
 
 
 def openProblems(session, parameters):
-  """Problems whose alert is enabled: a disabled alert's problem stays open in Zabbix but is hidden, as in its UI."""
+  """Problems whose alert exists and is enabled: a disabled or deleted alert's problem stays open in Zabbix (until its
+  housekeeper removes a deleted one) but is hidden, as in its UI."""
   problems = session.call("problem.get", dict({"output": ["eventid", "objectid", "clock", "name", "severity",
     "acknowledged", "suppressed"], "source": 0, "object": 0, "selectAcknowledges": ["clock", "userid", "action",
     "message"], "selectSuppressionData": ["suppress_until"]}, **parameters))
   triggers = {trigger["triggerid"]: trigger for trigger in session.call("trigger.get", {
     "triggerids": sorted({problem["objectid"] for problem in problems}), "output": ["triggerid", "manual_close", "status"],
     "selectHosts": ["host"]})} if problems else {}
-  problems = [problem for problem in problems if triggers[problem["objectid"]]["status"] == "0"]
+  problems = [problem for problem in problems
+    if problem["objectid"] in triggers and triggers[problem["objectid"]]["status"] == "0"]
   userIDs = sorted({entry["userid"] for problem in problems for entry in problem["acknowledges"]} - {"0"})
   userNames = {user["userid"]: user["username"] for user in session.call("user.get", {"userids": userIDs,
     "output": ["userid", "username"]})} if userIDs else {}
