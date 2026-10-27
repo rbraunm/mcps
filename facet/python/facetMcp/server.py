@@ -401,4 +401,4 @@ def enrollHost(host: str, ownerCredential: str = "") -> dict:
 
 sonicwallTools.register(server)
 zabbixTools.register(server)
-grafanaTools.register(server)
+grafanaTools.register(server, lambda name: connectionTo(resolveHost(name)), hostFailures)

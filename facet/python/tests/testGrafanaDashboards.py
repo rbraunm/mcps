@@ -1,0 +1,215 @@
+import datetime
+import json
+import os
+import tempfile
+import unittest
+
+from grafanaClient import annotations, dashboards
+from grafanaClient.api import GrafanaError
+
+now = datetime.datetime(2026, 10, 27, 6, 0, tzinfo=datetime.UTC)
+
+
+class StandInGrafana:
+  """Holds dashboards by UID and annotations by ID; dashboards change only when the stand-in host provisions them."""
+
+  url = "https://grafana"
+
+  def __init__(self, provisioned=(), made=()):
+    self.dashboards = {}
+    for name, dashboard in provisioned:
+      self.dashboards[dashboard["uid"]] = (dict(dashboard, id=1, version=1), {"provisioned": True,
+        "provisionedExternalId": name, "url": "/d/" + dashboard["uid"], "folderTitle": "Strata logs"})
+    for dashboard in made:
+      self.dashboards[dashboard["uid"]] = (dict(dashboard, id=2, version=4), {"provisioned": False, "url": "/d/x"})
+    self.annotations = {}
+    self.calls = []
+
+  def get(self, path, query=None):
+    self.calls.append(("GET", path, query))
+    if path.startswith("/api/dashboards/uid/"):
+      uid = path.rsplit("/", 1)[1]
+      if uid not in self.dashboards:
+        raise GrafanaError(f"GET {path}: HTTP 404 Dashboard not found")
+      dashboard, meta = self.dashboards[uid]
+      return {"dashboard": dashboard, "meta": meta}
+    if path == "/api/annotations":
+      return [annotation for annotation in self.annotations.values() if query["from"] <= annotation["time"] <= query["to"]]
+    raise AssertionError(path)
+
+  def call(self, method, path, query=None, body=None):
+    self.calls.append((method, path, body))
+    if method == "POST" and path == "/api/annotations":
+      annotationID = len(self.annotations) + 1
+      self.annotations[annotationID] = dict(body, id=annotationID, login="sa-1-facet")
+      return {"id": annotationID}
+    if method == "DELETE":
+      del self.annotations[int(path.rsplit("/", 1)[1])]
+      return {}
+    raise AssertionError(path)
+
+
+class StandInSelenite:
+  """The provisioning folder: a copied file becomes the served dashboard, a removed one disappears."""
+
+  def __init__(self, grafana, serveAfterPolls=0):
+    self.grafana = grafana
+    self.serveAfterPolls = serveAfterPolls
+    self.commands = []
+    self.copies = []
+    self.pending = []
+
+  def copy(self, localPath, remotePath):
+    self.copies.append((os.path.basename(localPath), remotePath))
+    with open(localPath, encoding="utf-8") as source:
+      self.pending.append((os.path.basename(remotePath), json.load(source)))
+
+  def run(self, command):
+    self.commands.append(command)
+    if command.startswith("sudo rm "):
+      name = command.rsplit("/", 1)[1]
+      for uid, (dashboard, meta) in list(self.grafana.dashboards.items()):
+        if meta.get("provisionedExternalId") == name:
+          del self.grafana.dashboards[uid]
+    return b""
+
+  def tick(self):
+    if self.serveAfterPolls > 0:
+      self.serveAfterPolls -= 1
+      return
+    for name, dashboard in self.pending:
+      self.grafana.dashboards[dashboard["uid"]] = (dict(dashboard, id=1, version=2), {"provisioned": True,
+        "provisionedExternalId": name, "url": "/d/" + dashboard["uid"]})
+    self.pending = []
+
+
+class FakeClock:
+  def __init__(self, selenite):
+    self.now = 0.0
+    self.selenite = selenite
+
+  def clock(self):
+    return self.now
+
+  def sleep(self, seconds):
+    self.now += seconds
+    self.selenite.tick()
+
+
+def dashboardFile(folder, name, **fields):
+  path = os.path.join(folder, name)
+  with open(path, "w", encoding="utf-8") as output:
+    json.dump(fields, output, indent=2)
+  return path
+
+
+class DeployTests(unittest.TestCase):
+  def setUp(self):
+    self.folder = tempfile.TemporaryDirectory()
+
+  def tearDown(self):
+    self.folder.cleanup()
+
+  def deploy(self, grafana, paths, serveAfterPolls=0):
+    selenite = StandInSelenite(grafana, serveAfterPolls)
+    timer = FakeClock(selenite)
+    return dashboards.deployDashboards(grafana, selenite, paths, timer.clock, timer.sleep), selenite, timer
+
+  def testDeployCopiesSetsOwnershipAndWaitsForTheNewContent(self):
+    grafana = StandInGrafana(provisioned=[("labLogs.json", {"uid": "strataLabLogs", "title": "Lab logs", "panels": []})])
+    path = dashboardFile(self.folder.name, "labLogs.json", uid="strataLabLogs", title="Lab logs", panels=[{"id": 1}])
+    result, selenite, timer = self.deploy(grafana, [path], serveAfterPolls=2)
+    self.assertEqual(selenite.copies, [("labLogs.json", "/var/lib/grafana/dashboards/strata/labLogs.json")])
+    self.assertEqual(selenite.commands, ["sudo chown root:grafana /var/lib/grafana/dashboards/strata/labLogs.json && "
+      "sudo chmod 0644 /var/lib/grafana/dashboards/strata/labLogs.json"])
+    self.assertEqual(result, [{"uid": "strataLabLogs", "title": "Lab logs", "version": 2, "file": "labLogs.json",
+      "url": "https://grafana/d/strataLabLogs"}])
+    self.assertEqual(timer.now, 9.0)
+
+  def testDeployTimesOutWhenGrafanaNeverServesTheFile(self):
+    grafana = StandInGrafana()
+    path = dashboardFile(self.folder.name, "new.json", uid="newBoard", title="New")
+    with self.assertRaisesRegex(GrafanaError, "did not pick up newBoard within 120 seconds"):
+      self.deploy(grafana, [path], serveAfterPolls=1000)
+
+  def testDashboardMadeInGrafanaIsNotOverwritten(self):
+    grafana = StandInGrafana(made=[{"uid": "handMade", "title": "Hand made"}])
+    path = dashboardFile(self.folder.name, "handMade.json", uid="handMade", title="Hand made")
+    with self.assertRaisesRegex(GrafanaError, "made in Grafana"):
+      self.deploy(grafana, [path])
+
+  def testUIDLoadedFromAnotherFileIsRefused(self):
+    grafana = StandInGrafana(provisioned=[("labLogs.json", {"uid": "strataLabLogs", "title": "Lab logs"})])
+    path = dashboardFile(self.folder.name, "labLogsCopy.json", uid="strataLabLogs", title="Lab logs")
+    with self.assertRaisesRegex(GrafanaError, "loaded from labLogs.json, not labLogsCopy.json"):
+      self.deploy(grafana, [path])
+
+  def testFilesAreCheckedBeforeAnythingIsCopied(self):
+    grafana = StandInGrafana()
+    good = dashboardFile(self.folder.name, "good.json", uid="good", title="Good")
+    withID = dashboardFile(self.folder.name, "withID.json", uid="withID", title="With id", id=7)
+    noTitle = dashboardFile(self.folder.name, "noTitle.json", uid="noTitle")
+    for bad, message in ((withID, "carries an id"), (noTitle, "has no title")):
+      selenite = StandInSelenite(grafana)
+      with self.assertRaisesRegex(ValueError, message):
+        dashboards.deployDashboards(grafana, selenite, [good, bad])
+      self.assertEqual(selenite.copies, [])
+
+  def testRemoveDeletesTheProvisionedFileAndWaits(self):
+    grafana = StandInGrafana(provisioned=[("old.json", {"uid": "oldBoard", "title": "Old"})])
+    selenite = StandInSelenite(grafana)
+    timer = FakeClock(selenite)
+    self.assertEqual(dashboards.removeDashboards(grafana, selenite, ["oldBoard"], timer.clock, timer.sleep),
+      [{"uid": "oldBoard", "removedFile": "old.json"}])
+    self.assertEqual(selenite.commands, ["sudo rm /var/lib/grafana/dashboards/strata/old.json"])
+    self.assertNotIn("oldBoard", grafana.dashboards)
+
+  def testRemoveRefusesADashboardMadeInGrafana(self):
+    grafana = StandInGrafana(made=[{"uid": "handMade", "title": "Hand made"}])
+    selenite = StandInSelenite(grafana)
+    with self.assertRaisesRegex(GrafanaError, "made in Grafana"):
+      dashboards.removeDashboards(grafana, selenite, ["handMade"])
+    self.assertEqual(selenite.commands, [])
+
+  def testGetWritesTheDashboardWithoutItsID(self):
+    grafana = StandInGrafana(provisioned=[("labLogs.json", {"uid": "strataLabLogs", "title": "Lab logs", "panels": [{}, {}]})])
+    path = os.path.join(self.folder.name, "out", "labLogs.json")
+    result = dashboards.getDashboard(grafana, "strataLabLogs", path)
+    with open(path, encoding="utf-8") as written:
+      self.assertEqual(json.load(written), {"uid": "strataLabLogs", "title": "Lab logs", "panels": [{}, {}], "version": 1})
+    self.assertEqual((result["provisioned"], result["provisionedFile"], result["panels"]), (True, "labLogs.json", 2))
+    with self.assertRaisesRegex(ValueError, "exists"):
+      dashboards.getDashboard(grafana, "strataLabLogs", path)
+
+
+class AnnotationTests(unittest.TestCase):
+  def testSpanIsCreatedAndReadBack(self):
+    grafana = StandInGrafana()
+    row = annotations.createAnnotation(grafana, "GPU installed in labradorite", tags=["labradorite", "hardware"],
+      time="2026-10-27T00:32:00+00:00", timeEnd="2026-10-27T00:58:00+00:00", now=now)
+    self.assertEqual(row, {"id": 1, "time": "2026-10-27T00:32:00.000+00:00", "timeEnd": "2026-10-27T00:58:00.000+00:00",
+      "text": "GPU installed in labradorite", "tags": ["labradorite", "hardware"], "dashboardUID": None, "panelID": None,
+      "by": "sa-1-facet"})
+
+  def testMomentDefaultsToNow(self):
+    grafana = StandInGrafana()
+    row = annotations.createAnnotation(grafana, "deploy", now=now)
+    self.assertEqual((row["time"], row["timeEnd"]), ("2026-10-27T06:00:00.000+00:00", None))
+
+  def testBadAnnotationsAreRefusedBeforeAnyCall(self):
+    grafana = StandInGrafana()
+    for arguments, message in (({"text": " "}, "needs text"), ({"text": "x", "panelID": 2}, "panelID needs"),
+        ({"text": "x", "time": "1h", "timeEnd": "2h"}, "is not after time")):
+      with self.assertRaisesRegex(ValueError, message):
+        annotations.createAnnotation(grafana, now=now, **arguments)
+    self.assertEqual(grafana.calls, [])
+
+  def testDeleteRemovesIt(self):
+    grafana = StandInGrafana()
+    row = annotations.createAnnotation(grafana, "temporary", now=now)
+    annotations.deleteAnnotation(grafana, row["id"])
+    self.assertEqual(annotations.listAnnotations(grafana, start="1h", now=now), [])
+
+
+if __name__ == "__main__":
+  unittest.main()

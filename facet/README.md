@@ -10,7 +10,7 @@ prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`) and Grafana (`g
 | `python/facetClient` | the time ranges tools take (`timeRange.py`), the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`, `comwareJobs.py`), the legacy SSH client the 1920 needs (`legacySSH.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from OpenBao at `services/sonicwall/<host>`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
 | `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at `services/zabbix/iolite`), open problems and their dispositions (`problems.py`), disabling, enabling and listing alerts (`alerts.py`), and numeric item data to CSV (`history.py`) |
-| `python/grafanaClient` | Grafana API session as the service account `facet` (`api.py`, token from OpenBao at `services/grafana/facetToken`) and the logs in Loki through Grafana's data source proxy (`logs.py`) |
+| `python/grafanaClient` | Grafana API session as the service account `facet` (`api.py`, token from OpenBao at `services/grafana/facetToken`), the logs in Loki through Grafana's data source proxy (`logs.py`), dashboards deployed as provisioning files (`dashboards.py`), and annotations (`annotations.py`) |
 | `python/facetMcp` | The `facet` MCP server (`server.py`) and its SonicWall, Zabbix and Grafana tools (`sonicwallTools.py`, `zabbixTools.py`, `grafanaTools.py`) |
 
 ## Tools
@@ -342,7 +342,7 @@ so `allHosts` refuses it, and such alerts are never counted as another alert's c
 ## Grafana
 
 The `grafana*` tools work on Grafana on selenite (`https://selenite.lab.example.test`) as its service account
-`facet` (Viewer), whose token is in OpenBao at `services/grafana/facetToken`. Every host ships its logs to Loki through
+`facet` (Editor), whose token is in OpenBao at `services/grafana/facetToken`. Every host ships its logs to Loki through
 Alloy, labelled `host` and `job` and, per source, `unit`, `filename`, `container`, `level` and so on; the tools query
 Loki through Grafana's data source proxy, so Grafana's login is the only one involved.
 
@@ -353,6 +353,23 @@ Loki through Grafana's data source proxy, so Grafana's login is the only one inv
 | `grafanaQueryLogs` | Lines for a LogQL log query, grouped by stream with nanosecond UTC times; at most `limit` lines (up to 5000), newest or oldest first, with `limitReached` |
 | `grafanaQueryLogMetrics` | Time series for a LogQL metric query (`count_over_time`, `rate`, `sum by`), one point per `step`; refused above 20000 points |
 | `grafanaListDataSources` | Data sources with each one's health check; a failed check is reported for that source |
+| `grafanaListDashboards` | Dashboards with UID, title, folder, tags and URL, by title search or tag |
+| `grafanaGetDashboard` | Writes a dashboard's JSON as Grafana serves it (without `id`) to a local file, with its version, folder and provisioning file |
+| `grafanaDeployDashboards` | Copies dashboard files to the provisioning folder on selenite and waits until Grafana serves exactly their content |
+| `grafanaRemoveDashboards` | Deletes provisioned dashboards' files on selenite and waits until Grafana drops them |
+| `grafanaListAnnotations` | Annotations in a time range, by tags (all must match) or dashboard |
+| `grafanaCreateAnnotation` | Marks a moment or a span with text and tags, organisation-wide or on one dashboard or panel; read back |
+| `grafanaDeleteAnnotation` | Deletes one annotation |
+
+**Dashboards are files.** The dashboards live in the operations repo (`monitoring/grafana/dashboards/strata`), and
+Grafana loads that folder on selenite (`/var/lib/grafana/dashboards/strata`, provider `strata`, folder `Strata logs`)
+every 30 seconds with UI and API changes refused, so git is their history. A change is: edit the repo file, then
+`grafanaDeployDashboards` with its path. The tool checks each file (a `uid` and `title`, no `id`, and a UID that is
+either new or already loaded from a file of the same name), copies it over SSH as root, sets `root:grafana 0644`, and
+polls Grafana until it serves exactly that content (Grafana's own `id` and `version` aside), failing after 2 minutes.
+A UID that belongs to a dashboard made in Grafana is refused rather than shadowed. `grafanaGetDashboard` is for
+reading what Grafana holds: Grafana returns the fields in its own order and counts `version` per reload, so a repo
+dashboard is edited in the repo file, not re-exported.
 
 A log query given to `grafanaQueryLogMetrics`, or a metric query given to `grafanaQueryLogs`, is refused and names the
 other tool. Times in every facet tool that takes a range (`zabbixGetHistory` too) are an ISO 8601 time with its offset
