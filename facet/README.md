@@ -3,13 +3,14 @@
 The home lab's MCP server. The caller names a host and what to run there; facet picks the
 transport (SSH for Linux, WinRM for Windows, SSH with a Comware command line for HPE 1920 switches) and Claude's login from the inventory, so connection details never reach
 the conversation. Deeper work on one product is a module of facet with its own client package and its own
-prefixed tools: the SonicWall (`sonicwall*`). Other servers can import `facetClient`.
+prefixed tools: the SonicWall (`sonicwall*`) and Zabbix (`zabbix*`). Other servers can import `facetClient`.
 
 | Package | Role |
 |---|---|
 | `python/facetClient` | the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`, `comwareJobs.py`), the legacy SSH client the 1920 needs (`legacySSH.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from OpenBao at `services/sonicwall/<host>`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
-| `python/facetMcp` | The `facet` MCP server (`server.py`) and its SonicWall tools (`sonicwallTools.py`) |
+| `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at `services/zabbix/iolite`), open problems and their dispositions (`problems.py`), and disabling, enabling and listing alerts (`alerts.py`) |
+| `python/facetMcp` | The `facet` MCP server (`server.py`) and its SonicWall and Zabbix tools (`sonicwallTools.py`, `zabbixTools.py`) |
 
 ## Tools
 
@@ -25,7 +26,7 @@ prefixed tools: the SonicWall (`sonicwall*`). Other servers can import `facetCli
 | `checkHealth` | A host's CPU, memory, swap, disks, and the services the inventory lists for it, each with a status |
 | `enrollHost` | Gives Claude its own account on a host, using the owner's stored login once |
 
-The SonicWall's tools are under [SonicWall](#sonicwall).
+The SonicWall's tools are under [SonicWall](#sonicwall), Zabbix's under [Zabbix](#zabbix).
 
 ## HPE 1920 switches (`os: comware`)
 
@@ -291,6 +292,42 @@ with DNS 0.0.0.0 and the error says so.
 - A NAT policy that remaps the destination must keep its outbound interface `any`: SonicOS refuses the
   commit otherwise ("Cannot set Outbound Interface for Destination Remap"). Only the inbound interface
   (X1 for the WAN, X0 for the LAN) can narrow a forward or a loopback.
+
+## Zabbix
+
+The `zabbix*` tools work on the lab's Zabbix server (`https://iolite.lab.example.test`, Zabbix 8.0) through its
+JSON-RPC API, logged in per call as Claude's Zabbix user. Open problems and disabled alerts are both worklists.
+
+| Tool | Does |
+|---|---|
+| `zabbixListProblems` | Open problems, filtered by host, minimum severity, name, acknowledged, suppressed; sorted by severity, start or host. Each row has the event and trigger IDs, hosts, severity, start, acknowledged, `suppressedUntil`, whether Zabbix allows closing it by hand, and its history of actions and messages |
+| `zabbixResolveProblems` | Settles problems with a disposition (below) |
+| `zabbixListDisabledAlerts` | Alerts disabled on hosts, with who disabled each and when from the audit log; sorted by when (oldest first), host or severity |
+| `zabbixEnableAlerts` | Turns disabled alerts back on, all or none |
+
+| Disposition | Zabbix action | Reason |
+|---|---|---|
+| `acknowledged` | acknowledge plus message; the problem stays open | required, written to the problem's history |
+| `suppressed` | suppress until `suppressUntil` (ISO 8601 with offset, or `indefinitely`) plus message | required |
+| `fixed` | close plus message; refused, with nothing done, when any problem's alert does not allow manual close (most template alerts close only when their condition clears) | required |
+| `falsePositive` | disables the problem's alert on its host, or with `allHosts` every host's copy | none: Zabbix keeps none, and the alert shows in `zabbixListDisabledAlerts` |
+
+Every write is read back: a reason that does not appear in the problem's history, or an alert whose status did not
+change, is an error.
+
+A disabled alert should be a temporary condition, so `zabbixListDisabledAlerts` is reviewed like the problem list.
+It leaves out alerts that discovery disabled because what they watched is gone (a removed disk or interface): nobody
+decided those, and Zabbix deletes them itself. `who` and `when` come from the audit log and are null once it no longer
+holds the change. Problems of disabled alerts stay open in Zabbix but are hidden from `zabbixListProblems`, as in
+Zabbix's own UI.
+
+**All hosts.** A copy of an alert is found through the template it comes from: an inherited trigger's template
+trigger, or a discovered trigger's prototype and that prototype's template. A discovered copy must also have the same
+name, since one prototype makes an alert per discovered thing (each Windows service, each disk): `allHosts` on a
+StateRepository problem disables StateRepository on every Windows host, not every service alert. Only the copies that
+exist now are disabled; hosts added later get the alert enabled. An alert made by nested discovery (a discovery rule
+that a discovery made, as the Proxmox template's per-node disks are) cannot be traced to its template through the API,
+so `allHosts` refuses it, and such alerts are never counted as another alert's copies.
 
 ## Secrets: OpenBao
 

@@ -1,0 +1,74 @@
+"""facet's Zabbix tools: the problems and disabled alerts on the lab's Zabbix server, and what is done about them."""
+import logging
+
+from mcp.server.mcpserver.exceptions import ToolError
+
+from facetClient.secretStore import SecretStoreError
+from zabbixClient import alerts, problems
+from zabbixClient.api import ZabbixError, ZabbixSession, apiURL, loginPath
+
+log = logging.getLogger("facetMcp.zabbix")
+instructions = (
+  f"The zabbix tools work on the lab's Zabbix server ({apiURL}) as Claude's Zabbix user (OpenBao {loginPath}). Open "
+  "problems and disabled alerts are both worklists: zabbixListProblems and zabbixListDisabledAlerts show them, "
+  "zabbixResolveProblems settles problems with a disposition, and zabbixEnableAlerts turns disabled alerts back on. "
+  "A disabled alert should be a temporary condition.")
+
+
+def withZabbix(work):
+  try:
+    with ZabbixSession() as session:
+      return work(session)
+  except (ZabbixError, SecretStoreError, ValueError) as error:
+    raise ToolError(str(error)) from error
+
+
+def register(server):
+  @server.tool()
+  def zabbixListProblems(hosts: list[str] | None = None, minimumSeverity: str = "notClassified",
+      nameContains: str | None = None, acknowledged: bool | None = None, suppressed: bool | None = None,
+      sortBy: str = "severity") -> list[dict]:
+    """Open problems: event ID, trigger ID, hosts, severity, start time, name, acknowledged, suppressedUntil (a time,
+    indefinitely, or null), whether Zabbix lets it be closed by hand, and its history of actions and messages.
+    Filters: Zabbix host names, minimumSeverity (notClassified, information, warning, average, high, disaster), a
+    case-insensitive name match, acknowledged, suppressed. sortBy is severity (highest first, then oldest),
+    started (oldest first), or host."""
+    return withZabbix(lambda session: problems.listProblems(session, hosts, minimumSeverity, nameContains,
+      acknowledged, suppressed, sortBy))
+
+  @server.tool()
+  def zabbixResolveProblems(eventIDs: list[str], disposition: str, reason: str | None = None,
+      suppressUntil: str | None = None, allHosts: bool = False) -> dict:
+    """Settles open problems. disposition:
+    acknowledged - known and being worked; the problem stays open. Needs reason.
+    suppressed - hidden until suppressUntil (ISO 8601 with its offset) or "indefinitely". Needs reason.
+    fixed - closes the problem. Needs reason. Refused, with nothing done, when any problem's alert does not allow
+    closing by hand (most template alerts); those close when their condition clears.
+    falsePositive - disables the problem's alert on its host, or with allHosts every host's copy of it from the
+    same template (copies made by nested discovery cannot be traced to their template and are refused). Takes no
+    reason: Zabbix keeps none, and the disabled alert shows in zabbixListDisabledAlerts.
+    The reason is written to each problem's history in Zabbix and read back."""
+    def resolve(session):
+      result = problems.resolveProblems(session, eventIDs, disposition, reason, suppressUntil, allHosts)
+      log.info("zabbix problems %s: %s%s", disposition, ",".join(eventIDs), " (all hosts)" if allHosts else "")
+      return result
+    return withZabbix(resolve)
+
+  @server.tool()
+  def zabbixListDisabledAlerts(hosts: list[str] | None = None, nameContains: str | None = None,
+      sortBy: str = "disabledAt") -> list[dict]:
+    """Alerts (triggers) disabled on hosts, a worklist: each should be a temporary condition. Trigger ID, host,
+    name, severity, whether discovery made it, and who disabled it and when from Zabbix's audit log (null when the
+    audit log no longer holds it). Alerts that discovery disabled because what they watched is gone are left out.
+    sortBy is disabledAt (oldest first, unknown first), host, or severity (highest first)."""
+    return withZabbix(lambda session: alerts.listDisabledAlerts(session, hosts, nameContains, sortBy))
+
+  @server.tool()
+  def zabbixEnableAlerts(triggerIDs: list[str]) -> dict:
+    """Turns disabled alerts (trigger IDs from zabbixListDisabledAlerts) back on, all or none: refused when any ID
+    is not a disabled host alert."""
+    def enable(session):
+      result = alerts.enableAlerts(session, triggerIDs)
+      log.info("zabbix alerts enabled: %s", ",".join(triggerIDs))
+      return result
+    return withZabbix(enable)
