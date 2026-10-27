@@ -12,7 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient import hostHealth, linuxEnrollment, linuxFiles, windowsEnrollment, windowsFiles
 from facetClient.comwareJobs import ComwareConnection, ComwareJobs
-from facetClient.dailyLog import DailyFileHandler
+from facetClient.dailyLog import configureLogging
 from facetClient.hostHealth import HealthError
 from facetClient.inventory import InventoryError, defaultInventoryPath, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
@@ -39,17 +39,6 @@ def requiredSetting(name):
   if not value:
     raise SystemExit(f"the facet MCP server needs the {name} environment variable")
   return value
-
-
-def configureLogging(logDirectory):
-  os.makedirs(logDirectory, exist_ok=True)
-  handler = DailyFileHandler(logDirectory)
-  handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
-  rootLogger = logging.getLogger()
-  rootLogger.addHandler(handler)
-  rootLogger.setLevel(logging.INFO)
-  for noisyLogger in ("paramiko", "pypsrp", "spnego", "urllib3"):
-    logging.getLogger(noisyLogger).setLevel(logging.WARNING)
 
 
 inventoryPath = defaultInventoryPath

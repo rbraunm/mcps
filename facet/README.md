@@ -11,7 +11,7 @@ prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`) and Grafana (`g
 | `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from OpenBao at `services/sonicwall/<host>`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
 | `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at `services/zabbix/iolite`), open problems and their dispositions (`problems.py`), disabling, enabling and listing alerts (`alerts.py`), and numeric item data to CSV (`history.py`) |
 | `python/grafanaClient` | Grafana API session as the service account `facet` (`api.py`, token from OpenBao at `services/grafana/facetToken`), the logs in Loki through Grafana's data source proxy (`logs.py`), dashboards deployed as provisioning files (`dashboards.py`), and annotations (`annotations.py`) |
-| `python/facetMcp` | The `facet` MCP server (`server.py`) and its SonicWall, Zabbix and Grafana tools (`sonicwallTools.py`, `zabbixTools.py`, `grafanaTools.py`) |
+| `python/facetMcp` | The front Claude Code starts (`front.py`, run by `python -m facetMcp`), and the worker it runs (`worker.py`): the `facet` MCP server (`server.py`) and its SonicWall, Zabbix and Grafana tools (`sonicwallTools.py`, `zabbixTools.py`, `grafanaTools.py`) |
 
 ## Tools
 
@@ -26,6 +26,7 @@ prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`) and Grafana (`g
 | `putFile` | Copies a file from this workstation to a host |
 | `checkHealth` | A host's CPU, memory, swap, disks, and the services the inventory lists for it, each with a status |
 | `enrollHost` | Gives Claude its own account on a host, using the owner's stored login once |
+| `reloadFacet` | Restarts facet on the code now on disk and returns the tools added, removed and changed |
 
 The SonicWall's tools are under [SonicWall](#sonicwall), Zabbix's under [Zabbix](#zabbix), Grafana's under [Grafana](#grafana).
 
@@ -419,6 +420,17 @@ Registered for Claude Code at user scope:
 ```powershell
 claude mcp add --scope user facet -- <this folder>\.venv\Scripts\python.exe -m facetMcp
 ```
+
+## Reloading
+
+Claude Code cannot restart an MCP server by itself; only the user can, through `/mcp`. So the process Claude Code
+starts is a small front (`front.py`) that holds the connection and runs facet's tools in a worker process
+(`python -m facetMcp.worker`), passing every call to it. `reloadFacet` starts a new worker on the code now on disk,
+swaps it in, stops the old one, and sends Claude Code the tools-changed notification, so added and changed tools are
+callable without `/mcp`. It is refused while other facet calls are running (a job a call started keeps running on its
+host either way). If the new worker fails to start, the old one keeps serving and the error returned ends with the
+new worker's stderr, such as a traceback. Two things still need `/mcp`: a change to `front.py` itself, and changed
+server instructions, which Claude Code reads only when it connects.
 
 The log is `%LOCALAPPDATA%\facet\logs\facet-<date>.log`, one file per day that every running facet appends to,
 kept 90 days. It records hosts, job IDs, and

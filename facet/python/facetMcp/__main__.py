@@ -1,3 +1,5 @@
-from facetMcp.server import server
+import anyio
 
-server.run()
+from facetMcp.front import main
+
+anyio.run(main)

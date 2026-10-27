@@ -37,3 +37,14 @@ class DailyFileHandler(logging.FileHandler):
       match = dailyName.match(name)
       if match and datetime.date.fromisoformat(match.group(1)) < oldestKept:
         os.remove(os.path.join(self.directory, name))
+
+
+def configureLogging(logDirectory):
+  os.makedirs(logDirectory, exist_ok=True)
+  handler = DailyFileHandler(logDirectory)
+  handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+  rootLogger = logging.getLogger()
+  rootLogger.addHandler(handler)
+  rootLogger.setLevel(logging.INFO)
+  for noisyLogger in ("paramiko", "pypsrp", "spnego", "urllib3"):
+    logging.getLogger(noisyLogger).setLevel(logging.WARNING)
