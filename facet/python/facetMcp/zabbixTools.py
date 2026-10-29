@@ -4,15 +4,16 @@ import logging
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
-from zabbixClient import alerts, history, problems
+from zabbixClient import alerts, history, items, problems
 from zabbixClient.api import ZabbixError, ZabbixSession, apiURL, loginPath
 
 log = logging.getLogger("facetMcp.zabbix")
 instructions = (
   f"The zabbix tools work on the lab's Zabbix server ({apiURL}) as Claude's Zabbix user (OpenBao {loginPath}). Open "
-  "problems and disabled alerts are both worklists: zabbixListProblems and zabbixListDisabledAlerts show them, "
-  "zabbixResolveProblems settles problems with a disposition, and zabbixEnableAlerts turns disabled alerts back on. "
-  "A disabled alert should be a temporary condition. zabbixFindItems and zabbixGetHistory pull numeric data (power, "
+  "problems, disabled alerts and unsupported items are worklists: zabbixListProblems, zabbixListDisabledAlerts and "
+  "zabbixListUnsupportedItems show them, zabbixResolveProblems settles problems with a disposition, and "
+  "zabbixEnableAlerts turns disabled alerts back on. A disabled alert should be a temporary condition, and an "
+  "unsupported item is monitoring that does not work. zabbixFindItems and zabbixGetHistory pull numeric data (power, "
   "temperatures, load) into a local CSV file for charting.")
 
 
@@ -73,6 +74,17 @@ def register(server):
       log.info("zabbix alerts enabled: %s", ",".join(triggerIDs))
       return result
     return withZabbix(enable)
+
+  @server.tool()
+  def zabbixListUnsupportedItems(hosts: list[str] | None = None, nameContains: str | None = None,
+      sortBy: str = "host") -> list[dict]:
+    """Items and discovery rules on monitored hosts that are enabled but unsupported (Zabbix cannot collect them), a
+    worklist: item ID, host, kind (item or discoveryRule), name, key, Zabbix's error, origin (template, host when made
+    on the host itself, or nestedDiscovery, which the API does not trace to its template) and the template's name,
+    whether discovery made it, when it last had a value (null if never), and the enabled alerts that read it and so
+    cannot fire. Items discovery no longer finds are left out. Filters: Zabbix host names, a case-insensitive name
+    match. sortBy is host or template."""
+    return withZabbix(lambda session: items.listUnsupportedItems(session, hosts, nameContains, sortBy))
 
   @server.tool()
   def zabbixFindItems(hosts: list[str] | None = None, nameContains: str | None = None, keyContains: str | None = None,

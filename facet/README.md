@@ -9,7 +9,7 @@ prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`) and Grafana (`g
 |---|---|
 | `python/facetClient` | the time ranges tools take (`timeRange.py`), the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`, `comwareJobs.py`), the legacy SSH client the 1920 needs (`legacySSH.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), facet's daily log (`dailyLog.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from OpenBao at `services/sonicwall/<host>`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
-| `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at `services/zabbix/iolite`), open problems and their dispositions (`problems.py`), disabling, enabling and listing alerts (`alerts.py`), and numeric item data to CSV (`history.py`) |
+| `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at `services/zabbix/iolite`), open problems and their dispositions (`problems.py`), disabling, enabling and listing alerts (`alerts.py`), unsupported items (`items.py`), and numeric item data to CSV (`history.py`) |
 | `python/grafanaClient` | Grafana API session as the service account `facet` (`api.py`, token from OpenBao at `services/grafana/facetToken`), the logs in Loki through Grafana's data source proxy (`logs.py`), dashboards deployed as provisioning files (`dashboards.py`), and annotations (`annotations.py`) |
 | `python/facetMcp` | The front Claude Code starts (`front.py`, run by `python -m facetMcp`), and the worker it runs (`worker.py`): the `facet` MCP server (`server.py`) and its SonicWall, Zabbix and Grafana tools (`sonicwallTools.py`, `zabbixTools.py`, `grafanaTools.py`) |
 
@@ -298,7 +298,8 @@ with DNS 0.0.0.0 and the error says so.
 ## Zabbix
 
 The `zabbix*` tools work on the lab's Zabbix server (`https://iolite.lab.example.test`, Zabbix 8.0) through its
-JSON-RPC API, logged in per call as Claude's Zabbix user. Open problems and disabled alerts are both worklists.
+JSON-RPC API, logged in per call as Claude's Zabbix user. Open problems, disabled alerts and unsupported items are
+worklists.
 
 | Tool | Does |
 |---|---|
@@ -306,6 +307,7 @@ JSON-RPC API, logged in per call as Claude's Zabbix user. Open problems and disa
 | `zabbixResolveProblems` | Settles problems with a disposition (below) |
 | `zabbixListDisabledAlerts` | Alerts disabled on hosts, with who disabled each and when from the audit log; sorted by when (oldest first), host or severity |
 | `zabbixEnableAlerts` | Turns disabled alerts back on, all or none |
+| `zabbixListUnsupportedItems` | Enabled items and discovery rules on monitored hosts that Zabbix cannot collect, with the error, the template each comes from, when it last had a value, and the enabled alerts that read it; sorted by host or template |
 | `zabbixFindItems` | Numeric items on monitored hosts, filtered by host, name, key or units, with retention and last value |
 | `zabbixGetHistory` | Writes items' values over a time range to a local CSV file and returns per-item counts, minimum, maximum, average, first and last times |
 
@@ -331,6 +333,13 @@ It leaves out alerts that discovery disabled because what they watched is gone (
 decided those, and Zabbix deletes them itself. `who` and `when` come from the audit log and are null once it no longer
 holds the change. Problems of disabled alerts stay open in Zabbix but are hidden from `zabbixListProblems`, as in
 Zabbix's own UI.
+
+An unsupported item is monitoring that does not work, and any alert reading it can never fire, so
+`zabbixListUnsupportedItems` is reviewed the same way; the fix is usually in the template (a Strata clone) rather than
+on the host. Items discovery no longer finds are left out, as Zabbix deletes them itself. The template is found by
+walking each item's (or, for a discovered item, its prototype's) template chain to the top; items made by nested
+discovery (Proxmox guests' filesystems) show origin `nestedDiscovery`, since the API does not link a discovered
+prototype back to its template.
 
 **All hosts.** A copy of an alert is found through the template it comes from: an inherited trigger's template
 trigger, or a discovered trigger's prototype and that prototype's template. A discovered copy must also have the same
