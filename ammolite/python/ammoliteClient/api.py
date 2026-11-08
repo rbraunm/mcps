@@ -53,8 +53,8 @@ class AmmoliteSession:
   def listPackages(self):
     return self.call("GET", "/packages")["packages"]
 
-  def createPackage(self, name, label, category):
-    return self.call("POST", "/packages", json={"name": name, "label": label, "category": category})
+  def createPackage(self, name, label, role):
+    return self.call("POST", "/packages", json={"name": name, "label": label, "role": role})
 
   def deletePackage(self, name):
     return self.call("DELETE", f"/packages/{quote(name, safe='')}")
@@ -82,8 +82,11 @@ class AmmoliteSession:
   def setInstructions(self, server, instructions):
     return self.call("PUT", f"/servers/{quote(server, safe='')}/instructions", json={"instructions": instructions})
 
-  def attachPackage(self, server, package):
-    return self.call("PUT", f"/servers/{quote(server, safe='')}/packages/{quote(package, safe='')}")
+  def listEditions(self):
+    return self.call("GET", "/editions")["editions"]
 
-  def detachPackage(self, server, package):
-    return self.call("DELETE", f"/servers/{quote(server, safe='')}/packages/{quote(package, safe='')}")
+  def attachPackage(self, package, game, variant):
+    return self.call("PUT", f"/packages/{quote(package, safe='')}/editions/{quote(game, safe='')}/{quote(variant, safe='')}")
+
+  def detachPackage(self, package, game, variant):
+    return self.call("DELETE", f"/packages/{quote(package, safe='')}/editions/{quote(game, safe='')}/{quote(variant, safe='')}")

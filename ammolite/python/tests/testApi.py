@@ -85,15 +85,31 @@ class TestCalls(unittest.TestCase):
                      ("PUT", "/api/admin/servers/Nightseye/name"))
     self.assertEqual(json.loads(transport.bodies[0]), {"name": "Khorium"})
 
-  def testACreatePostsTheNameLabelAndCategoryAsJSON(self):
-    created = {"name": "everquest-peridot", "label": "EverQuest for Peridot", "category": "Client Files",
-               "versions": [], "servers": []}
+  def testACreatePostsTheNameLabelAndRoleAsJSON(self):
+    created = {"name": "everquest-peridot", "label": "EverQuest for Peridot", "role": "client",
+               "versions": [], "editions": []}
     client, transport = session([(201, created)])
-    self.assertEqual(client.createPackage("everquest-peridot", "EverQuest for Peridot", "Client Files"), created)
+    self.assertEqual(client.createPackage("everquest-peridot", "EverQuest for Peridot", "client"), created)
     self.assertEqual((transport.requests[0].method, urlsplit(transport.requests[0].url).path),
                      ("POST", "/api/admin/packages"))
     self.assertEqual(json.loads(transport.bodies[0]),
-                     {"name": "everquest-peridot", "label": "EverQuest for Peridot", "category": "Client Files"})
+                     {"name": "everquest-peridot", "label": "EverQuest for Peridot", "role": "client"})
+
+  def testAnAttachNamesThePackageGameAndVariantInThePath(self):
+    attached = {"attached": {"package": "everquest-peridot", "game": "EverQuest", "variant": "pop"}}
+    client, transport = session([(200, attached), (200, {"detached": attached["attached"]})])
+    self.assertEqual(client.attachPackage("everquest-peridot", "EverQuest", "pop"), attached)
+    client.detachPackage("everquest-peridot", "EverQuest", "pop")
+    self.assertEqual([(sent.method, urlsplit(sent.url).path) for sent in transport.requests], [
+      ("PUT", "/api/admin/packages/everquest-peridot/editions/EverQuest/pop"),
+      ("DELETE", "/api/admin/packages/everquest-peridot/editions/EverQuest/pop")])
+
+  def testEditionsAreListedFromTheirKey(self):
+    editions = [{"game": "World of Warcraft", "variant": "classic", "edition": "Classic (1.12.1)", "servers": ["Arcanite"],
+                 "packages": ["worldofwarcraft-arcanite"]}]
+    client, transport = session([(200, {"editions": editions})])
+    self.assertEqual(client.listEditions(), editions)
+    self.assertEqual(urlsplit(transport.requests[0].url).path, "/api/admin/editions")
 
   def testADeleteNamesThePackageInThePath(self):
     client, transport = session([(200, {"deleted": {"package": "wow-1.12.1-pristine", "versions": 1}})])

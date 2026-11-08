@@ -11,10 +11,13 @@ siteURL = "https://ammolite.unseencolor.com:1996"
 server = MCPServer(name="ammolite", instructions=(
   f"Manages the ammolite site at {siteURL} through its admin API, as the admin whose API token OpenBao "
   f"holds under {credentialPath(siteURL)}; every change is audited on the site as that admin. Packages "
-  "(downloads such as client files and tool releases) keep every version; a server's page offers the newest version "
-  "of each package attached to it, beside its connection instructions (Markdown). Packages are named by their name "
-  "(clearcoat, motorcityonline-fordite), servers by their name (Fordite, Pyreal). A tool release published by "
-  "GitHub Actions arrives on its own; uploadPackageVersion is for files built by hand, such as a game client."))
+  "(downloads such as client files and tool releases) have a role (client, requiredTool or optionalTool) and keep "
+  "every version; they attach to editions (a game and variant, such as World of Warcraft classic), and every server "
+  "of an edition offers the newest version of each package attached to it, beside its connection instructions "
+  "(Markdown). Packages are named by their name (clearcoat, motorcityonline-fordite), servers by their name (Fordite, "
+  "Pyreal), editions by game and variant as listEditions shows them. A tool release published by GitHub Actions "
+  "arrives on its own; uploadPackageVersion is for files built by hand, such as a game client; every version is a "
+  "zip."))
 
 
 def callSite(action):
@@ -26,22 +29,24 @@ def callSite(action):
 
 @server.tool()
 def listPackages() -> list[dict]:
-  """Every package: name, label, category, its versions (version, file name, size, SHA-256, published time, source
-  commit for a release built by GitHub Actions, download URL) oldest first, and the servers it is attached to."""
+  """Every package: name, label, role (client, requiredTool or optionalTool), the editions (game and variant) it is
+  attached to, and its versions (version, file name, size, SHA-256, files inside and their extracted size, published
+  time, source commit for a release built by GitHub Actions, download URL) oldest first."""
   return callSite(lambda session: session.listPackages())
 
 
 @server.tool()
-def createPackage(name: str, label: str, category: str) -> dict:
+def createPackage(name: str, label: str, role: str) -> dict:
   """Creates an empty package. name: lowercase letters and digits joined by single dots or hyphens, such as
-  everquest-peridot. label: what players see. category: an existing category, such as Client Files."""
-  return callSite(lambda session: session.createPackage(name, label, category))
+  everquest-peridot. label: what players see. role: client (the game itself), requiredTool (installs with the client)
+  or optionalTool (installs when a player asks)."""
+  return callSite(lambda session: session.createPackage(name, label, role))
 
 
 @server.tool()
 def deletePackage(name: str) -> dict:
-  """Deletes a package with all its versions and their files. The site refuses while any server offers it; detach it
-  from those servers first."""
+  """Deletes a package with all its versions and their files. The site refuses while any edition offers it; detach it
+  from those editions first."""
   return callSite(lambda session: session.deletePackage(name))
 
 
@@ -61,8 +66,16 @@ def deletePackageVersion(package: str, version: str) -> dict:
 
 @server.tool()
 def listServers() -> list[dict]:
-  """Every server: name, variant, and the packages attached to it."""
+  """Every server: name, game, variant, and the packages its edition offers."""
   return callSite(lambda session: session.listServers())
+
+
+@server.tool()
+def listEditions() -> list[dict]:
+  """Every edition (a game and one of its variants, such as World of Warcraft classic) any handler serves, with its
+  label, the servers running it and the packages attached to it. Packages attach to editions, not servers: every
+  server of an edition offers the same packages, and one client package may serve several editions."""
+  return callSite(lambda session: session.listEditions())
 
 
 @server.tool()
@@ -84,12 +97,13 @@ def setServerInstructions(server: str, instructions: str) -> dict:
 
 
 @server.tool()
-def attachPackage(server: str, package: str) -> dict:
-  """Offers a package's newest version on a server's page."""
-  return callSite(lambda session: session.attachPackage(server, package))
+def attachPackage(package: str, game: str, variant: str) -> dict:
+  """Offers a package's newest version on every server of an edition (game and variant as listEditions names them).
+  The site refuses a second client on an edition, and a package whose files clash with another package's there."""
+  return callSite(lambda session: session.attachPackage(package, game, variant))
 
 
 @server.tool()
-def detachPackage(server: str, package: str) -> dict:
-  """Stops offering a package on a server's page; the package and its versions stay."""
-  return callSite(lambda session: session.detachPackage(server, package))
+def detachPackage(package: str, game: str, variant: str) -> dict:
+  """Stops offering a package on an edition's servers; the package and its versions stay."""
+  return callSite(lambda session: session.detachPackage(package, game, variant))
