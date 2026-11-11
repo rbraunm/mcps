@@ -15,7 +15,7 @@ server = MCPServer(name="ammolite", instructions=(
   "plugin also the category Ankh lists it under (Stability, Display, Login, Portability, Automation or Research), "
   "and keep every version; they attach to editions (a game and variant, such as World of Warcraft classic), and every server "
   "of an edition offers the newest version of each package attached to it, beside its connection instructions "
-  "(Markdown). Packages are named by their name (clearcoat, motorcityonline-fordite), servers by their name (Fordite, "
+  "(Markdown). Packages are named by their name (wow-login, motorcityonline-fordite), servers by their name (Fordite, "
   "Pyreal), editions by game and variant as listEditions shows them. A plugin release published by GitHub Actions "
   "arrives on its own; uploadPackageVersion is for files built by hand, such as a game client; every version is a "
   "zip."))
