@@ -11,11 +11,12 @@ siteURL = "https://ammolite.unseencolor.com:1996"
 server = MCPServer(name="ammolite", instructions=(
   f"Manages the ammolite site at {siteURL} through its admin API, as the admin whose API token OpenBao "
   f"holds under {credentialPath(siteURL)}; every change is audited on the site as that admin. Packages "
-  "(downloads such as client files and tool releases) have a role (client, requiredTool or optionalTool) and keep "
-  "every version; they attach to editions (a game and variant, such as World of Warcraft classic), and every server "
+  "(downloads such as client files and plugin releases) have a role (client, requiredPlugin or optionalPlugin), a "
+  "plugin also the category Ankh lists it under (Stability, Display, Login, Portability, Automation or Research), "
+  "and keep every version; they attach to editions (a game and variant, such as World of Warcraft classic), and every server "
   "of an edition offers the newest version of each package attached to it, beside its connection instructions "
   "(Markdown). Packages are named by their name (clearcoat, motorcityonline-fordite), servers by their name (Fordite, "
-  "Pyreal), editions by game and variant as listEditions shows them. A tool release published by GitHub Actions "
+  "Pyreal), editions by game and variant as listEditions shows them. A plugin release published by GitHub Actions "
   "arrives on its own; uploadPackageVersion is for files built by hand, such as a game client; every version is a "
   "zip."))
 
@@ -29,18 +30,20 @@ def callSite(action):
 
 @server.tool()
 def listPackages() -> list[dict]:
-  """Every package: name, label, role (client, requiredTool or optionalTool), the editions (game and variant) it is
-  attached to, and its versions (version, file name, size, SHA-256, files inside and their extracted size, published
+  """Every package: name, label, role (client, requiredPlugin or optionalPlugin), category (a plugin's; empty for a
+  client), description, the editions (game and variant) it is attached to, and its versions (version, file name, size, SHA-256, files inside and their extracted size, published
   time, source commit for a release built by GitHub Actions, download URL) oldest first."""
   return callSite(lambda session: session.listPackages())
 
 
 @server.tool()
-def createPackage(name: str, label: str, role: str) -> dict:
+def createPackage(name: str, label: str, role: str, category: str, description: str) -> dict:
   """Creates an empty package. name: lowercase letters and digits joined by single dots or hyphens, such as
-  everquest-peridot. label: what players see. role: client (the game itself), requiredTool (installs with the client)
-  or optionalTool (installs when a player asks)."""
-  return callSite(lambda session: session.createPackage(name, label, role))
+  everquest-peridot. label: what players see. role: client (the game itself), requiredPlugin (installs with the
+  client) or optionalPlugin (installs when a player asks). category: what Ankh lists a plugin under (Stability,
+  Display, Login, Portability, Automation or Research); empty for a client. description: what it does, in a few plain
+  sentences, shown beside it in Ankh; may be empty."""
+  return callSite(lambda session: session.createPackage(name, label, role, category, description))
 
 
 @server.tool()

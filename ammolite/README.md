@@ -14,7 +14,7 @@ site as the token's admin.
 | Tool | Endpoint | Does |
 |---|---|---|
 | `listPackages` | `GET /packages` | every package with its role, editions and versions (file, size, SHA-256, files inside, source commit, download URL) |
-| `createPackage` | `POST /packages` | creates an empty package with its label and role (client, requiredTool, optionalTool) |
+| `createPackage` | `POST /packages` | creates an empty package with its label, role (client, requiredPlugin, optionalPlugin), category and description |
 | `deletePackage` | `DELETE /packages/<name>` | deletes a package with its versions and files; refused while an edition offers it |
 | `uploadPackageVersion` | `POST /packages/<name>/versions` | uploads a zip on this workstation as the package's newest version |
 | `deletePackageVersion` | `DELETE /packages/<name>/versions/<version>` | removes a version and its file |
@@ -26,7 +26,7 @@ site as the token's admin.
 | `attachPackage` | `PUT /packages/<package>/editions/<game>/<variant>` | offers a package on every server of an edition |
 | `detachPackage` | `DELETE /packages/<package>/editions/<game>/<variant>` | stops offering it |
 
-A tool release published by GitHub Actions reaches the site through the release workflow's own endpoint;
+A plugin release published by GitHub Actions reaches the site through the release workflow's own endpoint;
 `uploadPackageVersion` is for files built by hand, such as a game client.
 
 ## Token

@@ -85,15 +85,16 @@ class TestCalls(unittest.TestCase):
                      ("PUT", "/api/admin/servers/Nightseye/name"))
     self.assertEqual(json.loads(transport.bodies[0]), {"name": "Khorium"})
 
-  def testACreatePostsTheNameLabelAndRoleAsJSON(self):
-    created = {"name": "everquest-peridot", "label": "EverQuest for Peridot", "role": "client",
-               "versions": [], "editions": []}
+  def testACreatePostsTheNameLabelRoleCategoryAndDescriptionAsJSON(self):
+    created = {"name": "fake-login", "label": "Login", "role": "optionalPlugin", "category": "Login",
+               "description": "Signs in.", "versions": [], "editions": []}
     client, transport = session([(201, created)])
-    self.assertEqual(client.createPackage("everquest-peridot", "EverQuest for Peridot", "client"), created)
+    self.assertEqual(client.createPackage("fake-login", "Login", "optionalPlugin", "Login", "Signs in."), created)
     self.assertEqual((transport.requests[0].method, urlsplit(transport.requests[0].url).path),
                      ("POST", "/api/admin/packages"))
     self.assertEqual(json.loads(transport.bodies[0]),
-                     {"name": "everquest-peridot", "label": "EverQuest for Peridot", "role": "client"})
+                     {"name": "fake-login", "label": "Login", "role": "optionalPlugin", "category": "Login",
+                      "description": "Signs in."})
 
   def testAnAttachNamesThePackageGameAndVariantInThePath(self):
     attached = {"attached": {"package": "everquest-peridot", "game": "EverQuest", "variant": "pop"}}

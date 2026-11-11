@@ -53,8 +53,9 @@ class AmmoliteSession:
   def listPackages(self):
     return self.call("GET", "/packages")["packages"]
 
-  def createPackage(self, name, label, role):
-    return self.call("POST", "/packages", json={"name": name, "label": label, "role": role})
+  def createPackage(self, name, label, role, category, description):
+    return self.call("POST", "/packages", json={"name": name, "label": label, "role": role, "category": category,
+                                                "description": description})
 
   def deletePackage(self, name):
     return self.call("DELETE", f"/packages/{quote(name, safe='')}")
