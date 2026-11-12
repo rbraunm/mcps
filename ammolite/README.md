@@ -25,6 +25,9 @@ site as the token's admin.
 | `setServerInstructions` | `PUT /servers/<name>/instructions` | replaces them |
 | `attachPackage` | `PUT /packages/<package>/editions/<game>/<variant>` | offers a package on every server of an edition |
 | `detachPackage` | `DELETE /packages/<package>/editions/<game>/<variant>` | stops offering it |
+| `listEditionPublishers` | `GET /editions/<game>/<variant>/publishers` | the workflows that keep the edition's plugin packages |
+| `addEditionPublisher` | `POST /editions/<game>/<variant>/publishers` | trusts a repository's workflow on a branch for the edition |
+| `removeEditionPublisher` | `DELETE /editions/<game>/<variant>/publishers/<id>` | takes the trust back |
 
 A plugin release published by GitHub Actions reaches the site through the release workflow's own endpoint;
 `uploadPackageVersion` is for files built by hand, such as a game client.

@@ -16,9 +16,10 @@ server = MCPServer(name="ammolite", instructions=(
   "and keep every version; they attach to editions (a game and variant, such as World of Warcraft classic), and every server "
   "of an edition offers the newest version of each package attached to it, beside its connection instructions "
   "(Markdown). Packages are named by their name (wow-login, motorcityonline-fordite), servers by their name (Fordite, "
-  "Pyreal), editions by game and variant as listEditions shows them. A plugin release published by GitHub Actions "
-  "arrives on its own; uploadPackageVersion is for files built by hand, such as a game client; every version is a "
-  "zip."))
+  "Pyreal), editions by game and variant as listEditions shows them. The plugin packages of an edition are kept by the "
+  "GitHub workflow trusted for it (listEditionPublishers): it creates, changes, removes and publishes them when its "
+  "repository's main changes, so nobody uploads a plugin by hand; uploadPackageVersion is for a game client; every "
+  "version is a zip."))
 
 
 def callSite(action):
@@ -110,3 +111,24 @@ def attachPackage(package: str, game: str, variant: str) -> dict:
 def detachPackage(package: str, game: str, variant: str) -> dict:
   """Stops offering a package on an edition's servers; the package and its versions stay."""
   return callSite(lambda session: session.detachPackage(package, game, variant))
+
+
+@server.tool()
+def listEditionPublishers(game: str, variant: str) -> list[dict]:
+  """The GitHub workflows that keep an edition's plugin packages: each may create, change, remove and publish them
+  from its repository's branch, with no key (the site checks GitHub's identity token for the run)."""
+  return callSite(lambda session: session.listEditionPublishers(game, variant))
+
+
+@server.tool()
+def addEditionPublisher(game: str, variant: str, repositoryName: str, repositoryID: str, workflowPath: str, branch: str) -> dict:
+  """Trusts a workflow to keep an edition's plugin packages. repositoryName: owner/name. repositoryID: GitHub's number
+  for the repository (gh api repos/<owner>/<name> --jq .id), which a rename does not change. workflowPath: a file
+  directly in .github/workflows/. branch: a branch name such as main."""
+  return callSite(lambda session: session.addEditionPublisher(game, variant, repositoryName, repositoryID, workflowPath, branch))
+
+
+@server.tool()
+def removeEditionPublisher(game: str, variant: str, editionPublisherID: int) -> dict:
+  """Takes the trust back; editionPublisherID is from listEditionPublishers."""
+  return callSite(lambda session: session.removeEditionPublisher(game, variant, editionPublisherID))

@@ -105,6 +105,20 @@ class TestCalls(unittest.TestCase):
       ("PUT", "/api/admin/packages/everquest-peridot/editions/EverQuest/pop"),
       ("DELETE", "/api/admin/packages/everquest-peridot/editions/EverQuest/pop")])
 
+  def testEditionPublishersAreListedAddedAndRemovedUnderTheirEdition(self):
+    listed = [{"editionPublisherID": 3, "repositoryName": "Owner/plugins", "repositoryID": 77,
+               "workflowPath": ".github/workflows/publish.yml", "ref": "refs/heads/main"}]
+    client, transport = session([(200, {"publishers": listed}), (201, {"editionPublisherID": 4}), (200, {"removed": "Owner/plugins"})])
+    self.assertEqual(client.listEditionPublishers("Fake Game", "alpha"), listed)
+    self.assertEqual(client.addEditionPublisher("Fake Game", "alpha", "Owner/plugins", "77", ".github/workflows/publish.yml", "main"),
+                     {"editionPublisherID": 4})
+    self.assertEqual(client.removeEditionPublisher("Fake Game", "alpha", 3), {"removed": "Owner/plugins"})
+    self.assertEqual([(sent.method, urlsplit(sent.url).path) for sent in transport.requests], [
+      ("GET", "/api/admin/editions/Fake%20Game/alpha/publishers"), ("POST", "/api/admin/editions/Fake%20Game/alpha/publishers"),
+      ("DELETE", "/api/admin/editions/Fake%20Game/alpha/publishers/3")])
+    self.assertEqual(json.loads(transport.bodies[1]), {"repositoryName": "Owner/plugins", "repositoryID": "77",
+                                                       "workflowPath": ".github/workflows/publish.yml", "branch": "main"})
+
   def testEditionsAreListedFromTheirKey(self):
     editions = [{"game": "World of Warcraft", "variant": "classic", "edition": "Classic (1.12.1)", "servers": ["Arcanite"],
                  "packages": ["worldofwarcraft-arcanite"]}]
