@@ -92,12 +92,12 @@ class AmmoliteSession:
   def detachPackage(self, package, game, variant):
     return self.call("DELETE", f"/packages/{quote(package, safe='')}/editions/{quote(game, safe='')}/{quote(variant, safe='')}")
 
-  def listEditionPublishers(self, game, variant):
-    return self.call("GET", f"/editions/{quote(game, safe='')}/{quote(variant, safe='')}/publishers")["publishers"]
+  def listPluginPublishers(self):
+    return self.call("GET", "/pluginPublishers")["publishers"]
 
-  def addEditionPublisher(self, game, variant, repositoryName, repositoryID, workflowPath, branch):
-    return self.call("POST", f"/editions/{quote(game, safe='')}/{quote(variant, safe='')}/publishers", json={
+  def addPluginPublisher(self, repositoryName, repositoryID, workflowPath, branch):
+    return self.call("POST", "/pluginPublishers", json={
       "repositoryName": repositoryName, "repositoryID": repositoryID, "workflowPath": workflowPath, "branch": branch})
 
-  def removeEditionPublisher(self, game, variant, editionPublisherID):
-    return self.call("DELETE", f"/editions/{quote(game, safe='')}/{quote(variant, safe='')}/publishers/{editionPublisherID}")
+  def removePluginPublisher(self, pluginPublisherID):
+    return self.call("DELETE", f"/pluginPublishers/{pluginPublisherID}")

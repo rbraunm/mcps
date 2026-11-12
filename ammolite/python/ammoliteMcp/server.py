@@ -16,8 +16,8 @@ server = MCPServer(name="ammolite", instructions=(
   "and keep every version; they attach to editions (a game and variant, such as World of Warcraft classic), and every server "
   "of an edition offers the newest version of each package attached to it, beside its connection instructions "
   "(Markdown). Packages are named by their name (wow-login, motorcityonline-fordite), servers by their name (Fordite, "
-  "Pyreal), editions by game and variant as listEditions shows them. The plugin packages of an edition are kept by the "
-  "GitHub workflow trusted for it (listEditionPublishers): it creates, changes, removes and publishes them when its "
+  "Pyreal), editions by game and variant as listEditions shows them. The plugin packages of every edition are kept by the "
+  "GitHub workflow the site trusts (listPluginPublishers): it creates, changes, removes and publishes them when its "
   "repository's main changes, so nobody uploads a plugin by hand; uploadPackageVersion is for a game client; every "
   "version is a zip."))
 
@@ -114,21 +114,22 @@ def detachPackage(package: str, game: str, variant: str) -> dict:
 
 
 @server.tool()
-def listEditionPublishers(game: str, variant: str) -> list[dict]:
-  """The GitHub workflows that keep an edition's plugin packages: each may create, change, remove and publish them
-  from its repository's branch, with no key (the site checks GitHub's identity token for the run)."""
-  return callSite(lambda session: session.listEditionPublishers(game, variant))
+def listPluginPublishers() -> list[dict]:
+  """The GitHub workflows the site trusts to keep plugin packages: each may create, change, remove and publish the
+  plugin packages of any edition the site has from its repository's branch, with no key (the site checks GitHub's
+  identity token for the run). What a workflow lists for an edition becomes that edition's plugin packages."""
+  return callSite(lambda session: session.listPluginPublishers())
 
 
 @server.tool()
-def addEditionPublisher(game: str, variant: str, repositoryName: str, repositoryID: str, workflowPath: str, branch: str) -> dict:
-  """Trusts a workflow to keep an edition's plugin packages. repositoryName: owner/name. repositoryID: GitHub's number
-  for the repository (gh api repos/<owner>/<name> --jq .id), which a rename does not change. workflowPath: a file
-  directly in .github/workflows/. branch: a branch name such as main."""
-  return callSite(lambda session: session.addEditionPublisher(game, variant, repositoryName, repositoryID, workflowPath, branch))
+def addPluginPublisher(repositoryName: str, repositoryID: str, workflowPath: str, branch: str) -> dict:
+  """Trusts a workflow to keep the plugin packages of every edition. repositoryName: owner/name. repositoryID:
+  GitHub's number for the repository (gh api repos/<owner>/<name> --jq .id), which a rename does not change.
+  workflowPath: a file directly in .github/workflows/. branch: a branch name such as main."""
+  return callSite(lambda session: session.addPluginPublisher(repositoryName, repositoryID, workflowPath, branch))
 
 
 @server.tool()
-def removeEditionPublisher(game: str, variant: str, editionPublisherID: int) -> dict:
-  """Takes the trust back; editionPublisherID is from listEditionPublishers."""
-  return callSite(lambda session: session.removeEditionPublisher(game, variant, editionPublisherID))
+def removePluginPublisher(pluginPublisherID: int) -> dict:
+  """Takes the trust back; pluginPublisherID is from listPluginPublishers."""
+  return callSite(lambda session: session.removePluginPublisher(pluginPublisherID))
