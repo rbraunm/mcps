@@ -114,6 +114,27 @@ def detachPackage(package: str, game: str, variant: str) -> dict:
 
 
 @server.tool()
+def listCharacterMoves(server: str, username: str) -> list[dict]:
+  """A player's character moves on a world, oldest first: characterName, from, to, movedAt, and returnedAt once the
+  character went back."""
+  return callSite(lambda session: session.characterMoves(server, username))
+
+
+@server.tool()
+def mergeCharacters(server: str, username: str) -> list[dict]:
+  """Moves every character of the game accounts a player claimed on a world into the account the site made for them
+  there (made at their first Play), one claimed account at a time; a character in the world stops its account's move.
+  Returns the moved characters and where each came from."""
+  return callSite(lambda session: session.mergeCharacters(server, username))
+
+
+@server.tool()
+def returnCharacters(server: str, username: str) -> list[dict]:
+  """Sends every character a merge moved, and that has not returned, back to the account it came from."""
+  return callSite(lambda session: session.returnCharacters(server, username))
+
+
+@server.tool()
 def listPluginPublishers() -> list[dict]:
   """The GitHub workflows the site trusts to keep plugin packages: each may create, change, remove and publish the
   plugin packages of any edition the site has from its repository's branch, with no key (the site checks GitHub's

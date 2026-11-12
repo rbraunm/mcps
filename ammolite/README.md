@@ -25,6 +25,9 @@ site as the token's admin.
 | `setServerInstructions` | `PUT /servers/<name>/instructions` | replaces them |
 | `attachPackage` | `PUT /packages/<package>/editions/<game>/<variant>` | offers a package on every server of an edition |
 | `detachPackage` | `DELETE /packages/<package>/editions/<game>/<variant>` | stops offering it |
+| `listCharacterMoves` | `GET /servers/<server>/players/<username>/characterMoves` | a player's character moves on a world |
+| `mergeCharacters` | `POST /servers/<server>/players/<username>/characterMoves` | moves the characters of a player's claimed accounts into their own |
+| `returnCharacters` | `DELETE /servers/<server>/players/<username>/characterMoves` | sends the moved characters back |
 | `listPluginPublishers` | `GET /pluginPublishers` | the workflows the site trusts to keep every edition's plugin packages |
 | `addPluginPublisher` | `POST /pluginPublishers` | trusts a repository's workflow on a branch for the whole site |
 | `removePluginPublisher` | `DELETE /pluginPublishers/<id>` | takes the trust back |

@@ -92,6 +92,15 @@ class AmmoliteSession:
   def detachPackage(self, package, game, variant):
     return self.call("DELETE", f"/packages/{quote(package, safe='')}/editions/{quote(game, safe='')}/{quote(variant, safe='')}")
 
+  def characterMoves(self, server, username):
+    return self.call("GET", f"/servers/{quote(server, safe='')}/players/{quote(username, safe='')}/characterMoves")["moves"]
+
+  def mergeCharacters(self, server, username):
+    return self.call("POST", f"/servers/{quote(server, safe='')}/players/{quote(username, safe='')}/characterMoves")["moved"]
+
+  def returnCharacters(self, server, username):
+    return self.call("DELETE", f"/servers/{quote(server, safe='')}/players/{quote(username, safe='')}/characterMoves")["returned"]
+
   def listPluginPublishers(self):
     return self.call("GET", "/pluginPublishers")["publishers"]
 

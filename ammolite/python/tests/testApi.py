@@ -105,6 +105,18 @@ class TestCalls(unittest.TestCase):
       ("PUT", "/api/admin/packages/everquest-peridot/editions/EverQuest/pop"),
       ("DELETE", "/api/admin/packages/everquest-peridot/editions/EverQuest/pop")])
 
+  def testCharacterMovesAreListedMadeAndReturnedUnderTheServerAndPlayer(self):
+    moves = [{"characterName": "Drek", "from": "THRALL2", "to": "thrall", "movedAt": "now", "returnedAt": None}]
+    client, transport = session([(200, {"moves": moves}), (201, {"moved": [{"characterName": "Drek", "from": "THRALL2"}]}),
+                                 (200, {"returned": [{"characterName": "Drek", "to": "THRALL2"}]})])
+    self.assertEqual(client.characterMoves("Old Realm", "thrall"), moves)
+    self.assertEqual(client.mergeCharacters("Old Realm", "thrall"), [{"characterName": "Drek", "from": "THRALL2"}])
+    self.assertEqual(client.returnCharacters("Old Realm", "thrall"), [{"characterName": "Drek", "to": "THRALL2"}])
+    self.assertEqual([(sent.method, urlsplit(sent.url).path) for sent in transport.requests], [
+      ("GET", "/api/admin/servers/Old%20Realm/players/thrall/characterMoves"),
+      ("POST", "/api/admin/servers/Old%20Realm/players/thrall/characterMoves"),
+      ("DELETE", "/api/admin/servers/Old%20Realm/players/thrall/characterMoves")])
+
   def testPluginPublishersAreListedAddedAndRemovedForTheSite(self):
     listed = [{"pluginPublisherID": 3, "repositoryName": "Owner/plugins", "repositoryID": 77,
                "workflowPath": ".github/workflows/publish.yml", "ref": "refs/heads/main"}]
