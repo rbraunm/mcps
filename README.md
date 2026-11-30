@@ -21,3 +21,4 @@ These stay in the repos whose code they drive:
 |---|---|---|
 | `fordite` | `rbraunm/clearcoat` (`python/forditeMcp`) | Built on `forditeClient`, which shares the loader and clientDriver pipe protocols with that repo's native tools and tests |
 | `zonewright` | `rbraunm/zonewright` | The whole repo is the server: the Blender bridge, its pinned tooling, catalog, and docs |
+| `galena` | `rbraunm/galena` (`python/galenaMcp`) | Built on `galenaClient`, which shares the named-pipe protocol with that repo's native desktop body |
