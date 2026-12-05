@@ -24,7 +24,7 @@ from facetClient.sshConnection import ConnectionFailure, SSHConnection
 from facetClient.windowsEnrollment import WindowsEnrollmentError
 from facetClient.windowsJobs import WindowsJobs
 from facetClient.winrmConnection import WindowsCommandError, WinRMConnection
-from facetMcp import grafanaTools, sonicwallTools, zabbixTools
+from facetMcp import grafanaTools, sonicwallTools, webTools, zabbixTools
 
 maximumWaitSeconds = 1500
 defaultOutputLimit = 16384
@@ -56,7 +56,8 @@ server = MCPServer(name="facet", instructions=(
   "for it. enrollHost gives Claude its account on a new host. Linux hosts run bash or sh over "
   "SSH; Windows hosts run PowerShell 5.1 over WinRM; HPE 1920 switches take Comware command lines over SSH. A host "
   "missing from the inventory may be a Proxmox guest: check Proxmox before asking the owner. "
-  f"{sonicwallTools.instructions} {zabbixTools.instructions} {grafanaTools.instructions}"))
+  f"{sonicwallTools.instructions} {zabbixTools.instructions} {grafanaTools.instructions} "
+  f"{webTools.instructions}"))
 
 
 def inventory():
@@ -390,3 +391,4 @@ def enrollHost(host: str, ownerCredential: str = "") -> dict:
 sonicwallTools.register(server)
 zabbixTools.register(server)
 grafanaTools.register(server, lambda name: connectionTo(resolveHost(name)), hostFailures)
+webTools.register(server)
