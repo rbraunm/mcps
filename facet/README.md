@@ -435,8 +435,8 @@ claude mcp add --scope user facet -- <this folder>\.venv\Scripts\python.exe -m f
 Claude Code cannot restart an MCP server by itself; only the user can, through `/mcp`. So the process Claude Code
 starts is a small front (`front.py`) that holds the connection and runs facet's tools in a worker process
 (`python -m facetMcp.worker`), passing every call to it. `reloadFacet` starts a new worker on the code now on disk,
-swaps it in, stops the old one, and sends Claude Code the tools-changed notification, so added and changed tools are
-callable without `/mcp`. It is refused while other facet calls are running (a job a call started keeps running on its
+swaps it in, stops the old one, and publishes the tools-changed event on Claude Code's `subscriptions/listen` stream
+(the only place a 2026-07-28 connection delivers it), so added and changed tools are callable without `/mcp`. It is refused while other facet calls are running (a job a call started keeps running on its
 host either way). If the new worker fails to start, the old one keeps serving and the error returned ends with the
 new worker's stderr, such as a traceback. Two things still need `/mcp`: a change to `front.py` itself, and changed
 server instructions, which Claude Code reads only when it connects.
