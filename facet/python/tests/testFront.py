@@ -4,8 +4,10 @@ import tempfile
 import unittest
 
 import anyio
+from mcp import Client
+from mcp.shared.subscriptions import ToolsListChanged
 
-from facetMcp.front import Front, WorkerError
+from facetMcp.front import Front, WorkerError, buildServer
 
 
 class FrontTests(unittest.TestCase):
@@ -59,6 +61,28 @@ class FrontTests(unittest.TestCase):
     self.assertEqual(gone, (True, "facet has no tool beta"))
     self.assertEqual(names, ["alpha", "gamma", "reloadFacet", "slow"])
     self.assertEqual(self.notifications, 1)
+
+  def testAListeningClientIsToldOfAReloadAndListsTheNewTools(self):
+    self.define(1, ["alpha"])
+
+    async def work(front):
+      async with Client(buildServer(front)) as client:
+        version = client.protocol_version
+        advertised = client.server_capabilities.tools.list_changed
+        async with client.listen(tools_list_changed=True) as subscription:
+          self.define(2, ["alpha", "gamma"])
+          reloaded = await client.call_tool("reloadFacet", {})
+          with anyio.fail_after(10):
+            event = await anext(subscription)
+          names = sorted(tool.name for tool in (await client.list_tools()).tools)
+        return version, advertised, reloaded.is_error, event, names
+
+    version, advertised, failed, event, names = self.withFront(work)
+    self.assertEqual(version, "2026-07-28")
+    self.assertIs(advertised, True)
+    self.assertIs(failed, False)
+    self.assertEqual(event, ToolsListChanged())
+    self.assertEqual(names, ["alpha", "gamma", "reloadFacet", "slow"])
 
   def testABuildThatFailsToStartLeavesTheRunningOne(self):
     self.define(1, ["alpha"])

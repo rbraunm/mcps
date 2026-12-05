@@ -1,6 +1,6 @@
 """facet's front: the process Claude Code starts. It serves the tools of a worker process running facet's code and
 passes each call to it; reloadFacet replaces the worker with one running the code now on disk and tells Claude Code
-the tool list changed. Claude Code cannot restart a server on its own, so the front keeps the connection and stays
+the tool list changed on its subscriptions/listen stream. Claude Code cannot restart a server on its own, so the front keeps the connection and stays
 small enough that it rarely changes itself."""
 import logging
 import os
@@ -11,8 +11,10 @@ import anyio
 import mcp_types as types
 from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
-from mcp.server.lowlevel.server import NotificationOptions, Server
+from mcp.server.lowlevel.server import Server
 from mcp.server.stdio import stdio_server
+from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler
+from mcp.shared.subscriptions import ToolsListChanged
 
 from facetClient.dailyLog import configureLogging
 
@@ -151,22 +153,30 @@ class Front:
     return types.CallToolResult(content=[types.TextContent(type="text", text=str(changes))], structured_content=changes)
 
 
+def buildServer(front):
+  bus = InMemorySubscriptionBus()
+
+  async def listTools(context, parameters):
+    return types.ListToolsResult(tools=front.tools())
+
+  async def notifyToolsChanged():
+    await bus.publish(ToolsListChanged())
+
+  async def callTool(context, parameters):
+    return await front.call(parameters.name, parameters.arguments, notifyToolsChanged)
+
+  instructions = (f"{front.worker.instructions} After a change to facet's code, {reloadToolName} restarts facet on "
+    "it without the user.")
+  return Server("facet", instructions=instructions, on_list_tools=listTools, on_call_tool=callTool,
+    on_subscriptions_listen=ListenHandler(bus))
+
+
 async def main():
   configureLogging(os.path.join(os.environ["LOCALAPPDATA"], "facet", "logs"))
   async with anyio.create_task_group() as taskGroup:
     front = Front(taskGroup)
     await front.start()
-
-    async def listTools(context, parameters):
-      return types.ListToolsResult(tools=front.tools())
-
-    async def callTool(context, parameters):
-      return await front.call(parameters.name, parameters.arguments, context.session.send_tool_list_changed)
-
-    instructions = (f"{front.worker.instructions} After a change to facet's code, {reloadToolName} restarts facet on "
-      "it without the user.")
-    server = Server("facet", instructions=instructions, on_list_tools=listTools, on_call_tool=callTool)
+    server = buildServer(front)
     async with stdio_server() as (readStream, writeStream):
-      await server.run(readStream, writeStream,
-        server.create_initialization_options(NotificationOptions(tools_changed=True)))
+      await server.run(readStream, writeStream, server.create_initialization_options())
     front.worker.stop.set()
