@@ -14,7 +14,9 @@ instructions = (
   "collated and deduplicated - and is a fraction of the size of the page it came from. Nothing is summarized: the "
   "words are the page's own, so when the reduced text looks wrong or thin, fetchPageRaw writes the untouched HTML to "
   "a file to hold it against. Reach for fetchPageRaw when fetchPage returns little, when a figure matters enough to "
-  "see in its original markup, or when a page needs searching rather than reading.")
+  "see in its original markup, or when a page needs searching rather than reading. Both keep two seconds between "
+  "fetches of the same site as a courtesy; different sites never wait on each other, so fetching several sites at "
+  "once costs nothing.")
 
 
 def withPage(work):
@@ -46,6 +48,7 @@ def register(server):
         "rawBytes": len(page["html"]),
         "textCharacters": len(text),
         "linkCount": len(links),
+        "waitedSeconds": page["waitedSeconds"],
         "userAgent": userAgent(),
       }
       if includeLinks:
@@ -77,6 +80,7 @@ def register(server):
         "status": page["status"],
         "contentType": page["contentType"],
         "head": page["html"][:max(0, headCharacters)],
+        "waitedSeconds": page["waitedSeconds"],
         "userAgent": userAgent(),
       }
     return withPage(work)

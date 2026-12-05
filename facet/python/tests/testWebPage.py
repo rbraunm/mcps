@@ -2,7 +2,9 @@ import os
 import tempfile
 import unittest
 
-from facetClient.webPage import PageError, checkedOutputPath, checkedRange, checkedURL, extractPage, userAgent
+from facetClient import webPage
+from facetClient.webPage import (PageError, checkedOutputPath, checkedRange, checkedURL, extractPage, HostCooldown,
+  hostInterval, userAgent)
 
 baseURL = "https://example.test/db/item/22899"
 
@@ -207,6 +209,117 @@ class WholePages(unittest.TestCase):
     self.assertEqual(text, "# Gigantic Gorilla Fang\nWT: | 1.2\nClass: | ALL\n## Drops\n- Old Ghostback")
     self.assertEqual(links, [{"url": "https://example.test/db/npc/9", "text": "Old Ghostback"}])
     self.assertLess(len(text), len(document) // 3)
+
+
+class FakeClock:
+  """A clock the test moves by hand, and a sleep that moves it."""
+
+  def __init__(self):
+    self.moment = 1000.0
+    self.slept = []
+
+  def now(self):
+    return self.moment
+
+  def sleep(self, seconds):
+    self.slept.append(round(seconds, 3))
+    self.moment += seconds
+
+
+class OneSiteAtATime(unittest.TestCase):
+  """The cooldown opens when the page is hit, not when the fetch is asked for."""
+
+  def setUp(self):
+    webPage.nextHitByHost.clear()
+    webPage.hostLocks.clear()
+    self.addCleanup(webPage.nextHitByHost.clear)
+    self.addCleanup(webPage.hostLocks.clear)
+    self.previous = os.environ.pop("FACET_FETCH_HOST_INTERVAL_SECONDS", None)
+    self.addCleanup(lambda: os.environ.__setitem__("FACET_FETCH_HOST_INTERVAL_SECONDS", self.previous)
+      if self.previous is not None else os.environ.pop("FACET_FETCH_HOST_INTERVAL_SECONDS", None))
+    self.clock = FakeClock()
+
+  def hit(self, host, takingSeconds=0.0):
+    """One fetch of a host, which takes takingSeconds on the wire. Returns the seconds it waited first."""
+    with HostCooldown(host, now=self.clock.now, sleep=self.clock.sleep) as waited:
+      self.clock.moment += takingSeconds
+    return waited
+
+  def testTheFirstHitOfAHostGoesStraightThrough(self):
+    self.assertEqual(self.hit("example.test"), 0.0)
+    self.assertEqual(self.clock.slept, [])
+
+  def testTheCooldownOnlyStartsAfterThatFirstHit(self):
+    self.hit("example.test")
+    self.assertEqual(webPage.nextHitByHost["example.test"], self.clock.moment + 2.0)
+
+  def testASecondHitWaitsOutTheCooldown(self):
+    self.hit("example.test")
+    self.assertEqual(self.hit("example.test"), 2.0)
+    self.assertEqual(self.clock.slept, [2.0])
+
+  def testTheBrowsersOwnStartupDoesNotCountTowardTheCooldown(self):
+    self.hit("example.test", takingSeconds=4.5)
+    self.assertEqual(self.hit("example.test"), 2.0)
+
+  def testASlowFetchStillLeavesAFullCooldownBehindIt(self):
+    self.hit("example.test", takingSeconds=30.0)
+    self.assertEqual(webPage.nextHitByHost["example.test"], self.clock.moment + 2.0)
+
+  def testWaitingTimeBetweenHitsCountsTowardTheCooldown(self):
+    self.hit("example.test")
+    self.clock.moment += 1.5
+    self.assertAlmostEqual(self.hit("example.test"), 0.5)
+
+  def testNoWaitOnceTheCooldownHasExpired(self):
+    self.hit("example.test")
+    self.clock.moment += 10.0
+    self.assertEqual(self.hit("example.test"), 0.0)
+
+  def testADifferentHostNeverWaits(self):
+    self.hit("example.test")
+    self.assertEqual(self.hit("other.test"), 0.0)
+    self.assertEqual(self.hit("third.test"), 0.0)
+    self.assertEqual(self.clock.slept, [])
+
+  def testThreeInARowEachPayTheFullCooldown(self):
+    self.assertEqual([self.hit("example.test") for _ in range(3)], [0.0, 2.0, 2.0])
+
+  def testTheCooldownIsLeftBehindEvenWhenTheFetchFails(self):
+    try:
+      with HostCooldown("example.test", now=self.clock.now, sleep=self.clock.sleep):
+        raise RuntimeError("the page did not load")
+    except RuntimeError:
+      pass
+    self.assertEqual(self.hit("example.test"), 2.0)
+
+  def testTheIntervalIsConfigurable(self):
+    os.environ["FACET_FETCH_HOST_INTERVAL_SECONDS"] = "5"
+    self.hit("example.test")
+    self.assertEqual(self.hit("example.test"), 5.0)
+
+  def testZeroTurnsTheCooldownOff(self):
+    os.environ["FACET_FETCH_HOST_INTERVAL_SECONDS"] = "0"
+    self.hit("example.test")
+    self.assertEqual(self.hit("example.test"), 0.0)
+
+  def testAnEmptyHostIsNotThrottled(self):
+    self.assertEqual(self.hit(""), 0.0)
+    self.assertEqual(self.hit(""), 0.0)
+
+  def testANonsenseIntervalIsRefused(self):
+    os.environ["FACET_FETCH_HOST_INTERVAL_SECONDS"] = "soon"
+    with self.assertRaises(PageError) as raised:
+      hostInterval()
+    self.assertIn("number of seconds", str(raised.exception))
+
+  def testANegativeIntervalIsRefused(self):
+    os.environ["FACET_FETCH_HOST_INTERVAL_SECONDS"] = "-1"
+    with self.assertRaises(PageError):
+      hostInterval()
+
+  def testTheDefaultIsTwoSeconds(self):
+    self.assertEqual(hostInterval(), 2.0)
 
 
 if __name__ == "__main__":
