@@ -19,6 +19,7 @@ its README.
 | [`ammolite`](ammolite/README.md) | `ammolite` | A game-community site's admin API: packages and their versions, the servers that offer them, and their connection instructions, as an admin whose API token OpenBao holds. |
 | [`comfyui`](comfyui/README.md) | `comfyui` | Runs a local ComfyUI portable on the GPU, bound to 127.0.0.1, and keeps the install matched to a pinned version and models. Makes images from text and references and finishes them into game-ready icons, fitted cutouts and exact-size exports through purpose-built tools, with a logged `runWorkflow` fallback. |
 | [`elevenlabs`](elevenlabs/README.md) | `elevenlabs` | ElevenLabs' own MCP server (speech, transcription, sound effects, voices, music), started by a small launcher so that its API key comes from OpenBao and nothing but the protocol reaches stdout. |
+| [`ad`](ad/README.md) | `ad` | The lab's certificate authority over WinRM as Claude's account: every issued certificate as expired, expiring or ok, with the authority's own certificates, its CRLs and requests waiting for approval. Active Directory comes next. |
 
 Three more servers live in the repositories whose code they drive:
 
