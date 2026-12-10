@@ -8,6 +8,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from adClient import certificateReport, certificateSource
+from facetClient import labSettings
 from facetClient.credentials import CredentialError
 from facetClient.inventory import InventoryError, loadInventory
 from facetClient.sshConnection import ConnectionFailure
@@ -37,12 +38,15 @@ def configureLogging(logDirectory):
     logging.getLogger(noisyLogger).setLevel(logging.WARNING)
 
 
-inventoryPath = requiredSetting("adInventory")
+try:
+  inventoryPath = labSettings.inventoryPath()
+except labSettings.LabSettingsError as error:
+  raise SystemExit(f"the ad MCP server cannot read the lab's details: {error}") from error
 configureLogging(os.path.join(requiredSetting("LOCALAPPDATA"), "ad", "logs"))
 authorityHost = requiredSetting("adCertificateAuthority")
 server = MCPServer(name="ad", instructions=(
   f"Reads the home lab's certificate authority on {authorityHost}, from the inventory at {inventoryPath}, over WinRM "
-  "as Claude's own account (an administrator on the host, whose Credential Manager login facet already holds). "
+  "as Claude's own account (an administrator on the host, whose login OpenBao holds for facet). "
   "certificateStatus lists every certificate the authority has issued and whether it is expired, due for rotation, "
   "or in good standing, with the authority's own certificates, its CRLs, and requests waiting for approval. It only "
   "reads: approving a request or enrolling a certificate runs on the host (see the facet MCP)."))

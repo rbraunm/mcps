@@ -35,7 +35,7 @@ def makeCertificate(commonName, notAfter, dnsNames=(), upn=None, notBefore=None)
   return builder.sign(signingKey, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
 
 
-def record(requestID, certificate, disposition=20, requester="STRATA\\HOST$", template="Web Server", commonName=None):
+def record(requestID, certificate, disposition=20, requester="LAB\\HOST$", template="Web Server", commonName=None):
   return {"requestID": requestID, "requester": requester, "disposition": disposition, "submittedWhen": "2026-10-01T00:00:00.0000000Z",
     "commonName": commonName, "template": template, "rawCertificate": pem(certificate) if certificate else None}
 
@@ -89,20 +89,20 @@ class TestIdentity(unittest.TestCase):
     report = certificateReport.assess(snapshot([
       record(1, makeCertificate("named", days(100), ["named.example"])),
       record(2, makeCertificate(None, days(101), ["host.example", "alias.example"])),
-      record(3, makeCertificate(None, days(102), upn="robot@strata.example")),
-      record(4, makeCertificate(None, days(103)), requester="STRATA\\ANON$"),
+      record(3, makeCertificate(None, days(102), upn="robot@lab.example.test")),
+      record(4, makeCertificate(None, days(103)), requester="LAB\\ANON$"),
     ]), now)
     identities = {certificate["requestID"]: certificate["identity"] for certificate in report["certificates"]}
-    self.assertEqual(identities, {1: "named", 2: "host.example", 3: "robot@strata.example", 4: "STRATA\\ANON$"})
+    self.assertEqual(identities, {1: "named", 2: "host.example", 3: "robot@lab.example.test", 4: "LAB\\ANON$"})
     self.assertEqual(report["certificates"][1]["dnsNames"], ["host.example", "alias.example"])
-    self.assertEqual(report["certificates"][2]["accountNames"], ["robot@strata.example"])
+    self.assertEqual(report["certificates"][2]["accountNames"], ["robot@lab.example.test"])
 
 
 class TestSuperseded(unittest.TestCase):
   def testAnOlderCertificateForTheSameIdentityAndTemplateNeedsNoRotation(self):
     report = certificateReport.assess(snapshot([
-      record(21, makeCertificate("feldspar.example", days(51), ["feldspar.example"])),
-      record(24, makeCertificate("feldspar.example", days(730), ["feldspar.example"])),
+      record(21, makeCertificate("files.example", days(51), ["files.example"])),
+      record(24, makeCertificate("files.example", days(730), ["files.example"])),
     ]), now)
     self.assertEqual([certificate["requestID"] for certificate in report["certificates"]], [24])
     self.assertEqual([certificate["requestID"] for certificate in report["superseded"]], [21])
@@ -138,12 +138,12 @@ class TestOtherRequests(unittest.TestCase):
 
   def testAPendingRequestIsAWarningAndNeedsNoCertificate(self):
     report = certificateReport.assess(snapshot([
-      record(24, None, disposition=9, requester="STRATA\\AGATE$", commonName="feldspar.example"),
+      record(24, None, disposition=9, requester="LAB\\CAHOST$", commonName="files.example"),
     ]), now)
     self.assertEqual(report["pending"][0]["requestID"], 24)
-    self.assertEqual(report["pending"][0]["commonName"], "feldspar.example")
+    self.assertEqual(report["pending"][0]["commonName"], "files.example")
     self.assertEqual(report["status"], "warning")
-    self.assertEqual(report["problems"], ["request 24 from STRATA\\AGATE$ waits for approval"])
+    self.assertEqual(report["problems"], ["request 24 from LAB\\CAHOST$ waits for approval"])
 
   def testFailedAndDeniedRequestsAreIgnored(self):
     report = certificateReport.assess(snapshot([record(1, None, disposition=30), record(2, None, disposition=31)]), now)
@@ -152,7 +152,7 @@ class TestOtherRequests(unittest.TestCase):
 
   def testTheCAExchangeCertificateIsNotWatched(self):
     report = certificateReport.assess(snapshot([
-      record(6, makeCertificate("Test-CA-Xchg", days(-600), notBefore=days(-700)), template="CAExchange", requester="STRATA\CA$"),
+      record(6, makeCertificate("Test-CA-Xchg", days(-600), notBefore=days(-700)), template="CAExchange", requester="LAB\CA$"),
     ]), now)
     self.assertEqual(report["certificates"], [])
     self.assertEqual(report["status"], "ok")

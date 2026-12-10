@@ -1,8 +1,8 @@
 # ad
 
-Tools for the home lab's certificate authority (`agate`, issuing authority AGATE-CA under QUARTZ-CA) and, later,
-Active Directory (`olivine`, the domain controller), over WinRM as Claude's own account. It builds on `facetClient`
-for the inventory, the credential, and the connection, so nothing here handles a login.
+Tools for the lab's issuing certificate authority (an Active Directory Certificate Services host) and, later, Active
+Directory itself, over WinRM as Claude's own account. It builds on `facetClient` for the inventory (from the lab
+folder facet's README describes), the credential, and the connection, so nothing here handles a login.
 
 | Package | Role |
 |---|---|
@@ -56,7 +56,7 @@ cd python
 Registered for Claude Code at user scope:
 
 ```powershell
-claude mcp add --scope user ad --env adInventory=<operations>\hosts\inventory.yaml --env adCertificateAuthority=agate -- <this folder>\.venv\Scripts\python.exe -m adMcp
+claude mcp add --scope user ad --env adCertificateAuthority=<the authority's inventory host name> -- <this folder>\.venv\Scripts\python.exe -m adMcp
 ```
 
 The server logs to `%LOCALAPPDATA%\ad\logs\ad.log` (90 days); nothing but the protocol goes to stdout.
