@@ -109,3 +109,7 @@ cd <server>\python
 
 The coding standards every server follows (naming, failure handling, testing, logging) are in [CLAUDE.md](CLAUDE.md),
 which is also what Claude Code reads when it works in this repository.
+
+## License
+
+[MIT](LICENSE).

@@ -7,6 +7,7 @@ name = "elevenlabstools"
 version = "0.1.0"
 description = "Runs ElevenLabs' own MCP server with its API key from OpenBao and its files in this machine's folder."
 requires-python = ">=3.14"
+license = "MIT"
 dependencies = ["elevenlabs-mcp==0.12.2", "pyyaml==6.0.3"]
 
 [tool.setuptools.packages.find]
