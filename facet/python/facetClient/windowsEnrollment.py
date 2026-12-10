@@ -4,7 +4,7 @@ import logging
 import secrets
 import string
 
-from facetClient.credentials import hasGenericCredential, writeGenericCredential
+from facetClient.secretStore import hasSecret, writeLogin
 from facetClient.winrmConnection import WinRMConnection
 
 accountName = "claude"
@@ -111,26 +111,26 @@ def enrollDomain(host, ownerLogin, ownerSource):
     owner.close()
   login = (account["userPrincipalName"], password)
   user = verifyAdministrator(host, login)
-  writeGenericCredential(host.credentialTarget, account["userPrincipalName"], password,
+  writeLogin(host.credentialPath, account["userPrincipalName"], password,
     f"Claude's domain account for {host.domain} (facet)")
   log.info("enrolled the domain %s as %s on %s using %s", host.domain, user, host.name, ownerSource)
-  return {"host": host.name, "account": account["userPrincipalName"], "credential": host.credentialTarget,
+  return {"host": host.name, "account": account["userPrincipalName"], "credential": host.credentialPath,
     "createdAccount": account["created"], "groups": account["groups"], "path": account["path"]}
 
 
 def verifyDomainMember(host):
-  if not hasGenericCredential(host.credentialTarget):
-    raise WindowsEnrollmentError(f"{host.credentialTarget} does not exist yet; enroll the domain on its controller")
+  if not hasSecret(host.credentialPath):
+    raise WindowsEnrollmentError(f"{host.credentialPath} does not exist yet; enroll the domain on its controller")
   user = verifyAdministrator(host, None)
-  return {"host": host.name, "account": user, "credential": host.credentialTarget, "createdAccount": False}
+  return {"host": host.name, "account": user, "credential": host.credentialPath, "createdAccount": False}
 
 
 def finishLocalEnrollment(host, password, created, ownerSource):
   """Confirms the local account works as an elevated administrator over WinRM, then saves it as claude/<address>."""
   user = verifyAdministrator(host, (accountName, password))
-  writeGenericCredential(host.credentialTarget, accountName, password, f"Claude's local account on {host.address} (facet)")
+  writeLogin(host.credentialPath, accountName, password, f"Claude's local account on {host.address} (facet)")
   log.info("enrolled %s as %s using %s", host.name, user, ownerSource)
-  return {"host": host.name, "account": user, "credential": host.credentialTarget, "createdAccount": created}
+  return {"host": host.name, "account": user, "credential": host.credentialPath, "createdAccount": created}
 
 
 def enrollStandalone(host, ownerLogin, ownerSource):

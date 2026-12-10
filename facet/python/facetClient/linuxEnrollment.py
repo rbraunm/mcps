@@ -8,7 +8,7 @@ import paramiko
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from facetClient.credentials import readGenericCredential, writeGenericCredential
+from facetClient.secretStore import readLogin, writeLogin
 from facetClient.sshConnection import ConnectionFailure, SSHConnection, knownHostsPath, privateKeyPrefix
 
 accountName = "claude"
@@ -118,9 +118,9 @@ def enrollLinuxHost(host, ownerLogin, ownerSource):
   if exitCode != 0 or output.strip() != b"root":
     raise EnrollmentError(f"Claude's new account on {host.name} cannot use sudo (exit {exitCode}): "
       + errors.decode("utf-8", errors="replace").strip())
-  writeGenericCredential(host.credentialTarget, accountName, privateKey, f"Claude's SSH key for {host.address} (facet)")
-  log.info("enrolled %s as %s using %s", host.name, host.credentialTarget, ownerSource)
-  return {"host": host.name, "account": accountName, "credential": host.credentialTarget,
+  writeLogin(host.credentialPath, accountName, privateKey, f"Claude's SSH key for {host.address} (facet)")
+  log.info("enrolled %s as %s using %s", host.name, host.credentialPath, ownerSource)
+  return {"host": host.name, "account": accountName, "credential": host.credentialPath,
     "createdAccount": "createdAccount" in changes, "installedSudo": "installedSudo" in changes,
     "recordedHostKey": not wasKnown}
 
@@ -159,15 +159,15 @@ def verifyDomainLinux(host):
   if exitCode != 0 or output.strip() != b"root":
     raise EnrollmentError(f"Claude's domain account on {host.name} is not usable (exit {exitCode}): "
       + errors.decode("utf-8", errors="replace").strip())
-  return {"host": host.name, "account": readGenericCredential(host.credentialTarget)[0], "credential":
-    host.credentialTarget, "createdAccount": False}
+  return {"host": host.name, "account": readLogin(host.credentialPath)[0], "credential":
+    host.credentialPath, "createdAccount": False}
 
 
 def enrollDomainLinux(host, ownerLogin, ownerSource):
   """Gives the domain account passwordless sudo on a domain-joined Linux host, as root through the owner's login."""
   if not host.domain:
     raise EnrollmentError(f"{host.name} is not in a domain")
-  qualifiedName = readGenericCredential(host.credentialTarget)[0]
+  qualifiedName = readLogin(host.credentialPath)[0]
   storedUserName, secret = ownerLogin
   ownerUser = linuxUserName(storedUserName)
   owner = SSHConnection(host, login=(ownerUser, secret), acceptNewHostKey=True)

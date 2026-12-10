@@ -54,6 +54,18 @@ def memberNames(container, key):
   return [member["name"] for member in members]
 
 
+unsetDNSServer = "0.0.0.0"
+
+
+def describeDNSServers(scope):
+  """The DNS servers a reservation hands out, in order, or ["inherit"] when it uses the DHCP server's own."""
+  server = scope["dns"]["server"]
+  if server.get("inherit"):
+    return ["inherit"]
+  static = server["static"]
+  return [static[role] for role in ("primary", "secondary", "tertiary") if static[role] != unsetDNSServer]
+
+
 def dhcpReservations(dhcpServer):
   return [{
     "name": scope["name"],
@@ -61,6 +73,7 @@ def dhcpReservations(dhcpServer):
     "mac": scope["mac"],
     "enabled": scope["enable"],
     "comment": scope["comment"],
+    "dnsServers": describeDNSServers(scope),
   } for scope in dhcpServer["dhcp_server"]["ipv4"]["scope"].get("static", [])]
 
 

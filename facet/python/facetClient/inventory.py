@@ -5,21 +5,25 @@ from dataclasses import dataclass
 
 import yaml
 
+from facetClient.secretStore import hostSecretPath
+
 hostNamePattern = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 requiredFields = {
   "linux": {"address", "os", "shell"},
   "windows": {"address", "os"},
+  "comware": {"address", "os"},
   "sonicos": {"address", "os"},
   "appliance": {"address", "os"},
 }
 optionalFields = {
   "linux": {"domain", "purpose", "services"},
   "windows": {"domain", "purpose", "services"},
+  "comware": {"purpose"},
   "sonicos": {"purpose"},
   "appliance": {"purpose"},
 }
 linuxShells = {"bash", "sh"}
-transports = {"linux": "ssh", "windows": "winrm"}
+transports = {"linux": "ssh", "windows": "winrm", "comware": "ssh"}
 serviceNamePattern = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:$() -]*$")
 portPattern = re.compile(r"^(tcp|udp)/([0-9]{1,5})$")
 urlPattern = re.compile(r"^https?://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+$")
@@ -57,11 +61,11 @@ class Host:
   services: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
   @property
-  def credentialTarget(self):
-    """Claude's credential: the domain account for a domain member, a per-host login otherwise."""
+  def credentialPath(self):
+    """The OpenBao path of Claude's login: the domain account for a domain member, a per-host login otherwise."""
     if self.operatingSystem in ("sonicos", "appliance"):
       return None
-    return f"claude/{self.domain or self.address}"
+    return hostSecretPath(self.domain or self.name, "claude")
 
   @property
   def transport(self):

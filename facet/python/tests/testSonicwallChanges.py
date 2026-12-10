@@ -47,9 +47,22 @@ class TestDHCP(unittest.TestCase):
       changes.normalizeMAC("02:00:5E:00:99")
 
   def testDNSCommands(self):
-    self.assertEqual(changes.dnsCommand("192.0.2.9", "02005E009901", "192.0.2.1"),
-      "dhcp-server\nscope static 192.0.2.9 02005E009901\ndns server static primary 192.0.2.1\nexit\nexit")
-    self.assertIn("\ndns server inherit\n", changes.dnsCommand("192.0.2.9", "02005E009901", "inherit"))
+    self.assertEqual(changes.dnsCommand("192.0.2.9", "02005E009901", ["192.0.2.1"]),
+      "dhcp-server\nscope static 192.0.2.9 02005E009901\n"
+      "dns server static primary 192.0.2.1\ndns server static secondary 0.0.0.0\n"
+      "dns server static tertiary 0.0.0.0\nexit\nexit")
+    self.assertIn("\ndns server static primary 192.0.2.1\ndns server static secondary 198.51.100.11\n"
+      "dns server static tertiary 198.51.100.12\n",
+      changes.dnsCommand("192.0.2.9", "02005E009901", ["192.0.2.1", "198.51.100.11", "198.51.100.12"]))
+    self.assertIn("\ndns server inherit\n", changes.dnsCommand("192.0.2.9", "02005E009901", ["inherit"]))
+
+  def testDNSServerListsAreChecked(self):
+    for servers in ("192.0.2.1", [], ["192.0.2.1", "192.0.2.1"], ["192.0.2.1", "0.0.0.0"], ["192.0.2.1", "inherit"],
+        ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"], ["inherit", "192.0.2.1"]):
+      with self.subTest(servers=servers), self.assertRaises(ValueError):
+        changes.checkDNSServers(servers)
+    with self.assertRaises(ValueError):
+      changes.checkDNSServers(["192.0.2.300"])
 
 
 class TestVerify(unittest.TestCase):

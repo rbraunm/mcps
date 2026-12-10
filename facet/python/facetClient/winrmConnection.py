@@ -9,17 +9,27 @@ from pypsrp.exceptions import AuthenticationError, WinRMError, WinRMTransportErr
 from pypsrp.powershell import PowerShell, RunspacePool
 from pypsrp.wsman import WSMan
 
-from facetClient.credentials import CredentialError, readGenericCredential
+from facetClient.secretStore import SecretNotFoundError, readLogin
 from facetClient.sshConnection import ConnectionFailure
 
 connectTimeoutSeconds = 15
-idleCheckSeconds = 300
+idleCheckSeconds = 60
+localMachinePrefix = ".\\"
 transportFailures = (WinRMTransportError, WinRMError, requests.RequestException)
 log = logging.getLogger(__name__)
 
 
 class WindowsCommandError(Exception):
   pass
+
+
+def qualifiedUserName(userName):
+  """A bare local account name is qualified with the local machine (dot, backslash, name): in a logon session
+  without credentials (an S4U scheduled task) Windows' NTLM provider rejects it unqualified, while a domain or
+  host qualified name is accepted."""
+  if "\\" in userName or "@" in userName:
+    return userName
+  return localMachinePrefix + userName
 
 
 class WinRMConnection:
@@ -35,13 +45,13 @@ class WinRMConnection:
     if self.login is not None:
       return self.login
     try:
-      return readGenericCredential(self.host.credentialTarget)
-    except CredentialError as error:
+      return readLogin(self.host.credentialPath)
+    except SecretNotFoundError as error:
       raise ConnectionFailure(f"{self.host.name} is not enrolled: {error}") from error
 
   def openPool(self):
     userName, password = self.credentials()
-    wsman = WSMan(self.host.address, username=userName, password=password, ssl=False, auth="ntlm",
+    wsman = WSMan(self.host.address, username=qualifiedUserName(userName), password=password, ssl=False, auth="ntlm",
       encryption="always", connection_timeout=connectTimeoutSeconds)
     pool = RunspacePool(wsman)
     try:
@@ -64,7 +74,9 @@ class WinRMConnection:
       log.warning("could not close the WinRM shell on %s (it may already be gone): %s", self.host.name, error)
 
   def activePool(self):
-    """The cached pool, checked with the host after idling (its shell expires there) and replaced when gone."""
+    """The cached pool, checked with the host after idling and replaced when gone. The check waits less than the
+    ~120 seconds after which Windows drops an idle connection: the encrypted session dies with it, and a command sent
+    over the dead connection fails with HTTP 400 (and may have run), where a probe that fails just opens a new pool."""
     if self.pool is not None and self.pool.state == RunspacePoolState.OPENED and (
         time.monotonic() - self.lastUsed > idleCheckSeconds):
       try:
@@ -81,10 +93,13 @@ class WinRMConnection:
 
   def runScript(self, script, parameters=None):
     """Runs a PowerShell script with named parameters; returns its output as text. Raises WindowsCommandError if it
-    wrote errors. Parameters travel as data, never as script text; a script that may have run is never resent."""
+    wrote errors. Parameters travel as data, never as script text; a script that may have run is never resent.
+    The scripts run in a local scope: the pool's runspace is reused, and without it a script's variables, typed
+    parameters included, persist into every later script (a [string]$size left by one script made another's size
+    comparisons compare text)."""
     with self.lock:
       pipeline = PowerShell(self.activePool())
-      pipeline.add_script(script)
+      pipeline.add_script(script, use_local_scope=True)
       for name, value in (parameters or {}).items():
         pipeline.add_parameter(name, value)
       try:

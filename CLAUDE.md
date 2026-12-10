@@ -78,4 +78,6 @@ Code carries almost no comments. No narrative comments and none that describe no
 - The top-level README lists every server here and the ones kept in other repos.
 - stdout is the MCP protocol channel; nothing else prints to it.
 - Expected tool failures raise `ToolError` with the reason; any other exception reaches the client with its reason hidden.
-- Secrets come from Windows Credential Manager, never from tool arguments, environment variables, or the repo.
+- Secrets come from OpenBao, never from tool arguments, environment variables, or the repo.
+- Nothing about the lab is committed here: no host names, addresses, or service endpoints. They come from the lab folder `facetClient.labSettings` reads (`%LOCALAPPDATA%\facet\settings.json` names it); `facet/labExample` shows its files with invented hosts. Tests and docs use invented names (`example.test`, 192.0.2.x).
+- A setting that differs by machine (a local folder) is a required environment variable named in drinkingCamelCase, set with --env on the server's user-scope claude mcp add line and never committed; the server fails at startup, naming the variable, when it is missing or invalid.

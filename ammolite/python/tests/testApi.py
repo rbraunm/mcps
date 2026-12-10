@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 from requests.adapters import BaseAdapter
 
-from ammoliteClient.api import AmmoliteError, AmmoliteSession, credentialTarget
+from ammoliteClient.api import AmmoliteError, AmmoliteSession, credentialPath
 
 siteURL = "https://ammolite.test:1996"
 token = "ammolite_test-token"
@@ -42,9 +42,9 @@ class RecordingTransport(BaseAdapter):
 
 def session(answers):
   transport = RecordingTransport(answers)
-  with mock.patch("ammoliteClient.api.readGenericCredential", return_value=("claude", token)) as reader:
+  with mock.patch("ammoliteClient.api.readLogin", return_value=("claude", token)) as reader:
     result = AmmoliteSession(siteURL, transport)
-  reader.assert_called_once_with("ammoliteAPI/ammolite.test")
+  reader.assert_called_once_with("services/ammoliteAPI/ammolite.test")
   return result, transport
 
 
@@ -85,15 +85,58 @@ class TestCalls(unittest.TestCase):
                      ("PUT", "/api/admin/servers/Nightseye/name"))
     self.assertEqual(json.loads(transport.bodies[0]), {"name": "Khorium"})
 
-  def testACreatePostsTheNameLabelAndCategoryAsJSON(self):
-    created = {"name": "everquest-peridot", "label": "EverQuest for Peridot", "category": "Client Files",
-               "versions": [], "servers": []}
+  def testACreatePostsTheNameLabelRoleCategoryAndDescriptionAsJSON(self):
+    created = {"name": "fake-login", "label": "Login", "role": "optionalPlugin", "category": "Login",
+               "description": "Signs in.", "versions": [], "editions": []}
     client, transport = session([(201, created)])
-    self.assertEqual(client.createPackage("everquest-peridot", "EverQuest for Peridot", "Client Files"), created)
+    self.assertEqual(client.createPackage("fake-login", "Login", "optionalPlugin", "Login", "Signs in."), created)
     self.assertEqual((transport.requests[0].method, urlsplit(transport.requests[0].url).path),
                      ("POST", "/api/admin/packages"))
     self.assertEqual(json.loads(transport.bodies[0]),
-                     {"name": "everquest-peridot", "label": "EverQuest for Peridot", "category": "Client Files"})
+                     {"name": "fake-login", "label": "Login", "role": "optionalPlugin", "category": "Login",
+                      "description": "Signs in."})
+
+  def testAnAttachNamesThePackageGameAndVariantInThePath(self):
+    attached = {"attached": {"package": "everquest-peridot", "game": "EverQuest", "variant": "pop"}}
+    client, transport = session([(200, attached), (200, {"detached": attached["attached"]})])
+    self.assertEqual(client.attachPackage("everquest-peridot", "EverQuest", "pop"), attached)
+    client.detachPackage("everquest-peridot", "EverQuest", "pop")
+    self.assertEqual([(sent.method, urlsplit(sent.url).path) for sent in transport.requests], [
+      ("PUT", "/api/admin/packages/everquest-peridot/editions/EverQuest/pop"),
+      ("DELETE", "/api/admin/packages/everquest-peridot/editions/EverQuest/pop")])
+
+  def testCharacterMovesAreListedMadeAndReturnedUnderTheServerAndPlayer(self):
+    moves = [{"characterName": "Drek", "from": "THRALL2", "to": "thrall", "movedAt": "now", "returnedAt": None}]
+    client, transport = session([(200, {"moves": moves}), (201, {"moved": [{"characterName": "Drek", "from": "THRALL2"}]}),
+                                 (200, {"returned": [{"characterName": "Drek", "to": "THRALL2"}]})])
+    self.assertEqual(client.characterMoves("Old Realm", "thrall"), moves)
+    self.assertEqual(client.mergeCharacters("Old Realm", "thrall"), [{"characterName": "Drek", "from": "THRALL2"}])
+    self.assertEqual(client.returnCharacters("Old Realm", "thrall"), [{"characterName": "Drek", "to": "THRALL2"}])
+    self.assertEqual([(sent.method, urlsplit(sent.url).path) for sent in transport.requests], [
+      ("GET", "/api/admin/servers/Old%20Realm/players/thrall/characterMoves"),
+      ("POST", "/api/admin/servers/Old%20Realm/players/thrall/characterMoves"),
+      ("DELETE", "/api/admin/servers/Old%20Realm/players/thrall/characterMoves")])
+
+  def testPluginPublishersAreListedAddedAndRemovedForTheSite(self):
+    listed = [{"pluginPublisherID": 3, "repositoryName": "Owner/plugins", "repositoryID": 77,
+               "workflowPath": ".github/workflows/publish.yml", "ref": "refs/heads/main"}]
+    client, transport = session([(200, {"publishers": listed}), (201, {"pluginPublisherID": 4}), (200, {"removed": "Owner/plugins"})])
+    self.assertEqual(client.listPluginPublishers(), listed)
+    self.assertEqual(client.addPluginPublisher("Owner/plugins", "77", ".github/workflows/publish.yml", "main"),
+                     {"pluginPublisherID": 4})
+    self.assertEqual(client.removePluginPublisher(3), {"removed": "Owner/plugins"})
+    self.assertEqual([(sent.method, urlsplit(sent.url).path) for sent in transport.requests], [
+      ("GET", "/api/admin/pluginPublishers"), ("POST", "/api/admin/pluginPublishers"),
+      ("DELETE", "/api/admin/pluginPublishers/3")])
+    self.assertEqual(json.loads(transport.bodies[1]), {"repositoryName": "Owner/plugins", "repositoryID": "77",
+                                                       "workflowPath": ".github/workflows/publish.yml", "branch": "main"})
+
+  def testEditionsAreListedFromTheirKey(self):
+    editions = [{"game": "World of Warcraft", "variant": "classic", "edition": "Classic (1.12.1)", "servers": ["Arcanite"],
+                 "packages": ["worldofwarcraft-arcanite"]}]
+    client, transport = session([(200, {"editions": editions})])
+    self.assertEqual(client.listEditions(), editions)
+    self.assertEqual(urlsplit(transport.requests[0].url).path, "/api/admin/editions")
 
   def testADeleteNamesThePackageInThePath(self):
     client, transport = session([(200, {"deleted": {"package": "wow-1.12.1-pristine", "versions": 1}})])
@@ -121,7 +164,7 @@ class TestCalls(unittest.TestCase):
       client.listPackages()
 
   def testTheCredentialIsNamedForTheSitesHost(self):
-    self.assertEqual(credentialTarget("https://ammolite.unseencolor.com:1996"), "ammoliteAPI/ammolite.unseencolor.com")
+    self.assertEqual(credentialPath("https://ammolite.unseencolor.com:1996"), "services/ammoliteAPI/ammolite.unseencolor.com")
 
 
 if __name__ == "__main__":

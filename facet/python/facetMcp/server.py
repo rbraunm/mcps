@@ -2,7 +2,6 @@
 import atexit
 import dataclasses
 import logging
-import logging.handlers
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -12,24 +11,28 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient import hostHealth, linuxEnrollment, linuxFiles, windowsEnrollment, windowsFiles
-from facetClient.credentials import (CredentialError, deleteGenericCredential, hasGenericCredential,
-  readGenericCredential)
+from facetClient.comwareJobs import ComwareConnection, ComwareJobs
+from facetClient.dailyLog import configureLogging
 from facetClient.hostHealth import HealthError
+from facetClient import labSettings
 from facetClient.inventory import InventoryError, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
 from facetClient.linuxFiles import FileTransferError
+from facetClient.legacySSH import LegacySSHError
 from facetClient.linuxJobs import EntriesRejected, JobError, LinuxJobs
+from facetClient.secretStore import SecretStoreError, checkedOwnerPath, deleteSecret, hasSecret, readLogin
 from facetClient.sshConnection import ConnectionFailure, SSHConnection
 from facetClient.windowsEnrollment import WindowsEnrollmentError
 from facetClient.windowsJobs import WindowsJobs
 from facetClient.winrmConnection import WindowsCommandError, WinRMConnection
+from facetMcp import grafanaTools, sonicwallTools, webTools, zabbixTools
 
 maximumWaitSeconds = 1500
 defaultOutputLimit = 16384
 outputLimitRange = (256, 1048576)
 maximumParallelHosts = 16
 hostFailures = (JobError, FileTransferError, EnrollmentError, WindowsEnrollmentError, HealthError, ConnectionFailure,
-  CredentialError, WindowsCommandError, paramiko.SSHException, OSError, EOFError)
+  SecretStoreError, WindowsCommandError, LegacySSHError, paramiko.SSHException, OSError, EOFError)
 
 
 def requiredSetting(name):
@@ -39,19 +42,11 @@ def requiredSetting(name):
   return value
 
 
-def configureLogging(logDirectory):
-  os.makedirs(logDirectory, exist_ok=True)
-  handler = logging.handlers.TimedRotatingFileHandler(os.path.join(logDirectory, "facet.log"), when="midnight",
-    backupCount=90, encoding="utf-8")
-  handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
-  rootLogger = logging.getLogger()
-  rootLogger.addHandler(handler)
-  rootLogger.setLevel(logging.INFO)
-  for noisyLogger in ("paramiko", "pypsrp", "spnego", "urllib3"):
-    logging.getLogger(noisyLogger).setLevel(logging.WARNING)
-
-
-inventoryPath = requiredSetting("facetInventory")
+try:
+  inventoryPath = labSettings.inventoryPath()
+  labSettings.services()
+except labSettings.LabSettingsError as error:
+  raise SystemExit(f"the facet MCP server cannot read the lab's details: {error}") from error
 configureLogging(os.path.join(requiredSetting("LOCALAPPDATA"), "facet", "logs"))
 log = logging.getLogger("facetMcp")
 connections = {}
@@ -64,8 +59,10 @@ server = MCPServer(name="facet", instructions=(
   "the wait ends keeps going on the host and is followed with getJob. getFile and putFile move files between this "
   "workstation and a host. checkHealth reports a host's CPU, memory, disks, and the services the inventory lists "
   "for it. enrollHost gives Claude its account on a new host. Linux hosts run bash or sh over "
-  "SSH; Windows hosts run PowerShell 5.1 over WinRM. The firewall goes through the sonicwall MCP. A host missing "
-  "from the inventory may be a Proxmox guest: check Proxmox before asking the owner."))
+  "SSH; Windows hosts run PowerShell 5.1 over WinRM; HPE 1920 switches take Comware command lines over SSH. A host "
+  "missing from the inventory may be a Proxmox guest: check Proxmox before asking the owner. "
+  f"{sonicwallTools.instructions} {zabbixTools.instructions} {grafanaTools.instructions} "
+  f"{webTools.instructions}"))
 
 
 def inventory():
@@ -87,16 +84,20 @@ def reachedTheSameWay(first, second):
   return dataclasses.replace(first, purpose=None, services=()) == dataclasses.replace(second, purpose=None, services=())
 
 
+connectionClasses = {"windows": WinRMConnection, "comware": ComwareConnection}
+jobClasses = {"windows": WindowsJobs, "comware": ComwareJobs}
+
+
 def connectionTo(host):
   if host.operatingSystem == "sonicos":
-    raise ToolError(f"{host.name} is the firewall; use the sonicwall MCP")
+    raise ToolError(f"{host.name} is the firewall; use the sonicwall tools")
   if host.operatingSystem == "appliance":
     raise ToolError(f"{host.name} is an appliance; facet has no access to it")
   with connectionsLock:
     existing = connections.get(host.name)
     if existing is not None and reachedTheSameWay(existing.host, host):
       return existing
-    connection = WinRMConnection(host) if host.operatingSystem == "windows" else SSHConnection(host)
+    connection = connectionClasses.get(host.operatingSystem, SSHConnection)(host)
     connections[host.name] = connection
   if existing is not None:
     existing.close()
@@ -118,7 +119,7 @@ def closeConnections():
 
 def jobsOn(host):
   connection = connectionTo(host)
-  return WindowsJobs(connection) if host.operatingSystem == "windows" else LinuxJobs(connection)
+  return jobClasses.get(host.operatingSystem, LinuxJobs)(connection)
 
 
 def parseJobID(jobID):
@@ -142,14 +143,14 @@ def validateOutputLimit(outputLimit):
 @server.tool()
 def listHosts() -> list[dict]:
   """The inventory: each host's address, os, shell, domain, purpose, services (label to what checkHealth checks),
-  how facet reaches it, the Credential Manager entry holding Claude's login, and whether that entry exists
+  how facet reaches it, the OpenBao path holding Claude's login, and whether that secret exists
   (credentialStored). A domain member shares the domain entry, so its credentialStored says nothing about whether
   that host itself was enrolled."""
   return [{"name": host.name, "address": host.address, "os": host.operatingSystem, "shell": host.shell,
     "domain": host.domain, "purpose": host.purpose,
     "services": {label: list(identifiers) for label, identifiers in host.services}, "transport": host.transport,
-    "credential": host.credentialTarget,
-    "credentialStored": host.credentialTarget is not None and hasGenericCredential(host.credentialTarget)}
+    "credential": host.credentialPath,
+    "credentialStored": host.credentialPath is not None and hasSecret(host.credentialPath)}
     for host in inventory().values()]
 
 
@@ -174,6 +175,13 @@ def run(hosts: list[str], commands: list[str], wait: int = 60, outputLimit: int 
   warnings go to stderr; break or continue at an entry's top level ends that entry. exit N ends the entry with N, so
   only a non-zero N stops the job. Output written to the console directly (Out-Host, $Host.UI, [Console]::WriteLine)
   is not captured: return objects or use Write-Output or Write-Host.
+
+  Comware switch (HPE 1920): each entry is one CLI line, or several lines separated by newlines, typed into one
+  session so views carry from entry to entry (system-view, then interface ..., then the settings). Every job starts
+  in the user view with paging off. The switch has no exit codes: an entry fails (exitCode 1) when its output holds
+  a line starting with Error: or with % Unrecognized, Incomplete, Ambiguous, Wrong or Too many, and the job stops there. Changes are in the running configuration only; run
+  save (and answer its prompts as further entries) to keep them. Jobs on a switch run one at a time and are kept in
+  memory, so a facet restart loses them.
 
   Waits up to wait seconds (0 to 1500). A job still running then comes back with state running and keeps going on
   the host; follow it with getJob. Each entry's stdout and stderr come back as at most outputLimit bytes: the whole
@@ -259,6 +267,7 @@ def getFile(host: str, remotePath: str, localPath: str, overwrite: bool = False,
   administrator and sudo is refused. Folders are refused; archive one with run first. Returns host, remotePath,
   localPath, bytes."""
   target = resolveHost(host)
+  refuseOnSwitch(target, "copying files")
   connection = connectionTo(target)
   try:
     if target.operatingSystem == "windows":
@@ -280,6 +289,7 @@ def putFile(host: str, localPath: str, remotePath: str, overwrite: bool = False,
   replaced in one step (File.Replace keeps its ACL and attributes), a symbolic link is followed, and sudo is refused. Returns
   host, remotePath, localPath, bytes."""
   target = resolveHost(host)
+  refuseOnSwitch(target, "copying files")
   connection = connectionTo(target)
   try:
     if target.operatingSystem == "windows":
@@ -307,11 +317,17 @@ def checkHealth(host: str) -> dict:
   detail), failedUnits (Linux systemd units in the failed state, for information; they do not change the status),
   and problems (every item that is not ok, in words). Every item carries its own status."""
   target = resolveHost(host)
+  refuseOnSwitch(target, "a health check")
   connection = connectionTo(target)
   try:
     return hostHealth.checkHost(target, connection)
   except hostFailures as error:
     raise ToolError(str(error)) from error
+
+
+def refuseOnSwitch(host, what):
+  if host.operatingSystem == "comware":
+    raise ToolError(f"{host.name} is a switch; {what} does not apply to it (run takes Comware command lines)")
 
 
 def refuseSudoOnWindows(host, sudo):
@@ -321,8 +337,8 @@ def refuseSudoOnWindows(host, sudo):
 
 def ownerLogin(host, ownerCredential):
   if not ownerCredential:
-    raise ToolError(f"enrolling {host.name} needs ownerCredential, the owner's Credential Manager entry for it")
-  return readGenericCredential(ownerCredential)
+    raise ToolError(f"enrolling {host.name} needs ownerCredential, the OpenBao path of the owner's login for it (hosts/<host>/owner)")
+  return readLogin(checkedOwnerPath(host, ownerCredential))
 
 
 def enrollOnHost(host, ownerCredential):
@@ -334,40 +350,40 @@ def enrollOnHost(host, ownerCredential):
     return windowsEnrollment.enrollStandalone(host, ownerLogin(host, ownerCredential), ownerCredential)
   if host.operatingSystem == "windows" and ownerCredential:
     result = windowsEnrollment.enrollDomain(host, ownerLogin(host, ownerCredential), ownerCredential)
-    deleteGenericCredential(ownerCredential)
+    deleteSecret(ownerCredential)
     result["deletedOwnerCredential"] = ownerCredential
     return result
-  if host.operatingSystem == "windows" and hasGenericCredential(host.credentialTarget):
+  if host.operatingSystem == "windows" and hasSecret(host.credentialPath):
     return windowsEnrollment.verifyDomainMember(host)
   if host.operatingSystem == "windows":
-    raise ToolError(f"{host.credentialTarget} does not exist yet; enroll the domain on its controller with the "
+    raise ToolError(f"{host.credentialPath} does not exist yet; enroll the domain on its controller with the "
       "owner's domain admin login as ownerCredential")
   raise ToolError(f"{host.name} ({host.operatingSystem}) cannot be enrolled")
 
 
 @server.tool()
 def enrollHost(host: str, ownerCredential: str = "") -> dict:
-  """Gives Claude its own account on a host. ownerCredential names the owner's Credential Manager entry with a login
-  for the host (ssh/<address>, proxmoxProvision/<address> whose root@pam is the Linux root, or a Windows
-  administrator); it is used once, and kept unless noted below. Returns host, account, credential, createdAccount,
+  """Gives Claude its own account on a host. ownerCredential is the OpenBao path of the owner's login for
+  the host (hosts/<host>/owner: a Linux or Windows administrator, or on Proxmox the root@pam login that is the Linux
+  root); it is used once, and kept unless noted below. Returns host, account, credential, createdAccount,
   and what else changed.
 
   Linux outside a domain: as root (directly or through sudo with the owner's password) installs sudo with apt-get
   when missing, creates the local claude account with a new ed25519 key as its only authorized key and passwordless
-  sudo, confirms it, and saves the key as claude/<address>. A never-seen host key is trusted and recorded; a
+  sudo, confirms it, and saves the key at hosts/<host>/claude. A never-seen host key is trusted and recorded; a
   changed one is refused.
 
   Windows domain controller, given the owner's domain admin login: creates the domain account claude, or resets its
   password (to rotate or repair it), in the one OU named Service Accounts (password never expires), in Domain Admins
-  and Server Admins; confirms it, saves it as claude/<domain>, and deletes the owner's entry. Windows domain member
+  and Server Admins; confirms it, saves it at hosts/<domain>/claude, and deletes the owner's secret. Windows domain member
   without ownerCredential: confirms the domain account is an administrator there.
 
   Linux domain member: through the owner's login as root, gives the domain account passwordless sudo, then confirms
-  it logs in with claude/<domain>. Windows outside a domain: through the owner's administrator login, creates (or
+  it logs in with the domain account's secret at hosts/<domain>/claude. Windows outside a domain: through the owner's administrator login, creates (or
   resets) a local claude administrator, sets LocalAccountTokenFilterPolicy so it is elevated over WinRM, confirms it,
-  and saves it as claude/<address>. Running enrollment again replaces Claude's key or password."""
+  and saves it at hosts/<host>/claude. Running enrollment again replaces Claude's key or password."""
   target = resolveHost(host)
-  if target.credentialTarget is None:
+  if target.credentialPath is None:
     raise ToolError(f"{target.name} ({target.operatingSystem}) has no Claude account to enroll")
   try:
     result = enrollOnHost(target, ownerCredential)
@@ -375,3 +391,9 @@ def enrollHost(host: str, ownerCredential: str = "") -> dict:
     raise ToolError(str(error)) from error
   forgetConnection(target.name)
   return result
+
+
+sonicwallTools.register(server)
+zabbixTools.register(server)
+grafanaTools.register(server, lambda name: connectionTo(resolveHost(name)), hostFailures)
+webTools.register(server)
