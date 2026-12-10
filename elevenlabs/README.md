@@ -48,7 +48,8 @@ python -m venv .venv
 ```
 
 facet goes in without its dependencies: the launcher uses only `facetClient`'s secret store, which needs nothing
-beyond the standard library, while facet's own server pins an `mcp` the upstream cannot run with.
+beyond the standard library but PyYAML (pinned here, to read the lab folder's `services.yaml` for the OpenBao
+address), while facet's own server pins an `mcp` the upstream cannot run with.
 
 Tests (OpenBao stood in for):
 
