@@ -5,9 +5,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from facetClient import labSettings
 from facetClient.secretStore import readLogin
 
-grafanaURL = "https://selenite.lab.example.test"
 tokenPath = "services/grafana/facetToken"
 requestTimeoutSeconds = 60
 
@@ -17,8 +17,8 @@ class GrafanaError(Exception):
 
 
 class GrafanaSession:
-  def __init__(self, url=grafanaURL, readToken=lambda: readLogin(tokenPath)[1], sslContext=None):
-    self.url = url
+  def __init__(self, url=None, readToken=lambda: readLogin(tokenPath)[1], sslContext=None):
+    self.url = url or labSettings.services().grafanaURL
     self.token = readToken()
     self.sslContext = sslContext or ssl.create_default_context()
 

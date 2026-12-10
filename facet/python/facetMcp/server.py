@@ -14,7 +14,8 @@ from facetClient import hostHealth, linuxEnrollment, linuxFiles, windowsEnrollme
 from facetClient.comwareJobs import ComwareConnection, ComwareJobs
 from facetClient.dailyLog import configureLogging
 from facetClient.hostHealth import HealthError
-from facetClient.inventory import InventoryError, defaultInventoryPath, loadInventory
+from facetClient import labSettings
+from facetClient.inventory import InventoryError, loadInventory
 from facetClient.linuxEnrollment import EnrollmentError
 from facetClient.linuxFiles import FileTransferError
 from facetClient.legacySSH import LegacySSHError
@@ -41,7 +42,11 @@ def requiredSetting(name):
   return value
 
 
-inventoryPath = defaultInventoryPath
+try:
+  inventoryPath = labSettings.inventoryPath()
+  labSettings.services()
+except labSettings.LabSettingsError as error:
+  raise SystemExit(f"the facet MCP server cannot read the lab's details: {error}") from error
 configureLogging(os.path.join(requiredSetting("LOCALAPPDATA"), "facet", "logs"))
 log = logging.getLogger("facetMcp")
 connections = {}

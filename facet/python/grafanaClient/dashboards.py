@@ -1,4 +1,4 @@
-"""Dashboards. The repo's dashboard files are the source: Grafana loads them from a folder on selenite every 30
+"""Dashboards. The repo's dashboard files are the source: Grafana loads them from a folder on its provisioning host every 30
 seconds and refuses changes made through its UI or API, so a change is a file edited, copied there, and waited for."""
 import json
 import os
@@ -8,8 +8,6 @@ import time
 from facetClient import linuxFiles
 from grafanaClient.api import GrafanaError
 
-provisioningHost = "selenite"
-provisioningFolder = "/var/lib/grafana/dashboards/strata"
 grafanaFields = ("id", "version")
 waitSeconds = 120
 pollSeconds = 3
@@ -101,9 +99,10 @@ def waitFor(session, checks, clock=time.monotonic, sleep=time.sleep):
 
 
 class ProvisioningHost:
-  """selenite as the dashboards need it: copy a file into place as root, and run a command."""
+  """Grafana's provisioning host as the dashboards need it: copy a file into place as root, and run a command."""
 
-  def __init__(self, connection):
+  def __init__(self, name, connection):
+    self.name = name
     self.connection = connection
 
   def copy(self, localPath, remotePath):
@@ -112,11 +111,11 @@ class ProvisioningHost:
   def run(self, command):
     exitCode, output, errors = self.connection.execute(command)
     if exitCode != 0:
-      raise GrafanaError(f"{command} on {provisioningHost} failed ({exitCode}): {errors.decode('utf-8', 'replace').strip()}")
+      raise GrafanaError(f"{command} on {self.name} failed ({exitCode}): {errors.decode('utf-8', 'replace').strip()}")
     return output
 
 
-def deployDashboards(session, host, paths, clock=time.monotonic, sleep=time.sleep):
+def deployDashboards(session, host, folder, paths, clock=time.monotonic, sleep=time.sleep):
   """Copies dashboard files to the provisioning folder and waits until Grafana serves exactly their content."""
   if not paths:
     raise ValueError("no dashboard files given")
@@ -138,7 +137,7 @@ def deployDashboards(session, host, paths, clock=time.monotonic, sleep=time.slee
     dashboards[uid] = dashboard
     names[name] = path
   for name, path in names.items():
-    remotePath = f"{provisioningFolder}/{name}"
+    remotePath = f"{folder}/{name}"
     host.copy(path, remotePath)
     host.run(f"sudo chown root:grafana {shlex.quote(remotePath)} && sudo chmod 0644 {shlex.quote(remotePath)}")
   held = waitFor(session, {uid: serving(content(dashboard)) for uid, dashboard in dashboards.items()}, clock, sleep)
@@ -147,7 +146,7 @@ def deployDashboards(session, host, paths, clock=time.monotonic, sleep=time.slee
     for uid, answer in held.items()]
 
 
-def removeDashboards(session, host, uids, clock=time.monotonic, sleep=time.sleep):
+def removeDashboards(session, host, folder, uids, clock=time.monotonic, sleep=time.sleep):
   """Deletes the files of dashboards loaded from the provisioning folder, then the dashboards Grafana keeps of them."""
   if not uids:
     raise ValueError("no UIDs given")
@@ -160,7 +159,7 @@ def removeDashboards(session, host, uids, clock=time.monotonic, sleep=time.sleep
       raise GrafanaError(f"{uid} was made in Grafana, not loaded from a file")
     files[uid] = answer["meta"]["provisionedExternalId"]
   for name in files.values():
-    host.run(f"sudo rm {shlex.quote(provisioningFolder + '/' + name)}")
+    host.run(f"sudo rm {shlex.quote(folder + '/' + name)}")
   # The provider has disableDeletion: Grafana keeps a dashboard whose file is gone as an ordinary one, and refuses
   # to delete it through the API while it is still provisioned.
   waitFor(session, {uid: released for uid in files}, clock, sleep)

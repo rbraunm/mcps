@@ -1,12 +1,13 @@
 """facet's Grafana tools: the lab's logs in Loki queried through Grafana, data sources, dashboards and annotations."""
 from mcp.server.mcpserver.exceptions import ToolError
 
+from facetClient import labSettings
 from facetClient.secretStore import SecretStoreError
 from grafanaClient import annotations, dashboards, logs
-from grafanaClient.api import GrafanaError, GrafanaSession, grafanaURL, tokenPath
+from grafanaClient.api import GrafanaError, GrafanaSession, tokenPath
 
 instructions = (
-  f"The grafana tools work on Grafana ({grafanaURL}) as its service account facet (token at OpenBao {tokenPath}). "
+  f"The grafana tools work on Grafana ({labSettings.services().grafanaURL}) as its service account facet (token at OpenBao {tokenPath}). "
   "Every host's logs are in Loki, labelled host, job and per source unit, filename, container, level and so on. To "
   "answer a question about a host's or service's logs, start with grafanaListLogSources to see which jobs and labels "
   "it has, then query them with LogQL through grafanaQueryLogs (lines) or grafanaQueryLogMetrics (counts and rates "
@@ -25,7 +26,8 @@ def withGrafana(work, failures=()):
 def register(server, hostConnection, hostFailures):
   """hostConnection(name) is facet's connection to an inventory host; hostFailures are the errors it raises."""
   def provisioning():
-    return dashboards.ProvisioningHost(hostConnection(dashboards.provisioningHost))
+    name = labSettings.services().grafanaHost
+    return dashboards.ProvisioningHost(name, hostConnection(name))
 
   @server.tool()
   def grafanaListLogSources(hosts: list[str] | None = None, jobs: list[str] | None = None, start: str = "24h",
@@ -37,14 +39,14 @@ def register(server, hostConnection, hostFailures):
   @server.tool()
   def grafanaLabelValues(label: str, selector: str | None = None, start: str = "24h", end: str | None = None) -> list[str]:
     """The values one Loki label takes between start and end, optionally within a stream selector such as
-    {host="peridot"}."""
+    {host="gameserver"}."""
     return withGrafana(lambda session: logs.labelValues(session, label, selector, start, end))
 
   @server.tool()
   def grafanaQueryLogs(logQL: str, start: str = "1h", end: str | None = None, limit: int = 100,
       direction: str = "backward") -> dict:
     """Log lines for a LogQL log query (a stream selector with optional filters and parsers, such as
-    {host="feldspar", job="plex"} |~ "(?i)unauthori[sz]ed"), grouped by stream with nanosecond UTC times. At most limit
+    {host="mediaserver", job="plex"} |~ "(?i)unauthori[sz]ed"), grouped by stream with nanosecond UTC times. At most limit
     lines (1 to 5000), newest first (backward) or oldest first (forward); limitReached says the limit cut it short."""
     return withGrafana(lambda session: logs.queryLogs(session, logQL, start, end, limit, direction))
 
@@ -74,17 +76,19 @@ def register(server, hostConnection, hostFailures):
   @server.tool()
   def grafanaDeployDashboards(paths: list[str]) -> list[dict]:
     """Copies dashboard JSON files (absolute paths, normally the repo's monitoring/grafana/dashboards/strata files) to
-    Grafana's provisioning folder on selenite and waits, up to 2 minutes, until Grafana serves exactly each file's
+    Grafana's provisioning folder on its host and waits, up to 2 minutes, until Grafana serves exactly each file's
     content; returns each dashboard's UID, title, version and URL. A file needs a uid and title and no id; a UID that
     belongs to a dashboard made in Grafana, or loaded from a differently named file, is refused."""
-    return withGrafana(lambda session: dashboards.deployDashboards(session, provisioning(), paths),
+    return withGrafana(lambda session: dashboards.deployDashboards(session, provisioning(),
+      labSettings.services().grafanaDashboardFolder, paths),
       hostFailures)
 
   @server.tool()
   def grafanaRemoveDashboards(uids: list[str]) -> list[dict]:
-    """Deletes the provisioning files of these dashboards on selenite, waits (up to 2 minutes) until Grafana lets go
+    """Deletes the provisioning files of these dashboards on Grafana's provisioning host, waits (up to 2 minutes) until Grafana lets go
     of them, then deletes the dashboards themselves. Remove the repo file as well, or a later deploy brings it back."""
-    return withGrafana(lambda session: dashboards.removeDashboards(session, provisioning(), uids),
+    return withGrafana(lambda session: dashboards.removeDashboards(session, provisioning(),
+      labSettings.services().grafanaDashboardFolder, uids),
       hostFailures)
 
   @server.tool()

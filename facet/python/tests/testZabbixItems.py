@@ -43,20 +43,20 @@ class UnsupportedItemTests(unittest.TestCase):
       ({"state": 1, "status": 0}, True, False))
 
   def testItemsDiscoveryNoLongerFindsAreLeftOut(self):
-    session = standIn([hostItem("1", "iolite", "kept", flags="4", parentID="10"),
-      hostItem("2", "iolite", "lost", flags="4", parentID="10", discoveryStatus="1")],
+    session = standIn([hostItem("1", "monitor", "kept", flags="4", parentID="10"),
+      hostItem("2", "monitor", "lost", flags="4", parentID="10", discoveryStatus="1")],
       prototypes=[chainRecord("10", "Linux template")])
     self.assertEqual([row["itemID"] for row in items.listUnsupportedItems(session)], ["1"])
 
   def testOriginWalksTemplateChainsAndNamesTheTopTemplate(self):
-    session = standIn([hostItem("1", "iolite", "inherited", templateID="20"), hostItem("2", "iolite", "own"),
-      hostItem("3", "iolite", "discovered", flags="4", parentID="30")],
-      chains=[chainRecord("1", "iolite", templateID="20"), chainRecord("20", "Strata Linux", templateID="21"),
-        chainRecord("21", "Linux"), chainRecord("2", "iolite")],
-      prototypes=[chainRecord("30", "iolite", templateID="31"), chainRecord("31", "Strata Linux")])
+    session = standIn([hostItem("1", "monitor", "inherited", templateID="20"), hostItem("2", "monitor", "own"),
+      hostItem("3", "monitor", "discovered", flags="4", parentID="30")],
+      chains=[chainRecord("1", "monitor", templateID="20"), chainRecord("20", "Lab Linux", templateID="21"),
+        chainRecord("21", "Linux"), chainRecord("2", "monitor")],
+      prototypes=[chainRecord("30", "monitor", templateID="31"), chainRecord("31", "Lab Linux")])
     rows = {row["name"]: (row["origin"], row["template"]) for row in items.listUnsupportedItems(session)}
     self.assertEqual(rows, {"inherited": ("template", "Linux"), "own": ("host", None),
-      "discovered": ("template", "Strata Linux")})
+      "discovered": ("template", "Lab Linux")})
 
   def testItemsFromNestedDiscoveryAreMarkedSo(self):
     session = standIn([hostItem("1", "geode", "filesystem", flags="4", parentID="40")],
@@ -65,8 +65,8 @@ class UnsupportedItemTests(unittest.TestCase):
     self.assertEqual((row["origin"], row["template"]), ("nestedDiscovery", None))
 
   def testAlertsAreTheEnabledTriggersReadingEachItem(self):
-    session = standIn([hostItem("1", "iolite", "speed"), hostItem("2", "iolite", "type")],
-      chains=[chainRecord("1", "iolite"), chainRecord("2", "iolite")],
+    session = standIn([hostItem("1", "monitor", "speed"), hostItem("2", "monitor", "type")],
+      chains=[chainRecord("1", "monitor"), chainRecord("2", "monitor")],
       triggers=[{"description": "Lower speed", "items": [{"itemid": "1"}, {"itemid": "9"}]},
         {"description": "Bandwidth", "items": [{"itemid": "1"}]}])
     rows = {row["itemID"]: row["alerts"] for row in items.listUnsupportedItems(session)}
@@ -84,16 +84,16 @@ class UnsupportedItemTests(unittest.TestCase):
       ("discoveryRule", "template", "Strata MySQL", []))
 
   def testLastValueTimeShowsWhetherItEverWorked(self):
-    session = standIn([hostItem("1", "iolite", "never"), hostItem("2", "iolite", "once", lastClock="1000")],
-      chains=[chainRecord("1", "iolite"), chainRecord("2", "iolite")])
+    session = standIn([hostItem("1", "monitor", "never"), hostItem("2", "monitor", "once", lastClock="1000")],
+      chains=[chainRecord("1", "monitor"), chainRecord("2", "monitor")])
     rows = {row["name"]: row["lastValueAt"] for row in items.listUnsupportedItems(session)}
     self.assertEqual(rows, {"never": None, "once": "1970-01-01T00:16:40+00:00"})
 
   def testTemplateSortGroupsByTemplateWithUntracedLast(self):
     session = standIn([hostItem("1", "zircon", "b"), hostItem("2", "agate", "a", templateID="20"),
-      hostItem("3", "iolite", "c", templateID="21")],
+      hostItem("3", "monitor", "c", templateID="21")],
       chains=[chainRecord("1", "zircon"), chainRecord("2", "agate", templateID="20"), chainRecord("20", "Windows"),
-        chainRecord("3", "iolite", templateID="21"), chainRecord("21", "Linux")])
+        chainRecord("3", "monitor", templateID="21"), chainRecord("21", "Linux")])
     self.assertEqual([row["itemID"] for row in items.listUnsupportedItems(session, sortBy="template")], ["3", "2", "1"])
 
   def testUnknownSortIsRefused(self):

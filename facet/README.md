@@ -9,7 +9,7 @@ prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`) and Grafana (`g
 |---|---|
 | `python/facetClient` | the time ranges tools take (`timeRange.py`), the OpenBao secret store (`secretStore.py`) and the AppRole credential it reads from Credential Manager (`credentials.py`), the inventory (`inventory.py`), connections (`sshConnection.py`, `winrmConnection.py`), jobs (`linuxJobs.py`, `windowsJobs.py`, `comwareJobs.py`), the legacy SSH client the 1920 needs (`legacySSH.py`), bounded output decoding (`jobOutput.py`), file transfer (`linuxFiles.py`, `windowsFiles.py`), health checks (`hostHealth.py`), facet's daily log (`dailyLog.py`), and enrollment (`linuxEnrollment.py`, `windowsEnrollment.py`) |
 | `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from OpenBao at `services/sonicwall/<host>`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
-| `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at `services/zabbix/iolite`), open problems and their dispositions (`problems.py`), disabling, enabling and listing alerts (`alerts.py`), unsupported items (`items.py`), and numeric item data to CSV (`history.py`) |
+| `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at the path `services.yaml` names), open problems and their dispositions (`problems.py`), disabling, enabling and listing alerts (`alerts.py`), unsupported items (`items.py`), and numeric item data to CSV (`history.py`) |
 | `python/grafanaClient` | Grafana API session as the service account `facet` (`api.py`, token from OpenBao at `services/grafana/facetToken`), the logs in Loki through Grafana's data source proxy (`logs.py`), dashboards deployed as provisioning files (`dashboards.py`), and annotations (`annotations.py`) |
 | `python/facetMcp` | The front Claude Code starts (`front.py`, run by `python -m facetMcp`), and the worker it runs (`worker.py`): the `facet` MCP server (`server.py`) and its SonicWall, Zabbix and Grafana tools (`sonicwallTools.py`, `zabbixTools.py`, `grafanaTools.py`) |
 
@@ -171,7 +171,7 @@ ok, in words. A probe that does not report everything it was asked for is an err
 ## Enrollment
 
 `enrollHost(host, ownerCredential)` sets up Claude's account. `ownerCredential` is the OpenBao path of the owner's login
-for the host, which must be `hosts/<host>/owner` (for example `hosts/onyx/owner`); it is used once and kept, except where noted. The owner's password only ever
+for the host, which must be `hosts/<host>/owner` (for example `hosts/alpha/owner`); it is used once and kept, except where noted. The owner's password only ever
 travels as data (stdin for sudo, PSRP parameters on Windows), never as a command.
 
 | Host | What enrollment does | Saved as |
@@ -186,9 +186,23 @@ A host key never seen before is trusted and appended to `known_hosts` during Lin
 place facet accepts an unknown key, and a changed key is refused there too. Running enrollment again replaces
 Claude's key or password.
 
+## Lab settings
+
+The lab's own details are not in this repository. `%LOCALAPPDATA%\facet\settings.json` names the lab folder,
+`{"labFolder": "<path>"}`, and that folder holds two files:
+
+| File | Holds |
+|---|---|
+| `inventory.yaml` | the hosts, in the format below |
+| `services.yaml` | the addresses of the services facet and ammolite use: OpenBao, Zabbix (URL and login path), Grafana (URL, provisioning host and dashboard folder), the SonicWall, and the ammolite site |
+
+`labExample/`, beside this README, is a lab folder with invented hosts. A missing settings file, lab folder, file, or
+field is an error that names it; facet does not start without them. On the owner's machines the lab folder is `lab/`
+in the private operations repository.
+
 ## Inventory
 
-`inventory.yaml`, beside this README, maps host name to fields; Claude keeps it. A duplicate name, an unknown field, or a
+`inventory.yaml`, in the lab folder, maps host name to fields; Claude keeps it. A duplicate name, an unknown field, or a
 missing required field is an error.
 
 | Field | Hosts | Meaning |
@@ -206,8 +220,8 @@ port 5985 with NTLM and message encryption.
 
 ## SonicWall
 
-The `sonicwall*` tools work on the SonicWall at `192.0.2.1`, an **NSA 2600** on **SonicOS Enhanced 6.5.4.11-97n**, over
-its REST API (`https://192.0.2.1/api/sonicos`).
+The `sonicwall*` tools work on the SonicWall at the address `services.yaml` gives, an **NSA 2600** on **SonicOS
+Enhanced 6.5.4.11-97n**, over its REST API (`https://<address>/api/sonicos`).
 
 ### Tools
 
@@ -258,7 +272,7 @@ A delete is confirmed by reading the item again and getting "not found".
 | NAT inbound | `Ammolite Inbound` | any to any interfaces; source any; destination `WAN Interface IP [group]`; translated destination the host; translated source and service original |
 | NAT loopback | `Ammolite Loopback` | as inbound, with source `LAN Subnets [group]`, translated source `WAN Interface IP [group]`, source port remap on |
 | Access rule | `Ammolite Inbound` | WAN to LAN, allow, source any, destination `WAN Interface IP [group]`, logging on |
-| DHCP reservation | `Ammolite` | the host's IP and MAC, DNS 192.0.2.1, domain `lab.example.test`, 1440 minutes |
+| DHCP reservation | `Ammolite` | the host's IP and MAC, the LAN's DNS server and domain, 1440 minutes |
 
 NAT policies created through the API match Ammolite's field for field. An access rule created through the
 API differs in two places: SonicOS turns logging off unless it is set (the tools always set it), and the
@@ -284,20 +298,14 @@ with DNS 0.0.0.0 and the error says so.
 
 ### Existing configuration
 
-- Every DHCP reservation uses the domain `lab.example.test`, and DNS 192.0.2.1 (the IoT VLAN's
-  reservation uses 198.51.100.1, its own interface).
-- Ammolite's NAT policies use `any` for both interfaces rather than naming the WAN or LAN interface.
-- The `Obsidian` NAT policy is a parked forward to the owner's desktop (192.0.2.11): SonicOS will not
-  save a policy without a service, so its `Obsidian` service group holds only the ICMP type Address Mask
-  Reply, and no WAN access rule allows it, so it passes nothing. To forward a port to the desktop
-  temporarily, put the port in that group and add a WAN-to-LAN access rule; remove both afterwards.
+The SonicWall's existing configuration is described with the lab's own details, in the lab folder's README.
 - A NAT policy that remaps the destination must keep its outbound interface `any`: SonicOS refuses the
   commit otherwise ("Cannot set Outbound Interface for Destination Remap"). Only the inbound interface
   (X1 for the WAN, X0 for the LAN) can narrow a forward or a loopback.
 
 ## Zabbix
 
-The `zabbix*` tools work on the lab's Zabbix server (`https://iolite.lab.example.test`, Zabbix 8.0) through its
+The `zabbix*` tools work on the lab's Zabbix server (Zabbix 8.0, at the address `services.yaml` gives) through its
 JSON-RPC API, logged in per call as Claude's Zabbix user. Open problems, disabled alerts and unsupported items are
 worklists.
 
@@ -351,7 +359,7 @@ so `allHosts` refuses it, and such alerts are never counted as another alert's c
 
 ## Grafana
 
-The `grafana*` tools work on Grafana on selenite (`https://selenite.lab.example.test`) as its service account
+The `grafana*` tools work on Grafana (at the address `services.yaml` gives) as its service account
 `facet` (Editor), whose token is in OpenBao at `services/grafana/facetToken`. Every host ships its logs to Loki through
 Alloy, labelled `host` and `job` and, per source, `unit`, `filename`, `container`, `level` and so on; the tools query
 Loki through Grafana's data source proxy, so Grafana's login is the only one involved.
@@ -365,14 +373,14 @@ Loki through Grafana's data source proxy, so Grafana's login is the only one inv
 | `grafanaListDataSources` | Data sources with each one's health check; a failed check is reported for that source |
 | `grafanaListDashboards` | Dashboards with UID, title, folder, tags and URL, by title search or tag |
 | `grafanaGetDashboard` | Writes a dashboard's JSON as Grafana serves it (without `id`) to a local file, with its version, folder and provisioning file |
-| `grafanaDeployDashboards` | Copies dashboard files to the provisioning folder on selenite and waits until Grafana serves exactly their content |
-| `grafanaRemoveDashboards` | Deletes provisioned dashboards' files on selenite and waits until Grafana drops them |
+| `grafanaDeployDashboards` | Copies dashboard files to the provisioning folder on Grafana's host and waits until Grafana serves exactly their content |
+| `grafanaRemoveDashboards` | Deletes provisioned dashboards' files on Grafana's host and waits until Grafana drops them |
 | `grafanaListAnnotations` | Annotations in a time range, by tags (all must match) or dashboard |
 | `grafanaCreateAnnotation` | Marks a moment or a span with text and tags, organisation-wide or on one dashboard or panel; read back |
 | `grafanaDeleteAnnotation` | Deletes one annotation |
 
-**Dashboards are files.** The dashboards live in the operations repo (`monitoring/grafana/dashboards/strata`), and
-Grafana loads that folder on selenite (`/var/lib/grafana/dashboards/strata`, provider `strata`, folder `Strata logs`)
+**Dashboards are files.** The dashboards live in the operations repo (`monitoring/grafana/dashboards`), and
+Grafana loads them from the provisioning host and folder that `services.yaml` names
 every 30 seconds with UI and API changes refused, so git is their history. A change is: edit the repo file, then
 `grafanaDeployDashboards` with its path. The tool checks each file (a `uid` and `title`, no `id`, and a UID that is
 either new or already loaded from a file of the same name), copies it over SSH as root, sets `root:grafana 0644`, and
@@ -387,10 +395,10 @@ or a duration back from now (`15m`, `6h`, `7d`, `2w`); `end` defaults to now.
 
 ## Secrets: OpenBao
 
-Claude's secrets live in OpenBao (`corundum`, KV v2 at `secret/`). `facetClient.secretStore` logs in with this
+Claude's secrets live in OpenBao (at the address `services.yaml` gives, KV v2 at `secret/`). `facetClient.secretStore` logs in with this
 workstation's AppRole on first use, keeps the client token in memory until shortly before its lease ends, and logs in
 again after that. Every secret is a set of fields; a login has `username`, `password`, and `comment`, and a private key
-is stored in `password`. TLS is verified against the system trust store (AGATE-CA). A failure is an error that names the
+is stored in `password`. TLS is verified against the system trust store (the lab's CA). A failure is an error that names the
 reason (unreachable, sealed, login or permission denied, not found, malformed); nothing falls back to another source,
 and only transient failures (connection errors, HTTP 500, 502, 504) are retried, twice.
 
@@ -403,7 +411,7 @@ and only transient failures (connection errors, HTTP 500, 502, 504) are retried,
 
 The one local secret is the AppRole credential in Windows Credential Manager under `openbao/approle/<workstation>`:
 user name is the role ID, password is the secret ID. The MCP servers that read secrets (facet, ammolite,
-fordite) take no settings for it: the address is `openBaoAddress` and the entry name `workstationName` (`workstation` on
+fordite) take no settings for it: the address comes from `services.yaml` and the entry name is `workstationName` (`workstation` on
 every machine; it only names the local entry) in `secretStore.py`.
 
 ## Setup

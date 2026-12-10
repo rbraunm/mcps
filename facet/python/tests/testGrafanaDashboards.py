@@ -10,6 +10,8 @@ from grafanaClient.api import GrafanaError
 now = datetime.datetime(2026, 10, 27, 6, 0, tzinfo=datetime.UTC)
 
 
+dashboardFolder = "/srv/dashboards"
+
 class StandInGrafana:
   """Holds dashboards by UID and annotations by ID; dashboards change only when the stand-in host provisions them."""
 
@@ -55,7 +57,7 @@ class StandInGrafana:
     raise AssertionError(path)
 
 
-class StandInSelenite:
+class StandInProvisioningHost:
   """The provisioning folder under disableDeletion: a copied file becomes the served dashboard; a removed file's
   dashboard stays, no longer provisioned."""
 
@@ -93,16 +95,16 @@ class StandInSelenite:
 
 
 class FakeClock:
-  def __init__(self, selenite):
+  def __init__(self, provisioning):
     self.now = 0.0
-    self.selenite = selenite
+    self.provisioning = provisioning
 
   def clock(self):
     return self.now
 
   def sleep(self, seconds):
     self.now += seconds
-    self.selenite.tick()
+    self.provisioning.tick()
 
 
 def dashboardFile(folder, name, **fields):
@@ -120,17 +122,17 @@ class DeployTests(unittest.TestCase):
     self.folder.cleanup()
 
   def deploy(self, grafana, paths, serveAfterPolls=0):
-    selenite = StandInSelenite(grafana, serveAfterPolls)
-    timer = FakeClock(selenite)
-    return dashboards.deployDashboards(grafana, selenite, paths, timer.clock, timer.sleep), selenite, timer
+    provisioning = StandInProvisioningHost(grafana, serveAfterPolls)
+    timer = FakeClock(provisioning)
+    return dashboards.deployDashboards(grafana, provisioning, dashboardFolder, paths, timer.clock, timer.sleep), provisioning, timer
 
   def testDeployCopiesSetsOwnershipAndWaitsForTheNewContent(self):
     grafana = StandInGrafana(provisioned=[("labLogs.json", {"uid": "strataLabLogs", "title": "Lab logs", "panels": []})])
     path = dashboardFile(self.folder.name, "labLogs.json", uid="strataLabLogs", title="Lab logs", panels=[{"id": 1}])
-    result, selenite, timer = self.deploy(grafana, [path], serveAfterPolls=2)
-    self.assertEqual(selenite.copies, [("labLogs.json", "/var/lib/grafana/dashboards/strata/labLogs.json")])
-    self.assertEqual(selenite.commands, ["sudo chown root:grafana /var/lib/grafana/dashboards/strata/labLogs.json && "
-      "sudo chmod 0644 /var/lib/grafana/dashboards/strata/labLogs.json"])
+    result, provisioning, timer = self.deploy(grafana, [path], serveAfterPolls=2)
+    self.assertEqual(provisioning.copies, [("labLogs.json", "/srv/dashboards/labLogs.json")])
+    self.assertEqual(provisioning.commands, ["sudo chown root:grafana /srv/dashboards/labLogs.json && "
+      "sudo chmod 0644 /srv/dashboards/labLogs.json"])
     self.assertEqual(result, [{"uid": "strataLabLogs", "title": "Lab logs", "version": 2, "file": "labLogs.json",
       "url": "https://grafana/d/strataLabLogs"}])
     self.assertEqual(timer.now, 9.0)
@@ -159,37 +161,37 @@ class DeployTests(unittest.TestCase):
     withID = dashboardFile(self.folder.name, "withID.json", uid="withID", title="With id", id=7)
     noTitle = dashboardFile(self.folder.name, "noTitle.json", uid="noTitle")
     for bad, message in ((withID, "carries an id"), (noTitle, "has no title")):
-      selenite = StandInSelenite(grafana)
+      provisioning = StandInProvisioningHost(grafana)
       with self.assertRaisesRegex(ValueError, message):
-        dashboards.deployDashboards(grafana, selenite, [good, bad])
-      self.assertEqual(selenite.copies, [])
+        dashboards.deployDashboards(grafana, provisioning, dashboardFolder, [good, bad])
+      self.assertEqual(provisioning.copies, [])
 
   def testRemoveDeletesTheFileThenTheDashboardGrafanaKeeps(self):
     grafana = StandInGrafana(provisioned=[("old.json", {"uid": "oldBoard", "title": "Old"})])
-    selenite = StandInSelenite(grafana, serveAfterPolls=2)
-    timer = FakeClock(selenite)
-    self.assertEqual(dashboards.removeDashboards(grafana, selenite, ["oldBoard"], timer.clock, timer.sleep),
+    provisioning = StandInProvisioningHost(grafana, serveAfterPolls=2)
+    timer = FakeClock(provisioning)
+    self.assertEqual(dashboards.removeDashboards(grafana, provisioning, dashboardFolder, ["oldBoard"], timer.clock, timer.sleep),
       [{"uid": "oldBoard", "removedFile": "old.json"}])
-    self.assertEqual(selenite.commands, ["sudo rm /var/lib/grafana/dashboards/strata/old.json"])
+    self.assertEqual(provisioning.commands, ["sudo rm /srv/dashboards/old.json"])
     self.assertEqual([call[:2] for call in grafana.calls if call[0] == "DELETE"], [("DELETE", "/api/dashboards/uid/oldBoard")])
     self.assertNotIn("oldBoard", grafana.dashboards)
     self.assertEqual(timer.now, 9.0)
 
   def testRemoveDeletesNothingWhileGrafanaStillProvisionsIt(self):
     grafana = StandInGrafana(provisioned=[("old.json", {"uid": "oldBoard", "title": "Old"})])
-    selenite = StandInSelenite(grafana, serveAfterPolls=1000)
-    timer = FakeClock(selenite)
+    provisioning = StandInProvisioningHost(grafana, serveAfterPolls=1000)
+    timer = FakeClock(provisioning)
     with self.assertRaisesRegex(GrafanaError, "did not pick up oldBoard within 120 seconds"):
-      dashboards.removeDashboards(grafana, selenite, ["oldBoard"], timer.clock, timer.sleep)
+      dashboards.removeDashboards(grafana, provisioning, dashboardFolder, ["oldBoard"], timer.clock, timer.sleep)
     self.assertEqual([call for call in grafana.calls if call[0] == "DELETE"], [])
     self.assertIn("oldBoard", grafana.dashboards)
 
   def testRemoveRefusesADashboardMadeInGrafana(self):
     grafana = StandInGrafana(made=[{"uid": "handMade", "title": "Hand made"}])
-    selenite = StandInSelenite(grafana)
+    provisioning = StandInProvisioningHost(grafana)
     with self.assertRaisesRegex(GrafanaError, "made in Grafana"):
-      dashboards.removeDashboards(grafana, selenite, ["handMade"])
-    self.assertEqual(selenite.commands, [])
+      dashboards.removeDashboards(grafana, provisioning, dashboardFolder, ["handMade"])
+    self.assertEqual(provisioning.commands, [])
 
   def testGetWritesTheDashboardWithoutItsID(self):
     grafana = StandInGrafana(provisioned=[("labLogs.json", {"uid": "strataLabLogs", "title": "Lab logs", "panels": [{}, {}]})])

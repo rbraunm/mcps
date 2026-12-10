@@ -1,15 +1,15 @@
 import unittest
 
-from facetClient.inventory import Host, InventoryError, defaultInventoryPath, loadInventory, parseInventory
+from facetClient.inventory import Host, InventoryError, loadInventory, parseInventory
 
 validInventory = """
-peridot:
-  address: peridot.lab.example.test
+alpha:
+  address: alpha.lab.example.test
   os: linux
   shell: bash
   purpose: game server
-olivine:
-  address: olivine.lab.example.test
+bravo:
+  address: bravo.lab.example.test
   os: windows
   domain: lab.example.test
 sonicwall:
@@ -19,46 +19,40 @@ switch:
   address: 192.0.2.2
   os: comware
   purpose: managed switch
-tourmaline:
-  address: tourmaline.lab.example.test
+charlie:
+  address: charlie.lab.example.test
   os: appliance
   purpose: Home Assistant OS
 """
-
-
-class DefaultInventoryTests(unittest.TestCase):
-  def testTheDefaultPathIsTheInventoryBesideThePythonFolderAndLoads(self):
-    self.assertEqual(defaultInventoryPath.parts[-2:], ("facet", "inventory.yaml"))
-    self.assertIn("claudeperidot", loadInventory(defaultInventoryPath))
 
 
 class ParseInventoryTests(unittest.TestCase):
   def testValidInventoryParsesEveryHost(self):
     hosts = parseInventory(validInventory)
     self.assertEqual(hosts, {
-      "peridot": Host(name="peridot", address="peridot.lab.example.test", operatingSystem="linux",
+      "alpha": Host(name="alpha", address="alpha.lab.example.test", operatingSystem="linux",
         shell="bash", domain=None, purpose="game server"),
-      "olivine": Host(name="olivine", address="olivine.lab.example.test", operatingSystem="windows",
+      "bravo": Host(name="bravo", address="bravo.lab.example.test", operatingSystem="windows",
         shell=None, domain="lab.example.test", purpose=None),
       "sonicwall": Host(name="sonicwall", address="192.0.2.1", operatingSystem="sonicos", shell=None,
         domain=None, purpose=None),
       "switch": Host(name="switch", address="192.0.2.2", operatingSystem="comware", shell=None, domain=None,
         purpose="managed switch"),
-      "tourmaline": Host(name="tourmaline", address="tourmaline.lab.example.test", operatingSystem="appliance",
+      "charlie": Host(name="charlie", address="charlie.lab.example.test", operatingSystem="appliance",
         shell=None, domain=None, purpose="Home Assistant OS"),
     })
 
   def testCredentialPathIsTheDomainAccountForDomainMembersAndPerHostOtherwise(self):
     hosts = parseInventory(validInventory)
-    self.assertEqual(hosts["olivine"].credentialPath, "hosts/lab.example.test/claude")
-    self.assertEqual(hosts["peridot"].credentialPath, "hosts/peridot/claude")
+    self.assertEqual(hosts["bravo"].credentialPath, "hosts/lab.example.test/claude")
+    self.assertEqual(hosts["alpha"].credentialPath, "hosts/alpha/claude")
     self.assertEqual(hosts["switch"].credentialPath, "hosts/switch/claude")
     self.assertEqual(hosts["switch"].transport, "ssh")
-    self.assertEqual([hosts[name].credentialPath for name in ("sonicwall", "tourmaline")], [None, None])
+    self.assertEqual([hosts[name].credentialPath for name in ("sonicwall", "charlie")], [None, None])
 
   def testTransportFollowsTheOperatingSystem(self):
     hosts = parseInventory(validInventory)
-    self.assertEqual([hosts[name].transport for name in ("peridot", "olivine", "sonicwall", "tourmaline")],
+    self.assertEqual([hosts[name].transport for name in ("alpha", "bravo", "sonicwall", "charlie")],
       ["ssh", "winrm", None, None])
 
   def assertRejected(self, text, message):

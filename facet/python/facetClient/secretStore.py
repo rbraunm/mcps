@@ -12,11 +12,11 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote
 
+from facetClient import labSettings
 from facetClient.credentials import CredentialError, readGenericCredential
 
 log = logging.getLogger(__name__)
 
-openBaoAddress = "https://corundum.lab.example.test"
 # Only the name of the local Credential Manager entry (openbao/approle/<name>): every machine uses the same one.
 workstationName = "workstation"
 requestTimeoutSeconds = 15
@@ -230,7 +230,7 @@ def defaultStore():
   global defaultStoreInstance
   with defaultStoreLock:
     if defaultStoreInstance is None:
-      defaultStoreInstance = SecretStore(openBaoAddress, workstationName)
+      defaultStoreInstance = SecretStore(labSettings.services().openBao, workstationName)
     return defaultStoreInstance
 
 

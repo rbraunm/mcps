@@ -2,13 +2,11 @@
 import re
 import urllib.parse
 from dataclasses import dataclass
-from pathlib import Path
 
 import yaml
 
 from facetClient.secretStore import hostSecretPath
 
-defaultInventoryPath = Path(__file__).resolve().parents[2] / "inventory.yaml"
 hostNamePattern = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 requiredFields = {
   "linux": {"address", "os", "shell"},

@@ -1,0 +1,11 @@
+# An example lab folder's services.yaml: the addresses of the services facet and ammolite use.
+openBao: https://vault.lab.example.test
+zabbix:
+  url: https://monitor.lab.example.test/api_jsonrpc.php
+  login: services/zabbix/monitor
+grafana:
+  url: https://grafana.lab.example.test
+  host: grafana
+  dashboardFolder: /var/lib/grafana/dashboards/lab
+sonicwall: 192.0.2.1
+ammolite: https://site.example.test:1996

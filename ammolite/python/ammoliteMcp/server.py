@@ -4,10 +4,11 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ammoliteClient.api import AmmoliteError, AmmoliteSession, credentialPath
+from facetClient import labSettings
 from facetClient.secretStore import SecretStoreError
 
 
-siteURL = "https://ammolite.unseencolor.com:1996"
+siteURL = labSettings.services().ammolite
 server = MCPServer(name="ammolite", instructions=(
   f"Manages the ammolite site at {siteURL} through its admin API, as the admin whose API token OpenBao "
   f"holds under {credentialPath(siteURL)}; every change is audited on the site as that admin. Packages "

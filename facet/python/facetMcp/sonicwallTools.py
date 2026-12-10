@@ -2,13 +2,14 @@
 import requests
 from mcp.server.mcpserver.exceptions import ToolError
 
+from facetClient import labSettings
 from facetClient.secretStore import SecretStoreError, servicePath
 from sonicwallClient import changes, forwards, inventory
 from sonicwallClient.api import SonicwallError, SonicwallSession
 from sonicwallClient.changes import DivergenceError
 
 
-host = "192.0.2.1"
+host = labSettings.services().sonicwall
 instructions = (
   f"The sonicwall tools work on the SonicWall at {host} (SonicOS 6.5) over its REST API, logged in as the "
   f"administrator stored in OpenBao under {servicePath(f'sonicwall/{host}')}. Each call opens its own short API "

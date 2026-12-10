@@ -2,11 +2,10 @@ import ssl
 import threading
 import unittest
 
-from facetClient import secretStore
 from facetClient.credentials import CredentialError
 from facetClient.inventory import Host
 from facetClient.secretStore import (SecretDeniedError, SecretNotFoundError, SecretStore, SecretStoreError,
-  SecretStoreSealedError, SecretStoreUnreachableError, defaultStore, checkedOwnerPath, hostSecretPath, servicePath)
+  SecretStoreSealedError, SecretStoreUnreachableError, checkedOwnerPath, hostSecretPath, servicePath)
 from standInOpenBao import StandInOpenBao
 
 
@@ -242,20 +241,11 @@ class SecretStoreTests(unittest.TestCase):
 class ConstructionTests(unittest.TestCase):
   def testPlainHTTPAddressIsRefused(self):
     with self.assertRaises(SecretStoreError):
-      SecretStore("http://corundum:8200", "workstation")
+      SecretStore("http://vault:8200", "workstation")
 
   def testEmptyWorkstationIsRefused(self):
     with self.assertRaises(SecretStoreError):
-      SecretStore("https://corundum:8200", "")
-
-  def testDefaultStoreIsCorundumWithTheWorkstationAppRole(self):
-    secretStore.defaultStoreInstance = None
-    try:
-      store = defaultStore()
-    finally:
-      secretStore.defaultStoreInstance = None
-    self.assertEqual(store.address, "https://corundum.lab.example.test")
-    self.assertEqual(store.appRoleTarget, "openbao/approle/workstation")
+      SecretStore("https://vault:8200", "")
 
 
 if __name__ == "__main__":

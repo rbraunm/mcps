@@ -4,10 +4,9 @@ import ssl
 import urllib.error
 import urllib.request
 
+from facetClient import labSettings
 from facetClient.secretStore import readLogin
 
-apiURL = "https://iolite.lab.example.test/api_jsonrpc.php"
-loginPath = "services/zabbix/iolite"
 requestTimeoutSeconds = 60
 
 
@@ -18,9 +17,9 @@ class ZabbixError(Exception):
 class ZabbixSession:
   """Logs in on entry and out on exit."""
 
-  def __init__(self, url=apiURL, readCredentials=lambda: readLogin(loginPath), sslContext=None):
-    self.url = url
-    self.readCredentials = readCredentials
+  def __init__(self, url=None, readCredentials=None, sslContext=None):
+    self.url = url or labSettings.services().zabbixURL
+    self.readCredentials = readCredentials or (lambda: readLogin(labSettings.services().zabbixLogin))
     self.sslContext = sslContext or ssl.create_default_context()
     self.token = None
 

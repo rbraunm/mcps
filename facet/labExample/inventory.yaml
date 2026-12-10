@@ -1,0 +1,24 @@
+# An example lab folder's inventory.yaml, with invented hosts. Field reference in facet's README.
+alpha:
+  address: alpha.lab.example.test
+  os: linux
+  shell: bash
+  purpose: Game server
+  services:
+    SSH: [ssh, tcp/22]
+    Game server: [gameServer, tcp/7000]
+bravo:
+  address: bravo.lab.example.test
+  os: windows
+  domain: lab.example.test
+  purpose: Domain controller
+  services:
+    Remote management: WinRM
+firewall:
+  address: 192.0.2.1
+  os: sonicos
+  purpose: Firewall, reached through the sonicwall tools
+switch:
+  address: 192.0.2.2
+  os: comware
+  purpose: Managed switch

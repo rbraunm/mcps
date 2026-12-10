@@ -5,11 +5,13 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
 from zabbixClient import alerts, history, items, problems
-from zabbixClient.api import ZabbixError, ZabbixSession, apiURL, loginPath
+from facetClient import labSettings
+from zabbixClient.api import ZabbixError, ZabbixSession
 
 log = logging.getLogger("facetMcp.zabbix")
 instructions = (
-  f"The zabbix tools work on the lab's Zabbix server ({apiURL}) as Claude's Zabbix user (OpenBao {loginPath}). Open "
+  f"The zabbix tools work on the lab's Zabbix server ({labSettings.services().zabbixURL}) as Claude's Zabbix user "
+  f"(OpenBao {labSettings.services().zabbixLogin}). Open "
   "problems, disabled alerts and unsupported items are worklists: zabbixListProblems, zabbixListDisabledAlerts and "
   "zabbixListUnsupportedItems show them, zabbixResolveProblems settles problems with a disposition, and "
   "zabbixEnableAlerts turns disabled alerts back on. A disabled alert should be a temporary condition, and an "

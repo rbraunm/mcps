@@ -30,7 +30,7 @@ class ProblemListTests(unittest.TestCase):
 
   def testProblemsOfDisabledAlertsAreLeftOut(self):
     session = self.standIn([problem("1", "100", 3, 1000, "on"), problem("2", "200", 4, 1000, "off")],
-      [hostTrigger("100", "onyx"), hostTrigger("200", "geode", status="1")])
+      [hostTrigger("100", "onyx"), hostTrigger("200", "nodeone", status="1")])
     self.assertEqual([row["eventID"] for row in problems.listProblems(session)], ["1"])
 
   def testProblemsOfDeletedAlertsAreLeftOut(self):
@@ -219,19 +219,19 @@ class CopiesTests(unittest.TestCase):
     self.assertEqual([copy["triggerid"] for copy in copies], ["31", "32"])
 
   def testTemplateCopiesMatchWhateverTheirNames(self):
-    triggers = [node("1"), node("2", templateID="1", host="iolite", description="Load on iolite"),
-      node("3", templateID="1", host="corundum", description="Load on corundum"), node("4", host="corundum")]
+    triggers = [node("1"), node("2", templateID="1", host="monitor", description="Load on monitor"),
+      node("3", templateID="1", host="vault", description="Load on vault"), node("4", host="vault")]
     session = self.standIn(triggers, [], ["2", "3", "4"])
     self.assertEqual([copy["triggerid"] for copy in alerts.copiesOnAllHosts(session, ["3"])], ["2", "3"])
 
   def testDisableAllHostsDisablesEnabledCopiesAndReportsTheRest(self):
-    triggers = [node("1"), node("2", templateID="1", host="iolite"), node("3", templateID="1", host="corundum",
+    triggers = [node("1"), node("2", templateID="1", host="monitor"), node("3", templateID="1", host="vault",
       status="1")]
     session = self.standIn(triggers, [], ["2", "3"])
     result = alerts.disableAlerts(session, ["2"], allHosts=True)
     self.assertEqual(session.updates, [[{"triggerid": "2", "status": 1}]])
-    self.assertEqual(result, {"disabled": [{"triggerID": "2", "host": "iolite", "name": "d"}],
-      "alreadyDisabled": [{"triggerID": "3", "host": "corundum", "name": "d"}]})
+    self.assertEqual(result, {"disabled": [{"triggerID": "2", "host": "monitor", "name": "d"}],
+      "alreadyDisabled": [{"triggerID": "3", "host": "vault", "name": "d"}]})
 
 
 class DisabledListTests(unittest.TestCase):
@@ -248,7 +248,7 @@ class DisabledListTests(unittest.TestCase):
       record = node(triggerID, flags=flags, host=host, status="1", disableSource=disableSource)
       record["priority"] = "3"
       return record
-    triggers = [trigger("1", "iolite"), trigger("2", "geode", flags="4"), trigger("3", "ruby", flags="4",
+    triggers = [trigger("1", "monitor"), trigger("2", "nodeone", flags="4"), trigger("3", "nodetwo", flags="4",
       disableSource="1")]
     audit = [{"resourceid": "1", "username": "claude", "clock": "100",
       "details": json.dumps({"trigger.status": ["update", 1, "0"]})}]
@@ -270,8 +270,8 @@ class EnableTests(unittest.TestCase):
       if triggerID in triggers], trigger_update=update)
 
   def testEnableTurnsDisabledAlertsOn(self):
-    session = self.standIn([node("1", status="1", host="geode")])
-    self.assertEqual(alerts.enableAlerts(session, ["1"]), {"enabled": [{"triggerID": "1", "host": "geode",
+    session = self.standIn([node("1", status="1", host="nodeone")])
+    self.assertEqual(alerts.enableAlerts(session, ["1"]), {"enabled": [{"triggerID": "1", "host": "nodeone",
       "name": "d"}]})
     self.assertIn(("trigger.update", [{"triggerid": "1", "status": 0}]), session.calls)
 
