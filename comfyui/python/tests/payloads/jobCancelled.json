@@ -1,0 +1,161 @@
+{
+  "create_time": 1791230361443,
+  "execution_end_time": 1791230363490,
+  "execution_start_time": 1791230361444,
+  "execution_status": {
+    "completed": false,
+    "messages": [
+      [
+        "execution_start",
+        {
+          "prompt_id": "81722057-48f6-4e88-9915-ff0d2721b308",
+          "timestamp": 1791230361444
+        }
+      ],
+      [
+        "execution_cached",
+        {
+          "nodes": [
+            "checkpoint",
+            "tileModel",
+            "tileVAE",
+            "positive",
+            "negative",
+            "latent"
+          ],
+          "prompt_id": "81722057-48f6-4e88-9915-ff0d2721b308",
+          "timestamp": 1791230361445
+        }
+      ],
+      [
+        "execution_interrupted",
+        {
+          "executed": [],
+          "node_id": "sampler",
+          "node_type": "KSampler",
+          "prompt_id": "81722057-48f6-4e88-9915-ff0d2721b308",
+          "timestamp": 1791230363490
+        }
+      ]
+    ],
+    "status_str": "error"
+  },
+  "id": "81722057-48f6-4e88-9915-ff0d2721b308",
+  "outputs": {},
+  "outputs_count": 0,
+  "previewable_outputs_count": 0,
+  "priority": 4,
+  "status": "cancelled",
+  "workflow": {
+    "extra_data": {
+      "client_id": "recordFixtures",
+      "create_time": 1791230361443
+    },
+    "prompt": {
+      "checkpoint": {
+        "class_type": "CheckpointLoaderSimple",
+        "inputs": {
+          "ckpt_name": "sd_xl_base_1.0.safetensors"
+        }
+      },
+      "decode": {
+        "class_type": "VAEDecode",
+        "inputs": {
+          "samples": [
+            "sampler",
+            0
+          ],
+          "vae": [
+            "tileVAE",
+            0
+          ]
+        }
+      },
+      "latent": {
+        "class_type": "EmptyLatentImage",
+        "inputs": {
+          "batch_size": 1,
+          "height": 768,
+          "width": 768
+        }
+      },
+      "negative": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "checkpoint",
+            1
+          ],
+          "text": "text"
+        }
+      },
+      "positive": {
+        "class_type": "CLIPTextEncode",
+        "inputs": {
+          "clip": [
+            "checkpoint",
+            1
+          ],
+          "text": "a weathered stone wall"
+        }
+      },
+      "sampler": {
+        "class_type": "KSampler",
+        "inputs": {
+          "cfg": 6.5,
+          "denoise": 1.0,
+          "latent_image": [
+            "latent",
+            0
+          ],
+          "model": [
+            "tileModel",
+            0
+          ],
+          "negative": [
+            "negative",
+            0
+          ],
+          "positive": [
+            "positive",
+            0
+          ],
+          "sampler_name": "dpmpp_2m",
+          "scheduler": "karras",
+          "seed": 3,
+          "steps": 20
+        }
+      },
+      "save": {
+        "class_type": "SaveImage",
+        "inputs": {
+          "filename_prefix": "mcp/recordFixtures/texture3",
+          "images": [
+            "decode",
+            0
+          ]
+        }
+      },
+      "tileModel": {
+        "class_type": "SeamlessTilingModel",
+        "inputs": {
+          "model": [
+            "checkpoint",
+            0
+          ],
+          "tiling": "both"
+        }
+      },
+      "tileVAE": {
+        "class_type": "SeamlessTilingVAE",
+        "inputs": {
+          "tiling": "both",
+          "vae": [
+            "checkpoint",
+            2
+          ]
+        }
+      }
+    }
+  }
+}

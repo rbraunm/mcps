@@ -1,0 +1,67 @@
+{
+  "devices": [
+    {
+      "index": 0,
+      "name": "cuda:0 NVIDIA GeForce RTX 2080 Ti : cudaMallocAsync",
+      "torch_vram_free": 0,
+      "torch_vram_total": 0,
+      "type": "cuda",
+      "vram_free": 10614734848,
+      "vram_total": 11810832384
+    }
+  ],
+  "system": {
+    "argv": [
+      "C:\\Users\\owner\\ComfyUI\\ComfyUI\\main.py",
+      "--listen",
+      "127.0.0.1",
+      "--port",
+      "57986",
+      "--extra-model-paths-config",
+      "C:\\Users\\owner\\git\\github\\rbraunm\\mcps\\comfyui\\comfyPaths.yaml",
+      "--disable-all-custom-nodes",
+      "--whitelist-custom-nodes",
+      "comfyuiMcpNodes",
+      "--disable-api-nodes",
+      "--force-fp16"
+    ],
+    "comfy_package_versions": [
+      {
+        "installed": "1.53.6",
+        "name": "comfyui-frontend-package",
+        "required": "1.53.6"
+      },
+      {
+        "installed": "0.11.70",
+        "name": "comfyui-workflow-templates",
+        "required": "0.11.70"
+      },
+      {
+        "installed": "0.5.12",
+        "name": "comfyui-embedded-docs",
+        "required": "0.5.12"
+      },
+      {
+        "installed": "0.2.36",
+        "name": "comfy-kitchen",
+        "required": "0.2.36"
+      },
+      {
+        "installed": "0.5.5",
+        "name": "comfy-aimdo",
+        "required": "0.5.5"
+      }
+    ],
+    "comfyui_version": "0.38.0",
+    "deploy_environment": "local-portable",
+    "embedded_python": true,
+    "installed_templates_version": "0.11.70",
+    "os": "win32",
+    "python_version": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+    "pytorch_version": "2.14.0+cu130",
+    "ram_free": 42442346496,
+    "ram_total": 68628221952,
+    "required_frontend_version": "1.53.6",
+    "required_templates_version": "0.11.70"
+  }
+}

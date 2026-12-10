@@ -1,0 +1,61 @@
+{
+  "error": {
+    "details": "",
+    "extra_info": {},
+    "message": "Prompt outputs failed validation",
+    "type": "prompt_outputs_failed_validation"
+  },
+  "node_errors": {
+    "checkpoint": {
+      "class_type": "CheckpointLoaderSimple",
+      "dependent_outputs": [
+        "save"
+      ],
+      "errors": [
+        {
+          "details": "ckpt_name: 'missing.safetensors' not in ['sd_xl_base_1.0.safetensors']",
+          "extra_info": {
+            "input_config": [
+              [
+                "sd_xl_base_1.0.safetensors"
+              ],
+              {
+                "tooltip": "The name of the checkpoint (model) to load."
+              }
+            ],
+            "input_name": "ckpt_name",
+            "received_value": "missing.safetensors"
+          },
+          "message": "Value not in list",
+          "type": "value_not_in_list"
+        }
+      ]
+    },
+    "sampler": {
+      "class_type": "KSampler",
+      "dependent_outputs": [
+        "save"
+      ],
+      "errors": [
+        {
+          "details": "steps",
+          "extra_info": {
+            "input_config": [
+              "INT",
+              {
+                "default": 20,
+                "max": 10000,
+                "min": 1,
+                "tooltip": "The number of steps used in the denoising process."
+              }
+            ],
+            "input_name": "steps",
+            "received_value": 0
+          },
+          "message": "Value 0 smaller than min of 1",
+          "type": "value_smaller_than_min"
+        }
+      ]
+    }
+  }
+}
