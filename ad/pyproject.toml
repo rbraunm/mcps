@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adtools"
+version = "0.1.0"
+description = "Reads the home lab's certificate authority and Active Directory over WinRM, and serves that as an MCP server."
+requires-python = ">=3.14"
+dependencies = ["cryptography==50.0.2", "mcp==2.2.0"]
+
+[tool.setuptools.packages.find]
+where = ["python"]
+include = ["adClient", "adMcp"]
