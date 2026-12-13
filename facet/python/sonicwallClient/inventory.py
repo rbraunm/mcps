@@ -66,6 +66,17 @@ def describeDNSServers(scope):
   return [static[role] for role in ("primary", "secondary", "tertiary") if static[role] != unsetDNSServer]
 
 
+def describeOptionObject(scope):
+  """The DHCP generic option object a reservation sends, or None. A reservation sending an option group is refused,
+  since the tools do not handle groups."""
+  option = scope["generic_option"]
+  if not option:
+    return None
+  if set(option) != {"object"}:
+    raise ValueError(f"reservation {scope['ip']} sends a DHCP option the tools do not handle: {option!r}")
+  return option["object"]
+
+
 def dhcpReservations(dhcpServer):
   return [{
     "name": scope["name"],
@@ -74,6 +85,7 @@ def dhcpReservations(dhcpServer):
     "enabled": scope["enable"],
     "comment": scope["comment"],
     "dnsServers": describeDNSServers(scope),
+    "optionObject": describeOptionObject(scope),
   } for scope in dhcpServer["dhcp_server"]["ipv4"]["scope"].get("static", [])]
 
 

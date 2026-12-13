@@ -63,7 +63,8 @@ def register(server):
 
   @server.tool()
   def sonicwallListDHCPReservations() -> list[dict]:
-    """DHCP static reservations: name, IP, MAC, enabled, comment, and the DNS servers each hands out."""
+    """DHCP static reservations: name, IP, MAC, enabled, comment, the DNS servers each hands out, and the DHCP
+    generic option object it sends (optionObject, or null)."""
     return readFromAppliance("dhcp-server/ipv4", inventory.dhcpReservations)
 
   @server.tool()
@@ -235,20 +236,23 @@ def register(server):
 
   @server.tool()
   def sonicwallCreateDHCPReservation(name: str, ip: str, mac: str, domainName: str, leaseTime: int = 1440,
-      enabled: bool = True, comment: str = "") -> dict:
+      enabled: bool = True, comment: str = "", optionObject: str | None = None) -> dict:
     """Reserves ip for mac. The gateway, netmask, and DNS server come from the interface whose subnet holds ip
-    (DNS is the firewall's own address, as most reservations here use). leaseTime is in minutes."""
+    (DNS is the firewall's own address, as most reservations here use). leaseTime is in minutes. optionObject names
+    a DHCP generic option object already on the SonicWall (such as "APC Cookie", the option 43 cookie APC network
+    cards require) to send in every offer and acknowledgement."""
     return changeOnAppliance(changes.createDHCPReservation, name, ip, mac, domainName=domainName,
-      leaseTime=leaseTime, enabled=enabled, comment=comment)
+      leaseTime=leaseTime, enabled=enabled, comment=comment, optionObject=optionObject)
 
   @server.tool()
   def sonicwallModifyDHCPReservation(ip: str, name: str, domainName: str, leaseTime: int, enabled: bool,
-      comment: str, dnsServers: list[str]) -> dict:
+      comment: str, dnsServers: list[str], optionObject: str | None) -> dict:
     """Replaces the settings of the reservation for ip. dnsServers is one to three IPv4 addresses (primary,
-    secondary, tertiary: unlisted ones are cleared) or exactly ["inherit"]. The IP and MAC identify the
-    reservation: delete and create it to change either."""
+    secondary, tertiary: unlisted ones are cleared) or exactly ["inherit"]. optionObject names the DHCP generic
+    option object to send, or null for none. The IP and MAC identify the reservation: delete and create it to change
+    either."""
     return changeOnAppliance(changes.modifyDHCPReservation, ip, name=name, domainName=domainName,
-      leaseTime=leaseTime, enabled=enabled, comment=comment, dnsServers=dnsServers)
+      leaseTime=leaseTime, enabled=enabled, comment=comment, dnsServers=dnsServers, optionObject=optionObject)
 
   @server.tool()
   def sonicwallDeleteDHCPReservation(ip: str) -> dict:

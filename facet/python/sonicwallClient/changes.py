@@ -393,34 +393,45 @@ def dnsCommand(ip, mac, dnsServers):
   return f"dhcp-server\nscope static {ip} {mac}\n{settings}\nexit\nexit"
 
 
-def createDHCPReservation(session, name, ip, mac, domainName, leaseTime, enabled, comment):
+def genericOption(optionObject):
+  if optionObject is None:
+    return {}
+  if not isinstance(optionObject, str) or not optionObject.strip():
+    raise ValueError(f"a DHCP option object is named by a non-empty string, not {optionObject!r}")
+  return {"object": optionObject}
+
+
+def createDHCPReservation(session, name, ip, mac, domainName, leaseTime, enabled, comment, optionObject=None):
   ip, mac = str(ipaddress.IPv4Address(ip)), normalizeMAC(mac)
   if any(scope["ip"] == ip or scope["mac"] == mac for scope in staticScopes(session)):
     raise SonicwallError(f"a DHCP reservation already uses {ip} or {mac}")
   interface = interfaceFor(session, ip)
   scope = {"ip": ip, "mac": mac, "enable": enabled, "name": checkName(name), "lease_time": leaseTime,
     "default_gateway": interface["ip"], "netmask": interface["netmask"], "comment": comment,
-    "domain_name": domainName, "always_send_option": True}
+    "domain_name": domainName, "generic_option": genericOption(optionObject), "always_send_option": True}
   with session.changes():
     session.request("POST", "dhcp-server/ipv4", {"dhcp_server": {"ipv4": {"scope": {"static": [scope]}}}})
   # The CLI only reaches a reservation once it is committed.
   with session.changes():
     session.runCLI(dnsCommand(ip, mac, [interface["ip"]]))
   expected = {"name": name, "ip": ip, "mac": mac, "enabled": enabled, "comment": comment, "domainName": domainName,
-    "leaseTime": leaseTime, "gateway": interface["ip"], "netmask": interface["netmask"], "dnsServers": [interface["ip"]]}
+    "leaseTime": leaseTime, "gateway": interface["ip"], "netmask": interface["netmask"], "dnsServers": [interface["ip"]],
+    "optionObject": optionObject}
   return verify(describeReservation(readDHCPReservation(session, ip)), expected, f"DHCP reservation {ip}")
 
 
-def modifyDHCPReservation(session, ip, name, domainName, leaseTime, enabled, comment, dnsServers):
+def modifyDHCPReservation(session, ip, name, domainName, leaseTime, enabled, comment, dnsServers, optionObject):
   """Changes everything but the IP and MAC, which identify the reservation (delete and create to move it)."""
   dnsServers = checkDNSServers(dnsServers)
   current = readDHCPReservation(session, ip)
   scope = {key: current[key] for key in ("ip", "mac", "default_gateway", "netmask", "always_send_option")}
-  scope.update({"name": checkName(name), "enable": enabled, "lease_time": leaseTime, "comment": comment, "domain_name": domainName})
+  scope.update({"name": checkName(name), "enable": enabled, "lease_time": leaseTime, "comment": comment, "domain_name": domainName,
+    "generic_option": genericOption(optionObject)})
   with session.changes():
     session.request("PUT", "dhcp-server/ipv4", {"dhcp_server": {"ipv4": {"scope": {"static": [scope]}}}})
     session.runCLI(dnsCommand(ip, current["mac"], dnsServers))
-  expected = {"name": name, "enabled": enabled, "comment": comment, "domainName": domainName, "leaseTime": leaseTime, "dnsServers": dnsServers}
+  expected = {"name": name, "enabled": enabled, "comment": comment, "domainName": domainName, "leaseTime": leaseTime, "dnsServers": dnsServers,
+    "optionObject": optionObject}
   return verify(describeReservation(readDHCPReservation(session, ip)), expected, f"DHCP reservation {ip}")
 
 

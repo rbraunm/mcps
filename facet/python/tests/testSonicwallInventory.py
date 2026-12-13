@@ -100,12 +100,20 @@ class TestDHCPReservations(unittest.TestCase):
   def testStaticScopesBecomeReservations(self):
     response = {"dhcp_server": {"ipv4": {"enable": True, "scope": {
       "static": [{"ip": "192.0.2.50", "mac": "BC2411AC0142", "enable": True, "name": "Game Host",
-        "lease_time": 1440, "comment": "reserved", "netmask": "255.255.255.0",
-        "dns": {"server": {"static": {"primary": "192.0.2.1", "secondary": "0.0.0.0", "tertiary": "0.0.0.0"}}}}],
+        "lease_time": 1440, "comment": "reserved", "netmask": "255.255.255.0", "generic_option": {},
+        "dns": {"server": {"static": {"primary": "192.0.2.1", "secondary": "0.0.0.0", "tertiary": "0.0.0.0"}}}},
+        {"ip": "192.0.2.60", "mac": "00C0B7000001", "enable": True, "name": "PDU", "lease_time": 1440, "comment": "",
+        "netmask": "255.255.255.0", "generic_option": {"object": "APC Cookie"}, "dns": {"server": {"inherit": True}}}],
       "dynamic": [{"from": "192.0.2.100", "to": "192.0.2.199"}]}}}}
     self.assertEqual(inventory.dhcpReservations(response), [
       {"name": "Game Host", "ip": "192.0.2.50", "mac": "BC2411AC0142", "enabled": True, "comment": "reserved",
-        "dnsServers": ["192.0.2.1"]}])
+        "dnsServers": ["192.0.2.1"], "optionObject": None},
+      {"name": "PDU", "ip": "192.0.2.60", "mac": "00C0B7000001", "enabled": True, "comment": "",
+        "dnsServers": ["inherit"], "optionObject": "APC Cookie"}])
+
+  def testAReservationSendingAnOptionGroupIsRefused(self):
+    with self.assertRaisesRegex(ValueError, "does not handle|do not handle"):
+      inventory.describeOptionObject({"ip": "192.0.2.60", "generic_option": {"group": "Phones"}})
 
   def testDNSServersAreListedInOrderWithoutUnsetOnes(self):
     static = {"primary": "192.0.2.1", "secondary": "198.51.100.11", "tertiary": "198.51.100.12"}

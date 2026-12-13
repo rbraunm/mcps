@@ -56,6 +56,13 @@ class TestDHCP(unittest.TestCase):
       changes.dnsCommand("192.0.2.9", "02005E009901", ["192.0.2.1", "198.51.100.11", "198.51.100.12"]))
     self.assertIn("\ndns server inherit\n", changes.dnsCommand("192.0.2.9", "02005E009901", ["inherit"]))
 
+  def testAnOptionObjectIsNamedOrNone(self):
+    self.assertEqual(changes.genericOption("APC Cookie"), {"object": "APC Cookie"})
+    self.assertEqual(changes.genericOption(None), {})
+    for name in ("", "  ", 43):
+      with self.assertRaises(ValueError):
+        changes.genericOption(name)
+
   def testDNSServerListsAreChecked(self):
     for servers in ("192.0.2.1", [], ["192.0.2.1", "192.0.2.1"], ["192.0.2.1", "0.0.0.0"], ["192.0.2.1", "inherit"],
         ["192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4"], ["inherit", "192.0.2.1"]):
