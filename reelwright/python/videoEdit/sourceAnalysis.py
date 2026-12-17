@@ -3,9 +3,9 @@ against stated limits.
 
 What ffmpeg measures per frame:
 - blackframe: the share of pixels, in percent, whose brightness is below a level (video black is 16).
-- scdet: the difference from the frame before (the mean absolute difference of the pixels, in percent of full
-  scale) and a scene score (the smaller of that difference and its change since the frame before), on the frame's
-  brightness and colour planes together.
+- scdet: the difference from the frame before (the mean absolute difference of the pixels' brightness, in percent
+  of full scale; of every channel for RGB pictures) and a scene score (the smaller of that difference and its
+  change since the frame before).
 The same scdet on every second frame gives the difference between a frame's two neighbours, which tells a frame
 that differs from both (a flash) from a picture that changes and stays."""
 import os

@@ -102,7 +102,7 @@ long as decoding that stretch.
 | Measurement | ffmpeg filter | Means |
 |---|---|---|
 | black share | `blackframe` | the share of pixels, in percent, whose brightness is below `blackLevel` (video black is 16) |
-| difference | `scdet` | the mean absolute difference of the pixels from the frame before, in percent of full scale |
+| difference | `scdet` | the mean absolute difference in brightness from the frame before, in percent of full scale (of every channel for RGB pictures) |
 | scene score | `scdet` | the smaller of that difference and its change since the frame before |
 | difference across | `scdet` on every second frame | the difference between the frames either side of a frame |
 

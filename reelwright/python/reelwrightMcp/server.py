@@ -170,7 +170,7 @@ def buildServer(environment):
     """Measures every frame of a logged clip in one decode, writes the findings into its library entry with the
     limits used, and returns them with each frame's time. ffmpeg measures, per frame, the share of pixels whose
     brightness is below blackLevel (0 to 255; video black is 16) and the difference from the frame before (mean
-    absolute pixel difference, in percent of full scale). blackRuns: runs of frames at least blackShare percent
+    absolute difference in brightness, in percent of full scale). blackRuns: runs of frames at least blackShare percent
     black. frozenRuns: runs of at least minimumFrozenFrames frames showing one picture (each differs from the one
     before by frozenDifference or less). shotChanges: frames where the picture changes and stays changed, by
     ffmpeg's scene score of shotChangeScore or more. spikes: other frames whose difference is at least spikeFloor
