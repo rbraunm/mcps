@@ -10,7 +10,6 @@ The same scdet on every second frame gives the difference between a frame's two 
 that differs from both (a flash) from a picture that changes and stays."""
 import os
 import re
-import statistics
 import tempfile
 from decimal import Decimal
 from fractions import Fraction
@@ -21,6 +20,9 @@ from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import Analysis, FrameRun, ShotChange, Spike, changeSource, verifiedSource
 
 surroundingFrames = 12
+# Of the frames around a frame, the share whose difference the surrounding level is at or above. Footage that
+# moves on every second or third frame has most of its frames near zero, so a median would call each move a spike.
+surroundingShare = Fraction(9, 10)
 printedFrame = re.compile(r"^frame:(\d+)\s+pts:(-?\d+)\s")
 printedValue = re.compile(r"^lavfi\.([a-z_.]+)=(\S+)$")
 
@@ -81,6 +83,16 @@ def runsWhere(flags, minimumLength):
   return runs
 
 
+def surroundingLevel(differences, index):
+  """The difference that nine in ten of the frames around a frame stay at or under."""
+  nearby = sorted(differences[other] for other in range(max(1, index - surroundingFrames),
+    min(len(differences), index + surroundingFrames + 1)) if other != index)
+  if not nearby:
+    return Fraction(0)
+  rank = -(-len(nearby) * surroundingShare.numerator // surroundingShare.denominator)
+  return nearby[rank - 1]
+
+
 def judged(series, settings):
   """The findings in a clip's per-frame measurements."""
   shares, differences, scores, acrosses = zip(*series)
@@ -92,9 +104,7 @@ def judged(series, settings):
   index = 1
   while index < len(series):
     difference = differences[index]
-    nearby = [differences[other] for other in range(max(1, index - surroundingFrames),
-      min(len(series), index + surroundingFrames + 1)) if other != index]
-    surrounding = statistics.median(nearby) if nearby else Fraction(0)
+    surrounding = surroundingLevel(differences, index)
     standsOut = difference >= settings.spikeFloor and difference >= settings.spikeRatio * surrounding
     # The picture returns when the frames either side of this one are closer to each other than this one is to
     # the frame before it: a single odd frame, whose way out is not a second finding.

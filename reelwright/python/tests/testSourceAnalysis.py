@@ -1,6 +1,5 @@
 import json
 import os
-import statistics
 import unittest
 from fractions import Fraction
 
@@ -51,12 +50,13 @@ class PlantedFaultTests(unittest.TestCase):
   def testAnOddFrameIsOneSpikeThatReturnsAndASmallerLastingJumpIsOneThatDoesNot(self):
     self.assertEqual([(spike.frame, spike.returns) for spike in self.analysed().spikes], [(60, True), (100, False)])
 
-  def testASpikeCarriesItsDifferenceAndTheMedianOfTheTwelveFramesEitherSide(self):
+  def testASpikeCarriesItsDifferenceAndTheLevelNineInTenOfTheFramesAroundItStayUnder(self):
     _, path, frameTimes = sourceLibrary.verifiedSource(tools, roots, holder.name, "faulty")
     differences = [difference for _, difference, _, _ in sourceAnalysis.measuredSeries(tools, path, frameTimes, 32)]
     odd = self.analysed().spikes[0]
     self.assertEqual((odd.difference, odd.surrounding),
-      (differences[60], statistics.median(differences[48:60] + differences[61:73])))
+      (differences[60], sorted(differences[48:60] + differences[61:73])[21]))
+    self.assertEqual(sorted(differences[48:60] + differences[61:73])[22:], [differences[48], differences[61]])
 
   def testAHigherFloorLeavesOutTheSmallerJump(self):
     self.assertEqual([spike.frame for spike in self.analysed(spikeFloor="5").spikes], [60])
@@ -151,6 +151,19 @@ class JudgementTests(unittest.TestCase):
     series = {index: busy for index in range(40)}
     self.assertEqual(self.judged({**series, 20: jump}).spikes, [])
     self.assertEqual([spike.frame for spike in self.judged({20: jump}).spikes], [20])
+
+  def testFootageThatMovesOnEverySecondOrThirdFrameHasNoSpikesAndAJumpInItStillIsOne(self):
+    held = (Fraction(0), Fraction(1, 5), Fraction(0), Fraction(3))
+    move = (Fraction(0), Fraction(3), Fraction(3), Fraction(3))
+    jump = (Fraction(0), Fraction(14), Fraction(9), Fraction(14))
+    for step in (2, 3):
+      stepped = {index: move if index % step == 0 else held for index in range(60)}
+      self.assertEqual(self.judged(stepped, length=60).spikes, [], step)
+      self.assertEqual([spike.frame for spike in self.judged({**stepped, 31: jump}, length=60).spikes], [31], step)
+
+  def testTwoSpikesCloseTogetherDoNotHideEachOther(self):
+    jump = (Fraction(0), Fraction(9), Fraction(6), Fraction(9))
+    self.assertEqual([spike.frame for spike in self.judged({20: jump, 24: jump}).spikes], [20, 24])
 
 
 if __name__ == "__main__":

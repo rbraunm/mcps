@@ -113,8 +113,9 @@ The findings follow from those numbers and the limits given, which are recorded 
   before by `frozenDifference` (0.1, ffmpeg's own freeze tolerance) or less. A black run is also a frozen run.
 - **shotChanges**: frames whose scene score is at least `shotChangeScore` (10, ffmpeg's default) and after which
   the picture stays changed. The first and last frame of a black run are shot changes too.
-- **spikes**: other frames whose difference is at least `spikeFloor` (2) and `spikeRatio` (4) times the median
-  difference of the twelve frames either side. `returns` is true when the frames either side are closer to each
+- **spikes**: other frames whose difference is at least `spikeFloor` (2) and `spikeRatio` (4) times `surrounding`,
+  the difference that nine in ten of the twelve frames either side stay at or under. (Not their median: animation
+  that moves on every second or third frame has most frames near zero, and a median would call every move a spike.) `returns` is true when the frames either side are closer to each
   other than the spike is to the frame before it: one odd frame, reported once. Flicker and the jumps of generated
   clips show here; so does any sudden real movement, so a spike is a place to look with `sourceFrameStrip`, not a
   verdict.

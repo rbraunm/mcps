@@ -174,7 +174,8 @@ def buildServer(environment):
     black. frozenRuns: runs of at least minimumFrozenFrames frames showing one picture (each differs from the one
     before by frozenDifference or less). shotChanges: frames where the picture changes and stays changed, by
     ffmpeg's scene score of shotChangeScore or more. spikes: other frames whose difference is at least spikeFloor
-    and spikeRatio times the median of the 12 frames either side, which is how flicker and morph glitches show;
+    and spikeRatio times surrounding, the level nine in ten of the 12 frames either side stay under, which is how
+    an isolated flicker or morph glitch shows while footage that steps on every second or third frame does not;
     returns is true when the frames either side of the spike are alike, as with a single odd frame."""
     def analysed(folder):
       settings = AnalysisSettings(blackLevel=blackLevel, blackShare=parseTime(blackShare),
