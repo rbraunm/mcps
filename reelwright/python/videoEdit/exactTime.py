@@ -1,0 +1,53 @@
+"""Times are exact fractions of a second. In files and tool arguments a time is text: a decimal ("12.5") or a
+fraction ("1001/30000"), never a binary float."""
+import re
+from fractions import Fraction
+from typing import Annotated
+
+from pydantic import BeforeValidator, PlainSerializer
+
+timeText = re.compile(r"^-?\d+(\.\d+)?$|^-?\d+/[1-9]\d*$")
+
+
+class TimeError(ValueError):
+  pass
+
+
+def parseTime(text):
+  if isinstance(text, Fraction):
+    return text
+  if not isinstance(text, str) or not timeText.match(text):
+    raise TimeError(f"a time is text holding seconds as a decimal or a fraction, such as \"12.5\" or \"1001/30000\", "
+      f"got {text!r}")
+  return Fraction(text)
+
+
+def formatTime(time):
+  """The shortest exact text of a time: a decimal when one is exact, else a fraction."""
+  denominator = time.denominator
+  digits = 0
+  while denominator % 10 == 0:
+    denominator //= 10
+    digits += 1
+  while denominator % 2 == 0:
+    denominator //= 2
+    digits += 1
+  while denominator % 5 == 0:
+    denominator //= 5
+    digits += 1
+  if denominator != 1:
+    return f"{time.numerator}/{time.denominator}"
+  scaled = abs(time.numerator) * 10 ** digits // time.denominator
+  whole, fraction = divmod(scaled, 10 ** digits)
+  text = f"{whole}.{fraction:0{digits}d}" if digits else str(whole)
+  return f"-{text}" if time < 0 else text
+
+
+def formatMilliseconds(time):
+  """A time rounded down to the millisecond, for labels people read; never parsed back."""
+  milliseconds = time.numerator * 1000 // time.denominator
+  return f"{milliseconds // 1000}.{milliseconds % 1000:03d}"
+
+
+ExactTime = Annotated[Fraction, BeforeValidator(parseTime), PlainSerializer(formatTime, return_type=str)]
+ExactRatio = Annotated[Fraction, BeforeValidator(parseTime), PlainSerializer(formatTime, return_type=str)]
