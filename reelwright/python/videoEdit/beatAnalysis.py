@@ -6,7 +6,9 @@ from fractions import Fraction
 import librosa
 import numpy
 
+from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError
+from videoEdit.projectFiles import ProjectError
 
 analysisRate = 48000
 analysisHop = 480
@@ -19,9 +21,20 @@ tempoRange = (40, 240)
 candidateCount = 5
 
 
-def decodeMono(tools, path):
-  pcm, _ = tools.runFFmpeg(["-v", "error", "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", str(analysisRate), "-f",
-    "f32le", "-"])
+def gridFrame(time, what):
+  """A time as a whole number of 10 ms analysis frames, which is where a tracked stretch may start or end."""
+  frame = time * framesPerSecond
+  if frame.denominator != 1:
+    raise ProjectError(f"{what} must fall on the 10 ms grid the beats are measured on, got {formatTime(time)}")
+  return int(frame)
+
+
+def decodeMono(tools, path, startFrame, endFrame):
+  """The song's sound from one analysis frame up to another (to its end when None), as mono samples."""
+  cut = f"atrim=start_sample={startFrame * analysisHop}" + (
+    "" if endFrame is None else f":end_sample={endFrame * analysisHop}")
+  pcm, _ = tools.runFFmpeg(["-v", "error", "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", str(analysisRate), "-af",
+    cut, "-f", "f32le", "-"])
   return numpy.frombuffer(pcm, dtype=numpy.float32)
 
 
@@ -53,16 +66,20 @@ def barPhaseAccents(samples, beatFrames, beatsPerBar):
   return accents
 
 
-def analyse(tools, path, beatsPerBar, tempo):
-  """Beat times in seconds on a 10 ms grid, the tempo they were tracked at, and the evidence for tempo and bar start."""
-  samples = decodeMono(tools, path)
+def analyse(tools, path, beatsPerBar, tempo, start, end):
+  """Beat times of the song from start to end (its end when None), in seconds on the 10 ms grid, with the tempo
+  they were tracked at and the evidence for tempo and bar start."""
+  startFrame = gridFrame(start, "the start of a tracked stretch")
+  endFrame = None if end is None else gridFrame(end, "the end of a tracked stretch")
+  samples = decodeMono(tools, path, startFrame, endFrame)
   envelope = librosa.onset.onset_strength(y=samples, sr=analysisRate, hop_length=analysisHop)
   trackedTempo, tracked = librosa.beat.beat_track(onset_envelope=envelope, sr=analysisRate, hop_length=analysisHop,
     bpm=None if tempo is None else float(tempo))
   beatFrames = tracked - onsetLagFrames
-  beatFrames = beatFrames[beatFrames >= 0]
+  beatFrames = beatFrames[(beatFrames >= 0) & (beatFrames * analysisHop < len(samples))]
   if len(beatFrames) < beatsPerBar:
-    raise MediaError(f"{len(beatFrames)} beats were found in {path}, fewer than one bar of {beatsPerBar}")
+    raise MediaError(f"{len(beatFrames)} beats were found in {path} from {formatTime(start)}, fewer than one bar of "
+      f"{beatsPerBar}")
   usedTempo = Fraction(str(round(float(numpy.atleast_1d(trackedTempo)[0]), 2))) if tempo is None else tempo
-  return {"beats": [Fraction(int(frame), framesPerSecond) for frame in beatFrames], "tempo": usedTempo,
+  return {"beats": [Fraction(startFrame + int(frame), framesPerSecond) for frame in beatFrames], "tempo": usedTempo,
     "tempoCandidates": tempoCandidates(envelope), "barPhaseAccents": barPhaseAccents(samples, beatFrames, beatsPerBar)}

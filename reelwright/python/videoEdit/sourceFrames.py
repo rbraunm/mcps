@@ -1,5 +1,8 @@
-"""Pictures of a logged source for review: one frame, or a labelled contact sheet of frames spread over a range.
-Every frame ffmpeg returns is checked against the timestamp of the frame that was asked for."""
+"""Pictures of logged sources for review: one frame, a contact sheet of frames spread over a range, a strip of
+consecutive frames, and the same moment of several clips side by side. Each clip is decoded in one pass, and every
+frame ffmpeg returns is checked against the timestamp of the frame that was asked for."""
+import dataclasses
+import hashlib
 import os
 import re
 from fractions import Fraction
@@ -9,12 +12,28 @@ from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError, reviewFolder
 from videoEdit.sourceLibrary import verifiedSource
 
-labelBarHeight = 24
+labelLineHeight = 24
 labelFontSize = 16
 labelMargin = 4
 maximumTiles = 100
 shownFrame = re.compile(r"\[Parsed_showinfo_(\d+) @ [^\]]+\] n:\s*\d+ pts:\s*(-?\d+) ")
 shownTimeBase = re.compile(r"\[Parsed_showinfo_(\d+) @ [^\]]+\] config in time_base: (\d+)/(\d+)")
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class Clip:
+  name: str
+  path: str
+  frameTimes: object
+  video: object
+
+
+@dataclasses.dataclass(frozen=True)
+class Tile:
+  clip: Clip
+  index: int
+  size: tuple
+  labels: tuple
 
 
 def displaySize(video):
@@ -31,68 +50,123 @@ def fittedSize(video, width):
   return width, max(1, round(Fraction(displayHeight * width, displayWidth)))
 
 
-def requireVideo(entry, name):
+def clipOf(tools, roots, projectFolder, name):
+  entry, path, frameTimes = verifiedSource(tools, roots, projectFolder, name)
   if entry.measured.video is None:
     raise ProjectError(f"{name} is an audio source; it has no frames")
-  return entry.measured.video
+  return Clip(name, path, frameTimes, entry.measured.video)
 
 
-def inputArguments(path, frameTimes, index):
-  seek = frameTimes.seekPoint(index)
-  return ([] if seek is None else ["-ss", f"{float(seek):.6f}"]) + ["-i", path]
+def frameLabel(index, time):
+  return f"f{index} {formatMilliseconds(time)}s"
 
 
-def frameChain(inputNumber, size, more, label):
-  # setpts puts every picked frame at time zero, where xstack can line them up whatever their place in the clip.
-  filters = ["trim=end_frame=1", "showinfo", "setpts=0", f"scale={size[0]}:{size[1]}", "format=rgb24", *more]
-  return f"[{inputNumber}:v]{','.join(filters)}[{label}]"
+def labelFilters(tools, size, labels):
+  """Filters that put a picture of the given size on a cell with one line of text per label under it."""
+  fontFile = tools.labelFont.replace("\\", "/").replace(":", "\\:")
+  filters = []
+  for line, label in enumerate(labels):
+    filters.append(f"drawtext=fontfile='{fontFile}':text='{label}':x={labelMargin}:"
+      f"y={size[1] + line * labelLineHeight}+({labelLineHeight}-{labelFontSize})/2:fontsize={labelFontSize}:"
+      "fontcolor=white")
+  return filters
 
 
-def checkShownFrames(errors, frameTimes, indexes):
-  """Raises unless ffmpeg's showinfo lines say that each chain passed exactly the frame it was asked for."""
+def checkShownFrames(errors, tiles):
+  """Raises unless ffmpeg's showinfo lines say that each tile's chain passed exactly the frame it was asked for."""
   timeBases = {int(number): Fraction(int(numerator), int(denominator))
     for number, numerator, denominator in shownTimeBase.findall(errors)}
   shown = sorted((int(number), int(timestamp)) for number, timestamp in shownFrame.findall(errors))
-  if len(shown) != len(indexes):
-    raise MediaError(f"ffmpeg returned {len(shown)} frames where {len(indexes)} were asked for")
-  for (number, timestamp), index in zip(shown, indexes):
-    wanted = frameTimes.timestamps[index] * frameTimes.timeBase
+  if len(shown) != len(tiles):
+    raise MediaError(f"ffmpeg returned {len(shown)} frames where {len(tiles)} were asked for")
+  for (number, timestamp), tile in zip(shown, tiles):
+    frameTimes = tile.clip.frameTimes
+    wanted = frameTimes.timestamps[tile.index] * frameTimes.timeBase
     if timestamp * timeBases[number] != wanted:
-      raise MediaError(f"ffmpeg returned the frame at {formatTime(timestamp * timeBases[number])} where frame {index} "
-        f"at {formatTime(wanted)} was asked for")
+      raise MediaError(f"ffmpeg returned the frame of {tile.clip.name} at {formatTime(timestamp * timeBases[number])} "
+        f"where frame {tile.index} at {formatTime(wanted)} was asked for")
 
 
-def frameAt(frameTimes, time, frame, duration):
+def writePicture(tools, tiles, columns, picture):
+  """Writes the tiles as one picture, reading left to right then down, and returns (cell width, cell height).
+  Each clip is one input decoded once from its earliest tile on; select hands each wanted frame, found by its
+  timestamp, to that tile's own chain."""
+  clips = list(dict.fromkeys(tile.clip for tile in tiles))
+  cellWidth = max(tile.size[0] for tile in tiles)
+  cellHeight = max(tile.size[1] + len(tile.labels) * labelLineHeight for tile in tiles)
+  arguments = ["-v", "info", "-nostats", "-copyts"]
+  chains = []
+  for inputNumber, clip in enumerate(clips):
+    wanted = [(number, tile) for number, tile in enumerate(tiles) if tile.clip is clip]
+    seek = clip.frameTimes.seekPoint(min(tile.index for _, tile in wanted))
+    arguments += ([] if seek is None else ["-ss", f"{float(seek):.6f}"]) + ["-i", clip.path]
+    choice = "+".join(f"{place + 1}*eq(pts,{clip.frameTimes.timestamps[tile.index]})"
+      for place, (_, tile) in enumerate(wanted))
+    chains.append(f"[{inputNumber}:v]select=n={len(wanted)}:e='{choice}'"
+      + "".join(f"[frame{number}]" for number, _ in wanted))
+  for number, tile in enumerate(tiles):
+    # setpts puts every picked frame at time zero, where xstack can line them up whatever their place in the clip.
+    filters = ["showinfo", "setpts=0", f"scale={tile.size[0]}:{tile.size[1]}", "format=rgb24",
+      f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.size, tile.labels)]
+    chains.append(f"[frame{number}]{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
+  if len(tiles) > 1:
+    layout = "|".join(f"{number % columns * cellWidth}_{number // columns * cellHeight}" for number in range(len(tiles)))
+    chains.append("".join(f"[tile{number}]" for number in range(len(tiles)))
+      + f"xstack=inputs={len(tiles)}:layout={layout}:fill=black[picture]")
+  _, errors = tools.runFFmpeg([*arguments, "-filter_complex", ";".join(chains), "-map", "[picture]", "-frames:v", "1",
+    "-y", picture])
+  checkShownFrames(errors, tiles)
+  return cellWidth, cellHeight
+
+
+def describedTiles(tiles, columns):
+  return [{"row": number // columns, "column": number % columns, "source": tile.clip.name, "frame": tile.index,
+    "time": formatTime(tile.clip.frameTimes.timeOf(tile.index))} for number, tile in enumerate(tiles)]
+
+
+def sheetResult(picture, tiles, columns, cell):
+  usedColumns = min(columns, len(tiles))
+  usedRows = -(-len(tiles) // columns)
+  return {"file": picture, "width": usedColumns * cell[0], "height": usedRows * cell[1], "tileWidth": cell[0],
+    "tileHeight": cell[1], "tiles": describedTiles(tiles, columns)}
+
+
+def frameAt(clip, time, frame):
   if (time is None) == (frame is None):
     raise ProjectError("give exactly one of time and frame")
   if frame is None:
+    duration = clip.video.duration
     if not 0 <= time < duration:
-      raise ProjectError(f"the time {formatTime(time)} is outside the clip, which runs from 0 to {formatTime(duration)}")
-    return frameTimes.indexAt(time)
-  if not 0 <= frame < frameTimes.count:
-    raise ProjectError(f"frame {frame} is outside the clip, which has frames 0 to {frameTimes.count - 1}")
+      raise ProjectError(f"the time {formatTime(time)} is outside {clip.name}, which runs from 0 to "
+        f"{formatTime(duration)}")
+    return clip.frameTimes.indexAt(time)
+  if not 0 <= frame < clip.frameTimes.count:
+    raise ProjectError(f"frame {frame} is outside {clip.name}, which has frames 0 to {clip.frameTimes.count - 1}")
   return frame
 
 
-def grabSourceFrame(tools, projectFolder, name, time, frame, width):
-  entry, path, frameTimes = verifiedSource(tools, projectFolder, name)
-  video = requireVideo(entry, name)
-  index = frameAt(frameTimes, time, frame, video.duration)
-  size = fittedSize(video, width)
+def labelledTile(clip, index, tileWidth, withName):
+  label = frameLabel(index, clip.frameTimes.timeOf(index))
+  return Tile(clip, index, fittedSize(clip.video, tileWidth), (clip.name, label) if withName else (label,))
+
+
+def grabSourceFrame(tools, roots, projectFolder, name, time, frame, width):
+  clip = clipOf(tools, roots, projectFolder, name)
+  index = frameAt(clip, time, frame)
+  size = fittedSize(clip.video, width)
   suffix = "" if width is None else f"w{width}"
   picture = os.path.join(reviewFolder(projectFolder, "sources", name), f"frame{index:06d}{suffix}.png")
-  _, errors = tools.runFFmpeg(["-v", "info", "-nostats", "-copyts", *inputArguments(path, frameTimes, index),
-    "-filter_complex", frameChain(0, size, (), "picture"), "-map", "[picture]", "-frames:v", "1", "-y", picture])
-  checkShownFrames(errors, frameTimes, [index])
-  return {"file": picture, "frame": index, "time": formatTime(frameTimes.timeOf(index)), "width": size[0],
+  writePicture(tools, [Tile(clip, index, size, ())], 1, picture)
+  return {"file": picture, "frame": index, "time": formatTime(clip.frameTimes.timeOf(index)), "width": size[0],
     "height": size[1]}
 
 
-def frameRange(frameTimes, start, end, duration):
+def frameRange(clip, start, end):
   """The first and last frame on screen from start up to, not including, end."""
+  frameTimes, duration = clip.frameTimes, clip.video.duration
   if not 0 <= start < end <= duration:
-    raise ProjectError(f"the range {formatTime(start)} to {formatTime(end)} is not inside the clip, which runs from 0 "
-      f"to {formatTime(duration)}")
+    raise ProjectError(f"the range {formatTime(start)} to {formatTime(end)} is not inside {clip.name}, which runs "
+      f"from 0 to {formatTime(duration)}")
   first, last = frameTimes.indexAt(start), frameTimes.indexAt(end)
   if last == frameTimes.count or frameTimes.timeOf(last) == end:
     last -= 1
@@ -107,45 +181,47 @@ def spreadFrames(first, last, tileCount):
   return [first + (2 * tile + 1) * frameCount // (2 * tileCount) for tile in range(tileCount)]
 
 
-def tileLabel(index, time):
-  return f"f{index} {formatMilliseconds(time)}s"
+def requireTileCount(count, what):
+  if not 1 <= count <= maximumTiles:
+    raise ProjectError(f"a picture has 1 to {maximumTiles} tiles, got {what}")
 
 
-def labelFilters(tools, size, label):
-  fontFile = tools.labelFont.replace("\\", "/").replace(":", "\\:")
-  return [f"pad={size[0]}:{size[1] + labelBarHeight}:0:0:black",
-    f"drawtext=fontfile='{fontFile}':text='{label}':x={labelMargin}:y={size[1]}+({labelBarHeight}-{labelFontSize})/2:"
-    f"fontsize={labelFontSize}:fontcolor=white"]
-
-
-def sourceContactSheet(tools, projectFolder, name, columns, rows, start, end, tileWidth):
-  if columns < 1 or rows < 1 or columns * rows > maximumTiles:
-    raise ProjectError(f"a contact sheet has 1 to {maximumTiles} tiles, got {columns} columns by {rows} rows")
-  entry, path, frameTimes = verifiedSource(tools, projectFolder, name)
-  video = requireVideo(entry, name)
-  first, last = frameRange(frameTimes, Fraction(0) if start is None else start, video.duration if end is None else end,
-    video.duration)
-  indexes = spreadFrames(first, last, columns * rows)
-  size = fittedSize(video, tileWidth)
-  cellHeight = size[1] + labelBarHeight
-  tiles = [{"row": tile // columns, "column": tile % columns, "frame": index,
-    "time": formatTime(frameTimes.timeOf(index))} for tile, index in enumerate(indexes)]
-  arguments = ["-v", "info", "-nostats", "-copyts"]
-  chains = []
-  for tile, index in enumerate(indexes):
-    arguments += inputArguments(path, frameTimes, index)
-    chains.append(frameChain(tile, size, labelFilters(tools, size, tileLabel(index, frameTimes.timeOf(index))),
-      f"tile{tile}" if len(indexes) > 1 else "sheet"))
-  if len(indexes) > 1:
-    layout = "|".join(f"{tile['column'] * size[0]}_{tile['row'] * cellHeight}" for tile in tiles)
-    chains.append("".join(f"[tile{tile}]" for tile in range(len(indexes)))
-      + f"xstack=inputs={len(indexes)}:layout={layout}:fill=black[sheet]")
+def sourceContactSheet(tools, roots, projectFolder, name, columns, rows, start, end, tileWidth):
+  if columns < 1 or rows < 1:
+    raise ProjectError(f"a contact sheet has at least one column and one row, got {columns} by {rows}")
+  requireTileCount(columns * rows, f"{columns} columns by {rows} rows")
+  clip = clipOf(tools, roots, projectFolder, name)
+  first, last = frameRange(clip, Fraction(0) if start is None else start,
+    clip.video.duration if end is None else end)
+  tiles = [labelledTile(clip, index, tileWidth, False) for index in spreadFrames(first, last, columns * rows)]
   picture = os.path.join(reviewFolder(projectFolder, "sources", name),
     f"sheet{first:06d}-{last:06d}-{columns}x{rows}w{tileWidth}.png")
-  _, errors = tools.runFFmpeg([*arguments, "-filter_complex", ";".join(chains), "-map", "[sheet]", "-frames:v", "1",
-    "-y", picture])
-  checkShownFrames(errors, frameTimes, indexes)
-  usedColumns = min(columns, len(indexes))
-  usedRows = -(-len(indexes) // columns)
-  return {"file": picture, "width": usedColumns * size[0], "height": usedRows * cellHeight, "tileWidth": size[0],
-    "tileHeight": cellHeight, "tiles": tiles}
+  return sheetResult(picture, tiles, columns, writePicture(tools, tiles, columns, picture))
+
+
+def sourceFrameStrip(tools, roots, projectFolder, name, time, frame, before, after, tileWidth):
+  if before < 0 or after < 0:
+    raise ProjectError(f"a strip shows 0 or more frames before and after, got {before} and {after}")
+  requireTileCount(before + after + 1, f"{before} before and {after} after one frame")
+  clip = clipOf(tools, roots, projectFolder, name)
+  centre = frameAt(clip, time, frame)
+  # A strip near either end of the clip shows the frames there are.
+  indexes = range(max(0, centre - before), min(clip.frameTimes.count - 1, centre + after) + 1)
+  tiles = [labelledTile(clip, index, tileWidth, False) for index in indexes]
+  picture = os.path.join(reviewFolder(projectFolder, "sources", name),
+    f"strip{indexes[0]:06d}-{indexes[-1]:06d}w{tileWidth}.png")
+  return sheetResult(picture, tiles, len(tiles), writePicture(tools, tiles, len(tiles), picture))
+
+
+def compareSourceFrames(tools, roots, projectFolder, names, time, frame, columns, tileWidth):
+  if len(names) < 2 or len(set(names)) != len(names):
+    raise ProjectError(f"a comparison is of two or more different sources, got {names}")
+  if columns < 1:
+    raise ProjectError(f"a comparison has at least one column, got {columns}")
+  requireTileCount(len(names), f"{len(names)} sources")
+  clips = [clipOf(tools, roots, projectFolder, name) for name in names]
+  tiles = [labelledTile(clip, frameAt(clip, time, frame), tileWidth, True) for clip in clips]
+  moment = f"f{frame}" if time is None else f"t{formatTime(time).replace('/', 'over')}"
+  digest = hashlib.sha256("+".join(names).encode("ascii")).hexdigest()[:12]
+  picture = os.path.join(reviewFolder(projectFolder, "compare"), f"{len(names)}clips-{digest}-{moment}w{tileWidth}.png")
+  return sheetResult(picture, tiles, columns, writePicture(tools, tiles, columns, picture))

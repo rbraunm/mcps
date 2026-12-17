@@ -23,8 +23,13 @@ def audioOf(fileName):
 class VideoFactsTests(unittest.TestCase):
   def testAConstantRateClipHasItsRateCountAndDuration(self):
     self.assertEqual(videoOf("plain.mp4"), {"codec": "h264", "width": 192, "height": 108, "pixelFormat": "yuv420p",
-      "sampleAspectRatio": "1", "rotation": 0, "fieldOrder": "progressive", "frameRate": "30",
+      "bitDepth": 8, "colour": {"matrix": "unknown", "range": "unknown", "primaries": "unknown",
+      "transfer": "unknown"}, "sampleAspectRatio": "1", "rotation": 0, "fieldOrder": "progressive", "frameRate": "30",
       "constantFrameRate": True, "frameCount": 90, "startTime": "0", "duration": "3"})
+
+  def testColourTagsAreReadWhereTheFileCarriesThem(self):
+    self.assertEqual(videoOf("tagged.mp4")["colour"], {"matrix": "bt709", "range": "tv", "primaries": "bt709",
+      "transfer": "bt709"})
 
   def testAnNTSCRateIsKeptAsItsExactFraction(self):
     video = videoOf("ntsc.mp4")
@@ -72,12 +77,14 @@ class AudioFactsTests(unittest.TestCase):
 
 
 class IdentityTests(unittest.TestCase):
-  def testIdentityIsTheFilesHashAndSize(self):
+  def testIdentityIsTheFilesHashSizeAndModifiedTime(self):
     path = os.path.join(standardSources(), "plain.mp4")
     with open(path, "rb") as clip:
       content = clip.read()
+    os.utime(path, ns=(1_800_000_000_123_456_700, 1_800_000_000_123_456_700))
     identity = measured("plain.mp4").facts.identity
-    self.assertEqual((identity.sha256, identity.size), (hashlib.sha256(content).hexdigest(), len(content)))
+    self.assertEqual((identity.sha256, identity.size, identity.modified),
+      (hashlib.sha256(content).hexdigest(), len(content), "2027-01-15T08:00:00.123456700Z"))
 
 
 class RefusalTests(unittest.TestCase):
@@ -85,7 +92,26 @@ class RefusalTests(unittest.TestCase):
     path = os.path.join(standardSources(), "twoPictures.mkv")
     with self.assertRaises(MediaError) as raised:
       measure(tools, path)
-    self.assertEqual(str(raised.exception), f"{path} has 2 video streams; a source has at most one")
+    self.assertEqual(str(raised.exception), f"{path} has 2 video streams (stream 0 h264, stream 1 h264); a source "
+      "has at most one")
+
+  def refusalOf(self, fileName):
+    path = os.path.join(standardSources(), fileName)
+    with self.assertRaises(MediaError) as raised:
+      measure(tools, path)
+    return str(raised.exception).replace(path, "<file>")
+
+  def testInterlacedVideoIsRefusedWithItsFieldOrder(self):
+    self.assertEqual(self.refusalOf("interlaced.mp4"), "<file> is interlaced (field order tt); interlaced video is not "
+      "handled")
+
+  def testVideoOfMoreThanEightBitsIsRefusedWithItsDepthAndPixelFormat(self):
+    self.assertEqual(self.refusalOf("tenBit.mov"), "<file> has 10-bit video (pixel format yuv444p10le); only 8-bit "
+      "video is handled")
+
+  def testHighDynamicRangeVideoIsRefusedWithItsTransfer(self):
+    self.assertEqual(self.refusalOf("brightRange.mp4"), "<file> is high dynamic range video (transfer smpte2084); it "
+      "is not handled")
 
   def testAMissingFileIsRefused(self):
     path = os.path.join(standardSources(), "absent.mp4")

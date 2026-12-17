@@ -1,4 +1,6 @@
 """ffmpeg and ffprobe from the folder this machine names, and the font that labels review pictures."""
+import functools
+import json
 import os
 import subprocess
 import tempfile
@@ -46,6 +48,19 @@ class MediaTools:
     if result.returncode != 0:
       raise failure(program, result.returncode, errors)
     return result.stdout, errors
+
+  @functools.cached_property
+  def bitDepths(self):
+    # ffprobe lists its pixel formats only alongside an input, so it is given a generated one.
+    output, _ = self.runFFprobe(["-v", "error", "-show_pixel_formats", "-show_entries",
+      "pixel_format=name:component=bit_depth", "-of", "json", "-f", "lavfi", "-i", "color=size=16x16:duration=0.04"])
+    return {pixelFormat["name"]: max(component["bit_depth"] for component in pixelFormat["components"])
+      for pixelFormat in json.loads(output)["pixel_formats"] if pixelFormat.get("components")}
+
+  def bitDepthOf(self, pixelFormat):
+    if pixelFormat not in self.bitDepths:
+      raise MediaError(f"ffprobe does not know the pixel format {pixelFormat}")
+    return self.bitDepths[pixelFormat]
 
   def countFFmpegOutput(self, arguments):
     """The number of bytes ffmpeg writes to its standard output, read without keeping them."""

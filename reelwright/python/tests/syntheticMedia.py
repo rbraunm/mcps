@@ -2,6 +2,7 @@
 as six colour bands (three bits a band, each channel low or high), which survive encoding and scaling, so a test
 can read back exactly which frame of which clip a picture shows."""
 import atexit
+import json
 import math
 import os
 import shutil
@@ -11,9 +12,22 @@ import tempfile
 import wave
 import zlib
 
+from videoEdit.mediaRoots import MediaRoots
 from videoEdit.mediaTools import toolsFromEnvironment
 
 tools = toolsFromEnvironment(os.environ)
+machineFolder = tempfile.TemporaryDirectory()
+atexit.register(machineFolder.cleanup)
+
+
+def newRoots(**folders):
+  """A machine's media roots file of its own, in the tests' temporary folder, mapping the given names."""
+  with tempfile.NamedTemporaryFile("w", suffix=".json", dir=machineFolder.name, delete=False, encoding="utf-8") as file:
+    json.dump(folders, file)
+  return MediaRoots(file.name)
+
+
+roots = newRoots()
 frameWidth, frameHeight = 192, 108
 bandCount = 6
 lowLevel, highLevel = 32, 224
@@ -79,6 +93,14 @@ def standardSources():
       "pcm_s16le", os.path.join(folder, "lateSound.mkv")], frames)
     runFFmpeg(["-i", os.path.join(folder, "plain.mp4"), "-i", os.path.join(folder, "ntsc.mp4"), "-map", "0:v", "-map",
       "1:v", "-c", "copy", os.path.join(folder, "twoPictures.mkv")])
+    makeVideo(os.path.join(folder, "interlaced.mp4"), 8, 30, "25",
+      ["-vf", "setfield=tff", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-flags", "+ilme+ildct", "-x264opts", "tff=1"])
+    makeVideo(os.path.join(folder, "tenBit.mov"), 9, 10, "25", ["-c:v", "prores_ks", "-profile:v", "0"])
+    # The stream's own colour tags, as numbers of the H.264 standard: 9 and 16 are BT.2020 and the PQ curve, 1 is BT.709.
+    makeVideo(os.path.join(folder, "brightRange.mp4"), 10, 10, "25", [*h264, "-bsf:v",
+      "h264_metadata=colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9"])
+    makeVideo(os.path.join(folder, "tagged.mp4"), 11, 10, "25", [*h264, "-color_range", "tv", "-bsf:v",
+      "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"])
     standardFolder = folder
   return standardFolder
 
@@ -180,4 +202,41 @@ def makeClickTrack(path, sampleRate, seconds, beatTimes, accentedBeats):
     track.setsampwidth(2)
     track.setframerate(sampleRate)
     track.writeframes(struct.pack(f"<{len(samples)}h", *(round(max(-1.0, min(1.0, sample)) * 32767) for sample in samples)))
+  return path
+
+
+faultyFrameCount = 120
+
+
+def faultyFrame(frameNumber):
+  """One frame of the clip with planted faults: a striped picture with a white square that moves four pixels a
+  frame. Frames 20 to 27 are black; 40 to 47 repeat frame 40; frame 60 alone is the picture inverted; from frame 80
+  the stripes run the other way in other colours; from frame 100 the left quarter is 40 levels brighter."""
+  if 20 <= frameNumber <= 27:
+    return bytes(frameWidth * frameHeight * 3)
+  moving = 40 if 40 <= frameNumber <= 47 else frameNumber
+  squareLeft = (4 * moving) % (frameWidth - 16)
+  rows = []
+  for y in range(frameHeight):
+    row = bytearray()
+    for x in range(frameWidth):
+      if frameNumber < 80:
+        colour = (90, 60, 40) if (x // 24) % 2 == 0 else (60, 90, 120)
+      else:
+        colour = (200, 180, 90) if (y // 18) % 2 == 0 else (20, 30, 140)
+      if frameNumber >= 100 and x < frameWidth // 4:
+        colour = tuple(level + 40 for level in colour)
+      if squareLeft <= x < squareLeft + 16 and 46 <= y < 62:
+        colour = (235, 235, 235)
+      if frameNumber == 60:
+        colour = tuple(255 - level for level in colour)
+      row += bytes(colour)
+    rows.append(bytes(row))
+  return b"".join(rows)
+
+
+def makeFaultyClip(path):
+  frames = b"".join(faultyFrame(frameNumber) for frameNumber in range(faultyFrameCount))
+  runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{frameWidth}x{frameHeight}", "-r", "30", "-i", "-", "-c:v",
+    "libx264", "-qp", "0", "-pix_fmt", "yuv444p", "-g", "30", path], frames)
   return path

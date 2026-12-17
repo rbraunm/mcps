@@ -1,3 +1,5 @@
-from reelwrightMcp.server import server
+import os
 
-server.run()
+from reelwrightMcp.server import buildServer
+
+buildServer(os.environ).run()

@@ -1,6 +1,7 @@
 """What ffprobe measures about one media file: its streams' facts and the timestamp of every video frame."""
 import bisect
 import dataclasses
+import datetime
 import hashlib
 import json
 import os
@@ -8,23 +9,30 @@ import re
 from decimal import Decimal
 from fractions import Fraction
 
-from pydantic import BaseModel, ConfigDict
-
 from videoEdit.exactTime import ExactRatio, ExactTime
 from videoEdit.mediaTools import MediaError
+from videoEdit.strictModel import StrictModel
 
 
 # ashowinfo counts a frame's timestamp in samples.
 firstShownSample = re.compile(r"\[Parsed_ashowinfo_0 @ [^\]]+\] n:0 pts:(-?\d+) ")
-
-
-class StrictModel(BaseModel):
-  model_config = ConfigDict(extra="forbid", strict=True)
+interlacedFieldOrders = ("tt", "bb", "tb", "bt")
+highDynamicRangeTransfers = ("smpte2084", "arib-std-b67")
 
 
 class Identity(StrictModel):
+  """A file as it was when logged. The hash is its content; size and modified time are what a later look can check
+  without reading the file."""
   sha256: str
   size: int
+  modified: str
+
+
+class Colour(StrictModel):
+  matrix: str
+  range: str
+  primaries: str
+  transfer: str
 
 
 class VideoFacts(StrictModel):
@@ -32,6 +40,8 @@ class VideoFacts(StrictModel):
   width: int
   height: int
   pixelFormat: str
+  bitDepth: int
+  colour: Colour
   sampleAspectRatio: ExactRatio
   rotation: int
   fieldOrder: str
@@ -99,12 +109,28 @@ class Measurement:
   frameTimes: FrameTimes | None
 
 
-def identityOf(path):
+def stampOf(path):
+  """(size, modified time as UTC text to the nanosecond) of a file."""
+  status = os.stat(path)
+  seconds, nanoseconds = divmod(status.st_mtime_ns, 10 ** 9)
+  moment = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
+  return status.st_size, f"{moment:%Y-%m-%dT%H:%M:%S}.{nanoseconds:09d}Z"
+
+
+def hashOf(path):
   digest = hashlib.sha256()
   with open(path, "rb") as mediaFile:
     while block := mediaFile.read(1 << 20):
       digest.update(block)
-  return Identity(sha256=digest.hexdigest(), size=os.path.getsize(path))
+  return digest.hexdigest()
+
+
+def identityOf(path):
+  size, modified = stampOf(path)
+  identity = Identity(sha256=hashOf(path), size=size, modified=modified)
+  if stampOf(path) != (size, modified):
+    raise MediaError(f"{path} changed while it was being read")
+  return identity
 
 
 def rotationOf(stream):
@@ -155,10 +181,22 @@ def frameTimesOf(tools, path):
 
 
 def measureVideo(tools, path, stream):
+  """The stream's facts, refused for the kinds of video nothing here handles yet, with what was found."""
+  fieldOrder = stream.get("field_order", "unknown")
+  if fieldOrder in interlacedFieldOrders:
+    raise MediaError(f"{path} is interlaced (field order {fieldOrder}); interlaced video is not handled")
+  bitDepth = tools.bitDepthOf(stream["pix_fmt"])
+  if bitDepth != 8:
+    raise MediaError(f"{path} has {bitDepth}-bit video (pixel format {stream['pix_fmt']}); only 8-bit video is handled")
+  # ffprobe leaves a colour tag out when the file does not carry it.
+  colour = Colour(matrix=stream.get("color_space", "unknown"), range=stream.get("color_range", "unknown"),
+    primaries=stream.get("color_primaries", "unknown"), transfer=stream.get("color_transfer", "unknown"))
+  if colour.transfer in highDynamicRangeTransfers:
+    raise MediaError(f"{path} is high dynamic range video (transfer {colour.transfer}); it is not handled")
   frameTimes = frameTimesOf(tools, path)
   facts = VideoFacts(codec=stream["codec_name"], width=stream["width"], height=stream["height"],
-    pixelFormat=stream["pix_fmt"], sampleAspectRatio=sampleAspectRatioOf(stream), rotation=rotationOf(stream),
-    fieldOrder=stream.get("field_order", "unknown"), frameRate=frameTimes.frameRate,
+    pixelFormat=stream["pix_fmt"], bitDepth=bitDepth, colour=colour, sampleAspectRatio=sampleAspectRatioOf(stream),
+    rotation=rotationOf(stream), fieldOrder=fieldOrder, frameRate=frameTimes.frameRate,
     constantFrameRate=frameTimes.isConstant, frameCount=frameTimes.count,
     startTime=frameTimes.timestamps[0] * frameTimes.timeBase, duration=frameTimes.duration)
   return facts, frameTimes
@@ -181,7 +219,8 @@ def measureAudio(tools, path, stream):
 
 def onlyStream(streams, kind, path):
   if len(streams) > 1:
-    raise MediaError(f"{path} has {len(streams)} {kind} streams; a source has at most one")
+    found = ", ".join(f"stream {stream['index']} {stream['codec_name']}" for stream in streams)
+    raise MediaError(f"{path} has {len(streams)} {kind} streams ({found}); a source has at most one")
   return streams[0] if streams else None
 
 
