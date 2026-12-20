@@ -18,6 +18,21 @@ grafana:
   dashboardFolder: /srv/dashboards
 sonicwall: 192.0.2.1
 ammolite: https://site.example.test:1996
+qbittorrent:
+  url: https://media.lab.example.test/qbittorrent
+  secret: services/qbittorrent/media
+radarr:
+  url: https://media.lab.example.test/radarr
+  secret: services/radarr/media
+sonarr:
+  url: https://media.lab.example.test/sonarr
+  secret: services/sonarr/media
+prowlarr:
+  url: https://media.lab.example.test/prowlarr
+  secret: services/prowlarr/media
+plex:
+  url: https://plex.lab.example.test:32400
+  secret: services/plex/plex
 """
 
 
@@ -26,7 +41,12 @@ class ParseServicesTests(unittest.TestCase):
     self.assertEqual(parseServices(validServices, "services.yaml"), Services(
       openBao="https://vault.lab.example.test", zabbixURL="https://monitor.lab.example.test/api_jsonrpc.php",
       zabbixLogin="services/zabbix/monitor", grafanaURL="https://grafana.lab.example.test", grafanaHost="grafana",
-      grafanaDashboardFolder="/srv/dashboards", sonicwall="192.0.2.1", ammolite="https://site.example.test:1996"))
+      grafanaDashboardFolder="/srv/dashboards", sonicwall="192.0.2.1", ammolite="https://site.example.test:1996",
+      qbittorrentURL="https://media.lab.example.test/qbittorrent", qbittorrentSecret="services/qbittorrent/media",
+      radarrURL="https://media.lab.example.test/radarr", radarrSecret="services/radarr/media",
+      sonarrURL="https://media.lab.example.test/sonarr", sonarrSecret="services/sonarr/media",
+      prowlarrURL="https://media.lab.example.test/prowlarr", prowlarrSecret="services/prowlarr/media",
+      plexURL="https://plex.lab.example.test:32400", plexSecret="services/plex/plex"))
 
   def testAMissingServiceIsNamed(self):
     with self.assertRaisesRegex(LabSettingsError, r"missing \['sonicwall'\]"):

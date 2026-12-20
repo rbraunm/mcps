@@ -13,12 +13,18 @@ import yaml
 settingsName = "settings.json"
 inventoryName = "inventory.yaml"
 servicesName = "services.yaml"
+mediaServices = ("qbittorrent", "radarr", "sonarr", "prowlarr", "plex")
 serviceSections = {
   "openBao": None,
   "zabbix": ("url", "login"),
   "grafana": ("url", "host", "dashboardFolder"),
   "sonicwall": None,
   "ammolite": None,
+  "qbittorrent": ("url", "secret"),
+  "radarr": ("url", "secret"),
+  "sonarr": ("url", "secret"),
+  "prowlarr": ("url", "secret"),
+  "plex": ("url", "secret"),
 }
 
 
@@ -36,6 +42,16 @@ class Services:
   grafanaDashboardFolder: str
   sonicwall: str
   ammolite: str
+  qbittorrentURL: str
+  qbittorrentSecret: str
+  radarrURL: str
+  radarrSecret: str
+  sonarrURL: str
+  sonarrSecret: str
+  prowlarrURL: str
+  prowlarrSecret: str
+  plexURL: str
+  plexSecret: str
 
 
 def settingsPath():
@@ -91,7 +107,9 @@ def parseServices(document, source):
   return Services(openBao=values["openBao"], zabbixURL=values["zabbix"]["url"], zabbixLogin=values["zabbix"]["login"],
     grafanaURL=values["grafana"]["url"], grafanaHost=values["grafana"]["host"],
     grafanaDashboardFolder=values["grafana"]["dashboardFolder"], sonicwall=values["sonicwall"],
-    ammolite=values["ammolite"])
+    ammolite=values["ammolite"],
+    **{f"{name}{field.capitalize() if field == 'secret' else 'URL'}": values[name][field]
+      for name in mediaServices for field in ("url", "secret")})
 
 
 @functools.cache

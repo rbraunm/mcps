@@ -9,3 +9,18 @@ grafana:
   dashboardFolder: /var/lib/grafana/dashboards/lab
 sonicwall: 192.0.2.1
 ammolite: https://site.example.test:1996
+qbittorrent:
+  url: https://media.lab.example.test/qbittorrent
+  secret: services/qbittorrent/media
+radarr:
+  url: https://media.lab.example.test/radarr
+  secret: services/radarr/media
+sonarr:
+  url: https://media.lab.example.test/sonarr
+  secret: services/sonarr/media
+prowlarr:
+  url: https://media.lab.example.test/prowlarr
+  secret: services/prowlarr/media
+plex:
+  url: https://plex.lab.example.test:32400
+  secret: services/plex/plex

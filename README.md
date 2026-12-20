@@ -15,7 +15,7 @@ its README.
 
 | Folder | Server | What it does |
 |---|---|---|
-| [`facet`](facet/README.md) | `facet` | The lab server. Runs commands as jobs on any host in the inventory, choosing the transport (SSH for Linux, WinRM for Windows, SSH with a Comware command line for HPE 1920 switches) and Claude's own login itself, so no connection detail or secret reaches the conversation. Moves files, checks host health, and enrolls new hosts. Modules with prefixed tools manage a SonicWall's configuration over the SonicOS API (`sonicwall*`), work Zabbix's open problems, disabled alerts and item history (`zabbix*`), query logs in Loki through Grafana and deploy dashboards as files (`grafana*`), and read web pages through a real browser with the markup reduced to what carries meaning (`fetchPage`). Its `facetClient` package is shared by the other servers. |
+| [`facet`](facet/README.md) | `facet` | The lab server. Runs commands as jobs on any host in the inventory, choosing the transport (SSH for Linux, WinRM for Windows, SSH with a Comware command line for HPE 1920 switches) and Claude's own login itself, so no connection detail or secret reaches the conversation. Moves files, checks host health, and enrolls new hosts. Modules with prefixed tools manage a SonicWall's configuration over the SonicOS API (`sonicwall*`), work Zabbix's open problems, disabled alerts and item history (`zabbix*`), query logs in Loki through Grafana and deploy dashboards as files (`grafana*`), run the media server's qBittorrent, Radarr, Sonarr, Prowlarr and Plex through their APIs (`qbittorrent*`, `radarr*`, `sonarr*`, `prowlarr*`, `arr*`, `plex*`), and read web pages through a real browser with the markup reduced to what carries meaning (`fetchPage`). Its `facetClient` package is shared by the other servers. |
 | [`ammolite`](ammolite/README.md) | `ammolite` | A game-community site's admin API: packages and their versions, the servers that offer them, and their connection instructions, as an admin whose API token OpenBao holds. |
 | [`comfyui`](comfyui/README.md) | `comfyui` | Runs a local ComfyUI portable on the GPU, bound to 127.0.0.1, and keeps the install matched to a pinned version and models. Makes images from text and references and finishes them into game-ready icons, fitted cutouts and exact-size exports through purpose-built tools, with a logged `runWorkflow` fallback. |
 | [`elevenlabs`](elevenlabs/README.md) | `elevenlabs` | ElevenLabs' own MCP server (speech, transcription, sound effects, voices, music), started by a small launcher so that its API key comes from OpenBao and nothing but the protocol reaches stdout. |
@@ -36,7 +36,7 @@ Three more servers live in the repositories whose code they drive:
   credential. Nothing is taken from tool arguments, environment variables or files in the repository; the path scheme
   is in [facet's README](facet/README.md#secrets-openbao).
 - **Lab settings.** `%LOCALAPPDATA%\facet\settings.json` names a lab folder holding `inventory.yaml` (the hosts) and
-  `services.yaml` (the OpenBao, Zabbix, Grafana, SonicWall and site addresses). [`facet/labExample`](facet/labExample)
+  `services.yaml` (the OpenBao, Zabbix, Grafana, SonicWall, site and media app addresses). [`facet/labExample`](facet/labExample)
   is a complete lab folder with invented hosts. A missing or malformed piece stops the server at startup with the
   reason.
 - **Claude's own account.** facet logs in to hosts as a dedicated `claude` account it creates itself (`enrollHost`),

@@ -3,7 +3,8 @@
 The home lab's MCP server. The caller names a host and what to run there; facet picks the
 transport (SSH for Linux, WinRM for Windows, SSH with a Comware command line for HPE 1920 switches) and Claude's login from the inventory, so connection details never reach
 the conversation. Deeper work on one product is a module of facet with its own client package and its own
-prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`) and Grafana (`grafana*`). Other servers can import `facetClient`.
+prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`), Grafana (`grafana*`), and the media stack
+(`qbittorrent*`, `radarr*`, `sonarr*`, `prowlarr*`, `arr*`, `plex*`). Other servers can import `facetClient`.
 
 | Package | Role |
 |---|---|
@@ -11,7 +12,8 @@ prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`) and Grafana (`g
 | `python/sonicwallClient` | API session and staged-change transactions (`api.py`; the login comes from OpenBao at `services/sonicwall/<host>`), the flattening of SonicOS's nested JSON into one record per item (`inventory.py`), and creates, modifies, and deletes (`changes.py`) |
 | `python/zabbixClient` | Zabbix API session as Claude's Zabbix user (`api.py`, login from OpenBao at the path `services.yaml` names), open problems and their dispositions (`problems.py`), disabling, enabling and listing alerts (`alerts.py`), unsupported items (`items.py`), and numeric item data to CSV (`history.py`) |
 | `python/grafanaClient` | Grafana API session as the service account `facet` (`api.py`, token from OpenBao at `services/grafana/facetToken`), the logs in Loki through Grafana's data source proxy (`logs.py`), dashboards deployed as provisioning files (`dashboards.py`), and annotations (`annotations.py`) |
-| `python/facetMcp` | The front Claude Code starts (`front.py`, run by `python -m facetMcp`), and the worker it runs (`worker.py`): the `facet` MCP server (`server.py`) and its SonicWall, Zabbix and Grafana tools (`sonicwallTools.py`, `zabbixTools.py`, `grafanaTools.py`) |
+| `python/mediaClient` | HTTPS sessions to the media apps with their credentials from OpenBao (`api.py`), and qBittorrent (`qbittorrent.py`), Radarr, Sonarr and Prowlarr (`arr.py`) and Plex (`plex.py`) |
+| `python/facetMcp` | The front Claude Code starts (`front.py`, run by `python -m facetMcp`), and the worker it runs (`worker.py`): the `facet` MCP server (`server.py`) and its SonicWall, Zabbix, Grafana and media tools (`sonicwallTools.py`, `zabbixTools.py`, `grafanaTools.py`, `qbittorrentTools.py`, `arrTools.py`, `plexTools.py`) |
 
 ## Tools
 
@@ -28,7 +30,8 @@ prefixed tools: the SonicWall (`sonicwall*`), Zabbix (`zabbix*`) and Grafana (`g
 | `enrollHost` | Gives Claude its own account on a host, using the owner's stored login once |
 | `reloadFacet` | Restarts facet on the code now on disk and returns the tools added, removed and changed |
 
-The SonicWall's tools are under [SonicWall](#sonicwall), Zabbix's under [Zabbix](#zabbix), Grafana's under [Grafana](#grafana).
+The SonicWall's tools are under [SonicWall](#sonicwall), Zabbix's under [Zabbix](#zabbix), Grafana's under [Grafana](#grafana),
+and the media apps' under [Media stack](#media-stack).
 
 ## HPE 1920 switches (`os: comware`)
 
@@ -194,7 +197,7 @@ The lab's own details are not in this repository. `%LOCALAPPDATA%\facet\settings
 | File | Holds |
 |---|---|
 | `inventory.yaml` | the hosts, in the format below |
-| `services.yaml` | the addresses of the services facet and ammolite use: OpenBao, Zabbix (URL and login path), Grafana (URL, provisioning host and dashboard folder), the SonicWall, and the ammolite site |
+| `services.yaml` | the addresses of the services facet and ammolite use: OpenBao, Zabbix (URL and login path), Grafana (URL, provisioning host and dashboard folder), the SonicWall, the ammolite site, and qBittorrent, Radarr, Sonarr, Prowlarr and Plex (each its URL and the OpenBao path of its credential) |
 
 `labExample/`, beside this README, is a lab folder with invented hosts. A missing settings file, lab folder, file, or
 field is an error that names it; facet does not start without them. On the owner's machines the lab folder is `lab/`
@@ -392,6 +395,70 @@ dashboard is edited in the repo file, not re-exported.
 A log query given to `grafanaQueryLogMetrics`, or a metric query given to `grafanaQueryLogs`, is refused and names the
 other tool. Times in every facet tool that takes a range (`zabbixGetHistory` too) are an ISO 8601 time with its offset
 or a duration back from now (`15m`, `6h`, `7d`, `2w`); `end` defaults to now.
+
+## Media stack
+
+The `qbittorrent*`, `radarr*`, `sonarr*`, `prowlarr*`, `arr*` and `plex*` tools work on the media server's apps
+through their own web APIs over HTTPS, at the addresses `services.yaml` gives (qBittorrent and the arrs behind
+magnetite's nginx reverse proxy, Plex on its own port), never over SSH. Each takes its credential from the OpenBao path
+`services.yaml` names beside its address: qBittorrent's Web UI login (`username`, `password`), each arr's `apiKey`, and
+the Plex server owner's `token`. Nothing a tool returns carries one: download client settings leave out passwords,
+qBittorrent's preferences leave out every password, and Prowlarr's search results leave out download links, which
+carry its key.
+
+### qBittorrent
+
+| Tool | Does |
+|---|---|
+| `qbittorrentListTorrents` | Torrents with hash, state, progress, ratio, sizes, seeds and peers, times and paths; by state filter, category (`""` for none), tag or part of the name |
+| `qbittorrentTorrentDetails` | One torrent with its files, trackers, seeding time and share limits |
+| `qbittorrentAddTorrents` | Adds magnet links or torrent URLs, optionally into an existing category, a save path and tags, or stopped |
+| `qbittorrentDeleteTorrents` | Deletes torrents, with or without their files, and waits until qBittorrent drops them; one unknown hash and nothing is deleted |
+| `qbittorrentStopTorrents`, `qbittorrentStartTorrents` | Stops or starts torrents |
+| `qbittorrentRecheckTorrents`, `qbittorrentReannounceTorrents` | Rechecks downloaded data, or announces to the trackers now |
+| `qbittorrentSetCategory` | Moves torrents into an existing category |
+| `qbittorrentSetShareLimits` | Ratio, seeding and inactive seeding limits per torrent (-2 global, -1 none) |
+| `qbittorrentListCategories`, `qbittorrentCreateCategory` | Categories and their save paths; a new one |
+| `qbittorrentTransferInfo` | Version, connection status, speeds, totals, global ratio, free space, DHT nodes, listening port and interface |
+| `qbittorrentGetPreferences`, `qbittorrentSetPreferences` | Preferences without passwords; changes read back. The Web UI's login and access settings (`web_ui_*`, `bypass_*`, passwords) are refused: a wrong value locks every client out |
+
+### Radarr, Sonarr and Prowlarr
+
+| Tool | Does |
+|---|---|
+| `arrSystemStatus` | Version and health checks of radarr, sonarr or prowlarr; for radarr and sonarr also disks and root folders |
+| `arrQueue`, `arrRemoveFromQueue` | What radarr or sonarr is downloading or waiting to import, with its messages; removing items, optionally from qBittorrent and the blocklist |
+| `arrHistory` | Grabs, imports (with imported and source paths), failures and deletions, newest first; by download (torrent hash) or event type |
+| `arrSearchMissing` | Searches for every monitored missing film or episode |
+| `arrRunCommand`, `arrCommandStatus` | Any command by name with its options, waiting up to 2 minutes; a command's status |
+| `arrManualImportPreview`, `arrManualImport` | The files in a folder the app would import and what it matched them to; importing chosen files to chosen episodes or film, with quality, languages, release group and download taken from the app's own preview |
+| `arrDownloadClients` | Download clients and their settings, without passwords |
+| `radarrListMovies`, `radarrMovieDetails` | Films with IDs, monitored, file and quality, path, size and profile; narrowed by title, missing or monitored; one film with its history |
+| `radarrLookupMovie`, `radarrAddMovie` | Films to add by title or ID; adding one by TMDB ID (root folder and profile named unless there is exactly one of each) |
+| `radarrSetMoviesMonitored`, `radarrSearchMovies`, `radarrDeleteMovie` | Monitoring, searching, and removing a film, optionally with its files |
+| `sonarrListSeries`, `sonarrSeriesDetails` | Series with episode files against wanted and total; narrowed by title, monitored or incomplete; one series by season |
+| `sonarrListEpisodes`, `sonarrMissingEpisodes` | A series' episodes in Sonarr's numbering with their files; every monitored aired episode without a file |
+| `sonarrLookupSeries`, `sonarrAddSeries` | Series to add by title or ID; adding one by TVDB ID |
+| `sonarrSearch` | Searches a series, a season or particular episodes |
+| `sonarrSetEpisodesMonitored`, `sonarrSetSeriesMonitored`, `sonarrDeleteSeries` | Monitoring episodes or series, and removing a series, optionally with its files |
+| `prowlarrListIndexers`, `prowlarrSetIndexerEnabled`, `prowlarrTestIndexers` | Indexers with their failures; enabling and disabling one; testing them all |
+| `prowlarrSearch`, `prowlarrGrab` | Searching the indexers, most seeded first; sending a result to the download client |
+| `prowlarrApplications` | The apps Prowlarr syncs its indexers to |
+
+### Plex
+
+| Tool | Does |
+|---|---|
+| `plexServerStatus` | Name, version, sign-in, transcode sessions and running scans |
+| `plexListLibraries` | Libraries with type, agent, folders, item count and last scan |
+| `plexSearch`, `plexRecentlyAdded` | Items by title; what was added last, across libraries or in one |
+| `plexShowEpisodes` | A show's episodes as Plex numbers them, in its ordering, with each episode's files and the show's TMDB, TVDB and IMDb IDs |
+| `plexSetShowOrdering` | The episode order a show follows: `libraryDefault`, `tmdbAiring`, `tvdbAired`, `tvdbDVD` or `tvdbAbsolute` |
+| `plexRefreshLibrary`, `plexRefreshMetadata` | Scans a library or one folder of it; refreshes an item's metadata |
+| `plexNowPlaying` | What is playing, by whom, where, how far in, and whether it is transcoded |
+
+Plex's numbering of a show can differ from Sonarr's (aired, DVD or absolute order, from TheTVDB or The Movie
+Database). Files imported for a show are numbered the way `plexShowEpisodes` shows it, which is what people watch.
 
 ## Secrets: OpenBao
 
