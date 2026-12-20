@@ -20,6 +20,7 @@ its README.
 | [`comfyui`](comfyui/README.md) | `comfyui` | Runs a local ComfyUI portable on the GPU, bound to 127.0.0.1, and keeps the install matched to a pinned version and models. Makes images from text and references and finishes them into game-ready icons, fitted cutouts and exact-size exports through purpose-built tools, with a logged `runWorkflow` fallback. |
 | [`elevenlabs`](elevenlabs/README.md) | `elevenlabs` | ElevenLabs' own MCP server (speech, transcription, sound effects, voices, music), started by a small launcher so that its API key comes from OpenBao and nothing but the protocol reaches stdout. |
 | [`ad`](ad/README.md) | `ad` | The lab's certificate authority over WinRM as Claude's account: every issued certificate as expired, expiring or ok, with the authority's own certificates, its CRLs and requests waiting for approval. Active Directory comes next. |
+| [`reelwright`](reelwright/README.md) | `reelwright` | A video editor for Claude. The edit is data in the video project's own folder: a source library of clips measured with ffmpeg and never modified, each analysed for black, frozen and glitching frames and for shot changes, and a map of the song's beats and bars. Review tools turn any moment into a picture (a frame grab, a contact sheet, a strip of consecutive frames, several takes side by side, the song's waveform with its beats), each frame checked to be the one asked for. Media is named by root and path, so a project holds no folder of one machine. |
 
 Three more servers live in the repositories whose code they drive:
 
