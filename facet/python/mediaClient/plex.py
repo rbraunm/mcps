@@ -1,4 +1,6 @@
 """Plex Media Server's API, with the server owner's token OpenBao holds."""
+import re
+
 from mediaClient.api import MediaError, WebSession, fromEpoch, requireChoice, secretField, serviceAddress
 
 # Plex's names for a show's episode order: tmdbAiring is The Movie Database's aired order, the rest TheTVDB's.
@@ -80,11 +82,14 @@ def showEpisodes(session, ratingKey):
 
 
 def setShowOrdering(session, ratingKey, ordering):
-  requireChoice("ordering", ordering, tuple(showOrderings))
+  """ordering is one of showOrderings, or an id plexEpisodeOrderings lists for the show (a tmdbGroup-..., plexDvd)."""
+  if ordering not in showOrderings and not re.fullmatch(r"tmdbGroup-[0-9a-f]+|plex[A-Z][A-Za-z]+", ordering or ""):
+    raise ValueError(f"ordering is one of {', '.join(showOrderings)} or an ordering id the show offers, got {ordering!r}")
+  value = showOrderings.get(ordering, ordering)
   show(session, ratingKey)
-  session.send("PUT", f"/library/metadata/{ratingKey}/prefs", {"showOrdering": showOrderings[ordering]})
+  session.send("PUT", f"/library/metadata/{ratingKey}/prefs", {"showOrdering": value})
   after = show(session, ratingKey)
-  if after.get("showOrdering", "") != showOrderings[ordering]:
+  if after.get("showOrdering", "") != value:
     raise MediaError(f"Plex kept the ordering {after.get('showOrdering', '')!r}")
   return {"ratingKey": ratingKey, "title": after["title"], "ordering": ordering}
 

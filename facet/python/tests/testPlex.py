@@ -50,6 +50,12 @@ class PlexTests(unittest.TestCase):
     self.assertEqual([request["query"] for request in standIn.requests if request["method"] == "PUT"],
       [{"showOrdering": "tmdbAiring"}])
 
+  def testANamedGroupOrderingIsSentAsItsOwnID(self):
+    standIn, session = self.standIn()
+    plex.setShowOrdering(session, "10", "tmdbGroup-6ad148cdd29c8c04fae9b834")
+    self.assertEqual([request["query"] for request in standIn.requests if request["method"] == "PUT"],
+      [{"showOrdering": "tmdbGroup-6ad148cdd29c8c04fae9b834"}])
+
   def testAnUnknownOrderingIsRefusedBeforeAsking(self):
     standIn, session = self.standIn()
     with self.assertRaisesRegex(ValueError, "ordering is one of libraryDefault, tmdbAiring"):

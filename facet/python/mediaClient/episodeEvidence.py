@@ -6,7 +6,7 @@ import json
 import shlex
 
 timeoutSeconds = 1500
-probeBudgetSeconds = 1200
+probeBudgetSeconds = 900
 
 probe = r'''
 import concurrent.futures, hashlib, json, os, re, subprocess, sys, time
@@ -89,11 +89,18 @@ def evidence(path):
   return result
 
 def still(url):
+  cached = os.path.join(cacheDirectory, "still-" + hashlib.sha1(("v2|" + url).encode()).hexdigest())
+  if os.path.exists(cached):
+    with open(cached, encoding="utf-8") as handle:
+      return handle.read() or None
   answer = run(["curl", "-fsSL", "--max-time", "60", url], timeout=90)
   if answer.returncode != 0 or not answer.stdout:
     return None
-  return differenceHash(run(["ffmpeg", "-v", "error", "-i", "-", "-vf", "scale=64:48,format=gray", "-f", "rawvideo", "-"],
+  digest = differenceHash(run(["ffmpeg", "-v", "error", "-i", "-", "-vf", "scale=64:48,format=gray", "-f", "rawvideo", "-"],
     timeout=60, data=answer.stdout).stdout)
+  with open(cached, "w", encoding="utf-8") as handle:
+    handle.write(digest or "")
+  return digest
 
 files = [request["folder"]] if os.path.isfile(request["folder"]) else []
 for root, folders, names in os.walk(request["folder"]):

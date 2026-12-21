@@ -11,6 +11,7 @@ is it its just know let like look make me more my no not now of off oh okay on o
 say see she so some something tell than that the their them then there these they thing think this those through time to
 too up us very want was way we well were what when where which who why will with would yeah yes you your""".split())
 titleMentionBonus = 0.25
+notedNameBonus = 0.35
 mentionWindow = (0.1, 0.85)
 visualRange = 20
 confidentMargin = 0.15
@@ -35,7 +36,7 @@ def textScores(subtitles, episodes):
   """{fileIndex: {episodeIndex: score}} for files with subtitles: the weight of the episode's own words found in the
   file (rare across episodes and across files weighs more), scaled to the file's best, plus a bonus when the
   episode's title is said."""
-  episodeWords = [set(words(episode["title"] + " " + episode["summary"])) for episode in episodes]
+  episodeWords = [set(words(" ".join([episode["title"], episode["summary"], *episode.get("notes", [])]))) for episode in episodes]
   fileWords = {index: collections.Counter(words(text)) for index, text in subtitles.items()}
   episodeFrequency = collections.Counter(word for vocabulary in episodeWords for word in vocabulary)
   fileFrequency = collections.Counter(word for counts in fileWords.values() for word in counts)
@@ -50,7 +51,8 @@ def textScores(subtitles, episodes):
     best = max(raw.values(), default=0) or 1
     scores[index] = {}
     for episodeIndex, value in raw.items():
-      scores[index][episodeIndex] = value / best + (titleMentionBonus if titleSaid(episodes[episodeIndex]["title"], spoken) else 0)
+      scores[index][episodeIndex] = (value / best + (titleMentionBonus if titleSaid(episodes[episodeIndex]["title"], spoken) else 0)
+        + (notedNameBonus if notedNameSaid(episodes[episodeIndex].get("notes", []), spoken) else 0))
   return scores
 
 
@@ -68,6 +70,12 @@ def titleSaid(title, spoken):
       return True
     position = padded.find(f" {title} ", position + 1)
   return False
+
+
+def notedNameSaid(notes, spoken):
+  """Whether a name noted for the episode from elsewhere (the bar, the place) is said anywhere in the file."""
+  padded = f" {spoken} "
+  return any(len(name) >= 6 and f" {name} " in padded for name in (normalized(note) for note in notes))
 
 
 def fileNumber(path):

@@ -53,8 +53,9 @@ def register(server):
 
   @server.tool()
   def plexSetShowOrdering(ratingKey: str, ordering: str) -> dict:
-    """Sets the episode order Plex shows a show in: libraryDefault, tmdbAiring, tvdbAired, tvdbDVD or tvdbAbsolute;
-    read back. Refresh the show's metadata afterwards for its episodes to follow."""
+    """Sets the episode order Plex shows a show in: libraryDefault, tmdbAiring, tvdbAired, tvdbDVD, tvdbAbsolute, or
+    another ordering id plexEpisodeOrderings lists for the show (tmdbGroup-..., plexDvd); read back. Refresh the show's
+    metadata afterwards for its episodes to follow."""
     return withPlex(lambda session: plex.setShowOrdering(session, ratingKey, ordering))
 
   @server.tool()

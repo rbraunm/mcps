@@ -46,6 +46,14 @@ class TestIdentify(unittest.TestCase):
     self.assertEqual([(result["episode"]["episode"], result["fileNameAgrees"], result["basis"]) for result in results],
       [(2, False, "subtitles"), (1, False, "subtitles")])
 
+  def testANotedBarNameSaidInTheFileDecidesBetweenVagueSummaries(self):
+    episodes = [{**episode(3, 3, "Bro's Got to Geaux!", "Jon schools the owner of a beat-up college bar."), "notes": ["Bourbon Street Bar"]},
+      {**episode(9, 27, "Bar Guy", "Jon heads to rescue a family bar that is off the mark."), "notes": ["Daiquiri Shack"]}]
+    files = [video("/a/x.mkv", "welcome to the bourbon street bar where the owner keeps losing money on the bar"),
+      video("/a/y.mkv", "the daiquiri shack is losing money and the family bar needs help")]
+    results = episodeMatch.identify(files, episodes, {})
+    self.assertEqual([result["episode"]["episode"] for result in results], [3, 27])
+
   def testFramesDecideWhereThereAreNoSubtitles(self):
     episodes = [episode(1, 1, "One", "first"), episode(1, 2, "Two", "second")]
     files = [video("/a/x.mkv", None, ["00ff00ff00ff00ff"]), video("/a/y.mkv", None, ["ffffffff00000000"])]

@@ -47,7 +47,7 @@ def register(server, hostConnection, hostFailures):
 
   @server.tool()
   def mediaIdentifyEpisodes(folder: str, tvdbID: int, ordering: str = "tmdbAiring", seasons: list[int] | None = None,
-      frames: int = 48) -> dict:
+      frames: int = 48, episodeNotes: dict[str, list[str]] | None = None) -> dict:
     """Which episode the video at folder, or each video under it (on the media host), is, among the show's episodes in ordering (optionally
     only seasons), judged by content: the file's text subtitles against each episode's title and summary, and frames
     spread through the file (frames per file) against each episode's still. Every file gets a different episode; files
@@ -55,6 +55,8 @@ def register(server, hostConnection, hostFailures):
 
     Each file comes back with its episode, score (0 to 1 and more when the title is said), textScore and visualScore,
     the runner-up, whether the episode is the file's own best, the basis (subtitles, frames or both) and confident.
+    episodeNotes adds names known from elsewhere for an episode, keyed "S03E07" in ordering's numbering (a reality
+    show's bar or venue, a place): they count as the episode's words, and one said in the file counts strongly.
     Files without text subtitles are judged by frames alone, which is weaker. Evidence is cached on the host, so a
     folder the call could not finish in time (remaining) is finished by calling again."""
     def identify(session):
@@ -63,6 +65,13 @@ def register(server, hostConnection, hostFailures):
         if episode["season"] and (not seasons or episode["season"] in seasons)]
       if not episodes:
         raise MediaError(f"{show['title']} has no episodes in {ordering} for seasons {seasons}")
+      known = {f"S{episode['season']:02}E{episode['episode']:02}": episode for episode in episodes}
+      for key, names in (episodeNotes or {}).items():
+        if key not in known:
+          raise MediaError(f"episodeNotes names {key}, which is not one of the episodes to choose from")
+        if not isinstance(names, list) or not all(isinstance(name, str) and name for name in names):
+          raise ValueError(f"episodeNotes[{key}] is a list of names")
+        known[key]["notes"] = names
       stills = {str(index): episode["still"] for index, episode in enumerate(episodes) if episode["still"]}
       try:
         evidence = episodeEvidence.gather(hostConnection(mediaHost()), folder, stills, frames)
