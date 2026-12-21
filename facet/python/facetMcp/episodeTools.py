@@ -48,9 +48,10 @@ def register(server, hostConnection, hostFailures):
   @server.tool()
   def mediaIdentifyEpisodes(folder: str, tvdbID: int, ordering: str = "tmdbAiring", seasons: list[int] | None = None,
       frames: int = 48) -> dict:
-    """Which episode each video under folder (on the media host) is, among the show's episodes in ordering (optionally
+    """Which episode the video at folder, or each video under it (on the media host), is, among the show's episodes in ordering (optionally
     only seasons), judged by content: the file's text subtitles against each episode's title and summary, and frames
-    spread through the file (frames per file) against each episode's still. Every file gets a different episode.
+    spread through the file (frames per file) against each episode's still. Every file gets a different episode; files
+    beyond the episodes to choose from (extras, duplicates) get none, with their best guess.
 
     Each file comes back with its episode, score (0 to 1 and more when the title is said), textScore and visualScore,
     the runner-up, whether the episode is the file's own best, the basis (subtitles, frames or both) and confident.
@@ -70,9 +71,6 @@ def register(server, hostConnection, hostFailures):
       if not evidence["files"]:
         return {"show": show["title"], "ordering": ordering, "files": [], "remaining": evidence["remaining"],
           "failed": evidence["failed"]}
-      if len(evidence["files"]) > len(episodes):
-        raise MediaError(f"{len(evidence['files'])} videos but only {len(episodes)} episodes to choose from; narrow the "
-          "folder or widen seasons")
       stillHashes = {int(key): value for key, value in evidence["stills"].items() if value}
       results = episodeMatch.identify(evidence["files"], episodes, stillHashes)
       return {"show": show["title"], "ordering": ordering, "candidates": len(episodes), "files": results,

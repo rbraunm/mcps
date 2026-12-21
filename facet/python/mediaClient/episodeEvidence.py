@@ -95,7 +95,7 @@ def still(url):
   return differenceHash(run(["ffmpeg", "-v", "error", "-i", "-", "-vf", "scale=64:48,format=gray", "-f", "rawvideo", "-"],
     timeout=60, data=answer.stdout).stdout)
 
-files = []
+files = [request["folder"]] if os.path.isfile(request["folder"]) else []
 for root, folders, names in os.walk(request["folder"]):
   folders.sort()
   files += [os.path.join(root, name) for name in sorted(names) if name.lower().endswith(videoTypes)]
@@ -124,7 +124,7 @@ class EvidenceError(Exception):
 
 
 def gather(connection, folder, stills, frames=48):
-  """Evidence for every video under folder on the host, and the difference hash of each still {key: url}."""
+  """Evidence for the video at folder, or every video under it, on the host, and the difference hash of each still {key: url}."""
   if not folder.startswith("/"):
     raise ValueError(f"folder is an absolute path on the media host, got {folder!r}")
   if not 4 <= frames <= 120:

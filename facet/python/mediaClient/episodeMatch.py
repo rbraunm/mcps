@@ -14,6 +14,8 @@ titleMentionBonus = 0.25
 mentionWindow = (0.1, 0.85)
 visualRange = 20
 confidentMargin = 0.15
+framesOnlyScore = 0.6
+framesOnlyMargin = 0.3
 fileNumberWeight = 0.08
 
 
@@ -90,7 +92,8 @@ def visualScores(frameHashes, stillHashes):
 
 
 def assign(scores, fileCount, episodeCount):
-  """The best total assignment of files to distinct episodes (Hungarian method); {fileIndex: episodeIndex}."""
+  """The best total assignment of files to distinct episodes (Hungarian method); {fileIndex: episodeIndex}. An
+  episodeCount past the real episodes gives spare columns that score nothing, for files that are no episode."""
   if fileCount > episodeCount:
     raise ValueError(f"{fileCount} files cannot each be a different one of {episodeCount} episodes")
   infinity = float("inf")
@@ -150,11 +153,16 @@ def identify(files, episodes, stillHashes):
   withNumbers = {index: {episodeIndex: value + (fileNumberWeight if fileNumber(files[index]["path"])
     == (episodes[episodeIndex]["season"], episodes[episodeIndex]["episode"]) else 0)
     for episodeIndex, value in row.items()} for index, row in combined.items()}
-  chosen = assign(withNumbers, len(files), len(episodes))
+  # More files than episodes (an extra, a trailer, a duplicate): the spare files are left without an episode.
+  chosen = assign(withNumbers, len(files), max(len(episodes), len(files)))
   results = []
   for index, entry in enumerate(files):
     ranked = sorted(combined[index].items(), key=lambda item: -item[1])
     episodeIndex = chosen[index]
+    if episodeIndex >= len(episodes):
+      results.append({"path": entry["path"], "episode": None, "score": 0.0, "bestGuess": label(episodes[ranked[0][0]]),
+        "bestGuessScore": round(ranked[0][1], 3), "confident": False, "fileNameAgrees": False})
+      continue
     score = combined[index][episodeIndex]
     runnerUp = next(((other, value) for other, value in ranked if other != episodeIndex), (None, 0.0))
     basis = ("subtitles and frames" if index in text and visual.get(index) else "subtitles" if index in text
@@ -164,8 +172,17 @@ def identify(files, episodes, stillHashes):
       "runnerUp": label(episodes[runnerUp[0]]) if runnerUp[0] is not None else None, "runnerUpScore": round(runnerUp[1], 3),
       "bestForFile": ranked[0][0] == episodeIndex, "basis": basis,
       "fileNameAgrees": fileNumber(entry["path"]) == (episodes[episodeIndex]["season"], episodes[episodeIndex]["episode"]),
-      "confident": basis != "nothing" and ranked[0][0] == episodeIndex and score - runnerUp[1] >= confidentMargin})
+      "confident": confident(basis, ranked[0][0] == episodeIndex, score, score - runnerUp[1])})
   return results
+
+
+def confident(basis, isBest, score, margin):
+  """Frames alone mislead more than words (a sample, a recap, a shared set), so they need a near match and a clear lead."""
+  if basis == "nothing" or not isBest:
+    return False
+  if basis == "frames":
+    return score >= framesOnlyScore and margin >= framesOnlyMargin
+  return margin >= confidentMargin
 
 
 def label(episode):
