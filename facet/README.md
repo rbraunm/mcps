@@ -454,6 +454,7 @@ carry its key.
 | `plexSearch`, `plexRecentlyAdded` | Items by title; what was added last, across libraries or in one |
 | `plexShowEpisodes` | A show's episodes as Plex numbers them, in its ordering, with each episode's files and the show's TMDB, TVDB and IMDb IDs |
 | `plexSetShowOrdering` | The episode order a show follows: `libraryDefault`, `tmdbAiring`, `tvdbAired`, `tvdbDVD` or `tvdbAbsolute` |
+| `plexEditEpisode` | An episode's own title, summary, air date and picture, locked so a refresh keeps them; for one Plex's list has no entry for |
 | `plexRefreshLibrary`, `plexRefreshMetadata` | Scans a library or one folder of it; refreshes an item's metadata |
 | `plexNowPlaying` | What is playing, by whom, where, how far in, and whether it is transcoded |
 
