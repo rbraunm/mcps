@@ -460,6 +460,22 @@ carry its key.
 Plex's numbering of a show can differ from Sonarr's (aired, DVD or absolute order, from TheTVDB or The Movie
 Database). Files imported for a show are numbered the way `plexShowEpisodes` shows it, which is what people watch.
 
+### Which episode a file is
+
+| Tool | Does |
+|---|---|
+| `plexEpisodeOrderings` | The episode lists Plex offers for a show by its TheTVDB ID (The Movie Database's aired order and its named groups, Plex's own, TheTVDB's deprecated ones), with their sizes; the show need not be in the library |
+| `plexOrderedEpisodes` | One of those lists as Plex would number it: season, episode, title, air date, summary |
+| `mediaIdentifyEpisodes` | Which episode each video in a folder on the media host is, judged by content: its text subtitles against each episode's title and summary, and frames spread through it against each episode's still. Every file gets a different episode, with a score, the runner-up and whether the match is confident |
+
+The lists come from Plex's own metadata service (`metadata.provider.plex.tv`), read with the Plex token. The evidence
+is gathered on the host the files are on (the one qBittorrent's address names) by a probe run with its `python3`,
+`ffmpeg` and `curl`: the English text subtitle stream, and a 64-bit difference hash of 48 frames, each trimmed of
+letterbox or pillarbox bars, compared with the same hash of each episode's still. Results are cached on the host per
+file, so a folder too large for one call is finished by calling again. A title said in the body of a file counts; one
+said only in its opening or closing is the recap or the teaser of a neighbour. The file's own number only breaks near
+ties, and `confident` is judged on content alone; a file that is not confident is looked at before it is named.
+
 ## Secrets: OpenBao
 
 Claude's secrets live in OpenBao (at the address `services.yaml` gives, KV v2 at `secret/`). `facetClient.secretStore` logs in with this

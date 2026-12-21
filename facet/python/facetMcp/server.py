@@ -25,7 +25,7 @@ from facetClient.sshConnection import ConnectionFailure, SSHConnection
 from facetClient.windowsEnrollment import WindowsEnrollmentError
 from facetClient.windowsJobs import WindowsJobs
 from facetClient.winrmConnection import WindowsCommandError, WinRMConnection
-from facetMcp import arrTools, grafanaTools, plexTools, qbittorrentTools, sonicwallTools, webTools, zabbixTools
+from facetMcp import arrTools, episodeTools, grafanaTools, plexTools, qbittorrentTools, sonicwallTools, webTools, zabbixTools
 
 maximumWaitSeconds = 1500
 defaultOutputLimit = 16384
@@ -62,7 +62,8 @@ server = MCPServer(name="facet", instructions=(
   "SSH; Windows hosts run PowerShell 5.1 over WinRM; HPE 1920 switches take Comware command lines over SSH. A host "
   "missing from the inventory may be a Proxmox guest: check Proxmox before asking the owner. "
   f"{sonicwallTools.instructions} {zabbixTools.instructions} {grafanaTools.instructions} "
-  f"{webTools.instructions} {qbittorrentTools.instructions} {arrTools.instructions} {plexTools.instructions}"))
+  f"{webTools.instructions} {qbittorrentTools.instructions} {arrTools.instructions} {plexTools.instructions} "
+  f"{episodeTools.instructions}"))
 
 
 def inventory():
@@ -400,3 +401,4 @@ webTools.register(server)
 qbittorrentTools.register(server)
 arrTools.register(server)
 plexTools.register(server)
+episodeTools.register(server, lambda name: connectionTo(resolveHost(name)), hostFailures)
