@@ -26,7 +26,7 @@ class WebSession:
     self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=sslContext or ssl.create_default_context()),
       urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-  def send(self, method, path, query=None, body=None, form=None, headers=None):
+  def send(self, method, path, query=None, body=None, form=None, headers=None, content=None):
     target = self.url + path + ("?" + urllib.parse.urlencode(query, doseq=True) if query else "")
     allHeaders = {"Accept": "application/json", **self.headers, **(headers or {})}
     data = None
@@ -36,6 +36,9 @@ class WebSession:
     elif form is not None:
       data = urllib.parse.urlencode(form, doseq=True).encode()
       allHeaders["Content-Type"] = "application/x-www-form-urlencoded"
+    elif content is not None:
+      data = content
+      allHeaders.setdefault("Content-Type", "application/octet-stream")
     request = urllib.request.Request(target, data, allHeaders, method=method)
     try:
       with self.opener.open(request, timeout=requestTimeoutSeconds) as response:

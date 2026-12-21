@@ -112,14 +112,16 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
   pending = {pool.submit(evidence, path): path for path in files}
   for future in concurrent.futures.as_completed(pending):
     path = pending[future]
-    if time.monotonic() - started > request["budgetSeconds"]:
+    if future.cancelled():
       output["remaining"].append(path)
-      future.cancel()
       continue
     try:
       output["files"].append(future.result())
     except Exception as error:
       output["failed"].append({"path": path, "error": str(error)[:300]})
+    if time.monotonic() - started > request["budgetSeconds"]:
+      for waiting in pending:
+        waiting.cancel()
   output["stills"] = {key: future.result() for key, future in stills.items()}
 output["files"].sort(key=lambda entry: entry["path"])
 json.dump(output, sys.stdout)

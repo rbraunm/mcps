@@ -1,4 +1,6 @@
 """facet's Plex tools: the media server's libraries, shows and playback, through Plex's API."""
+import pathlib
+
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient import labSettings
@@ -57,6 +59,20 @@ def register(server):
     another ordering id plexEpisodeOrderings lists for the show (tmdbGroup-..., plexDvd); read back. Refresh the show's
     metadata afterwards for its episodes to follow."""
     return withPlex(lambda session: plex.setShowOrdering(session, ratingKey, ordering))
+
+  @server.tool()
+  def plexEditEpisode(ratingKey: str, title: str | None = None, summary: str | None = None, aired: str | None = None,
+      picturePath: str | None = None) -> dict:
+    """Gives an episode its own title, summary, air date (YYYY-MM-DD) and picture (a JPEG or PNG file on this
+    workstation), locked so a refresh keeps them; read back. For an episode Plex's list has no entry for, such as a
+    special numbered by hand, which Plex would otherwise call "Episode 1"."""
+    def edit(session):
+      picture = pathlib.Path(picturePath).read_bytes() if picturePath else None
+      return plex.editEpisode(session, ratingKey, title, summary, aired, picture)
+    try:
+      return withPlex(edit)
+    except OSError as error:
+      raise ToolError(f"cannot read {picturePath}: {error}") from error
 
   @server.tool()
   def plexRefreshLibrary(libraryKey: str, path: str | None = None) -> dict:

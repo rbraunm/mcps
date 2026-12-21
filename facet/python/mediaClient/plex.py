@@ -83,7 +83,7 @@ def showEpisodes(session, ratingKey):
 
 def setShowOrdering(session, ratingKey, ordering):
   """ordering is one of showOrderings, or an id plexEpisodeOrderings lists for the show (a tmdbGroup-..., plexDvd)."""
-  if ordering not in showOrderings and not re.fullmatch(r"tmdbGroup-[0-9a-f]+|plex[A-Z][A-Za-z]+", ordering or ""):
+  if ordering not in showOrderings and not re.fullmatch(r"tmdbGroup-[0-9a-f]+|(plex|tvdb)[A-Z][A-Za-z]+", ordering or ""):
     raise ValueError(f"ordering is one of {', '.join(showOrderings)} or an ordering id the show offers, got {ordering!r}")
   value = showOrderings.get(ordering, ordering)
   show(session, ratingKey)
@@ -100,6 +100,41 @@ def refreshLibrary(session, libraryKey, path=None):
     raise MediaError(f"Plex has no library {libraryKey}; there are {', '.join(sorted(keys))}")
   session.send("GET", f"/library/sections/{libraryKey}/refresh", {"path": path} if path else None)
   return {"library": str(libraryKey), "path": path, "scanning": True}
+
+
+def editEpisode(session, ratingKey, title=None, summary=None, aired=None, picture=None):
+  """Gives an episode its own title, summary, air date (YYYY-MM-DD) and picture (JPEG or PNG bytes), locked so that a
+  refresh keeps them; read back."""
+  values = {name: value for name, value in (("title", title), ("summary", summary), ("originallyAvailableAt", aired)) if value is not None}
+  if not values and picture is None:
+    raise ValueError("give a title, a summary, an air date or a picture")
+  if any(not isinstance(value, str) or not value.strip() for value in values.values()):
+    raise ValueError("a title, a summary and an air date are text, not empty")
+  if aired is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", aired):
+    raise ValueError(f"aired is a date like 2007-12-24, got {aired!r}")
+  if picture is not None and not picture.startswith((b"\xff\xd8\xff", b"\x89PNG")):
+    raise ValueError("the picture is a JPEG or PNG image")
+  def read():
+    items = container(session.get(f"/library/metadata/{ratingKey}")).get("Metadata", [])
+    if not items or items[0]["type"] != "episode":
+      raise MediaError(f"Plex item {ratingKey} is not an episode")
+    return items[0]
+  before = read()
+  if values:
+    query = {"type": 4, "id": ratingKey}
+    for name, value in values.items():
+      query.update({f"{name}.value": value, f"{name}.locked": 1})
+    session.send("PUT", f"/library/sections/{before['librarySectionID']}/all", query)
+  if picture is not None:
+    session.send("POST", f"/library/metadata/{ratingKey}/posters", content=picture)
+  after = read()
+  wrong = [name for name, value in values.items() if after.get(name) != value]
+  if wrong:
+    raise MediaError(f"Plex did not take the {', '.join(wrong)} of {ratingKey}")
+  if picture is not None and after.get("thumb") == before.get("thumb"):
+    raise MediaError(f"Plex did not take the picture of {ratingKey}")
+  return {"ratingKey": ratingKey, "show": after.get("grandparentTitle"), "season": after.get("parentIndex"), "episode": after.get("index"),
+    "title": after["title"], "aired": after.get("originallyAvailableAt"), "pictureChanged": picture is not None}
 
 
 def refreshMetadata(session, ratingKey):

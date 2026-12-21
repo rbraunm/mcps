@@ -28,8 +28,12 @@ class StandInMedia:
       def answer(self, method):
         parts = urllib.parse.urlsplit(self.path)
         length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length).decode() if length else ""
-        if self.headers.get("Content-Type", "").startswith("application/json"):
+        content = self.rfile.read(length) if length else b""
+        binary = self.headers.get("Content-Type") == "application/octet-stream"
+        raw = "" if binary else content.decode()
+        if binary:
+          body = content
+        elif self.headers.get("Content-Type", "").startswith("application/json"):
           body = json.loads(raw)
         else:
           body = {key: values[0] for key, values in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
