@@ -5,10 +5,11 @@ import bisect
 import os
 import tempfile
 
-from videoEdit import sourceColour
-from videoEdit.cutRender import CutRenderer, Profile, draftEncoding, finalEncoding, renderSize
+from videoEdit import cutRender, sourceColour
+from videoEdit.cutRender import CutRenderer, Profile, renderSize
 from videoEdit.exactTime import formatMilliseconds, formatTime
-from videoEdit.projectFiles import ProjectError, derivedFolder, reviewFolder
+from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, makingDerived, removeHalfMade,
+  rendersFolderName, reviewFolder)
 from videoEdit.sourceFrames import Clip, Tile, inRows, requireTileCount, writePicture
 from videoEdit.timelineModel import loadTimeline
 
@@ -47,19 +48,19 @@ def cutTiles(renderer, frames, tileWidth, folder):
   """(tiles showing frames of the cut, the shot each shows or None). The pieces that hold the frames are rendered
   or taken from the cache and joined into one file in folder, and the tiles are frames of that file."""
   timeline = renderer.timeline
-  profile = Profile(tileWidth, False, draftEncoding if tileWidth is not None else finalEncoding)
+  profile = Profile(tileWidth, False, "draft" if tileWidth is not None else "final", False)
   size = renderSize(timeline, profile)
   pieces = renderer.stretchPieces(0, timeline.length)
   firsts = [piece.first for piece in pieces]
   holding = [pieces[bisect.bisect_right(firsts, frame) - 1] for frame in frames]
-  rendered, _ = renderer.rendered(sorted(set(holding), key=lambda piece: piece.first), profile)
+  rendered, _, _ = renderer.rendered(sorted(set(holding), key=lambda piece: piece.first), profile)
   joined = os.path.join(folder, "pieces.mp4")
-  clip = Clip("the cut", joined, renderer.joined(rendered, joined, False), None, 0, sourceColour.outputColour(*size))
+  clip = Clip("the cut", joined, renderer.joined(rendered, joined, None), None, 0, sourceColour.outputColour(*size))
   place, framesBefore = {}, 0
   for piece, _ in rendered:
     place[piece] = framesBefore - piece.first
     framesBefore += piece.frames
-  shots = [piece.entry.shot if piece.entry else None for piece in holding]
+  shots = [piece.shot for piece in holding]
   return [Tile(clip, frame + place[piece], size, (shotLabel(shot), frameLabel(timeline, frame)))
     for frame, piece, shot in zip(frames, holding, shots)], shots
 
@@ -68,7 +69,7 @@ def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName):
   """Writes frames of the cut as one labelled picture, each tile in its (column, row) cell."""
   requireTileCount(len(frames), f"{len(frames)} frames")
   picture = os.path.join(reviewFolder(context.folder, "cut", name), fileName)
-  with tempfile.TemporaryDirectory() as folder:
+  with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
     tiles, shots = cutTiles(CutRenderer(context, timeline), frames, tileWidth, folder)
     cellWidth, cellHeight = writePicture(context.tools, tiles, cells, picture)
   return {"file": picture, "width": (max(column for column, _ in cells) + 1) * cellWidth,
@@ -82,7 +83,7 @@ def grabCutFrame(context, name, time, frame, width):
   found = cutFrame(timeline, time, frame)
   picture = os.path.join(reviewFolder(context.folder, "cut", name),
     f"frame{found:06d}{'' if width is None else f'w{width}'}.png")
-  with tempfile.TemporaryDirectory() as folder:
+  with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
     (tile,), (shot,) = cutTiles(CutRenderer(context, timeline), [found], width, folder)
     writePicture(context.tools, [Tile(tile.clip, tile.index, tile.size, ())], [(0, 0)], picture)
   return {"file": picture, "frame": found, "time": formatTime(timeline.timeOf(found)), "shot": shot,
@@ -136,8 +137,7 @@ def cutPointSheet(context, name, first, end, frames, rows, tileWidth):
     for frame in range(max(0, later.first - frames), min(timeline.length, later.first + frames))]
   result = cutPicture(context, timeline, name, [frame for frame, _ in placed], tileWidth, [cell for _, cell in placed],
     f"cuts{shown[0][1].first:06d}-{shown[-1][1].first:06d}-{frames}w{tileWidth}.png")
-  shotOf = lambda piece: piece.entry.shot if piece.entry else None
-  return {**result, "cuts": [{"row": row, "frame": later.first, "from": shotOf(earlier), "to": shotOf(later)}
+  return {**result, "cuts": [{"row": row, "frame": later.first, "from": earlier.shot, "to": later.shot}
     for row, (earlier, later) in enumerate(shown)], "cutsFollowing": len(following),
     "nextFirstFrame": following[0][1].first if following else None}
 
@@ -160,22 +160,45 @@ def cutContactSheet(context, name, columns, rows, first, end, tileWidth):
   return {**result, "shotsFollowing": len(following), "nextFirstFrame": following[0].first if following else None}
 
 
+def renderFile(projectFolder, name, isPreview, stretchOfCut):
+  """Where a render goes: a folder of its timeline's name, and in it a file named by what it is (the cut or a
+  preview) and, for a stretch, the stretch's first and last frame. No two renders share a file: a timeline's name
+  is its own folder, and the names inside are made of fixed words and numbers."""
+  kind = "preview" if isPreview else "cut"
+  fileName = f"{kind}.mp4" if stretchOfCut is None else f"{kind}.{stretchOfCut[0]}-{stretchOfCut[1] - 1}.mp4"
+  return os.path.join(derivedFolder(projectFolder, rendersFolderName, name), fileName)
+
+
 def renderCut(context, name, first, end, previewWidth):
   """Renders a stretch of the cut to a file in the project's renders folder: the final picture with every source
-  checked by its whole content, or with previewWidth a small draft with shot numbers and timecode burned in."""
+  checked by its whole content, or with previewWidth a small draft with shot numbers and timecode burned in.
+  Everything the render needs (every source, the song, room for the burn-in) is checked before a piece is made."""
   timeline = loadTimeline(context.folder, name)
   first, end = stretch(timeline, first, end)
   renderer = CutRenderer(context, timeline)
   isPreview = previewWidth is not None
-  profile = Profile(previewWidth, True, draftEncoding) if isPreview else Profile(None, False, finalEncoding)
-  rendered, madeNow = renderer.rendered(renderer.stretchPieces(first, end), profile, fullHash=not isPreview)
-  whole = (first, end) == (0, timeline.length)
-  fileName = name + (".preview" if isPreview else "") + ("" if whole else f".{first}-{end - 1}") + ".mp4"
-  output = os.path.join(derivedFolder(context.folder, "renders"), fileName)
-  renderer.joined(rendered, output, True, fullHash=not isPreview)
+  profile = Profile(previewWidth, True, "draft", False) if isPreview else Profile(None, False, "final", True)
   size = renderSize(timeline, profile)
+  pieces = renderer.stretchPieces(first, end)
+  if profile.burnIn:
+    cutRender.requireBurnInFits(timeline, profile, pieces)
+  output = renderFile(context.folder, name, isPreview, None if (first, end) == (0, timeline.length) else (first, end))
+  with makingDerived(context.folder):
+    song = renderer.checkedSong(profile.readWhole)
+    rendered, madeNow, failed = renderer.rendered(pieces, profile)
+    renderer.joined(rendered, output, None if song is None else renderer.soundFile(first, end, song,
+      profile.readWhole))
   return {"file": output, "firstFrame": first, "lastFrame": end - 1, "frames": end - first,
     "seconds": formatTime(timeline.timeOf(end - first)), "width": size[0], "height": size[1], "pieces": len(rendered),
-    "piecesRendered": madeNow, "piecesFromCache": len(rendered) - madeNow, "hasSound": context.song() is not None,
-    "shots": list(dict.fromkeys(piece.entry.shot for piece, _ in rendered if piece.entry is not None)),
+    "piecesRendered": madeNow, "piecesFromCache": len(rendered) - madeNow, "piecesThatFailedTheirProof": failed,
+    "hasSound": song is not None,
+    "shots": list(dict.fromkeys(piece.shot for piece, _ in rendered if piece.entry is not None)),
     "framesWithoutAShot": sum(piece.frames for piece, _ in rendered if piece.entry is None)}
+
+
+def pruneCache(context):
+  """Removes from the render cache what no render of a whole timeline, as the timelines stand, is joined from, and
+  what a stopped process left half made; refused while another call is making pictures or renders."""
+  with derivedAlone(context.folder, "prune the cache"):
+    halfMade = removeHalfMade(context.folder)
+    return {**cutRender.pruneCache(context), "halfMadeFilesRemoved": len(halfMade)}

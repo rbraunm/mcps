@@ -26,7 +26,8 @@ def setUpModule():
   beats = [Fraction(1, 2) + Fraction(beat, 2) for beat in range(39)]
   clicks = makeClickTrack(os.path.join(media.name, "steady.wav"), 48000, 20, beats, set(range(2, 39, 4)))
   mapped = tempfile.TemporaryDirectory()
-  songMap.mapSong(tools, roots, mapped.name, clicks, 4, None)
+  songMap.setSong(tools, roots, mapped.name, clicks, False)
+  songMap.mapSong(tools, roots, mapped.name, 4, None)
   songMap.changeSong(mapped.name, sections=[{"name": "intro", "start": "0", "end": "6"},
     {"name": "verse: it's 100% 'fine'", "start": "6", "end": "13.5"}])
 
@@ -54,7 +55,8 @@ class SongStripTests(unittest.TestCase):
 
   def testAStripOfMoreBeatsThanFitACommandLineIsDrawn(self):
     # A beat every 10 ms: 1950 ticks, whose filter graph is several times the 32,767 characters of a command line.
-    songMap.changeSong(self.project, beats=[f"{beat}/100" for beat in range(50, 2000)], bars=[], sections=[])
+    songMap.changeBeatMap(self.project, beats=[f"{beat}/100" for beat in range(50, 2000)], bars=[])
+    songMap.changeSong(self.project, sections=[])
     result = self.strip(width=4000)
     markers = result["rows"][0]["markers"]
     self.assertEqual((len(markers), markers[0], markers[-1]), (1950, {"kind": "beat", "time": "0.5", "x": 100},

@@ -79,6 +79,22 @@ def barPhaseAccents(samples, beatFrames, beatsPerBar):
   return accents
 
 
+def beatsOnOnsets(envelope, beats, stretchStart, stretchEnd):
+  """The tracked beats from the first to the last that stands on an onset: one whose onset is over half as strong
+  as the median of the beats inside the stretch. The tracker lays beats on through silence, and those before the
+  first and after the last onset are no beats. librosa's own rule for dropping them measures every beat against
+  the root mean square of all, which a single onset far above the rest raises until no other beat passes: sound
+  that starts out of silence on the song's first sample is such an onset, and a song of faint clicks over noise
+  lost all its beats to it. The median does not move for one beat."""
+  strengths = numpy.array([envelope[max(0, beat - accentReachFrames):beat + accentReachFrames + 1].max()
+    for beat in beats])
+  inside = strengths[(beats >= stretchStart) & (beats < stretchEnd)]
+  if not len(inside):
+    return beats[:0]
+  standing = numpy.flatnonzero(strengths > numpy.median(inside) / 2)
+  return beats[standing[0]:standing[-1] + 1] if len(standing) else beats[:0]
+
+
 def analyse(tools, path, stream, duration, beatsPerBar, tempo, start, end):
   """Beat times of the song from start up to end (its end when None), in seconds on the 10 ms grid, with the tempo
   they were tracked at and the evidence for tempo and bar start. The tempo, when not given, and the evidence are
@@ -101,8 +117,8 @@ def analyse(tools, path, stream, duration, beatsPerBar, tempo, start, end):
   estimated = None if tempo is not None else librosa.feature.tempo(onset_envelope=inside, sr=analysisRate,
     hop_length=analysisHop)
   _, tracked = librosa.beat.beat_track(onset_envelope=envelope, sr=analysisRate, hop_length=analysisHop,
-    bpm=estimated if tempo is None else float(tempo))
-  windowBeats = tracked - onsetLagFrames
+    bpm=estimated if tempo is None else float(tempo), trim=False)
+  windowBeats = beatsOnOnsets(envelope, tracked, windowPadFrames, stretchEnd) - onsetLagFrames
   windowBeats = windowBeats[(windowBeats >= windowPadFrames) & (windowBeats < stretchEnd)
     & ((windowBeats - windowPadFrames) * analysisHop < stretchSamples)]
   if len(windowBeats) < beatsPerBar:

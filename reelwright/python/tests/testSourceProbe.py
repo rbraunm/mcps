@@ -3,9 +3,11 @@ import os
 import shutil
 import tempfile
 import unittest
+import zlib
 from fractions import Fraction
 
-from syntheticMedia import h264, makeVideo, newCache, standardSources, tools, watchedTools
+from syntheticMedia import (frameHeight, frameWidth, h264, makeVideo, newCache, runFFmpeg, standardSources, tools,
+  watchedTools)
 from videoEdit.mediaTools import MediaError
 from videoEdit.sourceProbe import FrameTimes, frameTimesFrom, frameTimesOf, measure
 
@@ -175,12 +177,14 @@ class RefusalTests(unittest.TestCase):
     self.assertEqual(self.refusalOf("tilted.mp4"), "the video of <file> is rotated by 45 degrees; only quarter turns "
       "are handled")
 
-  def testATransportStreamThatStartsBetweenKeyframesIsRefusedWithWhatFFmpegReports(self):
-    self.assertRegex(self.refusalOf("midGroup.ts"), r"\Affprobe\.exe reported [0-9]+ errors, so what it read cannot be "
-      r"trusted; the first: \[h264 @ [0-9a-f]+\] \[error\] non-existing PPS 0 referenced\n")
+  def testAStreamWhoseFirstKeyframeLeansOnPicturesItDoesNotHoldIsRefusedWithWhatTheDecoderReports(self):
+    # Cut out of the middle of a stream of open groups: the decode itself complains, at its start, and nothing
+    # tells that from damage.
+    self.assertRegex(self.refusalOf("openMidGroup.ts"), r"\Affmpeg\.exe reported 1 errors, so what it read cannot be "
+      r"trusted; the first: \[h264 @ [0-9a-f]+\] \[error\] mmco: unref short failure\Z")
 
   def testADamagedFileIsRefusedWithWhatFFmpegReports(self):
-    self.assertRegex(self.refusalOf("damaged.mp4"), r"\Affprobe\.exe reported [0-9]+ errors, so what it read cannot "
+    self.assertRegex(self.refusalOf("damaged.mp4"), r"\Affmpeg\.exe reported [0-9]+ errors, so what it read cannot "
       r"be trusted; the first: \[h264 @ [0-9a-f]+\] \[error\] ")
 
   def testAFileThatChangesAtAnyPointWhileItIsMeasuredIsRefused(self):
@@ -225,11 +229,35 @@ class RefusalTests(unittest.TestCase):
     self.assertRegex(str(raised.exception), r"^ffprobe\.exe exited with \d+: .*Invalid data found when processing input")
 
 
+class LoggedFramesTests(unittest.TestCase):
+  def testEveryFrameIsLoggedWithTheChecksumOfItsPixels(self):
+    clip = os.path.join(standardSources(), "plain.mp4")
+    pixels = runFFmpeg(["-i", clip, "-f", "rawvideo", "-pix_fmt", "yuv420p", "-"])
+    size = frameWidth * frameHeight * 3 // 2
+    self.assertEqual(frameTimesOf(tools, clip, 0).checksums,
+      tuple(zlib.adler32(pixels[offset:offset + size], 0) for offset in range(0, 90 * size, size)))
+
+  def testAStreamThatStartsBetweenKeyframesIsLoggedFromItsFirstKeyframe(self):
+    # midGroup.ts lacks the first ten packets of whole.ts, whose second keyframe is its frame 30. While the file
+    # is opened the decoder complains about the twenty packets before it; the decode itself reports nothing, and
+    # puts out the pictures the whole stream has from that keyframe on.
+    whole, cut = (frameTimesOf(tools, os.path.join(standardSources(), name), 0) for name in ("whole.ts", "midGroup.ts"))
+    self.assertEqual(whole.timestamps.index(whole.keyframes[1]), 30)
+    self.assertEqual((cut.checksums, cut.keyframes), (whole.checksums[30:], (cut.timestamps[0],)))
+    video = videoOf("midGroup.ts")
+    self.assertEqual((video["frameCount"], video["duration"], video["constantFrameRate"]), (30, "1", True))
+
+  def testFrameTimesGoIntoTheCacheAndComeOutOfItWithTheirChecksums(self):
+    times = frameTimesOf(tools, os.path.join(standardSources(), "late.mkv"), 0)
+    self.assertEqual(FrameTimes.unpacked(times.packed()), times)
+    self.assertEqual(len(times.checksums), 90)
+
+
 class FrameTimesTests(unittest.TestCase):
   constant = FrameTimes(tuple(range(0, 9009, 1001)), Fraction(1, 30000), Fraction(30000, 1001), True,
-    Fraction(9009, 30000), Fraction(0), (0,))
+    Fraction(9009, 30000), Fraction(0), (0,), None)
   variable = FrameTimes((100, 110, 120, 150, 160), Fraction(1, 100), Fraction(50, 7), False, Fraction(7, 10),
-    Fraction(1), (100,))
+    Fraction(1), (100,), None)
 
   def testAConstantRateFrameIsOnScreenFromItsTimeUntilTheNext(self):
     self.assertEqual(self.constant.timeOf(2), Fraction(2002, 30000))
@@ -251,13 +279,13 @@ class FrameTimesTests(unittest.TestCase):
     # Frames every 0.1 s from 5 s of a container that starts at 2 s; keyframes every second. Frame 30, at 8 s, is
     # decoded from the keyframe at 8 s, so the seek goes to the one at 7 s, which is 5 s into the container.
     times = FrameTimes(tuple(range(500, 1000, 10)), Fraction(1, 100), Fraction(10), True, Fraction(5), Fraction(2),
-      (500, 600, 700, 800, 900))
+      (500, 600, 700, 800, 900), None)
     self.assertEqual([times.seekPoint(index) for index in (30, 39, 40, 49)],
       [Fraction(5), Fraction(5), Fraction(6), Fraction(6)])
 
   def testAFrameNearTheStartIsDecodedFromTheStartWithoutASeek(self):
     times = FrameTimes(tuple(range(500, 1000, 10)), Fraction(1, 100), Fraction(10), True, Fraction(5), Fraction(2),
-      (500, 550, 600, 700, 800, 900))
+      (500, 550, 600, 700, 800, 900), None)
     # Frames 0 to 9 have no keyframe before theirs, or only the first; the one before frame 10's lies half a second
     # in, short of the second a seek keeps from the start; the one before frame 20's lies a whole second in.
     self.assertEqual([times.seekPoint(index) for index in (0, 5, 9, 10, 19)], [None] * 5)
@@ -276,19 +304,19 @@ class FrameListTests(unittest.TestCase):
 
   def refusal(self, packets, decoded):
     with self.assertRaises(MediaError) as raised:
-      frameTimesFrom("clip.mp4", self.report(packets), decoded)
+      frameTimesFrom("clip.mp4", self.report(packets), decoded, None)
     return str(raised.exception)
 
   def testTheFramesAreThoseADecodePutsOutWhateverThePacketsAre(self):
     packets = [self.packet(-8, "KD_"), self.packet(-4, "_D_"), self.packet(0), self.packet(4), self.packet(8, "K__")]
-    times = frameTimesFrom("clip.mp4", self.report(packets), [0, 4, 8])
-    self.assertEqual((times.timestamps, times.keyframes, times.isConstant, times.frameRate, times.duration),
-      ((0, 4, 8), (-8, 8), True, Fraction(25), Fraction(3, 25)))
+    times = frameTimesFrom("clip.mp4", self.report(packets), [0, 4, 8], (11, 12, 13))
+    self.assertEqual((times.timestamps, times.keyframes, times.isConstant, times.frameRate, times.duration,
+      times.checksums), ((0, 4, 8), (-8, 8), True, Fraction(25), Fraction(3, 25), (11, 12, 13)))
 
   def testPacketsWithoutAPresentationTimeGiveKeyframesByTheirDecodingTime(self):
     packets = [{"dts": timestamp, "duration": 4, "flags": "K__" if timestamp % 40 == 0 else "___"}
       for timestamp in range(0, 80, 4)]
-    times = frameTimesFrom("clip.avi", self.report(packets), list(range(0, 80, 4)))
+    times = frameTimesFrom("clip.avi", self.report(packets), list(range(0, 80, 4)), None)
     self.assertEqual((times.count, times.keyframes), (20, (0, 40)))
 
   def testTwoFramesWithOneTimestampAreRefused(self):

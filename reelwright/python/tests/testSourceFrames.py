@@ -6,13 +6,14 @@ from fractions import Fraction
 
 from syntheticMedia import (frameHeight, frameWidth, h264, identityIn, identityOfPicture, identityThroughFFmpeg,
   makeVideo, pixelAt, projectWith, readPicture, roots, runFFmpeg, standardSources, tools, watchedTools)
-from videoEdit import sourceFrames, sourceLibrary
-from videoEdit.mediaTools import MediaError
+from videoEdit import mediaCache, sourceFrames, sourceLibrary
+from videoEdit.mediaTools import MediaError, decoderComplaints
 from videoEdit.projectFiles import ProjectError
 
 clips = {"plain": ("plain.mp4", 1, 90), "ntsc": ("ntsc.mp4", 2, 90), "late": ("late.mkv", 3, 90),
   "jitter": ("jitter.mp4", 4, 60), "wide": ("wide.mp4", 6, 30), "still": ("still.png", 7, 1),
-  "turned": ("turned.mp4", 1, 90), "tone": ("tone.wav", None, None), "trimmed": ("trimmed.mp4", 1, 45)}
+  "turned": ("turned.mp4", 1, 90), "tone": ("tone.wav", None, None), "trimmed": ("trimmed.mp4", 1, 45),
+  "openStream": ("openGroups.ts", 13, 150), "openFile": ("openGroups.mp4", 14, 150), "midGroup": ("midGroup.ts", 12, 30)}
 # A keyframe on every fifteenth frame and nowhere else.
 shortGroups = [*h264, "-g", "15", "-keyint_min", "15", "-sc_threshold", "0"]
 containers = {"mp4": shortGroups, "mov": shortGroups, "mkv": shortGroups,
@@ -104,6 +105,24 @@ class GrabByFrameTests(FrameTestCase):
               project, extension, None, frame, None)["file"]), range(90)))
           self.assertEqual(shown, [(9, frame) for frame in range(90)])
 
+  def testFramesReachedByASeekOntoAnOpenKeyframeAreTheFramesAskedForThoughTheDecoderComplains(self):
+    # Every thirtieth frame is a keyframe that leaves its group open. A seek that lands on one makes the decoder
+    # complain about the pictures stored after it and shown before it, which nobody asked for; each frame that
+    # was asked for is proven by the checksum it was logged with.
+    for name, clipNumber in (("openStream", 13), ("openFile", 14)):
+      reports = []
+      watched = watchedTools([], reports=reports)
+      frames = list(range(26, 150, 3))
+      with ThreadPoolExecutor(max_workers=8) as pool:
+        shown = list(pool.map(lambda frame: identityThroughFFmpeg(sourceFrames.grabSourceFrame(watched, roots,
+          self.project, name, None, frame, None)["file"]), frames))
+      self.assertEqual(shown, [(clipNumber, frame) for frame in frames], name)
+      self.assertGreater(sum(decoderComplaints(report) != "" for report in reports), 0, name)
+
+  def testAStreamThatStartsBetweenKeyframesShowsItsFramesFromItsFirstKeyframe(self):
+    # midGroup.ts is whole.ts without its first ten packets; its first keyframe is frame 30 of that stream.
+    self.assertEqual(self.framesGrabbed("midGroup", [0, 1, 14, 28, 29]), [(12, 30 + frame) for frame in (0, 1, 14, 28, 29)])
+
   def testTheResultNamesThePictureItsFrameAndItsExactTime(self):
     result = self.grab("ntsc", frame=31)
     self.assertEqual(result, {"file": os.path.join(self.project, "review", "sources", "ntsc", "frame000031.png"),
@@ -183,8 +202,7 @@ class FrameProofTests(FrameTestCase):
     picture = os.path.join(self.project, "review", "proof.png")
     sourceFrames.writePicture(tools, [asked], [(0, 0)], picture)
     _, report = tools.runFFmpeg(["-copyts", "-i", clip.path, "-vf",
-      f"select='eq(pts,{clip.frameTimes.timestamps[13]})',showinfo", "-frames:v", "1", "-f", "null", "-"],
-      withReport=True)
+      f"select='eq(pts,{clip.frameTimes.timestamps[13]})',showinfo", "-frames:v", "1", "-f", "null", "-"])
     with self.assertRaises(MediaError) as raised:
       sourceFrames.checkShownFrames(report, [asked])
     self.assertEqual(str(raised.exception), "ffmpeg returned the frame of plain at 13/30 where frame 12 at 0.4 was "
@@ -209,6 +227,32 @@ class FrameProofTests(FrameTestCase):
     with self.assertRaises(MediaError) as raised:
       sourceFrames.writePicture(tools, [sourceFrames.Tile(other, 1, (192, 108), ())], [(0, 0)], os.path.join(folder, "frame.png"))
     self.assertEqual((str(raised.exception), os.listdir(folder)), ("ffmpeg returned 0 frames where 1 were asked for", []))
+
+  def testAFrameThatDecodesToOtherPixelsThanItWasLoggedWithStopsThePicture(self):
+    # The file is swapped for one with the same frames at the same times and other pictures, and this machine is
+    # told it has read it: only the frames' own checksums can tell now.
+    with projectWith("plain.mp4") as project:
+      clip = os.path.join(project, "media", "plain.mp4")
+      logged = sourceLibrary.logSource(tools, roots, project, clip, "plain", False).measured.identity
+      was = sourceLibrary.verifiedSource(tools, roots, project, "plain")[2].checksums[12]
+      makeVideo(clip, 9, 90, "30", [*h264, "-c:a", "aac"], audioSeconds=3)
+      tools.cache.remember(clip, mediaCache.stampOf(clip), logged.sha256)
+      _, report = tools.runFFmpeg(["-i", clip, "-map", "0:v", "-vf", "select='eq(n,12)',showinfo", "-f", "null", "-"])
+      now = [checksum for _, _, _, checksum in sourceFrames.shownFrames(report)]
+      with self.assertRaises(MediaError) as raised:
+        sourceFrames.grabSourceFrame(tools, roots, project, "plain", None, 12, None)
+      self.assertEqual((len(now), now[0] != was, str(raised.exception), os.listdir(os.path.join(project, "review",
+        "sources", "plain"))), (1, True, "frame 12 of plain decodes to another picture than when the clip was logged "
+        f"(its pixels' checksum is {now[0]:08X}, and {was:08X} was measured then), so it is not shown", []))
+
+  def testOneFrameStandsInEveryTileThatAsksForIt(self):
+    clip = sourceFrames.clipOf(tools, roots, self.project, "plain")
+    tiles = [sourceFrames.labelledTile(clip, frame, 192, False) for frame in (40, 41, 40, 7, 41, 40)]
+    picture = os.path.join(self.project, "review", "repeated.png")
+    sourceFrames.writePicture(tools, tiles, sourceFrames.inRows(6, 3), picture)
+    image = readPicture(picture)
+    self.assertEqual([identityIn(image, column * 192, row * (108 + lineHeight), 192, 108)
+      for column, row in sourceFrames.inRows(6, 3)], [(1, frame) for frame in (40, 41, 40, 7, 41, 40)])
 
   def testFewerFramesThanAskedForStopsThePicture(self):
     clip = sourceFrames.clipOf(tools, roots, self.project, "plain")

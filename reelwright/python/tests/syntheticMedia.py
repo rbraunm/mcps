@@ -37,13 +37,16 @@ def newTools(**settings):
   return MediaTools(os.path.dirname(tools.ffmpeg), os.path.dirname(tools.labelFont), newCache(), **settings)
 
 
-def watchedTools(seen, after=None):
-  """The tests' tools, noting in seen the program and arguments of every run they start; after(program, arguments)
-  is called when a run has ended, standing in for what another program does to a file meanwhile."""
+def watchedTools(seen, after=None, reports=None):
+  """The tests' tools, noting in seen the program and arguments of every run they start, and in reports, when
+  given, what each run reported; after(program, arguments) is called when a run has ended, standing in for what
+  another program does to a file meanwhile."""
   class Watched(MediaTools):
-    def run(self, program, arguments, withReport):
+    def run(self, program, arguments, framesProven):
       seen.append((os.path.basename(program), arguments))
-      result = super().run(program, arguments, withReport)
+      result = super().run(program, arguments, framesProven)
+      if reports is not None:
+        reports.append(result[1])
       if after is not None:
         after(os.path.basename(program), arguments)
       return result
@@ -101,6 +104,10 @@ def makeVideo(path, clipNumber, frameCount, frameRate, encoding, width=frameWidt
 
 
 h264 = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "30", "-bf", "2"]
+# Every thirtieth frame is a keyframe that does not close its group: the B-frames shown just before it are stored
+# after it and lean on the group before, as in broadcast streams, Blu-ray and AVCHD.
+openGroups = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "30", "-bf", "3", "-x264opts",
+  "open_gop=1:scenecut=0:b-adapt=0"]
 standardFolder = None
 
 
@@ -146,6 +153,16 @@ def standardSources():
       os.path.join(folder, "midGroup.ts")])
     runFFmpeg(["-display_rotation", "45", "-i", os.path.join(folder, "plain.mp4"), "-c", "copy", "-an",
       os.path.join(folder, "tilted.mp4")])
+    makeVideo(os.path.join(folder, "openGroups.ts"), 13, 150, "30", openGroups)
+    makeVideo(os.path.join(folder, "openGroups.mp4"), 14, 150, "30", openGroups)
+    # The same stream without its first forty packets: it starts between keyframes, and its first keyframe is one
+    # that leans on pictures the file no longer holds.
+    runFFmpeg(["-i", os.path.join(folder, "openGroups.ts"), "-c", "copy", "-bsf:v", "noise=drop=lt(n\\,40)",
+      os.path.join(folder, "openMidGroup.ts")])
+    # Streams that count time in ticks of a whole frame: every AVI, and a MOV written with its rate as time scale.
+    makeVideo(os.path.join(folder, "coarse.avi"), 15, 75, "25", [*h264, "-bf", "0"])
+    makeVideo(os.path.join(folder, "coarseNTSC.avi"), 16, 60, "30000/1001", ["-c:v", "mjpeg", "-q:v", "3"])
+    makeVideo(os.path.join(folder, "coarse.mov"), 17, 90, "30", [*h264, "-video_track_timescale", "30"])
     # One picture and two sounds, as a game capture has: the game at 48 kHz and a microphone at 44.1 kHz.
     runFFmpeg(["-i", os.path.join(folder, "plain.mp4"), "-f", "lavfi", "-i",
       "sine=frequency=880:sample_rate=44100:duration=2", "-map", "0:v", "-map", "0:a", "-map", "1:a", "-c:v", "copy",
@@ -315,9 +332,11 @@ def makeFaultyClip(path):
   return path
 
 
-def identitiesOfVideo(path):
-  """(clip number, frame number) of every frame of a 192 by 108 video, in order; a black frame reads as (0, 0)."""
-  pixels = runFFmpeg(["-i", path, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+def identitiesOfVideo(path, scaled=False):
+  """(clip number, frame number) of every frame of a 192 by 108 video, in order; a black frame reads as (0, 0).
+  scaled: the video is of another size and of the same shape, and is read scaled down to that size."""
+  pixels = runFFmpeg(["-i", path, *(["-vf", f"scale={frameWidth}:{frameHeight}:flags=neighbor"] if scaled else []),
+    "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
   size = frameWidth * frameHeight * 3
   if len(pixels) % size:
     raise ValueError(f"{path} is not {frameWidth} by {frameHeight}")

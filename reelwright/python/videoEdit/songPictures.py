@@ -8,7 +8,7 @@ from fractions import Fraction
 
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError
-from videoEdit.projectFiles import ProjectError, reviewFolder, unfinished
+from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
 from videoEdit.songMap import verifiedSong
 
 labelLaneHeight = 36
@@ -42,8 +42,10 @@ def tickStep(span, width):
 def rowMarkers(song, rowStart, rowEnd, width):
   """What the map holds inside a row: (kind, time, column), kinds being beat, bar and section."""
   inside = lambda time: rowStart <= time < rowEnd
-  downbeats = set(song.downbeats)
-  markers = [("bar" if beat in downbeats else "beat", beat) for beat in song.beats if inside(beat)]
+  markers = []
+  if song.beatMap is not None:
+    downbeats = set(song.beatMap.downbeats)
+    markers += [("bar" if beat in downbeats else "beat", beat) for beat in song.beatMap.beats if inside(beat)]
   markers += [("section", section.start) for section in song.sections if inside(section.start)]
   return [(kind, time, columnOf(time, rowStart, rowEnd, width)) for kind, time in markers]
 
@@ -124,11 +126,12 @@ def songStrip(tools, roots, projectFolder, start, end, width, rows):
     graph = os.path.join(textFolder, "graph.txt")
     with open(graph, "w", encoding="utf-8", newline="\n") as graphFile:
       graphFile.write(";\n".join([split, *chains, stack]))
-    with unfinished(picture) as partial:
+    with makingDerived(projectFolder), unfinished(picture) as partial:
       _, report = tools.runFFmpeg(["-i", path, "-/filter_complex", graph, "-map", "[picture]", "-frames:v", "1", "-y",
-        partial], withReport=True)
+        partial])
       checkShownSamples(report, sampleRanges)
   rowHeight = labelLaneHeight + waveformHeight + markerLaneHeight
-  return {"file": picture, "width": width, "height": rows * rowHeight, "rowHeight": rowHeight,
+  return {"file": picture, "hasBeatMap": song.beatMap is not None, "width": width, "height": rows * rowHeight,
+    "rowHeight": rowHeight,
     "lanes": {"labels": [0, labelLaneHeight], "waveform": [labelLaneHeight, labelLaneHeight + waveformHeight],
       "ticks": [labelLaneHeight + waveformHeight, rowHeight]}, "rows": described}

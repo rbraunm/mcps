@@ -1,6 +1,7 @@
 """Pictures of logged sources for review: one frame, a contact sheet of frames spread over a range, a strip of
 consecutive frames, and the same moment of several clips side by side. Each clip is decoded in one pass, and every
-frame ffmpeg returns is checked against the timestamp of the frame that was asked for."""
+frame ffmpeg returns is checked against the timestamp of the frame that was asked for and, for a logged clip,
+against the checksum the frame had when the clip was logged."""
 import dataclasses
 import hashlib
 import os
@@ -10,15 +11,15 @@ from fractions import Fraction
 
 from videoEdit import sourceColour
 from videoEdit.exactTime import formatMilliseconds, formatTime
-from videoEdit.mediaTools import MediaError
-from videoEdit.projectFiles import ProjectError, reviewFolder, unfinished
+from videoEdit.mediaTools import MediaError, decoderComplaints
+from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
 from videoEdit.sourceLibrary import verifiedSource
+from videoEdit.sourceProbe import shownFrames
 
 labelLineHeight = 24
 labelFontSize = 16
 labelMargin = 4
 maximumTiles = 100
-shownFrame = re.compile(r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] n:\s*[0-9]+ pts:\s*(-?[0-9]+) ")
 shownTimeBase = re.compile(r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] config in time_base: ([0-9]+)/([0-9]+)")
 
 
@@ -79,19 +80,31 @@ def labelFilters(tools, size, labels):
   return filters
 
 
-def checkShownFrames(errors, tiles):
-  """Raises unless ffmpeg's showinfo lines say that each tile's chain passed exactly the frame it was asked for."""
+def requireAsLogged(frameTimes, index, checksum, what, report):
+  """Stops unless a frame decoded now has the pixels it had when its clip was logged."""
+  if checksum != frameTimes.checksums[index]:
+    raise MediaError(f"{what} decodes to another picture than when the clip was logged (its pixels' checksum is "
+      f"{checksum:08X}, and {frameTimes.checksums[index]:08X} was measured then), so it is not shown"
+      + decoderComplaints(report))
+
+
+def checkShownFrames(report, tiles):
+  """Raises unless ffmpeg's showinfo lines say that each tile's chain passed exactly the frame it was asked for:
+  the frame with that timestamp and, for a clip with logged checksums, with the pixels it was logged with."""
   timeBases = {int(number): Fraction(int(numerator), int(denominator))
-    for number, numerator, denominator in shownTimeBase.findall(errors)}
-  shown = sorted((int(number), int(timestamp)) for number, timestamp in shownFrame.findall(errors))
+    for number, numerator, denominator in shownTimeBase.findall(report)}
+  shown = sorted((number, timestamp, checksum) for number, _, timestamp, checksum in shownFrames(report))
   if len(shown) != len(tiles):
-    raise MediaError(f"ffmpeg returned {len(shown)} frames where {len(tiles)} were asked for")
-  for (number, timestamp), tile in zip(shown, tiles):
+    raise MediaError(f"ffmpeg returned {len(shown)} frames where {len(tiles)} were asked for"
+      + decoderComplaints(report))
+  for (number, timestamp, checksum), tile in zip(shown, tiles):
     frameTimes = tile.clip.frameTimes
     wanted = frameTimes.timestamps[tile.index] * frameTimes.timeBase
     if timestamp * timeBases[number] != wanted:
       raise MediaError(f"ffmpeg returned the frame of {tile.clip.name} at {formatTime(timestamp * timeBases[number])} "
         f"where frame {tile.index} at {formatTime(wanted)} was asked for")
+    if frameTimes.checksums is not None:
+      requireAsLogged(frameTimes, tile.index, checksum, f"frame {tile.index} of {tile.clip.name}", report)
 
 
 def summed(terms):
@@ -145,8 +158,10 @@ def writePicture(tools, tiles, cells, picture):
     graph = os.path.join(graphFolder, "graph.txt")
     with open(graph, "w", encoding="utf-8", newline="\n") as graphFile:
       graphFile.write(";\n".join(chains))
+    # What a decoder says on the way to frames that are each proven by their logged checksum is no failure; the
+    # frames of a file this server rendered have none, and there every error line is one.
     _, report = tools.runFFmpeg([*arguments, "-/filter_complex", graph, "-map", "[picture]", "-frames:v", "1", "-y",
-      partial], withReport=True)
+      partial], framesProven=all(clip.frameTimes.checksums is not None for clip in clips))
     checkShownFrames(report, tiles)
   return cellWidth, cellHeight
 
@@ -186,7 +201,8 @@ def grabSourceFrame(tools, roots, projectFolder, name, time, frame, width):
   size = fittedSize(clip.video, width)
   suffix = "" if width is None else f"w{width}"
   picture = os.path.join(reviewFolder(projectFolder, "sources", name), f"frame{index:06d}{suffix}.png")
-  writePicture(tools, [Tile(clip, index, size, ())], [(0, 0)], picture)
+  with makingDerived(projectFolder):
+    writePicture(tools, [Tile(clip, index, size, ())], [(0, 0)], picture)
   return {"file": picture, "frame": index, "time": formatTime(clip.frameTimes.timeOf(index)), "width": size[0],
     "height": size[1]}
 
@@ -226,7 +242,8 @@ def sourceContactSheet(tools, roots, projectFolder, name, columns, rows, start, 
   tiles = [labelledTile(clip, index, tileWidth, False) for index in spreadFrames(first, last, columns * rows)]
   picture = os.path.join(reviewFolder(projectFolder, "sources", name),
     f"sheet{first:06d}-{last:06d}-{columns}x{rows}w{tileWidth}.png")
-  return writeSheet(tools, tiles, columns, picture)
+  with makingDerived(projectFolder):
+    return writeSheet(tools, tiles, columns, picture)
 
 
 def sourceFrameStrip(tools, roots, projectFolder, name, time, frame, before, after, tileWidth):
@@ -240,7 +257,8 @@ def sourceFrameStrip(tools, roots, projectFolder, name, time, frame, before, aft
   tiles = [labelledTile(clip, index, tileWidth, False) for index in indexes]
   picture = os.path.join(reviewFolder(projectFolder, "sources", name),
     f"strip{indexes[0]:06d}-{indexes[-1]:06d}w{tileWidth}.png")
-  return writeSheet(tools, tiles, len(tiles), picture)
+  with makingDerived(projectFolder):
+    return writeSheet(tools, tiles, len(tiles), picture)
 
 
 def compareSourceFrames(tools, roots, projectFolder, names, time, frame, columns, tileWidth):
@@ -254,4 +272,5 @@ def compareSourceFrames(tools, roots, projectFolder, names, time, frame, columns
   moment = f"f{frame}" if time is None else f"t{formatTime(time).replace('/', 'over')}"
   digest = hashlib.sha256("+".join(names).encode("ascii")).hexdigest()[:12]
   picture = os.path.join(reviewFolder(projectFolder, "compare"), f"{len(names)}clips-{digest}-{moment}w{tileWidth}.png")
-  return writeSheet(tools, tiles, columns, picture)
+  with makingDerived(projectFolder):
+    return writeSheet(tools, tiles, columns, picture)

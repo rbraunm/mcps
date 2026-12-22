@@ -1,8 +1,13 @@
 """A video project is a folder that holds a marker file; its files are JSON that git tracks, read and written whole
 and checked on every read. Every change to one is a read, a change and a write under that file's lock, which holds
 across threads and across server processes, and a write is a new file moved over the old one, so a reader sees the
-old content or the new and never part of either."""
+old content or the new and never part of either.
+
+What is made from those files (pictures, renders, the render cache) is made under a name of its own that becomes
+the real one when the result is proven. A process stopped halfway leaves such a file behind; the lock every maker
+of derived files shares tells when nobody is making any, and then what is left half made is removed."""
 import contextlib
+import ctypes
 import json
 import msvcrt
 import os
@@ -11,6 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
+from ctypes import wintypes
 
 from pydantic import ValidationError
 
@@ -19,7 +25,12 @@ from videoEdit.strictModel import StrictModel
 markerFileName = "reelwright.json"
 projectFormat = 1
 reviewFolderName = "review"
+rendersFolderName = "renders"
+cacheFolderName = "cache"
 locksFolderName = "locks"
+derivedLockName = "derived.lock"
+partialMark = ".partial."
+failImmediately, exclusiveLock = 1, 2
 plainName = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\Z")
 plainNameRule = ("letters, digits, dots, hyphens and underscores, starting with a letter or digit, not ending with a "
   "dot, and not a device name of Windows such as NUL")
@@ -39,6 +50,19 @@ class ProjectError(Exception):
 
 class ProjectMarker(StrictModel):
   format: int
+
+
+class Overlapped(ctypes.Structure):
+  _fields_ = [("internal", ctypes.c_void_p), ("internalHigh", ctypes.c_void_p), ("offset", wintypes.DWORD),
+    ("offsetHigh", wintypes.DWORD), ("event", wintypes.HANDLE)]
+
+
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.LockFileEx.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+  ctypes.POINTER(Overlapped)]
+kernel.UnlockFileEx.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD,
+  ctypes.POINTER(Overlapped)]
+lockViolation = 33
 
 
 def problemsOf(validationError):
@@ -119,9 +143,15 @@ def readText(path):
 
 def writeText(path, text):
   """Writes a file whole, as a new file of a name no other write has, moved over the old one. The caller holds the
-  file's lock. No partial file is left behind, whatever happens."""
-  os.makedirs(os.path.dirname(path), exist_ok=True)
-  handle, partial = tempfile.mkstemp(dir=os.path.dirname(path), prefix=f"{os.path.basename(path)}.", suffix=".partial")
+  file's lock, so a partial file of this file that is already there was left by a write that was stopped halfway,
+  and is removed. No partial file is left behind by a write that ends, well or not."""
+  folder, fileName = os.path.split(path)
+  os.makedirs(folder, exist_ok=True)
+  for other in os.listdir(folder):
+    if other.startswith(f"{fileName}.") and other.endswith(".partial"):
+      with contextlib.suppress(FileNotFoundError):
+        os.remove(os.path.join(folder, other))
+  handle, partial = tempfile.mkstemp(dir=folder, prefix=f"{fileName}.", suffix=".partial")
   try:
     with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as projectFile:
       projectFile.write(text)
@@ -195,13 +225,85 @@ def unfinished(target):
   """A file of a name no other call has, in which a derived file (a picture, a render) is made; it becomes the
   target when the block ends well and is removed when it does not, so nothing half made ever carries the name."""
   folder, fileName = os.path.split(target)
-  partial = os.path.join(folder, f"{uuid.uuid4().hex}.partial.{fileName}")
+  partial = os.path.join(folder, f"{uuid.uuid4().hex}{partialMark}{fileName}")
   try:
     yield partial
     whileHeldOpen(lambda: os.replace(partial, target), target)
   finally:
     with contextlib.suppress(FileNotFoundError):
       os.remove(partial)
+
+
+def lockedWhole(lockFile, exclusive):
+  """Whether a lock on a lock file's first byte was taken now: shared with every other shared holder, or alone.
+  The lock belongs to this open of the file, so two calls of one process stand to each other as two processes
+  do."""
+  flags = failImmediately | (exclusiveLock if exclusive else 0)
+  if kernel.LockFileEx(msvcrt.get_osfhandle(lockFile.fileno()), flags, 0, 1, 0, ctypes.byref(Overlapped())):
+    return True
+  if ctypes.get_last_error() != lockViolation:
+    raise ctypes.WinError(ctypes.get_last_error())
+  return False
+
+
+def unlockWhole(lockFile):
+  if not kernel.UnlockFileEx(msvcrt.get_osfhandle(lockFile.fileno()), 0, 1, 0, ctypes.byref(Overlapped())):
+    raise ctypes.WinError(ctypes.get_last_error())
+
+
+def removeHalfMade(projectFolder):
+  """Removes every file of the derived folders that still carries the name it was being made under. The caller
+  holds the derived lock alone, so no call is making one."""
+  removed = []
+  for name in (reviewFolderName, rendersFolderName, cacheFolderName):
+    for folder, _, fileNames in os.walk(os.path.join(projectFolder, name)):
+      for fileName in fileNames:
+        if partialMark in fileName:
+          path = os.path.join(folder, fileName)
+          # A process stopped a moment ago may not have let go of its file yet.
+          whileHeldOpen(lambda: os.remove(path), path)
+          removed.append(path)
+  return removed
+
+
+def derivedLockFile(projectFolder):
+  return open(os.path.join(derivedFolder(projectFolder, locksFolderName), derivedLockName), "a+b")
+
+
+@contextlib.contextmanager
+def makingDerived(projectFolder, waitSeconds=lockWaitSeconds):
+  """Held by every call while it makes pictures, renders or pieces of the cache; any number hold it at once. A
+  call that finds nobody else holding it first removes what a stopped process left half made."""
+  with derivedLockFile(projectFolder) as lockFile:
+    if lockedWhole(lockFile, True):
+      try:
+        removeHalfMade(projectFolder)
+      finally:
+        unlockWhole(lockFile)
+    deadline = time.monotonic() + waitSeconds
+    while not lockedWhole(lockFile, False):
+      if time.monotonic() >= deadline:
+        raise ProjectError(f"the derived files of {projectFolder} stayed held alone by another reelwright call for "
+          f"{waitSeconds} seconds")
+      time.sleep(pollSeconds)
+    try:
+      yield
+    finally:
+      unlockWhole(lockFile)
+
+
+@contextlib.contextmanager
+def derivedAlone(projectFolder, what):
+  """Held alone by a call that removes derived files (pruning the cache); refused at once while any call is making
+  pictures or renders, which may be about to use them."""
+  with derivedLockFile(projectFolder) as lockFile:
+    if not lockedWhole(lockFile, True):
+      raise ProjectError(f"another reelwright call is making pictures or renders of {projectFolder}; {what} when it "
+        "has finished")
+    try:
+      yield
+    finally:
+      unlockWhole(lockFile)
 
 
 def reviewFolder(projectFolder, *parts):

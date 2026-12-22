@@ -58,13 +58,21 @@ class Analysis(StrictModel):
   shotChanges: list[ShotChange]
 
 
-class Sync(StrictModel):
-  """Where a take sits against the song: the song time at which the source's time 0 plays, measured from the
-  take's own sound, with the song it was measured against and how clear the match was."""
-  song: str
-  songOffset: ExactTime
+class SyncMeasure(StrictModel):
+  """How clear a measured place was: how alike the take's sound and the song were there, and at the best other
+  place."""
   strength: ExactRatio
   runnerUp: ExactRatio
+
+
+class Sync(StrictModel):
+  """Where a take sits against the song: the song time at which the source's time 0 plays, and the sound it holds
+  for (the song's content and its audio stream). measured tells how clear the match was when the offset was
+  measured from the take's own sound, and is null for an offset that was stated instead."""
+  song: str
+  songStream: int
+  songOffset: ExactTime
+  measured: SyncMeasure | None
 
 
 class SourceEntry(StrictModel):

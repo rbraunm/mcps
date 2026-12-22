@@ -15,9 +15,10 @@ from fractions import Fraction
 
 from videoEdit import sourceColour
 from videoEdit.exactTime import formatTime
-from videoEdit.mediaTools import MediaError
+from videoEdit.mediaTools import MediaError, decoderComplaints
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import Analysis, FrameRun, ShotChange, Spike, changeSource, verifiedSource
+from videoEdit.sourceProbe import shownFrames
 
 surroundingFrames = 12
 # Of the frames around a frame, the share whose difference the surrounding level is at or above. Footage that
@@ -43,22 +44,27 @@ def printedMetadata(path):
 def measuredSeries(tools, path, video, frameTimes, blackLevel):
   """Per frame, in frame order: black share, difference from the frame before, scene score, and the difference
   between the frames either side of it (None at the clip's two ends). Brightness is measured at limited range in
-  the clip's own matrix, whatever the clip is stored in, so that black is 16 for every clip."""
+  the clip's own matrix, whatever the clip is stored in, so that black is 16 for every clip. Every frame measured
+  is first proven, by its checksum, to be the frame the clip was logged with."""
   colour = sourceColour.colourOf(tools, video)
   brightness = sourceColour.converting(sourceColour.brightnessColour(video, colour))
   with tempfile.TemporaryDirectory() as folder:
     files = [os.path.join(folder, f"{name}.txt") for name in ("every", "even", "odd")]
     targets = [file.replace("\\", "/").replace(":", "\\:") for file in files]
     graph = ";".join([
-      f"[0:{video.stream}]{sourceColour.stated(colour)},scale={brightness},split=3[every][even][odd]",
+      f"[0:{video.stream}]showinfo,{sourceColour.stated(colour)},scale={brightness},split=3[every][even][odd]",
       f"[every]blackframe=amount=0:threshold={blackLevel},scdet=threshold=0,metadata=mode=print:file='{targets[0]}'"
       "[everyOut]",
       f"[even]select='not(mod(n,2))',scdet=threshold=0,metadata=mode=print:file='{targets[1]}'[evenOut]",
       f"[odd]select='mod(n,2)',scdet=threshold=0,metadata=mode=print:file='{targets[2]}'[oddOut]"])
-    tools.runFFmpeg(["-copyts", "-i", path, "-filter_complex", graph, "-map", "[everyOut]", "-f", "null",
-      "-", "-map", "[evenOut]", "-f", "null", "-", "-map", "[oddOut]", "-f", "null", "-"])
+    _, report = tools.runFFmpeg(["-copyts", "-i", path, "-filter_complex", graph, "-map", "[everyOut]", "-f", "null",
+      "-", "-map", "[evenOut]", "-f", "null", "-", "-map", "[oddOut]", "-f", "null", "-"], framesProven=True)
     every, even, odd = (printedMetadata(file) for file in files)
   timestamps = frameTimes.timestamps
+  if [(timestamp, checksum) for _, _, timestamp, checksum in shownFrames(report)] != list(zip(timestamps,
+      frameTimes.checksums)):
+    raise MediaError(f"{path} does not decode to the frames it was logged with, so nothing was measured of it"
+      + decoderComplaints(report))
   if sorted(every) != list(timestamps):
     raise MediaError(f"ffmpeg measured {len(every)} frames of {path} where its {len(timestamps)} frames were expected")
   halves = {**even, **odd}

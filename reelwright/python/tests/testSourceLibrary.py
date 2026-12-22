@@ -197,7 +197,7 @@ class RefusedFileTests(unittest.TestCase):
   def testAFileFFmpegReportsErrorsInIsNotLogged(self):
     with self.assertRaises(MediaError) as raised:
       self.log("damaged.mp4", "take")
-    self.assertRegex(str(raised.exception), r"\Affprobe\.exe reported [0-9]+ errors, so what it read cannot be trusted")
+    self.assertRegex(str(raised.exception), r"\Affmpeg\.exe reported [0-9]+ errors, so what it read cannot be trusted")
     self.assertEqual((sourceLibrary.loggedNames(self.project), os.path.exists(os.path.join(self.project, "sources"))),
       ([], False))
 

@@ -294,6 +294,27 @@ class CutPointTests(PictureTestCase):
       [(0, column, 1 + column) for column in range(8)] + [(1, column, 7 + column) for column in range(8)])
     self.assertEqual(self.shown(result), expected[1:9] + expected[7:15])
 
+  def testAGapOfOneFrameAndShotsShorterThanTheSheetsReachShowWithEveryRowWhole(self):
+    # What the sheet is for: at 24 a second, shots of plain cut one frame apart, a shot of two frames, and shots of
+    # a third of a second seen six frames either side. A frame of the cut then stands in two rows, or in three.
+    # Each timeline is (the shots as (first frame, length), frames either side, the frame of each cut).
+    for name, (placed, frames, cuts) in {"gap": ([(0, 10), (11, 19)], 2, [10, 11]),
+        "flash": ([(0, 10), (10, 2), (12, 18)], 2, [10, 12]),
+        "fast": ([(0, 10), (10, 8), (18, 8), (26, 10)], 6, [10, 18, 26])}.items():
+      with self.subTest(name):
+        build(project, [("V1", start, length, "plain", f"{start}/30", "1") for start, length in placed], frameRate="24",
+          name=name)
+        result = cutReview.cutPointSheet(context(), name, None, None, frames, 6, 192)
+        # Frame f of a shot that starts on frame s shows plain at s / 30 + (f - s) / 24 seconds: its frame
+        # s + 5 (f - s) // 4. The frame between the two shots of the gap is black.
+        showing = {frame: (1, start + 5 * (frame - start) // 4) for start, length in placed
+          for frame in range(start, start + length)}
+        self.assertEqual(([cut["frame"] for cut in result["cuts"]], [(found["row"], found["column"], found["frame"])
+          for found in result["tiles"]], self.shown(result)), (cuts, [(row, column, cut - frames + column)
+          for row, cut in enumerate(cuts) for column in range(2 * frames)], [showing.get(cut - frames + column, black)
+          for cut in cuts for column in range(2 * frames)]))
+    self.assertEqual(sum(found["frame"] in (20, 21, 22, 23) for found in result["tiles"]), 8)
+
   def testACutOnTheStretchsFirstFrameBelongsToItAndOneOnItsEndDoesNot(self):
     self.assertEqual([cut["frame"] for cut in self.sheet(first=45, end=57)["cuts"]], [45])
 

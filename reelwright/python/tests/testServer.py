@@ -120,10 +120,10 @@ class ServerProcessTests(ServerTestCase):
         "compareSourceFrames", "copyTimeline", "createProject", "createTimeline", "cutContactSheet", "cutFrameStrip",
         "cutPointSheet", "cutPointStrip", "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots",
         "listSources", "listTimelines", "logSource", "mapSong", "markTake", "measureSourceSync", "moveShot",
-        "placeShot", "previewCut", "removeShot", "removeTake", "removeTrack", "renderCut", "setActiveTake",
-        "setMediaRoot", "setShotSpeed", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
-        "shiftShotsAfter", "slideShot", "slipShot", "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot",
-        "trackSongRange", "trimShot"])
+        "placeShot", "previewCut", "pruneCache", "removeShot", "removeTake", "removeTrack", "renderCut", "setActiveTake",
+        "setMediaRoot", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
+        "setSourceSync", "shiftShotsAfter", "slideShot", "slipShot", "songStrip", "sourceContactSheet",
+        "sourceFrameStrip", "splitShot", "trackSongRange", "trimShot"])
       self.assertEqual(found.structured_content, {"result": [{"name": "run", "kind": "video",
         "file": {"root": "project", "path": "media/ntsc.mp4"}, "duration": "3.003", "hasAudio": False,
         "isAnalysed": False, "description": "Running by the River", "tags": ["exterior"],
@@ -193,7 +193,12 @@ class ServerProcessTests(ServerTestCase):
       song = makeClickTrack(os.path.join(project, "song.wav"), 48000, 20, beats, set(range(2, 39, 4)))
 
       async def work(session):
-        mapped = await session.call_tool("mapSong", {"projectFolder": project, "file": song, "beatsPerBar": 4})
+        unset = await session.call_tool("mapSong", {"projectFolder": project, "beatsPerBar": 4})
+        named = await session.call_tool("setSong", {"projectFolder": project, "file": song})
+        unmapped = await session.call_tool("setSongBars", {"projectFolder": project, "bars": [
+          {"start": "1", "beatsPerBar": 3}]})
+        bare = await session.call_tool("songStrip", {"projectFolder": project, "end": "10", "width": 1000})
+        mapped = await session.call_tool("mapSong", {"projectFolder": project, "beatsPerBar": 4})
         bars = await session.call_tool("setSongBars", {"projectFolder": project, "bars": [
           {"start": "1", "beatsPerBar": 3}, {"start": "7", "beatsPerBar": 4}]})
         offBeat = await session.call_tool("setSongBars", {"projectFolder": project, "bars": [
@@ -201,19 +206,28 @@ class ServerProcessTests(ServerTestCase):
         await session.call_tool("setSongSections", {"projectFolder": project, "sections": [
           {"name": "intro", "start": "0", "end": "8"}]})
         strip = await session.call_tool("songStrip", {"projectFolder": project, "end": "10", "width": 1000})
-        return mapped, bars, offBeat, strip
-      mapped, bars, offBeat, strip = self.withServer(work)
+        return unset, named, unmapped, bare, mapped, bars, offBeat, strip
+      unset, named, unmapped, bare, mapped, bars, offBeat, strip = self.withServer(work)
+      # A song is set in one step that tracks no beat; what is of the beats says so until they are mapped.
+      self.assertEqual([(refused.is_error, refused.content[0].text) for refused in (unset, unmapped)],
+        [(True, "Error executing tool mapSong: the project has no song; setSong names its file"),
+        (True, "Error executing tool setSongBars: the song has no beat map; mapSong tracks its beats")])
+      self.assertEqual(json.loads(named.content[0].text), {"file": {"root": "project", "path": "song.wav"},
+        "duration": "20", "audioStream": 0, "beatMap": None, "sectionCount": 0, "lyricLineCount": 0})
+      withoutBeats = json.loads(bare.content[0].text)
+      self.assertEqual((withoutBeats["hasBeatMap"], withoutBeats["rows"][0]["markers"]), (False, []))
       summary = json.loads(mapped.content[0].text)
-      self.assertEqual((summary["file"], summary["tempos"], summary["bars"], summary["beatCount"], summary["barCount"],
-        summary["firstDownbeat"], summary["tempoCandidates"][0]["beatsPerMinute"]),
-        ({"root": "project", "path": "song.wav"}, [{"start": "0", "beatsPerMinute": "120"}],
-        [{"start": "1.5", "beatsPerBar": 4}], 39, 10, "1.5", 120.0))
-      changed = json.loads(bars.content[0].text)
+      self.assertEqual((summary["file"], summary["beatMap"], summary["tempoCandidates"][0]["beatsPerMinute"]),
+        ({"root": "project", "path": "song.wav"}, {"tempos": [{"start": "0", "beatsPerMinute": "120"}], "beatCount": 39,
+        "firstBeat": "0.5", "lastBeat": "19.5", "bars": [{"start": "1.5", "beatsPerBar": 4}], "barCount": 10,
+        "firstDownbeat": "1.5"}, 120.0))
+      changed = json.loads(bars.content[0].text)["beatMap"]
       self.assertEqual((changed["bars"], changed["barCount"]), ([{"start": "1", "beatsPerBar": 3},
         {"start": "7", "beatsPerBar": 4}], 11))
       self.assertEqual((offBeat.is_error, offBeat.content[0].text), (True, "Error executing tool setSongBars: value: "
         "Value error, a bar stretch starts on a beat; there is no beat at 1.2"))
       drawn = json.loads(strip.content[0].text)
+      self.assertTrue(drawn["hasBeatMap"])
       self.assertEqual([marker for marker in drawn["rows"][0]["markers"] if marker["kind"] != "beat"], [
         {"kind": "bar", "time": "1", "x": 100}, {"kind": "bar", "time": "2.5", "x": 250},
         {"kind": "bar", "time": "4", "x": 400}, {"kind": "bar", "time": "5.5", "x": 550},
@@ -240,7 +254,7 @@ class ServerProcessTests(ServerTestCase):
         set(range(2, 39, 4)))
 
       async def work(session):
-        await session.call_tool("mapSong", {"projectFolder": project, "file": song, "beatsPerBar": 4})
+        await session.call_tool("setSong", {"projectFolder": project, "file": song})
         outcomes = []
         for attempt in range(25):
           results = {}

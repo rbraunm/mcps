@@ -6,14 +6,16 @@ from fractions import Fraction
 
 import numpy
 from pydantic import ValidationError
+from scipy import signal
 
 from syntheticMedia import (identitiesOfVideo, loggedProject, makeClickTrack, makeSoundVideo, noise, roots, soundOf, tools,
   writeWave)
 from videoEdit import cutReview, songMap, sourceLibrary, sourceSync
+from videoEdit import projectFiles
 from videoEdit import timelineEdits as edits
 from videoEdit.projectContext import ProjectContext
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import createTimeline
+from videoEdit.timelineModel import createTimeline, loadTimeline
 
 rate = 48000
 time = r"-?[0-9]+(\.[0-9]+|/[0-9]+)?"
@@ -31,8 +33,8 @@ def setUpModule():
   media = os.path.join(template.name, "media")
   clicks = makeClickTrack(os.path.join(media, "clicks.wav"), rate, 14, [0.5 + 0.5 * beat for beat in range(27)], set())
   song = numpy.array(soundOf(clicks), dtype=numpy.float64) / 32768 * 0.6 + numpy.array(noise(7, 14 * rate)) * 0.03
-  songMap.mapSong(tools, roots, template.name, writeWave(os.path.join(template.name, "song.wav"), rate, song.tolist()),
-    4, Fraction(120))
+  songMap.setSong(tools, roots, template.name, writeWave(os.path.join(template.name, "song.wav"), rate, song.tolist()),
+    False)
   made = {name: makeSoundVideo(os.path.join(media, f"{name}.mkv"), clip, frames, frameRate,
     song[first:first + seconds * rate].tolist(), soundDelay="0.5" if name == "lateSound" else None)
     for name, (clip, frames, frameRate, first, seconds) in takes.items()}
@@ -64,44 +66,49 @@ class MeasureTests(unittest.TestCase):
     songHash = songMap.loadSong(template.name).measured.identity.sha256
     for name, offset in (("onFrame", Fraction(21, 4)), ("offFrame", Fraction(252001, 48000))):
       sync = self.sync(name)
-      self.assertEqual((sync.song, sync.songOffset, sync.strength), (songHash, offset, 1), name)
-      # Half a second on, the clicks are the same and the noise is not.
-      self.assertLess(sync.runnerUp, Fraction(19, 20), name)
+      self.assertEqual((sync.song, sync.songStream, sync.songOffset, sync.measured.strength), (songHash, 0, offset, 1),
+        name)
+      # Half a second on, the clicks are the same and the noise is not: measured at 48 kHz as the best place is,
+      # where the noise has six times the power it has at 8 kHz, the two agree about 0.7.
+      self.assertAlmostEqual(float(sync.measured.runnerUp), 0.7, delta=0.05, msg=name)
 
   def testATakeWhoseSoundStartsAfterItsPictureIsPlacedByItsFirstFrame(self):
     # The sound's first sample lies 8 s into the song and half a second into the clip.
     entry = sourceLibrary.loadSource(template.name, "lateSound")
     self.assertEqual((entry.measured.audio.startTime - entry.measured.video.startTime, entry.sync.songOffset,
-      entry.sync.strength), (Fraction(1, 2), Fraction(15, 2), 1))
+      entry.sync.measured.strength), (Fraction(1, 2), Fraction(15, 2), 1))
 
   def testATakeThatStartsBeforeTheSongHasANegativeOffset(self):
     sync = self.sync("early")
-    self.assertEqual((sync.songOffset, sync.strength), (Fraction(-1), 1))
+    self.assertEqual((sync.songOffset, sync.measured.strength), (Fraction(-1), 1))
 
   def testATakeWithUnrelatedSoundIsRefusedWithItsNumbersAndNothingIsRecorded(self):
     with self.assertRaises(ProjectError) as raised:
       sourceSync.measureSourceSync(tools, roots, template.name, "other", Fraction("0.2"), Fraction("0.05"))
     self.assertRegex(str(raised.exception), r"\Athe sound of other does not match the song clearly enough to trust: the "
       rf"best place, with the clip's first frame at {time} of the song, agrees 0\.0[0-9]{{2}} \(1 is the same sound\) "
-      rf"and the next best, at {time}, 0\.0[0-9]{{2}}, under the 0\.2 asked for\Z")
+      rf"and the best other place, with the clip's first frame at {time} of the song, agrees 0\.0[0-9]{{2}}, under the "
+      r"0\.2 asked for\Z")
     self.assertIsNone(self.sync("other"))
 
   def testTheStrengthAskedForDecidesWhatIsRecorded(self):
     with self.assertRaises(ProjectError) as raised:
       sourceSync.measureSourceSync(tools, roots, template.name, "plain", Fraction("0.9"), Fraction("0.05"))
-    self.assertRegex(str(raised.exception), rf"agrees 0\.[0-9]{{3}} \(1 is the same sound\) and the next best, at {time}, "
-      r"0\.[0-9]{3}, under the 0\.9 asked for\Z")
+    self.assertRegex(str(raised.exception), rf"agrees 0\.[0-9]{{3}} \(1 is the same sound\) and the best other place, "
+      rf"with the clip's first frame at {time} of the song, agrees 0\.[0-9]{{3}}, under the 0\.9 asked for\Z")
     self.assertIsNone(self.sync("plain"))
 
   def testAPlaceThatDoesNotLeadTheNextBestByWhatIsAskedForIsRefused(self):
-    # The clicks repeat every half second, so a stretch whole half seconds away agrees about 0.94 where the true
+    # The clicks repeat every half second, so a stretch whole half seconds away agrees about 0.7 where the true
     # one agrees 1.
     with projectCopy() as project:
       with self.assertRaises(ProjectError) as raised:
-        sourceSync.measureSourceSync(tools, roots, project, "onFrame", Fraction("0.2"), Fraction("0.1"))
+        sourceSync.measureSourceSync(tools, roots, project, "onFrame", Fraction("0.2"), Fraction("0.35"))
       self.assertRegex(str(raised.exception), r"\Athe sound of onFrame matches two stretches of the song nearly alike, "
-        r"so its place is not settled: the best place, with the clip's first frame at 5\.25 of the song, agrees 1\.000 "
-        r"\(1 is the same sound\) and the next best, at [0-9]+\.(25|75), 0\.9[0-9]{2}, a lead under the 0\.1 asked for\Z")
+        r"so its place cannot be told from sound: the best place, with the clip's first frame at 5\.25 of the song, "
+        r"agrees 1\.000 \(1 is the same sound\) and the best other place, with the clip's first frame at "
+        r"[0-9]+\.(25|75) of the song, agrees 0\.[67][0-9]{2}, a lead under the 0\.35 asked for; setSourceSync records "
+        r"the offset when a look or a listen tells which place it is\Z")
       self.assertEqual(sourceLibrary.loadSource(project, "onFrame").sync, self.sync("onFrame"))
 
   def testASilentTakeHasNothingToMatch(self):
@@ -117,15 +124,116 @@ class MeasureTests(unittest.TestCase):
         sourceSync.measureSourceSync(tools, roots, template.name, name, Fraction("0.2"), Fraction("0.05"))
       self.assertEqual(str(raised.exception), problem)
 
-  def testHowAlikeIsOneForTheSameSoundAtAnyLoudnessAndCountsOnlyRealOverlap(self):
+  def testHowAlikeIsOneForTheSameSoundAtAnyLoudnessAndTheShareSaysHowMuchOfItLiesOnTheOther(self):
     stretch = song[40000:44000]
-    lags, alike = sourceSync.alikeness(song[:96000], stretch * 0.25)
-    best = int(numpy.argmax(alike))
-    self.assertEqual((int(lags[best]), round(float(alike[best]), 9)), (40000, 1.0))
-    # The take's last sample on the song's first is an overlap of one sample, which would agree perfectly.
-    # Half of the take's 4000 samples must lie on the song: 1999 do not count, 2000 do.
-    self.assertEqual((int(lags[0]), float(alike[0]), float(alike[1998]), bool(numpy.isfinite(alike[1999]))),
-      (-3999, -numpy.inf, -numpy.inf, True))
+    lags, alike, share = sourceSync.alikeness(song[:96000], stretch * 0.25, rate)
+    best = int(numpy.argmax(numpy.where(share >= 0.5, alike, -numpy.inf)))
+    self.assertEqual((int(lags[best]), round(float(alike[best]), 9), float(share[best])), (40000, 1.0, 1.0))
+    # The take's last sample on the song's first is an overlap of one sample, which agrees with anything: its share
+    # says what it is worth. Half of the take's 4000 samples lie on the song 1999 places on.
+    self.assertEqual((int(lags[0]), abs(round(float(alike[0]), 9)), float(share[0]), float(share[1998]),
+      float(share[1999])), (-3999, 1.0, 1 / 4000, 1999 / 4000, 0.5))
+
+  def testSilenceInASoundDoesNotCountAsSound(self):
+    # A second of sound, a second of silence, a second 40 dB down and half a second 20 dB down, at 1000 samples a
+    # second: what has sound is the first second and the last half.
+    samples = numpy.concatenate([numpy.sin(numpy.arange(1000)), numpy.zeros(1000), 0.01 * numpy.sin(numpy.arange(1000)),
+      0.1 * numpy.sin(numpy.arange(500))])
+    before = sourceSync.soundingBefore(samples, 1000)
+    self.assertEqual([int(before[count]) for count in (0, 500, 1000, 2000, 3000, 3250, 3500)],
+      [0, 500, 1000, 1000, 1000, 1250, 1500])
+
+
+class UnclearPlaceTests(unittest.TestCase):
+  """A song of noise, 14 s, that holds one stretch of three seconds twice, from its start and from 9 s."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.holder, _ = loggedProject(roots)
+    cls.project = cls.holder.name
+    random = numpy.random.default_rng(5)
+    hiss = lambda seconds, level=0.2: random.uniform(-1, 1, int(seconds * rate)) * level
+    low = lambda samples, hertz: signal.sosfiltfilt(signal.butter(8, hertz, "low", fs=rate, output="sos"), samples)
+    cls.twice = hiss(3)
+    cls.song = numpy.concatenate([cls.twice, hiss(6), cls.twice, hiss(2)])
+    songMap.setSong(tools, roots, cls.project, writeWave(os.path.join(cls.project, "song.wav"), rate,
+      cls.song.tolist()), False)
+    # The repeated stretch as it is; with rumble under 2 kHz ten times as strong as what the stretch has under
+    # 4 kHz; after four seconds of near silence; and after four seconds of room noise a quarter as loud.
+    rumble = low(random.uniform(-1, 1, len(cls.twice)), 2000)
+    rumble *= numpy.sqrt(10 * numpy.sum(low(cls.twice, 4000) ** 2) / numpy.sum(rumble ** 2))
+    rumbled = cls.twice + rumble
+    sounds = {"twice": cls.twice, "rumbled": rumbled * 0.9 / numpy.abs(rumbled).max(),
+      "afterSilence": numpy.concatenate([hiss(4, 0.002), cls.twice]),
+      "afterRoom": numpy.concatenate([hiss(4, 0.05), cls.twice])}
+    for number, (name, samples) in enumerate(sounds.items()):
+      clip = makeSoundVideo(os.path.join(cls.project, "media", f"{name}.mkv"), 26 + number, len(samples) * 24 // rate,
+        "24", samples.tolist())
+      sourceLibrary.logSource(tools, roots, cls.project, clip, name, False)
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.holder.cleanup()
+
+  def refusal(self, name):
+    with self.assertRaises(ProjectError) as raised:
+      sourceSync.measureSourceSync(tools, roots, self.project, name, Fraction("0.2"), Fraction("0.05"))
+    self.assertIsNone(sourceLibrary.loadSource(self.project, name).sync)
+    return str(raised.exception)
+
+  def testAStretchTheSongHoldsTwiceIsRefusedWithBothPlaces(self):
+    self.assertEqual(self.refusal("twice"), "the sound of twice matches two stretches of the song nearly alike, so its "
+      "place cannot be told from sound: the best place, with the clip's first frame at 0 of the song, agrees 1.000 (1 "
+      "is the same sound) and the best other place, with the clip's first frame at 9 of the song, agrees 1.000, a lead "
+      "under the 0.05 asked for; setSourceSync records the offset when a look or a listen tells which place it is")
+
+  def testTheSameStretchUnderRumbleIsRefusedTooBecauseBothPlacesAreMeasuredTheSameWay(self):
+    # The search at 8 kHz hears mostly the rumble and the settling at 48 kHz mostly the take: a best place settled
+    # at one and a next best left at the other differ by more than any lead asked for, though the two places are
+    # as alike as before.
+    self.assertRegex(self.refusal("rumbled"), r"\Athe sound of rumbled matches two stretches of the song nearly alike, "
+      r"so its place cannot be told from sound: the best place, with the clip's first frame at (0|9) of the song, "
+      r"agrees (0\.[0-9]{3}) \(1 is the same sound\) and the best other place, with the clip's first frame at (9|0) of "
+      r"the song, agrees \2, a lead under the 0\.05 asked for; ")
+
+  def testSilenceBeforeTheTakesSoundDoesNotKeepItsTruePlaceFromBeingTheAnswer(self):
+    # The sound starts four seconds into the clip, so the clip starts four seconds before the song: there only
+    # three of its seven seconds lie on the song, and all of what it has of sound.
+    sync = sourceSync.measureSourceSync(tools, roots, self.project, "afterSilence", Fraction("0.2"), Fraction("0.05")).sync
+    self.assertEqual((sync.songOffset, sync.measured.strength), (Fraction(-4), Fraction(1)))
+    # The other place the stretch lies, with the clip's first frame at 5 s, has the silence on other sound.
+    # Three seconds agree of the seven that lie on each other: 3 over the root of 21.
+    self.assertAlmostEqual(float(sync.measured.runnerUp), 0.655, delta=0.02)
+
+  def testAPlaceThatCannotBeTheAnswerAndIsMoreAlikeThanTheAnswerIsNamedAndTheOffsetCanBeStated(self):
+    # Room noise before the sound is sound: at the true place, four seconds before the song, less than half of the
+    # take lies on the song, so the place where all of it does is the only answer, and it agrees less than the true
+    # place does.
+    self.assertRegex(self.refusal("afterRoom"), r"\Athe sound of afterRoom matches two stretches of the song nearly "
+      r"alike, so its place cannot be told from sound: the best place, with the clip's first frame at 5 of the song, "
+      r"agrees 0\.6[0-9]{2} \(1 is the same sound\) and the best other place, with the clip's first frame at -4 of the "
+      r"song, agrees 1\.000, a lead under the 0\.05 asked for; setSourceSync records the offset when a look or a "
+      r"listen tells which place it is\Z")
+    song = songMap.loadSong(self.project)
+    stated = sourceSync.setSourceSync(self.project, "afterRoom", Fraction(-4)).sync
+    self.assertEqual(stated.model_dump(mode="json"), {"song": song.measured.identity.sha256, "songStream": 0,
+      "songOffset": "-4", "measured": None})
+    # Frame 0 plays the song's first sample; frame 12 of a timeline at 24 a second is half a second into the song
+    # and 4.5 s into the clip.
+    createTimeline(self.project, "main", Fraction(24), 192, 108, 0)
+    context = ProjectContext(tools, roots, self.project)
+    context.editTimeline("main", lambda cut: edits.placeShot(edits.addTrack(cut, "V1"), "V1", 12, 12,
+      edits.newTake("a", "afterRoom", None, True), Fraction(1), "place", "track"))
+    self.assertEqual(identitiesOfVideo(cutReview.renderCut(ProjectContext(tools, roots, self.project), "main", 12, 24,
+      None)["file"]), [(29, 108 + k) for k in range(12)])
+
+  def testAStatedOffsetNeedsASongAndAClipWithAPicture(self):
+    with loggedProject(roots, plain="plain.mp4", tone="tone.wav")[0] as project:
+      for name, problem in (("plain", "the project has no song; setSong names its file"),
+          ("tone", "tone is audio; only a clip with a picture is placed against the song")):
+        with self.assertRaises(ProjectError) as raised:
+          sourceSync.setSourceSync(project, name, Fraction(1))
+        self.assertEqual(str(raised.exception), problem)
 
 
 class SyncedShotTests(unittest.TestCase):
@@ -211,23 +319,31 @@ class SyncedShotTests(unittest.TestCase):
     self.assertEqual(self.refusal(lambda: self.edit(lambda cut: edits.trimShot(cut, 1, "end", 40, "trim", "track"))),
       "take a of shot 1 needs onFrame from 0.5 to 3.125, and the clip runs from 0 to 3")
 
-  def testASyncedTakeNeedsAMeasuredOffsetOfThisSong(self):
+  def testASyncedTakeNeedsAnOffsetThatHoldsForThisSong(self):
     self.assertEqual(self.refusal(lambda: self.place("other", 150, 24)), "take a of shot 1 is synced, and its source "
       "other has no sync offset; measure it with measureSourceSync")
     self.place("onFrame", 150, 24)
+    broken = lambda: ProjectContext(tools, roots, self.project).brokenTakes(loadTimeline(self.project, "main"), [1])
+    self.assertEqual(broken(), {})
     os.remove(os.path.join(self.project, "song.json"))
-    self.assertEqual(self.refusal(lambda: self.edit(lambda cut: edits.moveShot(cut, 1, 151, None))), "take a of shot 1 "
-      "is synced, and the project has no song map")
+    self.assertEqual(broken(), {(1, "a"): "take a of shot 1 is synced, and the project has no song"})
+    self.assertEqual(self.refusal(lambda: self.place("onFrame", 200, 24)), "take a of shot 2 is synced, and the "
+      "project has no song")
     clicks = makeClickTrack(os.path.join(self.project, "second.wav"), rate, 14, [0.5 + 0.5 * beat for beat in range(27)],
       set())
-    songMap.mapSong(tools, roots, self.project, clicks, 4, Fraction(120))
-    self.assertEqual(self.refusal(lambda: self.edit(lambda cut: edits.moveShot(cut, 1, 151, None))), "the sync offset "
-      "of onFrame was measured against another song; measure it again")
+    songMap.setSong(tools, roots, self.project, clicks, False)
+    self.assertEqual(broken(), {(1, "a"): "the sync offset of onFrame holds for another song than the project now "
+      "has; measure it again"})
+    self.assertEqual(self.refusal(lambda: self.place("onFrame", 200, 24)), "the sync offset of onFrame holds for "
+      "another song than the project now has; measure it again")
 
   def testASyncedShotPlaysAtSpeedOneAndCannotSlip(self):
     self.place("onFrame", 150, 24)
-    with self.assertRaises(ValidationError):
+    before = self.stored()
+    with self.assertRaises(ValidationError) as raised:
       self.edit(lambda cut: edits.setShotSpeed(cut, 1, Fraction(2), None))
+    self.assertEqual((projectFiles.problemsOf(raised.exception), self.stored() == before), ("tracks.0.entries.0: "
+      "Value error, shot 1 has a synced take, which plays at speed 1, and speed 2", True))
     self.assertEqual(self.refusal(lambda: self.edit(lambda cut: edits.slipShot(cut, 1, None, Fraction(1, 2)))),
       "take a of shot 1 is synced: its place follows the song and cannot slip")
 

@@ -13,12 +13,13 @@ from videoEdit.sourceLibrary import AnalysisSettings
 from videoEdit.timelineModel import loadTimeline
 
 sources = {"plain": "plain.mp4", "ntsc": "ntsc.mp4", "late": "late.mkv", "jitter": "jitter.mp4", "wide": "wide.mp4",
-  "turned": "turned.mp4", "still": "still.png", "tone": "tone.wav"}
+  "turned": "turned.mp4", "still": "still.png", "tone": "tone.wav", "tagged": "tagged.mp4"}
 settings = AnalysisSettings(blackLevel=32, blackShare=Fraction(98), frozenDifference=Fraction("0.1"),
   minimumFrozenFrames=3, spikeRatio=Fraction(4), spikeFloor=Fraction(2), shotChangeScore=Fraction(10))
-nothingFound = {"frames": 0, "seconds": "0", "firstFrame": None, "lastFrame": None, "gaps": [], "hidden": [],
-  "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [], "outsideUsableRanges": [],
-  "cuts": [], "reuse": [], "shotLengths": None, "conform": [], "cutsFollowing": 0, "nextFirstFrame": None}
+nothingFound = {"frames": 0, "seconds": "0", "hasSong": True, "hasBeatMap": True, "firstFrame": None, "lastFrame": None,
+  "gaps": [], "hidden": [], "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [],
+  "outsideUsableRanges": [], "cuts": [], "reuse": [], "shotLengths": None, "conform": [], "mostCutsChecked": 60,
+  "cutsFollowing": 0, "nextFirstFrame": None}
 
 
 def setUpModule():
@@ -32,7 +33,8 @@ def setUpModule():
   sourceAnalysis.analyseSource(tools, roots, template.name, "faulty", settings)
   song = makeClickTrack(os.path.join(template.name, "song.wav"), 48000, 20, [0.5 + 0.5 * beat for beat in range(39)],
     set(range(2, 39, 4)))
-  songMap.mapSong(tools, roots, template.name, song, 4, None)
+  songMap.setSong(tools, roots, template.name, song, False)
+  songMap.mapSong(tools, roots, template.name, 4, None)
 
 
 def tearDownModule():
@@ -120,10 +122,14 @@ class StretchTests(CheckTestCase):
       [conform["source"] for conform in found["conform"]], found["sourcesNotAnalysed"]),
       ([{"firstFrame": 70, "lastFrame": 79, "frames": 10}], [2, 3], {"shortest": {"frames": 10, "shots": [5]},
       "longest": {"frames": 20, "shots": [2, 3, 4]}, "median": "20"}, ["late", "ntsc"], ["late", "ntsc", "plain"]))
-    # Shot 4 has frames in the stretch, so all that is flagged in it is listed; shot 1 has none and is left out of
-    # everything but the reuse of plain, which is counted over the whole cut.
-    self.assertEqual(([flag["cutFrames"] for flag in found["flaggedFrames"]][:2], found["reuse"]),
-      ([[85, 85], [85, 92]], [{"source": "plain", "shots": [1, 5], "showingTheSameFrames": [[1, 5]]}]))
+    # Shot 4 shows the faulty clip's frames 15 to 19 inside the stretch, where nothing is flagged; shot 1 has no
+    # frames in it and is left out of everything but the reuse of plain, which is counted over the whole cut.
+    self.assertEqual((found["flaggedFrames"], found["reuse"]),
+      ([], [{"source": "plain", "shots": [1, 5], "showingTheSameFrames": [{"shots": [1, 5], "frames": 5}]}]))
+    # A stretch that ends inside the black run of frames 20 to 27 holds the part of the run it shows.
+    self.assertEqual([(flag["kind"], flag["sourceFrames"], flag["cutFrames"]) for flag in
+      self.cut(first=35, end=90)["flaggedFrames"]], [("shotChange", [20, 20], [85, 85]), ("black", [20, 24], [85, 89]),
+      ("frozen", [20, 24], [85, 89])])
 
   def testAGapIsCutToTheStretch(self):
     self.assertEqual((self.cut(first=0, end=15)["gaps"], self.cut(first=75, end=78)["gaps"]),
@@ -172,7 +178,7 @@ class SourceProblemTests(CheckTestCase):
     os.remove(os.path.join(self.project, "song.json"))
     found = self.check([shot(1, 0, 30, takes=[take("plain", synced=True)])])
     self.assertEqual(found["sourceProblems"], [{"shot": 1, "take": "a", "isActive": True, "problem": "take a of shot 1 "
-      "is synced, and the project has no song map"}])
+      "is synced, and the project has no song"}])
 
   def testAClipThatIsMissingOrHoldsOtherContentIsAMediaProblem(self):
     missing, replaced = (os.path.join(self.project, "media", name) for name in ("late.mkv", "ntsc.mp4"))
@@ -185,6 +191,20 @@ class SourceProblemTests(CheckTestCase):
       f"{logged.sha256} and {logged.size} bytes, and this has {mediaCache.hashOf(replaced)} and "
       f"{os.path.getsize(replaced)} bytes; log it again with replace"}])
     self.assertEqual(found["sourceProblems"], [])
+
+  def testASongWhoseFileIsMissingOrHoldsOtherContentIsAMediaProblem(self):
+    song = os.path.join(self.project, "song.wav")
+    logged = songMap.loadSong(self.project).measured.identity
+    shutil.copyfile(os.path.join(standardSources(), "tone.wav"), song)
+    self.assertEqual(self.check([shot(1, 0, 30)])["mediaProblems"], [{"song": "project: song.wav", "problem": f"{song} "
+      f"does not hold what was logged as the song: that had the SHA-256 {logged.sha256} and {logged.size} bytes, and "
+      f"this has {mediaCache.hashOf(song)} and {os.path.getsize(song)} bytes; put the song's file back, or make this "
+      "file the song with setSong and replace"}])
+    os.remove(song)
+    os.remove(os.path.join(self.project, "media", "plain.mp4"))
+    self.assertEqual(self.check([shot(1, 0, 30)])["mediaProblems"], [{"source": "plain", "problem": os.path.join(
+      self.project, "media", "plain.mp4") + ", logged as plain, is not there"}, {"song": "project: song.wav",
+      "problem": f"{song}, logged as the song, is not there"}])
 
   def testAVariableRateClipThatIsMissingCannotSayWhichFramesItShows(self):
     missing = os.path.join(self.project, "media", "jitter.mp4")
@@ -229,6 +249,25 @@ class FlaggedFrameTests(CheckTestCase):
     # A quarter speed from frame 59: frames 59, 60 and 61 show for four frames each.
     found = self.check([shot(1, 0, 12, "faulty", "59/30", "1/4")])
     self.assertEqual(found["flaggedFrames"], [self.flag(1, "spike", [60, 60], [4, 7])])
+
+  def testFramesUnderAShotOfALaterTrackAreNotFlagged(self):
+    # Shot 1 shows the faulty clip's frames 15 to 74 on frames 0 to 59. Under shot 2, on frames 0 to 19, lie the
+    # black run and the changes at its ends; what is flagged is what shows from frame 20 on, frames 35 to 74.
+    found = self.check([shot(1, 0, 60, "faulty", "0.5")], [shot(2, 0, 20, "late")])
+    self.assertEqual(found["flaggedFrames"], [self.flag(1, "frozen", [40, 47], [25, 32]),
+      self.flag(1, "spike", [60, 60], [45, 45])])
+    # A shot over frames 8 to 27 leaves two stretches on screen: frames 15 to 22 of the clip, with the start of the
+    # black run, and frames 43 to 74, with the end of the frozen one. The change at frame 28 is under the shot.
+    found = self.check([shot(1, 0, 60, "faulty", "0.5")], [shot(2, 8, 20, "late")])
+    self.assertEqual(found["flaggedFrames"], [self.flag(1, "shotChange", [20, 20], [5, 5]),
+      self.flag(1, "black", [20, 22], [5, 7]), self.flag(1, "frozen", [20, 22], [5, 7]),
+      self.flag(1, "frozen", [43, 47], [28, 32]), self.flag(1, "spike", [60, 60], [45, 45])])
+
+  def testAShotThatIsWhollyHiddenHasNothingFlaggedAndIsNotMissedAsUnanalysed(self):
+    # Shot 1 shows the black run and nothing of it is on screen; shot 3, of a clip without analysis, is hidden too.
+    found = self.check([shot(1, 0, 12, "faulty", "2/3"), shot(3, 12, 10, "plain")], [shot(2, 0, 30, "late")])
+    self.assertEqual((found["flaggedFrames"], found["sourcesNotAnalysed"], [hidden["shot"] for hidden in found["hidden"]]),
+      ([], ["late"], [1, 3]))
 
   def testOnlyTheActiveTakeIsLookedAt(self):
     found = self.check([shot(1, 0, 30, takes=[take("plain"), take("faulty", "0.5", "b")])])
@@ -288,14 +327,17 @@ class CutTests(CheckTestCase):
     self.assertEqual(late["cuts"][0]["nearestBeat"], {"time": "19.5", "secondsAfter": "1.6", "framesAfter": "48",
       "isNearestFrame": False})
 
-  def testWithoutBarsACutIsMeasuredAgainstBeatsOnlyAndWithoutASongAgainstNothing(self):
-    songMap.changeSong(self.project, bars=[])
-    self.assertEqual(self.check([shot(1, 0, 45), shot(2, 45, 12)])["cuts"], [{"frame": 45, "time": "1.5", "from": 1,
-      "to": 2, "songTime": "1.5", "nearestBeat": {"time": "1.5", "secondsAfter": "0", "framesAfter": "0",
-      "isNearestFrame": True}}])
+  def testACutIsMeasuredAgainstWhatTheSongHasAndTheResultSaysWhatThatIs(self):
+    found = lambda: self.check([shot(1, 0, 45), shot(2, 45, 12)])
+    told = lambda result: (result["hasSong"], result["hasBeatMap"], result["cuts"])
+    songMap.changeBeatMap(self.project, bars=[])
+    self.assertEqual(told(found()), (True, True, [{"frame": 45, "time": "1.5", "from": 1, "to": 2, "songTime": "1.5",
+      "nearestBeat": {"time": "1.5", "secondsAfter": "0", "framesAfter": "0", "isNearestFrame": True}}]))
+    # A song without a beat map still gives every cut its time in the song.
+    songMap.changeSong(self.project, beatMap=None)
+    self.assertEqual(told(found()), (True, False, [{"frame": 45, "time": "1.5", "from": 1, "to": 2, "songTime": "1.5"}]))
     os.remove(os.path.join(self.project, "song.json"))
-    self.assertEqual(self.check([shot(1, 0, 45), shot(2, 45, 12)])["cuts"],
-      [{"frame": 45, "time": "1.5", "from": 1, "to": 2}])
+    self.assertEqual(told(found()), (False, False, [{"frame": 45, "time": "1.5", "from": 1, "to": 2}]))
 
   def testACutIsWhereWhatShowsChangesNotWhereAHiddenShotStarts(self):
     found = self.check([shot(1, 0, 30), shot(2, 30, 30, sourceIn="1")], [shot(3, 20, 20, "late")])
@@ -312,7 +354,15 @@ class ReuseAndLengthTests(CheckTestCase):
     # Shot 1 shows frames 0 to 29 of plain, shot 2 frames 29 to 58, shot 3 frames 60 to 79.
     found = self.check([shot(1, 0, 30), shot(2, 30, 30, sourceIn="29/30"), shot(3, 60, 20, sourceIn="2"),
       shot(4, 80, 12, "late", takes=[take("late"), take("plain", "0", "b")])])
-    self.assertEqual(found["reuse"], [{"source": "plain", "shots": [1, 2, 3], "showingTheSameFrames": [[1, 2]]}])
+    self.assertEqual(found["reuse"], [{"source": "plain", "shots": [1, 2, 3], "showingTheSameFrames": [
+      {"shots": [1, 2], "frames": 1}]}])
+
+  def testShotsThatStepThroughOneStretchOnDifferentFramesShareNone(self):
+    # At twice the speed shot 1 shows the even frames 0 to 38 and shot 2 the odd frames 1 to 39; shot 3 shows
+    # frames 30 to 39, five of them even and five odd.
+    found = self.check([shot(1, 0, 20, speed="2"), shot(2, 20, 20, sourceIn="1/30", speed="2"), shot(3, 40, 10, sourceIn="1")])
+    self.assertEqual(found["reuse"], [{"source": "plain", "shots": [1, 2, 3], "showingTheSameFrames": [
+      {"shots": [1, 3], "frames": 5}, {"shots": [2, 3], "frames": 5}]}])
 
   def testTheShortestAndLongestShotsAreNamedAndTheMedianIsExact(self):
     found = self.check([shot(1, 0, 30), shot(2, 30, 30, sourceIn="1"), shot(3, 60, 20, sourceIn="2"), shot(4, 80, 12, "late")])
@@ -325,11 +375,14 @@ class ReuseAndLengthTests(CheckTestCase):
 class ConformTests(CheckTestCase):
   def testEachWayASourceDiffersFromTheTimelineIsNamed(self):
     found = self.check([shot(1, 0, 10), shot(2, 10, 10, "ntsc"), shot(3, 20, 10, "late"), shot(4, 30, 10, "jitter"),
-      shot(5, 40, 10, "wide"), shot(6, 50, 10, "turned")])
+      shot(5, 40, 10, "wide"), shot(6, 50, 10, "turned"), shot(7, 60, 8, "tagged")])
     self.assertEqual(found["conform"], [
       {"source": "jitter", "differences": ["its rate is 360/13 and the timeline's 30", "its frame rate varies"]},
       {"source": "late", "differences": ["its rate is 24 and the timeline's 30"]},
       {"source": "ntsc", "differences": ["its rate is 30000/1001 and the timeline's 30"]},
+      {"source": "tagged", "differences": ["its rate is 25 and the timeline's 30", "its primaries are tagged bt709 and "
+        "the render states smpte170m, which nothing converts", "its transfer curve is tagged bt709 and the render "
+        "states smpte170m, which nothing converts"]},
       {"source": "turned", "differences": ["its picture is 108x192 and the frame 192x108",
         "its shape differs from the frame's, so it is shown with bars", "it is turned 90 degrees"]},
       {"source": "wide", "differences": ["its rate is 25 and the timeline's 30",

@@ -19,10 +19,11 @@ from videoEdit.strictModel import StrictModel
 
 # ashowinfo counts a frame's timestamp in samples.
 firstShownSample = re.compile(r"\[Parsed_ashowinfo_0 @ [^\]]+\] \[info\] n:0 pts:(-?[0-9]+) ")
-printedFrame = re.compile(r"^frame:[0-9]+\s+pts:(-?[0-9]+)\s", re.MULTILINE)
+shownFrame = re.compile(
+  r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] n:\s*([0-9]+) pts:\s*(-?[0-9]+) .*? checksum:([0-9A-F]+) ")
 interlacedFieldOrders = ("tt", "bb", "tb", "bt")
 highDynamicRangeTransfers = ("smpte2084", "arib-std-b67")
-frameRule = 1
+frameRule = 2
 # ffmpeg seeks up to 3/23 of a second before the time asked for when frames are stored out of order, and a seek to
 # before a stream's start fails and leaves the file somewhere else; a second from the start, a decode simply starts
 # at the start.
@@ -81,7 +82,9 @@ class MediaFacts(StrictModel):
 @dataclasses.dataclass(frozen=True)
 class FrameTimes:
   """Frame n of a video stream: where it sits in the container, and its time counted from the first frame.
-  keyframes are the timestamps a decode can start from."""
+  keyframes are the timestamps a decode can start from. checksums holds, per frame, the checksum of its pixels as
+  the whole decode at logging put them out, by which every later use of the frame is proven; None for a file this
+  server rendered, whose frames are not decoded to learn their times."""
   timestamps: tuple
   timeBase: Fraction
   frameRate: Fraction
@@ -89,6 +92,7 @@ class FrameTimes:
   duration: Fraction
   containerStart: Fraction
   keyframes: tuple
+  checksums: tuple | None
 
   @property
   def count(self):
@@ -124,12 +128,14 @@ class FrameTimes:
 
   def packed(self):
     return {"timestamps": list(self.timestamps), "keyframes": list(self.keyframes), "isConstant": self.isConstant,
+      "checksums": list(self.checksums),
       **{name: str(getattr(self, name)) for name in ("timeBase", "frameRate", "duration", "containerStart")}}
 
   @classmethod
   def unpacked(cls, packed):
     return cls(tuple(packed["timestamps"]), Fraction(packed["timeBase"]), Fraction(packed["frameRate"]),
-      packed["isConstant"], Fraction(packed["duration"]), Fraction(packed["containerStart"]), tuple(packed["keyframes"]))
+      packed["isConstant"], Fraction(packed["duration"]), Fraction(packed["containerStart"]), tuple(packed["keyframes"]),
+      tuple(packed["checksums"]))
 
 
 def rotationOf(path, stream):
@@ -148,18 +154,24 @@ def sampleAspectRatioOf(stream):
   return Fraction(numerator, denominator) if numerator else Fraction(1)
 
 
-def decodedTimestamps(tools, path, stream):
-  """The timestamp of every frame a decode of the stream puts out, in the order they come out."""
-  # The metadata filter prints a frame only when it carries an entry, so each is given one first. It prints to
-  # standard output: ffmpeg builds its filters anew when a stream's size or colour changes on the way, and a file
-  # named here would be started again there, keeping only the frames after the last change.
-  printed, _ = tools.runFFmpeg(["-copyts", "-i", path, "-map", f"0:{stream}", "-vf",
-    "metadata=mode=add:key=shown:value=1,metadata=mode=print:file=-", "-f", "null", "-"])
-  return [int(timestamp) for timestamp in printedFrame.findall(printed.decode("ascii"))]
+def shownFrames(report):
+  """[(number of the showinfo filter in its graph, the frame's number there, its timestamp, the checksum of its
+  pixels)] of every frame a report's showinfo lines tell of, in the order the lines came."""
+  return [(int(number), int(count), int(timestamp), int(checksum, 16))
+    for number, count, timestamp, checksum in shownFrame.findall(report)]
 
 
-def frameTimesFrom(path, report, decoded):
-  """Frame times from ffprobe's report of a stream's packets and the timestamps a decode put out."""
+def decodedFrames(tools, path, stream):
+  """(timestamp, checksum of its pixels) of every frame a decode of the whole stream puts out, in the order they
+  come out. Nothing a decoder says during this decode is let pass: the checksums are what every later use of a
+  frame is proven against."""
+  _, report = tools.runFFmpeg(["-copyts", "-i", path, "-map", f"0:{stream}", "-vf", "showinfo", "-f", "null", "-"])
+  return [(timestamp, checksum) for _, _, timestamp, checksum in shownFrames(report)]
+
+
+def frameTimesFrom(path, report, decoded, checksums):
+  """Frame times from ffprobe's report of a stream's packets and the timestamps a decode put out, with the
+  checksums of the frames when they were decoded for it."""
   timeBase, nominalRate = (Fraction(report["streams"][0][key]) for key in ("time_base", "r_frame_rate"))
   if not decoded:
     raise MediaError(f"the video stream of {path} decodes to no frames")
@@ -187,14 +199,16 @@ def frameTimesFrom(path, report, decoded):
   # A container without a start time is one ffmpeg seeks in from zero.
   containerStart = Fraction(Decimal(report["format"].get("start_time", "0")))
   return FrameTimes(timestamps, timeBase, nominalRate if isConstant else len(timestamps) / duration, isConstant,
-    duration, containerStart, keyframes)
+    duration, containerStart, keyframes, checksums)
 
 
 def frameTimesOf(tools, path, stream):
   """The frame times of a video stream, measured: its packets from ffprobe and one whole decode."""
   output, _ = tools.runFFprobe(["-select_streams", str(stream), "-show_entries",
     "stream=time_base,r_frame_rate:format=start_time:packet=pts,dts,duration,flags", "-of", "json", path])
-  return frameTimesFrom(path, json.loads(output), decodedTimestamps(tools, path, stream))
+  decoded = decodedFrames(tools, path, stream)
+  return frameTimesFrom(path, json.loads(output), [timestamp for timestamp, _ in decoded],
+    tuple(checksum for _, checksum in decoded))
 
 
 def measuredBy(tools):
@@ -221,7 +235,7 @@ def renderedFrameTimes(tools, path):
     "stream=time_base,r_frame_rate:format=start_time:packet=pts,dts,duration,flags", "-of", "json", path])
   report = json.loads(output)
   packets = [(packet["pts"], packet["dts"]) for packet in report["packets"]]
-  return frameTimesFrom(path, report, sorted(shown for shown, _ in packets)), packets
+  return frameTimesFrom(path, report, sorted(shown for shown, _ in packets), None), packets
 
 
 def measureVideo(tools, path, stream, sha256):
@@ -256,7 +270,7 @@ def measureVideo(tools, path, stream, sha256):
 def measureAudio(tools, path, stream):
   """Start and length are those of the decoded sound: packets also carry an encoder's priming and padding."""
   selection = ["-copyts", "-i", path, "-map", f"0:{stream['index']}"]
-  _, report = tools.runFFmpeg([*selection, "-af", "ashowinfo", "-frames:a", "1", "-f", "null", "-"], withReport=True)
+  _, report = tools.runFFmpeg([*selection, "-af", "ashowinfo", "-frames:a", "1", "-f", "null", "-"])
   firstFrames = firstShownSample.findall(report)
   if len(firstFrames) != 1:
     raise MediaError(f"the audio stream of {path} decoded to {len(firstFrames)} first frames")

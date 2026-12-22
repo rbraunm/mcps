@@ -1,7 +1,10 @@
 import copy
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
@@ -9,18 +12,33 @@ from fractions import Fraction
 import numpy
 
 from standardCut import black, build, expected, shots, sources
-from syntheticMedia import (frameHeight, frameWidth, identitiesOfVideo, identityIn, loggedProject, makeClickTrack, noise,
-  pixelAt, readPicture, roots, runFFmpeg, soundOf, standardSources, tools, writeWave)
-from videoEdit import cutRender, cutReview, mediaCache, songMap, sourceLibrary, sourceProbe
+from syntheticMedia import (frameHeight, frameWidth, h264, identitiesOfVideo, identityIn, loggedProject, makeClickTrack,
+  makeVideo, noise, pixelAt, readPicture, roots, runFFmpeg, soundOf, standardSources, tools, watchedTools, writeWave)
+from videoEdit import cutRender, cutReview, mediaCache, projectFiles, songMap, sourceLibrary, sourceProbe
 from videoEdit import timelineEdits as edits
+from videoEdit.cutRender import Profile
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectContext import ProjectContext
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import changeTimeline, createTimeline, loadTimeline
+from videoEdit.sourceProbe import FrameTimes
+from videoEdit.timelineModel import changeTimeline, copyTimeline, createTimeline, loadTimeline
 
 
-def edit(project, operation):
-  changeTimeline(project, "main", operation)
+def edit(project, operation, name="main"):
+  changeTimeline(project, name, operation)
+
+
+def cached(project, kind="pieces"):
+  """{folder of the cache: its files} for the folders of pieces, or of sound, that hold any."""
+  root = os.path.join(project, "cache", kind)
+  return {name: sorted(os.listdir(os.path.join(root, name))) for name in sorted(os.listdir(root))} \
+    if os.path.isdir(root) else {}
+
+
+def halfMade(project):
+  """The files under a project's derived folders that still carry the name they were being made under."""
+  return sorted(os.path.join(folder, fileName) for name in ("review", "renders", "cache")
+    for folder, _, fileNames in os.walk(os.path.join(project, name)) for fileName in fileNames if ".partial." in fileName)
 
 
 class CutTestCase(unittest.TestCase):
@@ -39,19 +57,29 @@ class CutTestCase(unittest.TestCase):
   def render(self, first=None, end=None, previewWidth=None, name="main"):
     return cutReview.renderCut(self.fresh(), name, first, end, previewWidth)
 
+  def swapPlainBehindThisMachinesBack(self):
+    """Puts other pictures, on the same frames at the same times, into plain's file and tells this machine it has
+    read the file: what a look that trusts a size and a modified time cannot see."""
+    clip = os.path.join(self.project, "media", "plain.mp4")
+    logged = sourceLibrary.loadSource(self.project, "plain").measured.identity
+    makeVideo(clip, 9, 90, "30", [*h264, "-c:a", "aac"], audioSeconds=3)
+    tools.cache.remember(clip, mediaCache.stampOf(clip), logged.sha256)
+
 
 class FrameRuleTests(CutTestCase):
   def testEveryFrameOfTheRenderIsTheSourceFrameTheRuleNames(self):
     result = self.render()
     self.assertEqual(identitiesOfVideo(result["file"]), expected)
-    self.assertEqual({key: value for key, value in result.items() if key != "file"}, {"firstFrame": 0, "lastFrame": 108,
-      "frames": 109, "seconds": "109/30", "width": 192, "height": 108, "pieces": 11, "piecesRendered": 11,
-      "piecesFromCache": 0, "hasSound": False, "shots": [1, 9, 2, 3, 4, 5, 6, 7, 8], "framesWithoutAShot": 5})
+    self.assertEqual(result, {"file": os.path.join(self.project, "renders", "main", "cut.mp4"), "firstFrame": 0,
+      "lastFrame": 108, "frames": 109, "seconds": "109/30", "width": 192, "height": 108, "pieces": 11,
+      "piecesRendered": 11, "piecesFromCache": 0, "piecesThatFailedTheirProof": 0, "hasSound": False,
+      "shots": [1, 9, 2, 3, 4, 5, 6, 7, 8], "framesWithoutAShot": 5})
 
   def testAStretchOfTheCutIsThoseFramesOnly(self):
     result = self.render(40, 60)
     self.assertEqual(identitiesOfVideo(result["file"]), expected[40:60])
-    self.assertEqual((os.path.basename(result["file"]), result["firstFrame"], result["lastFrame"]), ("main.40-59.mp4", 40, 59))
+    self.assertEqual((result["file"], result["firstFrame"], result["lastFrame"]),
+      (os.path.join(self.project, "renders", "main", "cut.40-59.mp4"), 40, 59))
 
   def testTheJoinedFileHasTheTimelinesRateAndEveryFrameOnItsOwnTime(self):
     times = sourceProbe.frameTimesOf(tools, self.render()["file"], 0)
@@ -121,14 +149,19 @@ class FrameRuleTests(CutTestCase):
       self.assertEqual((times.frameRate, times.count, identitiesOfVideo(result["file"])), (Fraction(rate), length, shown))
       self.assertEqual(identitiesOfVideo(self.render(previewWidth=192, name=name)["file"]), shown)
 
-  def testTheSmallestTimelineFrameRendersAndPreviews(self):
+  def testTheSmallestTimelineFrameRendersAndIsTooSmallForAPreview(self):
     build(self.project, [("V1", 0, 4, "plain", "0.5", "1")], name="small", size=(64, 64))
-    final, preview = self.render(name="small"), self.render(previewWidth=64, name="small")
-    self.assertEqual([(found["width"], found["height"], found["frames"]) for found in (final, preview)], [(64, 64, 4)] * 2)
+    final = self.render(name="small")
+    self.assertEqual((final["width"], final["height"], final["frames"]), (64, 64, 4))
     # The clip is fitted as 64 by 36 between bars of 14 lines.
     image = readPicture(cutReview.grabCutFrame(self.fresh(), "small", None, 2, None)["file"])
     self.assertEqual((image[0], image[1], identityIn(image, 0, 14, 64, 36), pixelAt(image, 32, 6), pixelAt(image, 32, 57)),
       (64, 64, (1, 17), (0, 0, 0), (0, 0, 0)))
+    with self.assertRaises(ProjectError) as raised:
+      self.render(previewWidth=64, name="small")
+    self.assertEqual(str(raised.exception), "a preview 64 wide is too small for what is burned into it: the shot "
+      "number \"1\" and the line \"f3 0:00.100\" reach 73 pixels across and 44 down a frame of 64 by 64; no preview of "
+      "this timeline, which is 64 wide, carries them")
 
   def testATimelineWithoutShotsHasNoCutToRender(self):
     createTimeline(self.project, "empty", Fraction(30), frameWidth, frameHeight, 0)
@@ -149,37 +182,101 @@ class FrameRuleTests(CutTestCase):
         "frames 0 to 108")
 
 
+class OtherSourceTests(unittest.TestCase):
+  """Sources a camera, a broadcast or an old capture hands over, each on timelines of other rates than its own."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.holder, _ = loggedProject(roots, avi="coarse.avi", aviNTSC="coarseNTSC.avi", mov="coarse.mov",
+      openStream="openGroups.ts", openFile="openGroups.mp4", midGroup="midGroup.ts")
+    cls.project = cls.holder.name
+
+  @classmethod
+  def tearDownClass(cls):
+    cls.holder.cleanup()
+
+  def rendered(self, name, placed, frameRate):
+    build(self.project, placed, frameRate=frameRate, name=name)
+    return identitiesOfVideo(cutReview.renderCut(ProjectContext(tools, roots, self.project), name, None, None, None)["file"])
+
+  def testAStreamThatCountsTimeInWholeFramesRendersOnAFasterTimeline(self):
+    # Every AVI counts time in frames of its own rate, and a MOV may: on a faster timeline two frames of the
+    # timeline start inside one such tick. (name, clip number, its rate, timeline rate, speed, sourceIn, frames)
+    cases = (("avi", 15, 25, "30", "1", "0", 24), ("avi", 15, 25, "30000/1001", "1", "0", 24),
+      ("avi", 15, 25, "60", "1", "1/3", 30), ("avi", 15, 25, "24", "1", "0", 12), ("avi", 15, 25, "25", "3/4", "0", 20),
+      ("aviNTSC", 16, Fraction(30000, 1001), "60", "1", "0", 30), ("aviNTSC", 16, Fraction(30000, 1001), "30", "1", "0", 20),
+      ("mov", 17, 30, "50", "1", "0", 30), ("mov", 17, 30, "60", "3/4", "0", 30))
+    for number, (source, clip, rate, timelineRate, speed, sourceIn, frames) in enumerate(cases):
+      with self.subTest(source=source, timelineRate=timelineRate, speed=speed):
+        self.assertEqual(self.rendered(f"coarse{number}", [("V1", 0, frames, source, sourceIn, speed)], timelineRate),
+          [(clip, int((Fraction(sourceIn) + k * Fraction(speed) / Fraction(timelineRate)) * rate)) for k in range(frames)])
+
+  def testTheFinerTicksAreAWholeNumberToTheStreamsOwnAndNoLongerThanAFrameOfTheTimeline(self):
+    # 25 frames a second counted in twenty-fifths, on 30 a second: fiftieths, two to a tick of the stream. Source
+    # frame j, at tick 2j, first shows in slot ceil(6j / 5), which starts at tick 5/3 of a fiftieth times the slot.
+    coarse = FrameTimes(tuple(range(75)), Fraction(1, 25), Fraction(25), True, Fraction(3), Fraction(0), (0,), None)
+    self.assertEqual(cutRender.slotFilters(coarse, Fraction(0), Fraction(1), Fraction(30)), ["settb=expr=1/50",
+      "setpts='round(max(0,ceil((round((PTS-0)*1/2)*6-0)/5))*5/3)'"])
+    # Ticks of 1/15360 s are finer than a frame already and stay.
+    fine = FrameTimes(tuple(range(0, 46080, 512)), Fraction(1, 15360), Fraction(30), True, Fraction(3), Fraction(0),
+      (0,), None)
+    self.assertEqual(cutRender.slotFilters(fine, Fraction(0), Fraction(1), Fraction(30))[0], "settb=expr=1/15360")
+
+  def testShotsOfClipsWithOpenGroupsRenderWhereverTheyStart(self):
+    # Shots that start just after, on and just before keyframes that leave their group open, and so are reached
+    # by seeks that make the decoder complain about pictures no shot shows.
+    placed = [("V1", 20 * number, 20, source, f"{first}/30", "1") for number, (source, first) in enumerate(
+      (("openStream", 31), ("openFile", 58), ("openStream", 89), ("openFile", 90), ("openStream", 119), ("openFile", 62)))]
+    self.assertEqual(self.rendered("open", placed, "30"), [(13 if source == "openStream" else 14, first + k)
+      for source, first in (("openStream", 31), ("openFile", 58), ("openStream", 89), ("openFile", 90),
+      ("openStream", 119), ("openFile", 62)) for k in range(20)])
+
+  def testAStreamThatStartsBetweenKeyframesRendersFromItsFirstKeyframe(self):
+    # midGroup.ts starts on frame 30 of the stream it was cut from.
+    self.assertEqual(self.rendered("mid", [("V1", 0, 12, "midGroup", "0", "1"), ("V1", 12, 6, "midGroup", "0.8", "1")], "30"),
+      [(12, 30 + k) for k in range(12)] + [(12, 54 + k) for k in range(6)])
+
+
 class ProofTests(CutTestCase):
   def testAPieceThatShowsOtherFramesThanTheRuleNamesIsRefused(self):
     renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
-    piece = [found for found in renderer.stretchPieces(0, 109) if found.entry and found.entry.shot == 2][0]
-    target, command, check = renderer.pieceFile(piece, cutRender.Profile(None, False, cutRender.draftEncoding), False)
-    _, report = tools.runFFmpeg(command(os.path.join(self.project, "piece.mp4")), withReport=True)
+    piece = [found for found in renderer.stretchPieces(0, 109) if found.shot == 2][0]
+    command, check = renderer.pieceCommand(piece, Profile(None, False, "draft", False))
+    _, report = tools.runFFmpeg(command(os.path.join(self.project, "piece.mp4")))
     check(report)
-    frameTimes = sourceProbe.frameTimesOf(tools, self.context.sourcePath("late"), 0)
+    frameTimes = self.context.verifiedSource("late")[1]
     nearest = [24 + (8 * k + 5) // 10 for k in range(30)]
     with self.assertRaises(MediaError) as raised:
       cutRender.checkShownFrames(report, frameTimes, nearest, piece)
     self.assertEqual(str(raised.exception), "frame 16 of the cut (shot 2) should show source frame 25, and ffmpeg put "
       "out another picture there")
 
+  def testAPieceWhoseSourceDecodesToOtherPixelsThanItWasLoggedWithIsRefusedAndLeavesNoFile(self):
+    self.swapPlainBehindThisMachinesBack()
+    with self.assertRaises(MediaError) as raised:
+      self.render(0, 5, previewWidth=96)
+    self.assertEqual(str(raised.exception), "frame 0 of the cut (shot 1) should show source frame 10, and ffmpeg put "
+      "out another picture there")
+    self.assertEqual((cached(self.project), os.listdir(os.path.join(self.project, "renders", "main")),
+      halfMade(self.project)), ({"seen-96-burned-draft": []}, [], []))
+
   def testTheSetptsFrameCounterAndFpsFilterPlaceFramesAsTheCompilerAssumes(self):
     # 24 a second into 30: slot k must take the last source frame that starts at or before k / 30.
     frameTimes = sourceProbe.frameTimesOf(tools, self.context.sourcePath("late"), 0)
-    expression = cutRender.slotExpression(frameTimes, Fraction(0), Fraction(1), Fraction(30))
+    filters = cutRender.slotFilters(frameTimes, Fraction(0), Fraction(1), Fraction(30))
     target = os.path.join(self.project, "slots.mp4")
-    tools.runFFmpeg(["-copyts", "-i", self.context.sourcePath("late"), "-vf",
-      f"setpts='{expression}',fps=30:start_time=0", "-frames:v", "20", "-c:v", "libx264", "-qp", "0", "-y", target])
+    tools.runFFmpeg(["-copyts", "-i", self.context.sourcePath("late"), "-vf", ",".join([*filters, "fps=30:start_time=0"]),
+      "-frames:v", "20", "-c:v", "libx264", "-qp", "0", "-y", target])
     self.assertEqual(identitiesOfVideo(target), [(3, 4 * k // 5) for k in range(20)])
 
   def testAJoinWhoseFramesAreNotAllThereIsRefusedAndLeavesNoFile(self):
     renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
-    rendered, _ = renderer.rendered(renderer.stretchPieces(0, 15), cutRender.Profile(None, False, cutRender.draftEncoding))
+    rendered, _, _ = renderer.rendered(renderer.stretchPieces(0, 15), Profile(None, False, "draft", False))
     longer = [(cutRender.Piece(piece.first, piece.end + 1, piece.entry), pieceFile) for piece, pieceFile in rendered]
     folder = os.path.join(self.project, "joined")
     os.makedirs(folder)
     with self.assertRaises(MediaError) as raised:
-      renderer.joined(longer, os.path.join(folder, "cut.mp4"), False)
+      renderer.joined(longer, os.path.join(folder, "cut.mp4"), None)
     self.assertEqual((str(raised.exception), os.listdir(folder)),
       ("the joined pieces hold 15 frames where 18 were rendered", []))
 
@@ -222,16 +319,17 @@ class CacheTests(CutTestCase):
     logged = sourceLibrary.loadSource(self.project, "plain").measured.identity
     shutil.copyfile(os.path.join(standardSources(), "ntsc.mp4"), clip)
     with self.assertRaises(ProjectError) as raised:
-      self.render(0, 10, previewWidth=64)
+      self.render(0, 10, previewWidth=96)
     self.assertEqual(str(raised.exception), f"{clip} does not hold what was logged as plain: that had the SHA-256 "
       f"{logged.sha256} and {logged.size} bytes, and this has {mediaCache.hashOf(clip)} and {os.path.getsize(clip)} "
       "bytes; log it again with replace")
 
   def testTheFinalRenderReadsEachSourceWholeAndADraftTrustsWhatThisMachineRemembers(self):
-    # Bytes changed behind an unchanged size and modified time: only reading the file whole can tell.
+    # A byte outside the pictures changed behind an unchanged size and modified time: only reading the file whole
+    # can tell, and every frame a draft shows still has the pixels it was logged with.
     clip = os.path.join(self.project, "media", "plain.mp4")
     logged = sourceLibrary.loadSource(self.project, "plain").measured.identity
-    self.assertEqual(self.render(0, 10, previewWidth=64)["frames"], 10)
+    self.assertEqual(self.render(0, 10, previewWidth=96)["frames"], 10)
     moment = os.stat(clip).st_mtime_ns
     with open(clip, "r+b") as media:
       media.seek(os.path.getsize(clip) - 1)
@@ -239,7 +337,7 @@ class CacheTests(CutTestCase):
       media.seek(os.path.getsize(clip) - 1)
       media.write(bytes([lastByte ^ 255]))
     os.utime(clip, ns=(moment, moment))
-    self.assertEqual(self.render(0, 12, previewWidth=64)["frames"], 12)
+    self.assertEqual(self.render(0, 12, previewWidth=96)["frames"], 12)
     with self.assertRaises(ProjectError) as raised:
       self.render()
     self.assertEqual(str(raised.exception), f"{clip} does not hold what was logged as plain: that had the SHA-256 "
@@ -249,30 +347,31 @@ class CacheTests(CutTestCase):
   def testTheFinalRenderTakesNoPieceFromALookThatDidNotReadItsSourceWhole(self):
     # A grab at the timeline's size makes a piece in the final encoding without reading its source whole.
     cutReview.grabCutFrame(self.fresh(), "main", None, 20, None)
-    self.assertEqual(len(os.listdir(os.path.join(self.project, "cache", "pieces"))), 1)
+    self.assertEqual({name: len(files) for name, files in cached(self.project).items()}, {"seen-full-plain-final": 1})
     first = self.render()
     self.assertEqual((first["piecesRendered"], first["piecesFromCache"]), (11, 0))
     self.assertEqual(self.render()["piecesRendered"], 0)
-    # And a look afterwards makes its own piece again: the two kinds never stand in for each other.
+    # And a look afterwards takes its own piece again: the two kinds never stand in for each other.
     cutReview.grabCutFrame(self.fresh(), "main", None, 21, None)
-    self.assertEqual(len(os.listdir(os.path.join(self.project, "cache", "pieces"))), 12)
+    self.assertEqual({name: len(files) for name, files in cached(self.project).items()},
+      {"seen-full-plain-final": 1, "whole-full-plain-final": 11})
 
   def testAPiecesNameChangesWithEverythingThatDecidesItsPixels(self):
     timeline = loadTimeline(self.project, "main")
-    plain, burned = (cutRender.Profile(96, burnIn, cutRender.draftEncoding) for burnIn in (False, True))
+    plain, burned = (Profile(96, burnIn, "draft", False) for burnIn in (False, True))
 
-    def names(usedTools, readWhole=False, compiler=cutRender.compilerVersion):
+    def names(usedTools, compiler=cutRender.compilerVersion, encoding="draft"):
       """The cache names of shot 2's piece and of the black piece, without and with the burn-in."""
       renderer = cutRender.CutRenderer(ProjectContext(usedTools, roots, self.project), timeline)
-      pieces = [piece for piece in renderer.stretchPieces(0, 109) if piece.entry is None or piece.entry.shot == 2]
+      pieces = [piece for piece in renderer.stretchPieces(0, 109) if piece.entry is None or piece.shot == 2]
       before, cutRender.compilerVersion = cutRender.compilerVersion, compiler
       try:
-        return [os.path.basename(renderer.pieceFile(piece, profile, readWhole)[0]) for piece in pieces
+        return [renderer.pieceKey(piece, copy.replace(profile, encoding=encoding)) for piece in pieces
           for profile in (plain, burned)]
       finally:
         cutRender.compilerVersion = before
     usual = names(tools)
-    self.assertEqual((len(set(usual)), names(tools)), (4, usual))
+    self.assertEqual((len(set(usual)), names(tools), [len(name) for name in usual]), (4, usual, [40] * 4))
     otherFont = copy.copy(tools)
     otherFont.labelFont = os.path.join(self.project, "font.ttf")
     with open(tools.labelFont, "rb") as font, open(otherFont.labelFont, "wb") as changed:
@@ -283,35 +382,54 @@ class CacheTests(CutTestCase):
     self.assertEqual(differs(names(otherFont)), [False, True, False, True])
     self.assertEqual(differs(names(otherVersion)), [True, True, True, True])
     self.assertEqual(differs(names(tools, compiler=cutRender.compilerVersion + 1)), [True, True, True, True])
-    # Only a piece that shows a source can be made with that source read whole.
-    self.assertEqual(differs(names(tools, readWhole=True)), [True, True, False, False])
+    self.assertEqual(differs(names(tools, encoding="final")), [True, True, True, True])
 
-  def testARenderInterruptedHalfwayLeavesNoPieceThatLooksFinished(self):
-    renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
-    piece = renderer.stretchPieces(15, 45)[0]
-    target, command, _ = renderer.pieceFile(piece, cutRender.Profile(None, False, cutRender.finalEncoding), True)
-    folder, fileName = os.path.split(target)
-    with open(os.path.join(folder, f"{'0' * 32}.partial.{fileName}"), "wb") as partial:
-      partial.write(b"half a file")
-    self.assertFalse(os.path.exists(target))
-    self.assertEqual(identitiesOfVideo(self.render(15, 45)["file"]), expected[15:45])
+  def testAProfilesFolderOfTheCacheSaysHowItsPiecesWereMadeAndReadsBackAsTheProfile(self):
+    named = {Profile(None, False, "final", True): "whole-full-plain-final", Profile(96, True, "draft", False):
+      "seen-96-burned-draft", Profile(640, False, "draft", False): "seen-640-plain-draft",
+      Profile(None, False, "final", False): "seen-full-plain-final"}
+    self.assertEqual({profile: profile.folderName for profile in named}, named)
+    self.assertEqual({name: Profile.ofFolder(name) for name in named.values()}, {name: profile
+      for profile, name in named.items()})
+    self.assertEqual([Profile.ofFolder(name) for name in ("seen-096-plain-draft", "seen-96-plain", "other",
+      "whole-full-plain-lossless")], [None] * 4)
 
-  def testARenderThatFailsLeavesNothingUnderAPiecesOrARendersName(self):
-    renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
-    piece = renderer.stretchPieces(15, 45)[0]
-    profile = cutRender.Profile(None, False, ("-c:v", "noSuchEncoder"))
-    with self.assertRaises(MediaError):
-      renderer.rendered([piece], profile)
-    self.assertEqual(os.listdir(renderer.cache), [])
+  def testAPieceOfTheCacheThatIsNoLongerWhatItWasKeptAsIsThrownAwayAndMadeAgain(self):
+    self.assertEqual(self.render(previewWidth=96)["piecesThatFailedTheirProof"], 0)
+    folder = os.path.join(self.project, "cache", "pieces", "seen-96-burned-draft")
+    # Something else cuts a piece short: it no longer has the size its name states.
+    short = os.path.join(folder, cached(self.project)["seen-96-burned-draft"][3])
+    with open(short, "r+b") as piece:
+      piece.truncate(os.path.getsize(short) // 2)
+    again = self.render(previewWidth=96)
+    self.assertEqual((again["piecesRendered"], again["piecesFromCache"], again["piecesThatFailedTheirProof"],
+      os.path.exists(short) and os.path.getsize(short) == int(os.path.basename(short).split("-")[1]),
+      identitiesOfVideo(again["file"], scaled=True)), (1, 10, 1, True, expected))
+    self.assertEqual(self.render(previewWidth=96)["piecesThatFailedTheirProof"], 0)
+
+  def testTheFinalRenderReadsEveryPieceWholeAndADraftTrustsItsSize(self):
+    self.render()
+    self.render(previewWidth=96)
+    for folderName in ("whole-full-plain-final", "seen-96-burned-draft"):
+      # A byte changed inside a piece that keeps its size.
+      path = os.path.join(self.project, "cache", "pieces", folderName, cached(self.project)[folderName][5])
+      with open(path, "r+b") as piece:
+        piece.seek(os.path.getsize(path) - 9)
+        byte = piece.read(1)[0]
+        piece.seek(os.path.getsize(path) - 9)
+        piece.write(bytes([byte ^ 255]))
+    final, draft = self.render(), self.render(previewWidth=96)
+    self.assertEqual([(found["piecesRendered"], found["piecesThatFailedTheirProof"]) for found in (final, draft)],
+      [(1, 1), (0, 0)])
+    self.assertEqual(identitiesOfVideo(final["file"]), expected)
 
   def testTwoRendersOfTheSamePiecesAtOnceBothFinish(self):
     with ThreadPoolExecutor(max_workers=2) as pool:
       rendered = list(pool.map(lambda width: self.render(0, 60, previewWidth=width)["frames"], (192, 192)))
     self.assertEqual(rendered, [60, 60])
-    self.assertEqual(identitiesOfVideo(os.path.join(self.project, "renders", "main.preview.0-59.mp4")), expected[:60])
-    self.assertEqual(sorted(name for name in os.listdir(os.path.join(self.project, "cache", "pieces"))
-      if ".partial." in name), [])
-    self.assertEqual(os.listdir(os.path.join(self.project, "renders")), [".gitignore", "main.preview.0-59.mp4"])
+    self.assertEqual(identitiesOfVideo(os.path.join(self.project, "renders", "main", "preview.0-59.mp4")), expected[:60])
+    self.assertEqual((halfMade(self.project), os.listdir(os.path.join(self.project, "renders", "main"))),
+      ([], ["preview.0-59.mp4"]))
 
   def testAProjectFolderWithAQuoteInItsNameRenders(self):
     with tempfile.TemporaryDirectory() as holder:
@@ -321,15 +439,151 @@ class CacheTests(CutTestCase):
       self.assertEqual(identitiesOfVideo(result["file"]), expected[:30])
 
 
+class RenderFileTests(CutTestCase):
+  def testNoTwoRendersShareAFileWhateverTheTimelinesAreNamed(self):
+    # A timeline named as a preview's or a stretch's file once was: each render still has a file of its own.
+    for name in ("cut", "cut.preview", "cut.0-9"):
+      copyTimeline(self.project, "main", name)
+    edit(self.project, lambda cut: edits.slipShot(cut, 1, None, Fraction(1, 10)), "cut.preview")
+    edit(self.project, lambda cut: edits.slipShot(cut, 1, None, Fraction(2, 10)), "cut.0-9")
+    made = {(name, width, stretch): cutReview.renderCut(self.fresh(), name, *stretch, width)["file"]
+      for name in ("cut", "cut.preview", "cut.0-9") for width in (None, 192) for stretch in ((None, None), (0, 10))}
+    renders = os.path.join(self.project, "renders")
+    self.assertEqual(made, {(name, width, stretch): os.path.join(renders, name, ("cut" if width is None else "preview")
+      + ("" if stretch == (None, None) else ".0-9") + ".mp4") for name, width, stretch in made})
+    self.assertEqual(len(set(made.values())), 12)
+    # Shot 1 starts on plain's frame 10 in cut, 13 in cut.preview and 16 in cut.0-9, in every render of each.
+    self.assertEqual({key: identitiesOfVideo(file)[0] for key, file in made.items()},
+      {(name, width, stretch): (1, first) for name, first in (("cut", 10), ("cut.preview", 13), ("cut.0-9", 16))
+      for width in (None, 192) for stretch in ((None, None), (0, 10))})
+
+
+class KilledRenderTests(CutTestCase):
+  """A render of forty-eight shots at 1920 by 1080, long enough to be stopped halfway."""
+  shotCount = 48
+
+  def setUp(self):
+    super().setUp()
+    # Every shot starts on another frame of its clip, so no two pieces are one file.
+    build(self.project, [("V1", 45 * number, 45, ("plain", "ntsc")[number % 2], f"{number}/40", "1")
+      for number in range(self.shotCount)], name="big", size=(1920, 1080))
+    self.wanted = [((1, 2)[number % 2], int((Fraction(number, 40) + Fraction(k, 30))
+      * (Fraction(30), Fraction(30000, 1001))[number % 2])) for number in range(self.shotCount) for k in range(45)]
+
+  def testARenderStoppedHalfwayLeavesHalfMadeFilesThatTheNextRenderRemovesAndNoneThatLooksFinished(self):
+    child = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+      "renderInAnotherProcess.py"), self.project, "big"], stdout=subprocess.PIPE, text=True,
+      cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+      env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+    try:
+      self.assertEqual(child.stdout.readline(), "rendering\n")
+      beingMade = lambda: [path for path in halfMade(self.project) if os.path.getsize(path) > 0]
+      deadline = time.monotonic() + 120
+      while not beingMade():
+        self.assertIsNone(child.poll(), "the render ended before a piece of it was seen half made")
+        self.assertLess(time.monotonic(), deadline)
+        time.sleep(0.05)
+      # Another render of the project can be made meanwhile, and the first goes on.
+      self.assertEqual(identitiesOfVideo(self.render(0, 30, previewWidth=96)["file"], scaled=True), expected[:30])
+      stillRendering = child.poll() is None
+    finally:
+      subprocess.run(["taskkill", "/F", "/T", "/PID", str(child.pid)], capture_output=True)
+      child.wait()
+      child.stdout.close()
+    left = halfMade(self.project)
+    finished = cached(self.project)["whole-full-plain-final"]
+    self.assertEqual((stillRendering, len(left) > 0, [name for name in os.listdir(os.path.join(self.project, "renders",
+      "big")) if ".partial." not in name]), (True, True, []))
+    result = self.render(name="big")
+    self.assertEqual((halfMade(self.project), result["pieces"], result["piecesFromCache"],
+      result["piecesThatFailedTheirProof"]), ([], self.shotCount, len([name for name in finished
+      if ".partial." not in name]), 0))
+    self.assertEqual(identitiesOfVideo(result["file"], scaled=True), self.wanted)
+
+
+class PruneTests(CutTestCase):
+  def files(self):
+    return {os.path.join(folder, fileName): os.path.getsize(os.path.join(folder, fileName))
+      for folder, _, fileNames in os.walk(os.path.join(self.project, "cache")) for fileName in fileNames
+      if fileName != ".gitignore"}
+
+  def testPruningRemovesWhatNoTimelineIsJoinedFromAndKeepsTheRest(self):
+    self.render()
+    self.render(previewWidth=96)
+    self.render(40, 60)
+    copyTimeline(self.project, "main", "other")
+    edit(self.project, lambda cut: edits.slipShot(cut, 1, None, Fraction(-1, 10)))
+    edit(self.project, lambda cut: edits.slipShot(cut, 4, None, Fraction(-1, 10)))
+    edit(self.project, lambda cut: edits.slipShot(cut, 4, None, Fraction(-1, 10)), "other")
+    self.render()
+    before = self.files()
+    # Eleven pieces of the cut as it was, final and preview; the two ends of the stretch rendered alone; and the
+    # three final pieces the slips of shots 1 and 4 made. The other timeline still has shot 1 as it was, so its two
+    # pieces stay in both kinds; shot 4 as it was is in no timeline, and the ends of the stretch never were.
+    self.assertEqual({name: len(found) for name, found in cached(self.project).items()},
+      {"seen-96-burned-draft": 11, "whole-full-plain-final": 16})
+    pruned = cutReview.pruneCache(self.fresh())
+    after = self.files()
+    gone = set(before) - set(after)
+    self.assertEqual(({name: len(found) for name, found in cached(self.project).items()}, pruned),
+      ({"seen-96-burned-draft": 10, "whole-full-plain-final": 13}, {"removedFiles": 4,
+      "removedBytes": sum(before[path] for path in gone), "keptFiles": 23, "keptBytes": sum(after.values()),
+      "halfMadeFilesRemoved": 0}))
+    self.assertEqual((len(gone), set(after) <= set(before)), (4, True))
+    # Nothing a render of either timeline needs went: the final renders take every piece from the cache, and the
+    # previews make only what the slips changed, shot 4 for both and the two stretches of shot 1 for main.
+    self.assertEqual([self.render(name=name)["piecesRendered"] for name in ("main", "other")], [0, 0])
+    self.assertEqual([self.render(previewWidth=96, name=name)["piecesRendered"] for name in ("other", "main")], [1, 2])
+
+  def testPruningRemovesWhatAStoppedProcessLeftHalfMadeAndFoldersItEmpties(self):
+    self.render(previewWidth=96)
+    left = [os.path.join(self.project, *parts) for parts in (("cache", "pieces", "seen-96-burned-draft",
+      f"{'0' * 32}.partial.{'a' * 40}.mp4"), ("renders", "main", f"{'1' * 32}.partial.cut.mp4"),
+      ("review", f"{'2' * 32}.partial.frame.png"), ("cache", "pieces", "seen-640-plain-draft", "stray.mp4"))]
+    for path in left:
+      os.makedirs(os.path.dirname(path), exist_ok=True)
+      with open(path, "wb") as partial:
+        partial.write(b"half a file")
+    pruned = cutReview.pruneCache(self.fresh())
+    self.assertEqual(([os.path.exists(path) for path in left], pruned["halfMadeFilesRemoved"], pruned["removedFiles"],
+      pruned["removedBytes"], pruned["keptFiles"], sorted(cached(self.project))),
+      ([False] * 4, 3, 1, 11, 11, ["seen-96-burned-draft"]))
+
+  def testPruningIsRefusedWhileAnotherCallMakesPicturesOrRenders(self):
+    self.render(previewWidth=96)
+    before = self.files()
+    with projectFiles.makingDerived(self.project):
+      with self.assertRaises(ProjectError) as raised:
+        cutReview.pruneCache(self.fresh())
+    self.assertEqual((str(raised.exception), self.files()), ("another reelwright call is making pictures or renders "
+      f"of {self.project}; prune the cache when it has finished", before))
+
+  def testARenderDoesNotWaitForAnotherAndRemovesNothingItIsMaking(self):
+    partial = os.path.join(self.project, "cache", "pieces", f"{'0' * 32}.partial.{'a' * 40}.mp4")
+    os.makedirs(os.path.dirname(partial))
+    with open(partial, "wb") as file:
+      file.write(b"half a file")
+    with projectFiles.makingDerived(self.project):
+      # The file was there before anybody held the lock, so the first holder removed it; one made now stays.
+      self.assertFalse(os.path.exists(partial))
+      with open(partial, "wb") as file:
+        file.write(b"half a file")
+      self.assertEqual(self.render(0, 10, previewWidth=96)["frames"], 10)
+      self.assertTrue(os.path.exists(partial))
+    self.render(0, 10, previewWidth=96)
+    self.assertFalse(os.path.exists(partial))
+
+
 class SoundTests(unittest.TestCase):
-  """The song is clicks every half second from 0.5 s; the cut is 109 frames at 30 a second."""
+  """The song is clicks every half second from 0.5 s, set as the project's song without a beat map; the cut is 109
+  frames at 30 a second."""
 
   @classmethod
   def setUpClass(cls):
     cls.holder, cls.context = loggedProject(roots, **sources)
     cls.project = cls.holder.name
     song = makeClickTrack(os.path.join(cls.project, "song.wav"), 48000, 20, [0.5 + 0.5 * beat for beat in range(39)], set())
-    songMap.mapSong(tools, roots, cls.project, song, 4, None)
+    songMap.setSong(tools, roots, cls.project, song, False)
     build(cls.project)
 
   @classmethod
@@ -338,7 +592,7 @@ class SoundTests(unittest.TestCase):
 
   def clicksIn(self, songStart):
     changeTimeline(self.project, "main", lambda cut: edits.setSongStart(cut, songStart))
-    result = cutReview.renderCut(ProjectContext(tools, roots, self.project), "main", None, None, 64)
+    result = cutReview.renderCut(ProjectContext(tools, roots, self.project), "main", None, None, 96)
     sound = soundOf(result["file"])
     loud = [index for index, sample in enumerate(sound) if abs(sample) > 6000]
     starts = [index for position, index in enumerate(loud) if position == 0 or index - loud[position - 1] > 4800]
@@ -349,7 +603,8 @@ class SoundTests(unittest.TestCase):
     for start, second in zip(found, seconds):
       self.assertLessEqual(abs(start - second * 48000), 48, (start, second))
 
-  def testTheSongPlaysFromItsStartUnderTheCutForTheCutsLength(self):
+  def testTheSongPlaysFromItsStartUnderTheCutForTheCutsLengthThoughItsBeatsAreNotMapped(self):
+    self.assertIsNone(songMap.loadSong(self.project).beatMap)
     length, clicks, hasSound = self.clicksIn(0)
     self.assertEqual((hasSound, length), (True, 109 * 1600))
     self.assertClicksAt(clicks, [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5])
@@ -377,33 +632,38 @@ class SoundCacheTests(unittest.TestCase):
     self.project = self.holder.name
     self.song = makeClickTrack(os.path.join(self.project, "song.wav"), 48000, 6, [0.5 + 0.5 * beat for beat in range(11)],
       set())
-    songMap.mapSong(tools, roots, self.project, self.song, 4, None)
+    songMap.setSong(tools, roots, self.project, self.song, False)
     build(self.project)
 
   def tearDown(self):
     self.holder.cleanup()
 
-  def render(self, previewWidth=64):
-    return cutReview.renderCut(ProjectContext(tools, roots, self.project), "main", None, None, previewWidth)
+  def render(self, previewWidth=96, usedTools=tools):
+    return cutReview.renderCut(ProjectContext(usedTools, roots, self.project), "main", None, None, previewWidth)
 
   def sounds(self):
-    return len(os.listdir(os.path.join(self.project, "cache", "sound")))
+    return {name: len(files) for name, files in cached(self.project, "sound").items()}
 
   def testTheSoundIsEncodedOnceForACutOfOneLengthOnOnePlaceOfTheSong(self):
     self.render()
-    self.assertEqual(self.sounds(), 1)
+    self.assertEqual(self.sounds(), {"seen": 1})
     # A slip changes a shot and nothing of the sound; a trim of the last shot changes the cut's length, and
     # another start of the song the samples.
     changeTimeline(self.project, "main", lambda cut: edits.slipShot(cut, 1, None, Fraction(-1, 10)))
-    self.assertEqual((self.render()["piecesRendered"], self.sounds()), (2, 1))
+    self.assertEqual((self.render()["piecesRendered"], self.sounds()), (2, {"seen": 1}))
     changeTimeline(self.project, "main", lambda cut: edits.trimShot(cut, 8, "end", -1, "trim", "track"))
-    self.assertEqual((self.render()["frames"], self.sounds()), (108, 2))
+    self.assertEqual((self.render()["frames"], self.sounds()), (108, {"seen": 2}))
     changeTimeline(self.project, "main", lambda cut: edits.setSongStart(cut, 4))
-    self.assertEqual((self.render()["piecesRendered"], self.sounds()), (0, 3))
+    self.assertEqual((self.render()["piecesRendered"], self.sounds()), (0, {"seen": 3}))
+    # Only the sound of the cut as it stands is what a render is joined from: the two other sounds go, and the
+    # three pieces the slip and the trim left behind.
+    pruned = cutReview.pruneCache(ProjectContext(tools, roots, self.project))
+    self.assertEqual((self.sounds(), pruned["removedFiles"], self.render()["piecesRendered"], self.sounds()),
+      ({"seen": 1}, 5, 0, {"seen": 1}))
 
   def testTheFinalRenderReadsTheSongWholeAndKeepsItsOwnSound(self):
     self.render()
-    self.assertEqual((self.render(None)["hasSound"], self.sounds()), (True, 2))
+    self.assertEqual((self.render(None)["hasSound"], self.sounds()), (True, {"seen": 1, "whole": 1}))
     logged = songMap.loadSong(self.project).measured.identity
     moment = os.stat(self.song).st_mtime_ns
     with open(self.song, "r+b") as media:
@@ -417,13 +677,28 @@ class SoundCacheTests(unittest.TestCase):
       self.render(None)
     self.assertEqual(str(raised.exception), f"{self.song} does not hold what was logged as the song: that had the "
       f"SHA-256 {logged.sha256}, and the file read whole for this render has {mediaCache.hashOf(self.song)}; put the "
-      "mapped file back, or remove song.json and map this one")
+      "song's file back, or make this file the song with setSong and replace")
+
+  def testASongWhoseFileIsMissingStopsTheRenderBeforeAnyPieceIsMade(self):
+    os.remove(self.song)
+    for previewWidth in (96, None):
+      runs = []
+      with self.assertRaises(ProjectError) as raised:
+        self.render(previewWidth, watchedTools(runs))
+      self.assertEqual((str(raised.exception), runs, cached(self.project), halfMade(self.project)),
+        (f"{self.song}, logged as the song, is not there", [], {}, []))
+
+  def testASoundOfTheCacheCutShortIsEncodedAgain(self):
+    first = soundOf(self.render()["file"])
+    kept = os.path.join(self.project, "cache", "sound", "seen", cached(self.project, "sound")["seen"][0])
+    with open(kept, "r+b") as sound:
+      sound.truncate(os.path.getsize(kept) // 2)
+    self.assertEqual((soundOf(self.render()["file"]), self.sounds()), (first, {"seen": 1}))
 
 
 class SoundPlacementTests(unittest.TestCase):
-  """The song is 12 s at 44.1 kHz: clicks every half second for the beat tracker over quiet noise that repeats
-  nowhere, so where a stretch of it lies can be found to the sample. The cut runs at 24 a second, 1837.5 samples a
-  frame."""
+  """The song is 12 s at 44.1 kHz: clicks every half second over quiet noise that repeats nowhere, so where a
+  stretch of it lies can be found to the sample. The cut runs at 24 a second, 1837.5 samples a frame."""
   rate = 44100
 
   @classmethod
@@ -435,8 +710,8 @@ class SoundPlacementTests(unittest.TestCase):
       [0.5 + 0.5 * beat for beat in range(2 * seconds - 1)], set())
     clicks = numpy.array(soundOf(path, cls.rate), dtype=numpy.float64) / 32768
     cls.song = clicks * 0.6 + numpy.array(noise(7, len(clicks))) * 0.03
-    songMap.mapSong(tools, roots, cls.project, writeWave(os.path.join(cls.project, "song.wav"), cls.rate,
-      cls.song.tolist()), 4, Fraction(120))
+    songMap.setSong(tools, roots, cls.project, writeWave(os.path.join(cls.project, "song.wav"), cls.rate,
+      cls.song.tolist()), False)
     build(cls.project, [("V1", 0, 40, "plain", "0", "1"), ("V1", 40, 50, "late", "0", "1")], frameRate="24")
 
   @classmethod
@@ -445,7 +720,7 @@ class SoundPlacementTests(unittest.TestCase):
 
   def soundOfCut(self, songStart, first=None, end=None):
     changeTimeline(self.project, "main", lambda cut: edits.setSongStart(cut, songStart))
-    result = cutReview.renderCut(ProjectContext(tools, roots, self.project), "main", first, end, 64)
+    result = cutReview.renderCut(ProjectContext(tools, roots, self.project), "main", first, end, 96)
     return numpy.array(soundOf(result["file"], self.rate), dtype=numpy.float64) / 32768
 
   def placeOf(self, sound, songFrom, soundFrom, length):
@@ -522,6 +797,20 @@ class BurnInTests(CutTestCase):
           row * width + bright[-1] + 1) if inside(index))
     return count
 
+  def boxes(self, preview, frame, size):
+    """(left, top, right, bottom) of each of the burn-in's black boxes on a frame of a preview of the standard cut,
+    whose pictures are nowhere as dark: the runs of rows that hold dark pixels, and the columns those reach."""
+    pixels = runFFmpeg(["-i", preview, "-vf", f"select='eq(n,{frame})'", "-frames:v", "1", "-f", "rawvideo",
+      "-pix_fmt", "gray", "-"])
+    dark = [[column for column in range(size[0]) if pixels[row * size[0] + column] < 12] for row in range(size[1])]
+    found = []
+    for row, columns in enumerate(dark):
+      if columns and (row == 0 or not dark[row - 1]):
+        found.append([min(columns), row, max(columns), row])
+      elif columns:
+        found[-1] = [min(found[-1][0], min(columns)), found[-1][1], max(found[-1][2], max(columns)), row]
+    return [tuple(box) for box in found]
+
   def testEachFrameCarriesItsShotNumberItsFrameNumberAndItsTime(self):
     build(self.project, name="big", size=self.big)
     preview = self.render(previewWidth=self.big[0], name="big")
@@ -534,6 +823,21 @@ class BurnInTests(CutTestCase):
       otherShot = self.differing(seen, self.drawn("5" if shot != "5" else "6", clock))
       self.assertEqual(right, 0, (frame, clock))
       self.assertGreater(min(otherFrame, otherShot), 20, (frame, otherFrame, otherShot))
+
+  def testTheBurnInIsDrawnInTheSizesAndPlacesStatedHere(self):
+    # Stated here and not taken from the renderer: a sixth and a fourteenth of the frame's height, never under 16
+    # and 10; the shot number 8 from the left and top, the clock 8 under the number's line; a black border of 4.
+    self.assertEqual([cutRender.burnInSizes(size) for size in ((768, 432), (640, 360), (192, 108), (96, 54), (1920, 1080))],
+      [(72, 30), (60, 25), (18, 10), (16, 10), (180, 77)])
+    self.assertEqual(cutRender.burnInLine(tools, "f3 0:00.100", 88, 30), "drawtext=fontfile='"
+      + tools.labelFont.replace(chr(92), "/").replace(":", chr(92) + ":") + "':fontcolor=white:box=1:boxcolor=black:"
+      "boxborderw=4:text='f3 0" + chr(92) + ":00.100':x=8:y=88:fontsize=30")
+    self.assertEqual((cutRender.clockText(loadTimeline(self.project, "main"), 3610), cutRender.burnInExtent((768, 432),
+      "47", "f108 0:03.600")), ("f3610 2:00.333", (227, 115)))
+    build(self.project, name="big", size=self.big)
+    preview = self.render(previewWidth=self.big[0], name="big")
+    # Frame 50 carries "3" in a 72 pixel font and "f50 0:01.666" in a 30 pixel one, each on its black box.
+    self.assertEqual(self.boxes(preview["file"], 50, self.big), [(4, 4, 51, 59), (4, 84, 209, 113)])
 
   def testTheClockCountsMinutesPastTheFirst(self):
     # Shot 1 moved to start two minutes and a third of a second in: frame 3610 of a cut at 30 a second.
@@ -548,14 +852,37 @@ class BurnInTests(CutTestCase):
   def testAPreviewIsSmallAndKeepsTheFramesShape(self):
     preview = self.render(0, 30, previewWidth=96)
     probe = sourceProbe.measure(tools, preview["file"]).video
-    self.assertEqual((probe.width, probe.height, probe.frameCount, os.path.basename(preview["file"]), preview["width"],
-      preview["height"]), (96, 54, 30, "main.preview.0-29.mp4", 96, 54))
+    self.assertEqual((probe.width, probe.height, probe.frameCount, preview["file"], preview["width"],
+      preview["height"]), (96, 54, 30, os.path.join(self.project, "renders", "main", "preview.0-29.mp4"), 96, 54))
 
   def testAPreviewWidthThatIsOddOrWiderThanTheTimelineIsRefused(self):
     for width in (95, 400, 32):
       with self.assertRaises(ProjectError) as raised:
         self.render(previewWidth=width)
       self.assertEqual(str(raised.exception), f"a render's width is even, from 64 to the timeline's 192, got {width}")
+
+  def testAPreviewTooSmallToCarryItsBurnInIsRefusedWithTheSmallestWidthThatCarriesIt(self):
+    # At 64 by 36 the fonts are at their smallest, 16 and 10: "f108 0:03.600" is 13 characters of 5.5 pixels.
+    for width in (64, 82):
+      with self.assertRaises(ProjectError) as raised:
+        self.render(previewWidth=width)
+      height = {64: 36, 82: 46}[width]
+      self.assertEqual(str(raised.exception), f"a preview {width} wide is too small for what is burned into it: the "
+        f"shot number \"1\" and the line \"f108 0:03.600\" reach 84 pixels across and 44 down a frame of {width} by "
+        f"{height}; the smallest width that carries them is 84")
+    self.assertEqual(os.path.exists(os.path.join(self.project, "renders")), False)
+    # At 84 by 48 the clock's box ends on the frame's last column, and both boxes lie whole inside the frame.
+    preview = self.render(previewWidth=84)
+    self.assertEqual(((preview["width"], preview["height"]), self.boxes(preview["file"], 108, (84, 48))),
+      ((84, 48), [(4, 4, 20, 21), (4, 28, 83, 42)]))
+    # A stretch whose last frame has a shorter number needs less across, and the two lines still need 44 down:
+    # 76 by 42 is too low, 78 by 44 carries them.
+    with self.assertRaises(ProjectError) as raised:
+      self.render(0, 10, previewWidth=76)
+    self.assertEqual(str(raised.exception), "a preview 76 wide is too small for what is burned into it: the shot "
+      "number \"1\" and the line \"f9 0:00.300\" reach 73 pixels across and 44 down a frame of 76 by 42; the smallest "
+      "width that carries them is 78")
+    self.assertEqual(self.render(0, 10, previewWidth=78)["width"], 78)
 
 
 if __name__ == "__main__":

@@ -44,9 +44,24 @@ def outputColour(width, height):
   return matrixBySize(width, height), "tv"
 
 
+def outputPrimariesAndTransfer(matrix):
+  """(primaries, transfer curve) a render in a matrix states: those of the same standard as the matrix. Nothing
+  here converts primaries or curves, so this is what the render says of itself, the same on every frame, whatever
+  its sources said of themselves."""
+  return {highDefinitionMatrix: ("bt709", "bt709"), standardDefinitionMatrix: ("smpte170m", "smpte170m")}[matrix]
+
+
 def stated(colour):
   """A filter that marks frames with the matrix and range they are in, so that nothing after it assumes them."""
   return f"setparams=colorspace={colour[0]}:range={colour[1]}"
+
+
+def statedWhole(colour):
+  """A filter that marks rendered frames with their whole colour description: matrix, range, primaries and
+  transfer curve. Every piece of a render ends with it, so the joined stream carries one description from its
+  first frame to its last."""
+  primaries, transfer = outputPrimariesAndTransfer(colour[0])
+  return f"{stated(colour)}:color_primaries={primaries}:color_trc={transfer}"
 
 
 def converting(colour):

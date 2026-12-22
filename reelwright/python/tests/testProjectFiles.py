@@ -233,6 +233,104 @@ class UnfinishedTests(ProjectFileTestCase):
       self.assertEqual((kept.read(), os.listdir(os.path.dirname(target))), ("first", ["picture.png"]))
 
 
+class StoppedWriteTests(ProjectFileTestCase):
+  def testWhatAStoppedWriteLeftBesideAFileIsRemovedByTheNextWriteOfThatFile(self):
+    self.added("first")
+    left = [os.path.join(os.path.dirname(self.path), name) for name in ("notes.json.k3j2x9.partial",
+      "notes.json.zz81ab.partial", "other.json.k3j2x9.partial")]
+    for path in left:
+      with open(path, "w", encoding="ascii") as partial:
+        partial.write("{\"lines\": [\"half")
+    self.added("second")
+    self.assertEqual((self.written(), self.beside()), (["first", "second"], ["notes.json", "other.json.k3j2x9.partial"]))
+
+
+class DerivedLockTests(ProjectFileTestCase):
+  holding = ("import sys\nfrom videoEdit import projectFiles\nwith getattr(projectFiles, sys.argv[2])(*sys.argv[1:2], "
+    "*sys.argv[3:]):\n  print('held', flush=True)\n  sys.stdin.read()\n")
+
+  def planted(self):
+    """Files as a stopped process leaves them in each derived folder, and one of such a name in a folder that is
+    not derived."""
+    paths = [os.path.join(self.project, *parts) for parts in (("review", "sources", "walk", "0a.partial.frame000001.png"),
+      ("renders", "main", "0b.partial.cut.mp4"), ("cache", "pieces", "seen-96-burned-draft", "0c.partial.0d.mp4"),
+      ("sources", "0e.partial.notes.json"))]
+    for path in paths:
+      os.makedirs(os.path.dirname(path), exist_ok=True)
+      with open(path, "wb") as partial:
+        partial.write(b"half a file")
+    return paths
+
+  def another(self, lock, *arguments):
+    """Another process holding makingDerived or derivedAlone on the project until its input ends."""
+    process = subprocess.Popen([sys.executable, "-c", self.holding, self.project, lock, *arguments],
+      stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    self.assertEqual(process.stdout.readline().strip(), b"held")
+    return process
+
+  def testTheFirstToMakeDerivedFilesRemovesWhatAStoppedProcessLeftHalfMadeAndOnlyThat(self):
+    paths = self.planted()
+    kept = os.path.join(self.project, "review", "sources", "walk", "frame000001.png")
+    with open(kept, "wb") as picture:
+      picture.write(b"a picture")
+    with projectFiles.makingDerived(self.project):
+      self.assertEqual([os.path.exists(path) for path in (*paths, kept)], [False, False, False, True, True])
+
+  def testCallsMakeDerivedFilesAtOnceAndNoneRemovesWhatAnotherIsMaking(self):
+    other = self.another("makingDerived")
+    try:
+      paths = self.planted()
+      with projectFiles.makingDerived(self.project, waitSeconds=1):
+        with projectFiles.makingDerived(self.project, waitSeconds=1):
+          self.assertEqual([os.path.exists(path) for path in paths], [True] * 4)
+    finally:
+      other.communicate(b"")
+    with projectFiles.makingDerived(self.project):
+      self.assertEqual([os.path.exists(path) for path in paths], [False, False, False, True])
+
+  def testHoldingTheDerivedFilesAloneIsRefusedAtOnceWhileACallMakesAnyInThisProcessOrAnother(self):
+    refusal = (f"another reelwright call is making pictures or renders of {self.project}; prune the cache when it "
+      "has finished")
+    other = self.another("makingDerived")
+    try:
+      with self.assertRaises(ProjectError) as raised:
+        with projectFiles.derivedAlone(self.project, "prune the cache"):
+          self.fail("the derived files were given alone while another process was making some")
+      self.assertEqual(str(raised.exception), refusal)
+    finally:
+      other.communicate(b"")
+    with projectFiles.makingDerived(self.project):
+      with self.assertRaises(ProjectError) as raised:
+        with projectFiles.derivedAlone(self.project, "prune the cache"):
+          self.fail("the derived files were given alone while this process was making some")
+      self.assertEqual(str(raised.exception), refusal)
+    with projectFiles.derivedAlone(self.project, "prune the cache"):
+      pass
+
+  def testMakingDerivedFilesWaitsForACallThatHoldsThemAloneAndThenSaysSo(self):
+    other = self.another("derivedAlone", "prune the cache")
+    try:
+      started = time.monotonic()
+      with self.assertRaises(ProjectError) as raised:
+        with projectFiles.makingDerived(self.project, waitSeconds=1):
+          self.fail("derived files were made while another process held them alone")
+      waited = time.monotonic() - started
+    finally:
+      other.communicate(b"")
+    self.assertEqual((str(raised.exception), 1 <= waited < 3), (f"the derived files of {self.project} stayed held "
+      "alone by another reelwright call for 1 seconds", True))
+
+  def testAProcessThatEndsWhileMakingDerivedFilesHoldsThemNoLonger(self):
+    process = subprocess.Popen([sys.executable, "-c", "import os, sys\nfrom videoEdit import projectFiles\n"
+      "with projectFiles.makingDerived(sys.argv[1]):\n  print('held', flush=True)\n  sys.stdin.read()\n  os._exit(3)\n",
+      self.project], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    self.assertEqual(process.stdout.readline().strip(), b"held")
+    process.communicate(b"")
+    self.assertEqual(process.returncode, 3)
+    with projectFiles.derivedAlone(self.project, "prune the cache"):
+      pass
+
+
 class ProjectMarkerTests(unittest.TestCase):
   def setUp(self):
     self.holder = tempfile.TemporaryDirectory()

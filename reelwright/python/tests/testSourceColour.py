@@ -19,14 +19,15 @@ dark = (20, 20, 20)
 matrixNumbers = {"bt709": 1, "smpte170m": 6, None: 2}
 
 
-def makeColourClip(path, size, colour, matrix, tag, pixelRange="tv"):
+def makeColourClip(path, size, colour, matrix, tag, pixelRange="tv", primariesAndTransfer=(2, 2)):
   """Three frames of one RGB colour, turned into YUV with the given matrix and range, and tagged with a matrix or
-  with none."""
+  with none, and with primaries and a transfer curve by their numbers in the H.264 standard (2 for none)."""
   width, height = size
   runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", "25", "-i", "-", "-vf",
     f"scale=out_color_matrix={matrix}:out_range={pixelRange},format=yuv420p", "-c:v", "libx264", "-qp", "0", "-bsf:v",
-    f"h264_metadata=colour_primaries=2:transfer_characteristics=2:matrix_coefficients={matrixNumbers[tag]}:"
-    f"video_full_range_flag={int(pixelRange == 'pc')}", path], bytes(colour) * (width * height * 3))
+    f"h264_metadata=colour_primaries={primariesAndTransfer[0]}:transfer_characteristics={primariesAndTransfer[1]}:"
+    f"matrix_coefficients={matrixNumbers[tag]}:video_full_range_flag={int(pixelRange == 'pc')}", path],
+    bytes(colour) * (width * height * 3))
   return path
 
 
@@ -48,6 +49,9 @@ def setUpModule():
   for name, (size, colour, matrix, tag, pixelRange) in clips.items():
     clip = makeColourClip(os.path.join(project, "media", f"{name}.mp4"), size, colour, matrix, tag, pixelRange)
     sourceLibrary.logSource(tools, roots, project, clip, name, False)
+  # Tagged as a wide-gamut clip with a gamma curve of its own: BT.2020 primaries (9) and the curve of BT.470 M (4).
+  sourceLibrary.logSource(tools, roots, project, makeColourClip(os.path.join(project, "media", "smallOtherDescription.mp4"),
+    (320, 240), green, "smpte170m", "smpte170m", primariesAndTransfer=(9, 4)), "smallOtherDescription", False)
   plate = os.path.join(project, "media", "plate.png")
   runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "320x240", "-i", "-", "-frames:v", "1", plate],
     bytes(green) * (320 * 240))
@@ -175,10 +179,43 @@ class RenderTests(ColourTestCase):
     # Two shots of sources in different matrices and ranges, with a gap of black between them.
     context = self.build("pieces", (320, 240), [(0, "wideUntagged"), (4, "smallFullRange")])
     renderer = cutRender.CutRenderer(context, loadTimeline(project, "pieces"))
-    rendered, _ = renderer.rendered(renderer.stretchPieces(0, 6), cutRender.Profile(None, False,
-      cutRender.finalEncoding))
+    rendered, _, _ = renderer.rendered(renderer.stretchPieces(0, 6), cutRender.Profile(None, False, "final", False))
     self.assertEqual(([piece.entry is None for piece, _ in rendered],
       [self.tagsOf(pieceFile) for _, pieceFile in rendered]), ([False, True, False], [("smpte170m", "tv")] * 3))
+
+  def described(self, path):
+    """(matrix, range, primaries, transfer curve) each frame of a file states, and how many different sequence
+    parameter sets its stream holds."""
+    frames = json.loads(subprocess.run([tools.ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+      "frame=color_space,color_range,color_primaries,color_transfer", "-of", "json", path], capture_output=True,
+      check=True).stdout)["frames"]
+    stream = subprocess.run([tools.ffmpeg, "-v", "error", "-i", path, "-map", "0:v:0", "-c", "copy", "-bsf:v",
+      "h264_mp4toannexb", "-f", "h264", "-"], capture_output=True, check=True).stdout
+    start = bytes([0, 0, 1])
+    units = [unit for unit in stream.replace(bytes(1) + start, start).split(start) if unit]
+    return ([tuple(frame.get(tag) for tag in ("color_space", "color_range", "color_primaries", "color_transfer"))
+      for frame in frames], len({unit for unit in units if unit[0] & 31 == 7}))
+
+  def testARenderStatesOneWholeColourDescriptionFromItsFirstFrameToItsLastWhateverItsSourcesState(self):
+    # A source that states other primaries and another curve than the render does, black, and a source that
+    # states neither: left to their sources, the three pieces would carry three descriptions in one stream.
+    self.assertEqual(sourceLibrary.loadSource(project, "smallOtherDescription").measured.video.colour.model_dump(),
+      {"matrix": "smpte170m", "range": "tv", "primaries": "bt2020", "transfer": "bt470m"})
+    context = self.build("described", (320, 240), [(0, "smallOtherDescription"), (4, "smallUntagged")])
+    render = cutReview.renderCut(context, "described", None, None, None)
+    self.assertEqual(self.described(render["file"]), ([("smpte170m", "tv", "smpte170m", "smpte170m")] * 6, 1))
+    preview = cutReview.renderCut(context, "described", None, None, 160)
+    self.assertEqual(self.described(preview["file"]), ([("smpte170m", "tv", "smpte170m", "smpte170m")] * 6, 1))
+    # A wide render states BT.709 in all four.
+    wide = cutReview.renderCut(self.build("describedWide", (1280, 720), [(0, "smallOtherDescription"), (4, "wideUntagged")]),
+      "describedWide", None, None, None)
+    self.assertEqual(self.described(wide["file"]), ([("bt709", "tv", "bt709", "bt709")] * 6, 1))
+
+  def testTheDescriptionARenderStatesGoesWithItsMatrix(self):
+    self.assertEqual([(sourceColour.outputPrimariesAndTransfer(matrix), sourceColour.statedWhole((matrix, "tv")))
+      for matrix in ("bt709", "smpte170m")], [(("bt709", "bt709"),
+      "setparams=colorspace=bt709:range=tv:color_primaries=bt709:color_trc=bt709"), (("smpte170m", "smpte170m"),
+      "setparams=colorspace=smpte170m:range=tv:color_primaries=smpte170m:color_trc=smpte170m")])
 
 
 class AnalysisTests(unittest.TestCase):

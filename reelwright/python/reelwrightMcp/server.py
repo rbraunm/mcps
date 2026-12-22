@@ -39,7 +39,9 @@ instructions = (
   "pictures into the project's review folder and return their paths for Read; every frame is checked to be the one "
   "asked for. A clip is known by its content: a copy, a move or a new modified time changes nothing, and a file "
   "holding other content than was logged is refused with both hashes. "
-  "mapSong measures the project's song into song.json: its beats on a 10 ms grid and where its bars run. A beat "
+  "setSong makes a file the project's song (song.json); that is all a cut's sound needs. mapSong then tracks the "
+  "song's beats on a 10 ms grid and where its bars run, as its beat map: an optional layer that the beat checks "
+  "use when it is there and report as absent when it is not. A beat "
   "tracker follows one pulse of the music and cannot hear which pulse is the beat or which beat starts the bar, so "
   "mapSong returns the candidate tempos and the accent at each possible bar start; a listener settles them, and "
   "mapSong or trackSongRange with a tempo, and setSongBars, record the answer. Tempo and bar length may change "
@@ -51,10 +53,13 @@ instructions = (
   "Shots keep their number for life. The source time shown on frame k of a shot is its take's sourceIn + k * speed "
   "/ frameRate, and the source frame shown is the one on screen then. createTimeline, addTrack and placeShot build "
   "the cut; trimShot, slipShot, slideShot, moveShot, splitShot, removeShot, shiftShotsAfter and setShotSpeed edit "
-  "it, each returning what changed by shot number, and an edit that would leave a shot without source frames to "
-  "show is refused with the reason and changes nothing. addTake, setActiveTake, markTake and removeTake keep "
+  "it, each returning what changed by shot number, and an edit that would leave a take without source frames to "
+  "show is refused with the reason and changes nothing; a take that already cannot fill its shot (its clip was "
+  "logged again from a shorter file) is named in every edit's brokenTakes and stands in no edit's way, so it can "
+  "be repaired. addTake, setActiveTake, markTake and removeTake keep "
   "alternates on a shot: the slot belongs to the shot, so every take fills the same frames and swapping moves "
-  "nothing. A synced take follows the song by the offset measureSourceSync measured from the clip's own sound. "
+  "nothing. A synced take follows the song by the offset measureSourceSync measured from the clip's own sound, or "
+  "by one setSourceSync states where a measurement cannot tell. "
   "listTimelines and listShots read the cut, checkTimeline measures it (gaps, hidden shots, source ranges, flagged "
   "frames, each cut against the nearest beat and bar, reuse, shot lengths, conform); a long cut is listed, checked "
   "and shown on sheets a stretch at a time, each result giving the nextFirstFrame to go on from. grabCutFrame, cutFrameStrip, "
@@ -63,7 +68,8 @@ instructions = (
   "with the song from the timeline's songStart. Where tracks overlap the later track shows; frames no shot covers "
   "are black. Renders are cached per shot under a hash of everything that decides the pixels, so after an edit "
   "only the shots it touched are rendered again, and every rendered frame is checked to be the source frame the "
-  "timeline names.")
+  "timeline names, by the checksum the frame had when its clip was logged. pruneCache removes from the cache "
+  "what no timeline uses any more.")
 
 
 def optionalTime(text):
@@ -103,12 +109,16 @@ def findings(entry, frameTimes):
 
 
 def songSummary(song):
-  downbeats = song.downbeats
+  """A song in short: its file and length, and its beat map in short, or null where it has none."""
+  beatMap = song.beatMap
+  if beatMap is not None:
+    downbeats = beatMap.downbeats
+    mapped = beatMap.model_dump(mode="json")
+    beatMap = {"tempos": mapped["tempos"], "beatCount": len(beatMap.beats), "firstBeat": formatTime(beatMap.beats[0]),
+      "lastBeat": formatTime(beatMap.beats[-1]), "bars": mapped["bars"], "barCount": len(downbeats),
+      "firstDownbeat": formatTime(downbeats[0]) if downbeats else None}
   return {"file": song.file.model_dump(), "duration": formatTime(song.duration),
-    "tempos": song.model_dump(mode="json")["tempos"], "beatCount": len(song.beats),
-    "firstBeat": formatTime(song.beats[0]), "lastBeat": formatTime(song.beats[-1]),
-    "bars": song.model_dump(mode="json")["bars"], "barCount": len(downbeats),
-    "firstDownbeat": formatTime(downbeats[0]) if downbeats else None, "sectionCount": len(song.sections),
+    "audioStream": song.measured.audio.stream, "beatMap": beatMap, "sectionCount": len(song.sections),
     "lyricLineCount": len(song.lyrics)}
 
 
@@ -272,28 +282,38 @@ def buildServer(environment):
       folder, sources, optionalTime(time), frame, columns, tileWidth))
 
   @server.tool()
-  def mapSong(projectFolder: str, file: str, beatsPerBar: int, tempo: str | None = None,
-      audioStream: int | None = None) -> dict:
-    """Measures the project's song and writes song.json: the song's measured facts, its beats (seconds on a 10 ms
-    grid), the tempo they were tracked at and where bars run. file: the song's full path; of a file with a picture
-    only the sound is measured. beatsPerBar: the beats in a bar, such as 4. tempo: beats per minute to track at;
-    left out, the tracker estimates one. audioStream: the number in the file of the stream that is the song, needed
-    when the file has more than one. Song time counts from the first sample of the sound. A tracker can lock
-    onto double, half or a cross-rhythm of the pulse a listener would tap, so the result lists tempoCandidates (the
-    strongest repeat periods of the song's onsets) to try, and barPhaseAccents: for each of the first beatsPerBar
-    beats, the mean low-frequency accent if bars started there. Bars are written as starting at the strongest;
-    near-equal accents mean the bar start is a guess for a listener to settle with setSongBars. Mapping the same
-    file again replaces beats, tempo and bars and keeps the sections and lyrics."""
+  def setSong(projectFolder: str, file: str, replace: bool = False, audioStream: int | None = None) -> dict:
+    """Makes a file the project's song and writes song.json with its measured facts. That is all the sound of a
+    cut needs: a render lays the song under the cut from the timeline's songStart, whether or not its beats are
+    mapped. file: the song's full path; of a file with a picture only the sound is used. audioStream: the number
+    in the file of the stream that is the song, needed when the file has more than one. Song time counts from the
+    first sample of the sound. Setting the same sound again, from wherever its file now lies, keeps the beat map,
+    sections and lyrics. Another sound is refused unless replace is set; it then starts without them, and every
+    sync offset measured against the old song has to be measured again."""
+    return inProject("setSong", projectFolder, lambda folder: songSummary(songMap.setSong(tools, roots, folder, file,
+      replace, audioStream)))
+
+  @server.tool()
+  def mapSong(projectFolder: str, beatsPerBar: int, tempo: str | None = None) -> dict:
+    """Tracks the beats of the project's song and writes them into song.json as its beat map: the beats (seconds on
+    a 10 ms grid), the tempo they were tracked at and where bars run. The beat map is a layer on top of the song:
+    checkTimeline measures cuts against it and songStrip draws it when it is there, and both say so when it is
+    not. beatsPerBar: the beats in a bar, such as 4. tempo: beats per minute to track at; left out, the tracker
+    estimates one. A tracker can lock onto double, half or a cross-rhythm of the pulse a listener would tap, so
+    the result lists tempoCandidates (the strongest repeat periods of the song's onsets) to try, and
+    barPhaseAccents: for each of the first beatsPerBar beats, the mean low-frequency accent if bars started there.
+    Bars are written as starting at the strongest; near-equal accents mean the bar start is a guess for a listener
+    to settle with setSongBars. A song whose beats the tracker cannot follow is refused with how many it found,
+    and stays the song. Mapping again replaces beats, tempo and bars and keeps the sections and lyrics."""
     def mapped(folder):
-      song, tempoCandidates, accents = songMap.mapSong(tools, roots, folder, file, beatsPerBar, optionalTime(tempo),
-        audioStream)
+      song, tempoCandidates, accents = songMap.mapSong(tools, roots, folder, beatsPerBar, optionalTime(tempo))
       return {**songSummary(song), "tempoCandidates": tempoCandidates, "barPhaseAccents": accents}
     return inProject("mapSong", projectFolder, mapped)
 
   @server.tool()
   def trackSongRange(projectFolder: str, start: str, beatsPerBar: int, tempo: str | None = None,
       end: str | None = None) -> dict:
-    """Tracks one stretch of the mapped song again, for a song whose tempo or bar length changes: the beats from
+    """Tracks one stretch of the song's beat map again, for a song whose tempo or bar length changes: the beats from
     start to end (the song's end when left out; both on the 10 ms grid) are replaced by beats tracked at tempo
     (estimated from the stretch when left out), with bars of beatsPerBar from the strongest accent in the stretch.
     Beats and bars outside the stretch stay exactly as they were. The stretch is tracked together with three seconds
@@ -311,9 +331,9 @@ def buildServer(environment):
     """Records where the song's bars run, as a listener judged it, replacing what was recorded before: each
     {"start": time, "beatsPerBar": count} says that from the beat at that time bars have that many beats, until the
     next entry's start. One entry describes a song with one bar length; a bar of another length is one more entry
-    at its first beat and another where the usual length resumes. Each start must be the time of a beat in
-    song.json."""
-    return inProject("setSongBars", projectFolder, lambda folder: songSummary(songMap.changeSong(folder, bars=bars)))
+    at its first beat and another where the usual length resumes. Each start must be the time of a beat of the
+    song's beat map, which mapSong tracks."""
+    return inProject("setSongBars", projectFolder, lambda folder: songSummary(songMap.changeBeatMap(folder, bars=bars)))
 
   @server.tool()
   def setSongSections(projectFolder: str, sections: list[dict]) -> dict:
@@ -335,8 +355,9 @@ def buildServer(environment):
     """Writes the song's waveform from start to end (the whole song when left out) as a PNG in the project's review
     folder, cut into rows of equal time stacked top to bottom. Each row has time labels in seconds and section
     names on top, the waveform, and below it a grey tick at every beat and a taller white tick at every beat that
-    starts a bar; a yellow line crosses the row where a section starts. Returns the path and, per row, its stretch
-    of time and every marker with its pixel column."""
+    starts a bar; a yellow line crosses the row where a section starts. A song without a beat map is drawn without
+    ticks, and hasBeatMap is false. Returns the path and, per row, its stretch of time and every marker with its
+    pixel column."""
     return inProject("songStrip", projectFolder, lambda folder: songPictures.songStrip(tools, roots, folder,
       optionalTime(start), optionalTime(end), width, rows))
 
@@ -344,12 +365,17 @@ def buildServer(environment):
     return ProjectContext(tools, roots, folder)
 
   def edited(toolName, projectFolder, timeline, operation, named=None):
-    """Applies an editing operation to a timeline file and returns what it changed, by shot number.
-    named(timeline before the edit) gives what else the result states."""
+    """Applies an editing operation to a timeline file and returns what it changed, by shot number, and the takes
+    of the shots it touched that cannot fill their shot, which were so before it. named(timeline before the edit)
+    gives what else the result states."""
     def inFolder(folder):
-      before, after = context(folder).editTimeline(timeline, operation)
+      project = context(folder)
+      before, after = project.editTimeline(timeline, operation)
+      broken = project.brokenTakes(after, timelineEdits.touchedShots(before, after))
       return {"timeline": timeline, "frames": after.length, **({} if named is None else named(before)),
-        **timelineEdits.changesBetween(before, after)}
+        **timelineEdits.changesBetween(before, after), "brokenTakes": [{"shot": shot, "take": take,
+          "isActive": after.located(shot)[1].active == take, "problem": problem}
+          for (shot, take), problem in broken.items()]}
     return inProject(toolName, projectFolder, inFolder)
 
   def startFrame(cut, start, atSongTime):
@@ -526,7 +552,8 @@ def buildServer(environment):
 
   @server.tool()
   def setActiveTake(projectFolder: str, shot: int, take: str, timeline: str = "main") -> dict:
-    """Makes another of a shot's takes the one that shows. Nothing else on the timeline moves."""
+    """Makes another of a shot's takes the one that shows. Nothing else on the timeline moves. A take that cannot
+    fill the shot's frames is not made active."""
     return edited("setActiveTake", projectFolder, timeline, lambda cut: timelineEdits.setActiveTake(cut, shot, take))
 
   @server.tool()
@@ -545,16 +572,30 @@ def buildServer(environment):
   def measureSourceSync(projectFolder: str, source: str, minimumStrength: str = "0.2", minimumLead: str = "0.05") -> dict:
     """Measures where a clip sits against the project's song from the clip's own sound, and records it in the
     clip's library entry: songOffset, the song time at which the clip's first frame plays, to the sample at 48 kHz.
-    strength is how alike the clip's sound and that stretch of the song are (1 is the same sound at any loudness, 0
-    unrelated sound) and runnerUp the same for the best other place, at least 50 ms away. A strength under
-    minimumStrength, or one that leads runnerUp by less than minimumLead (a stretch the song repeats), is refused
-    with both places and numbers, and nothing is recorded. Synced takes of this source then follow the song: frame
-    f of the timeline shows the clip's frame on screen at (f - songStart) / frameRate - songOffset."""
+    Under measured, strength is how alike the clip's sound and that stretch of the song are (1 is the same sound at
+    any loudness, 0 unrelated sound) and runnerUp the same for the best other place, at least 50 ms away; both are
+    measured at 48 kHz. A place can be the answer when at least half of the clip's sound, or of the song's, lies on
+    the other there, silence counting for nothing; places with less, down to an eighth, are still compared. A
+    strength under minimumStrength, or one that leads runnerUp by less than minimumLead (a stretch the song
+    repeats, or a place that cannot be the answer and is as alike), is refused with both places and numbers, and
+    nothing is recorded: setSourceSync then records the offset a look or a listen settles. Synced takes of this
+    source follow the song: frame f of the timeline shows the clip's frame on screen at (f - songStart) / frameRate
+    - songOffset."""
     def measured(folder):
       entry = sourceSync.measureSourceSync(tools, roots, folder, source, parseTime(minimumStrength),
         parseTime(minimumLead))
       return {"name": source, **entry.model_dump(mode="json")["sync"]}
     return inProject("measureSourceSync", projectFolder, measured)
+
+  @server.tool()
+  def setSourceSync(projectFolder: str, source: str, songOffset: str) -> dict:
+    """Records a stated sync offset in a clip's library entry: songOffset, the song time at which the clip's first
+    frame plays (negative when the clip starts before the song). For a clip whose place measureSourceSync cannot
+    tell from sound; the entry's sync then has measured null, which marks the offset as given, not measured."""
+    def stated(folder):
+      entry = sourceSync.setSourceSync(folder, source, parseTime(songOffset))
+      return {"name": source, **entry.model_dump(mode="json")["sync"]}
+    return inProject("setSourceSync", projectFolder, stated)
 
   @server.tool()
   def listShots(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None,
@@ -563,8 +604,8 @@ def buildServer(environment):
     firstFrame and lastFrame (all of them when left out), in order of their first frame, each with its number,
     track, first and last frame, length, its time on the timeline and in the song, speed, its takes with the active
     one named, and under shows what the active take shows: the source time on the shot's first frame and its first
-    and last source frame, or the problem that keeps it from showing. At most 60 shots are listed: shotsFollowing
-    counts the rest and nextFirstFrame is the firstFrame that continues the list."""
+    and last source frame, or the problem that keeps it from showing. At most mostShotsListed shots (60) are listed:
+    shotsFollowing counts the rest and nextFirstFrame is the firstFrame that continues the list."""
     def listed(folder):
       cut = timelineModel.loadTimeline(folder, timeline)
       project = context(folder)
@@ -582,7 +623,7 @@ def buildServer(environment):
           "time": formatTime(cut.timeOf(entry.start)), "songTime": formatTime(cut.songTimeOf(entry.start)),
           **{key: value for key, value in timelineEdits.described(track, entry).items()
           if key in ("speed", "active", "source", "takes")}, "shows": shownBy(project, cut, entry)}
-          for _, _, track, entry in shown], "shotsFollowing": len(following),
+          for _, _, track, entry in shown], "mostShotsListed": shotsPerListing, "shotsFollowing": len(following),
         "nextFirstFrame": following[0][0] if following else None}
     return inProject("listShots", projectFolder, listed)
 
@@ -593,18 +634,22 @@ def buildServer(environment):
     judgements, about the shots that have frames there. gaps: frames where nothing shows (black in a render).
     hidden: shots, or parts of them, under a shot of a later track, with the frames and the shot on top.
     sourceProblems: takes, active or not, whose source is not logged, is not video, or has no frame for part of the
-    shot. mediaProblems: sources whose file is missing on this machine or holds other content than was logged.
-    flaggedFrames: what the clip's analysis marked (black, frozen, spike, shotChange) among the source frames an
-    active take shows, with those sourceFrames and the cutFrames of the timeline that show them;
-    sourcesNotAnalysed lists used clips with no analysis. outsideUsableRanges: shots showing source time outside
-    every usable range annotated on their clip. cuts: every change of what shows, with its time in the song and,
-    from the song map, its distance from the nearest beat and the nearest bar start (after it when positive) in
-    seconds and in frames; isNearestFrame is true when no frame starts nearer that beat or bar. reuse: sources shown
-    by more than one shot of the whole cut, and which pairs show the same frames. shotLengths: the shortest and the
-    longest with their shots, and the median. conform: how each used source differs from the timeline's rate, size
-    and shape, which the render makes up for by showing the source frame on screen at each moment and by fitting
-    the picture inside the frame. At most 60 cuts are checked at once: the result's lastFrame is then the frame
-    before the next cut, cutsFollowing counts the cuts left, and nextFirstFrame is the firstFrame that goes on."""
+    shot. mediaProblems: sources, and the song, whose file is missing on this machine or holds other content than
+    was logged: what a render would stop at. flaggedFrames: what the clip's analysis marked (black, frozen, spike,
+    shotChange) among the source frames an active take shows on screen, with those sourceFrames and the cutFrames
+    of the timeline that show them; frames under a shot of a later track are not looked at. sourcesNotAnalysed
+    lists clips on screen with no analysis. outsideUsableRanges: shots whose frames, on screen or hidden, show
+    source time outside every usable range annotated on their clip. cuts: every change of what shows, with its
+    time in the song and, where the song has a beat map (hasBeatMap), its distance from the nearest beat and the
+    nearest bar start (after it when positive) in seconds and in frames; isNearestFrame is true when no frame
+    starts nearer that beat or bar. reuse: sources shown by more than one shot of the whole cut, and the pairs of
+    shots that show source frames in common, with how many. shotLengths: the shortest and the longest with their
+    shots, and the median. conform: how each used source differs from the timeline's rate, size and shape, which
+    the render makes up for by showing the source frame on screen at each moment and by fitting the picture inside
+    the frame, and its primaries and transfer curve where they are tagged otherwise than the render states, which
+    are not converted. At most mostCutsChecked cuts (60) are checked at once: the result's lastFrame is then the
+    frame before the next cut, cutsFollowing counts the cuts left, and nextFirstFrame is the firstFrame that goes
+    on."""
     return inProject("checkTimeline", projectFolder, lambda folder: timelineChecks.checkTimeline(context(folder),
       timelineModel.loadTimeline(folder, timeline), firstFrame, None if lastFrame is None else lastFrame + 1))
 
@@ -661,8 +706,11 @@ def buildServer(environment):
     """Renders a draft of the cut, or of firstFrame to lastFrame of it, for the owner to watch and give notes
     against: width pixels wide, with the song, and on every frame the shot's number large and under it the timeline
     frame and the time as minutes, seconds and milliseconds; a frame no shot covers is black and carries a dash. A
-    note such as "47 runs long" then names one shot. Returns the file, in the project's renders folder, how many
-    pieces were rendered now and how many came from the cache, and framesWithoutAShot."""
+    note such as "47 runs long" then names one shot. A width too small to carry the shot number and the clock is
+    refused with the smallest that does. Returns the file, renders/<timeline>/preview.mp4 (preview.<first>-<last>.mp4
+    for a stretch), how many pieces were rendered now and how many came from the cache,
+    piecesThatFailedTheirProof (pieces of the cache that no longer had the size they were kept with, thrown away
+    and rendered again), whether the cut has sound (hasSound: the project has a song), and framesWithoutAShot."""
     return inProject("previewCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline,
       firstFrame, None if lastFrame is None else lastFrame + 1, width))
 
@@ -670,11 +718,22 @@ def buildServer(environment):
   def renderCut(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None,
       timeline: str = "main") -> dict:
     """Renders the cut, or firstFrame to lastFrame of it, at the timeline's size and final quality with the song,
-    into the project's renders folder. Every source used is first read whole and checked against the SHA-256 in
-    its library entry, once per render. Shots already rendered that way and unchanged come from the cache, so after
-    an edit only what it touched is rendered again before the join. framesWithoutAShot counts the frames no shot
-    covers, which are black."""
+    as renders/<timeline>/cut.mp4 (cut.<first>-<last>.mp4 for a stretch). Every source used, and the song, is
+    first read whole and checked against the SHA-256 it was logged with, once per render, before any piece is
+    made. Shots already rendered that way and unchanged come from the cache, so after an edit only what it touched
+    is rendered again before the join; a piece of the cache whose content is no longer what it was kept with is
+    thrown away and rendered again, and counted in piecesThatFailedTheirProof. framesWithoutAShot counts the
+    frames no shot covers, which are black."""
     return inProject("renderCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline,
       firstFrame, None if lastFrame is None else lastFrame + 1, None))
+
+  @server.tool()
+  def pruneCache(projectFolder: str) -> dict:
+    """Removes from the project's render cache (cache/) every piece and every encoded sound that no render of a
+    whole timeline of the project, as the timelines stand now, is joined from, and what a stopped process left half
+    made in the review, renders and cache folders. Pieces of earlier states of the cut and of stretches rendered
+    alone go; they are rendered again when asked for. Refused while another call is making pictures or renders.
+    Returns the files and bytes removed and kept."""
+    return inProject("pruneCache", projectFolder, lambda folder: cutReview.pruneCache(context(folder)))
 
   return server

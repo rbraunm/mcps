@@ -1,5 +1,5 @@
 """One tool call's view of a project: its folder, the machine's tools and roots, and the library entries, verified
-clips and song map it has read so far."""
+clips and song it has read so far."""
 import os
 
 from videoEdit import songMap, sourceLibrary
@@ -35,12 +35,12 @@ class ProjectContext:
     return self.verified[name]
 
   def song(self):
-    """The song map, or None for a project without one."""
+    """The project's song, or None for a project without one."""
     if not self.songRead:
       hasSong = os.path.exists(songMap.songPath(self.folder))
-      self.songMap = songMap.loadSong(self.folder) if hasSong else None
+      self.songFile = songMap.loadSong(self.folder) if hasSong else None
       self.songRead = True
-    return self.songMap
+    return self.songFile
 
   def takeIn(self, timeline, entry, take):
     """The source time a take shows on its entry's first frame."""
@@ -48,12 +48,13 @@ class ProjectContext:
       return take.sourceIn
     sync, song = self.source(take.source).sync, self.song()
     if song is None:
-      raise ProjectError(f"take {take.name} of shot {entry.shot} is synced, and the project has no song map")
+      raise ProjectError(f"take {take.name} of shot {entry.shot} is synced, and the project has no song")
     if sync is None:
       raise ProjectError(f"take {take.name} of shot {entry.shot} is synced, and its source {take.source} has no sync "
         "offset; measure it with measureSourceSync")
-    if sync.song != song.measured.identity.sha256:
-      raise ProjectError(f"the sync offset of {take.source} was measured against another song; measure it again")
+    if (sync.song, sync.songStream) != song.sound:
+      raise ProjectError(f"the sync offset of {take.source} holds for another song than the project now has; "
+        "measure it again")
     return timeline.songTimeOf(entry.start) - sync.songOffset
 
   def requireFits(self, timeline, entry, take):
@@ -69,20 +70,36 @@ class ProjectContext:
         f"{formatTime(last)}, and the clip runs from 0 to {formatTime(source.duration)}")
     return first
 
-  def requireShotsFit(self, timeline, shots):
-    """Stops unless every take of the given shots, active or not, can fill its shot's frames."""
+  def brokenTakes(self, timeline, shots):
+    """{(shot, take name): why the take cannot fill its shot's frames} for the takes of the given shots, active or
+    not, that cannot."""
+    broken = {}
     for shot in shots:
       _, entry = timeline.located(shot)
       for take in entry.takes:
-        self.requireFits(timeline, entry, take)
+        try:
+          self.requireFits(timeline, entry, take)
+        except ProjectError as error:
+          broken[(shot, take.name)] = str(error)
+    return broken
 
   def editTimeline(self, name, operation):
     """Applies an editing operation (timeline -> timeline) to a timeline file under its lock and returns the
-    timeline (before, after). Every take of every shot the edit touched must have source frames for all of the
-    shot's frames; an edit that leaves one without is refused with the reason, and the file stays as it was."""
+    timeline (before, after). An edit may not leave a take unable to fill its shot's frames that could fill them
+    before, and may not make such a take the active one; it is then refused with the reason, and the file stays as
+    it was. A take that already could not (its clip was logged again from a shorter file, or is logged no more)
+    stands in no edit's way, so the shot can be repaired: by another active take, by removing or slipping the
+    take, by trimming the shot."""
     def change(before):
       after = Timeline.model_validate(operation(before.model_copy(deep=True)).model_dump(mode="json"))
-      self.requireShotsFit(after, touchedShots(before, after))
+      touched = touchedShots(before, after)
+      activeBefore = {entry.shot: entry.active for entry in before.entries}
+      brokenBefore = self.brokenTakes(before, [shot for shot in touched if shot in activeBefore])
+      for (shot, takeName), problem in self.brokenTakes(after, touched).items():
+        if (shot, takeName) not in brokenBefore:
+          raise ProjectError(problem)
+        if after.located(shot)[1].active == takeName != activeBefore[shot]:
+          raise ProjectError(f"{problem}; a take that cannot fill its shot is not made the active one")
       return after
     return changeTimeline(self.folder, name, change)
 
