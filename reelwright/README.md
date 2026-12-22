@@ -649,12 +649,16 @@ Scale and position then move by the interpolation given, so every point of the p
 
 A draft or a picture at a smaller width places everything as the full size does, at its own scale.
 
-**What resampling costs.** ffmpeg has one filter that samples a picture between pixels at a place worked out from
-a frame's time, `geq`, and it works an expression out for every pixel. Measured at 1920 by 1080 on 24 threads: a
-clip alone renders at 51 ms a frame and two clips with the upper at half opacity at 91 ms; a still pushed in, which
-covers the frame, at 490 ms a frame, and a picture that moves or turns inside the frame at 1.0 to 1.1 s. At a
-preview's 640 pixels the same are 60 to 180 ms. `perspective`, which is some twenty times as fast, knows no time,
-only a count of frames, and is not used.
+**What layers and resampling cost.** Measured on 48 frames at 1920 by 1080 and final quality, on 24 threads, each
+from an empty cache: a clip alone renders at 54 ms a frame (60 ms before there were layers), two clips with the
+upper at half opacity at 93 ms, with the upper screened at 103 ms, three clips at 111 ms; about half of each is the
+encoding. A layer without a transform so costs some 40 ms a frame.
+
+A resampled shot costs far more. ffmpeg has one filter that samples a picture between pixels at a place worked out
+from a frame's time, `geq`, and it works an expression out for every pixel of every channel. A still pushed in,
+which covers the frame, renders at 480 ms a frame, and a picture that moves or turns inside the frame at 0.75 to
+1 s. At a preview's 640 pixels a push-in is 80 ms a frame and a turn 180 ms. `perspective`, which is some twenty
+times as fast, knows no time, only a count of frames, and is not used.
 
 ## Editing
 
