@@ -113,8 +113,7 @@ def writePicture(tools, tiles, columns, picture):
   for number, tile in enumerate(tiles):
     # setpts puts every picked frame at time zero, where xstack can line them up whatever their place in the clip.
     filters = ["showinfo", "setpts=0", sourceColour.stated(tile.clip.colour), f"scale={tile.size[0]}:{tile.size[1]}",
-      "format=rgb24",
-      f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.size, tile.labels)]
+      "format=rgb24", f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.size, tile.labels)]
     chains.append(f"[frame{number}]{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
   if len(tiles) > 1:
     layout = "|".join(f"{number % columns * cellWidth}_{number // columns * cellHeight}" for number in range(len(tiles)))
