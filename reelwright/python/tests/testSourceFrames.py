@@ -1,17 +1,23 @@
+import dataclasses
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from syntheticMedia import (frameHeight, frameWidth, identityIn, identityOfPicture, pixelAt, projectWith, readPicture,
-  roots, runFFmpeg, tools)
+from syntheticMedia import (frameHeight, frameWidth, h264, identityIn, identityOfPicture, identityThroughFFmpeg,
+  makeVideo, pixelAt, projectWith, readPicture, roots, runFFmpeg, standardSources, tools, watchedTools)
 from videoEdit import sourceFrames, sourceLibrary
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 
 clips = {"plain": ("plain.mp4", 1, 90), "ntsc": ("ntsc.mp4", 2, 90), "late": ("late.mkv", 3, 90),
   "jitter": ("jitter.mp4", 4, 60), "wide": ("wide.mp4", 6, 30), "still": ("still.png", 7, 1),
-  "turned": ("turned.mp4", 1, 90), "tone": ("tone.wav", None, None)}
+  "turned": ("turned.mp4", 1, 90), "tone": ("tone.wav", None, None), "trimmed": ("trimmed.mp4", 1, 45)}
+# A keyframe on every fifteenth frame and nowhere else.
+shortGroups = [*h264, "-g", "15", "-keyint_min", "15", "-sc_threshold", "0"]
+containers = {"mp4": shortGroups, "mov": shortGroups, "mkv": shortGroups,
+  "webm": ["-c:v", "libvpx", "-b:v", "300k", "-g", "15", "-keyint_min", "15"], "flv": shortGroups, "ts": shortGroups,
+  "m2ts": shortGroups, "avi": [*shortGroups, "-bf", "0"]}
 lineHeight = sourceFrames.labelLineHeight
 
 
@@ -76,6 +82,27 @@ class GrabByFrameTests(FrameTestCase):
   def testFramesOfAClipThatStartsLateInItsContainerAreTheFramesAskedFor(self):
     frames = [0, 1, 2, 23, 24, 47, 48, 49, 88, 89]
     self.assertEqual(self.framesGrabbed("late", frames), [(3, frame) for frame in frames])
+
+  def testEveryFrameOfAClipTrimmedByStreamCopyCountsFromTheFirstFrameItShows(self):
+    self.assertEqual(self.framesGrabbed("trimmed", range(45)), [(1, 45 + frame) for frame in range(45)])
+    first = self.grab("trimmed", time="0")
+    self.assertEqual((first["frame"], first["time"], identityOfPicture(first["file"])), (0, "0", (1, 45)))
+
+  def testEveryFrameOfAClipInEachContainerIsTheFrameAskedFor(self):
+    # 90 frames with a keyframe every 15: the frames from 45 on are reached by a seek, to three different places.
+    with projectWith() as project:
+      for extension, encoding in containers.items():
+        with self.subTest(extension):
+          clip = makeVideo(os.path.join(project, "media", f"clip.{extension}"), 9, 90, "30", encoding)
+          entry = sourceLibrary.logSource(tools, roots, project, clip, extension, False)
+          frameTimes = sourceLibrary.verifiedSource(tools, roots, project, extension)[2]
+          self.assertEqual((entry.measured.video.frameCount, entry.measured.video.duration,
+            [frameTimes.seekPoint(frame) is None for frame in (0, 44, 45, 89)],
+            len({frameTimes.seekPoint(frame) for frame in range(45, 90)})), (90, 3, [True, True, False, False], 3))
+          with ThreadPoolExecutor(max_workers=12) as pool:
+            shown = list(pool.map(lambda frame: identityThroughFFmpeg(sourceFrames.grabSourceFrame(tools, roots,
+              project, extension, None, frame, None)["file"]), range(90)))
+          self.assertEqual(shown, [(9, frame) for frame in range(90)])
 
   def testTheResultNamesThePictureItsFrameAndItsExactTime(self):
     result = self.grab("ntsc", frame=31)
@@ -155,12 +182,33 @@ class FrameProofTests(FrameTestCase):
     asked = sourceFrames.Tile(clip, 12, (192, 108), ())
     picture = os.path.join(self.project, "review", "proof.png")
     sourceFrames.writePicture(tools, [asked], 1, picture)
-    _, errors = tools.runFFmpeg(["-v", "info", "-nostats", "-copyts", "-i", clip.path, "-vf",
-      f"select='eq(pts,{clip.frameTimes.timestamps[13]})',showinfo", "-frames:v", "1", "-f", "null", "-"])
+    _, report = tools.runFFmpeg(["-copyts", "-i", clip.path, "-vf",
+      f"select='eq(pts,{clip.frameTimes.timestamps[13]})',showinfo", "-frames:v", "1", "-f", "null", "-"],
+      withReport=True)
     with self.assertRaises(MediaError) as raised:
-      sourceFrames.checkShownFrames(errors, [asked])
+      sourceFrames.checkShownFrames(report, [asked])
     self.assertEqual(str(raised.exception), "ffmpeg returned the frame of plain at 13/30 where frame 12 at 0.4 was "
       "asked for")
+
+  def testAPictureFromAFileFFmpegReportsErrorsInIsRefusedAndNotWritten(self):
+    intact = sourceFrames.clipOf(tools, roots, self.project, "plain")
+    damaged = dataclasses.replace(intact, path=os.path.join(standardSources(), "damaged.mp4"))
+    folder = os.path.join(self.project, "review", "damaged")
+    os.makedirs(folder)
+    with self.assertRaises(MediaError) as raised:
+      sourceFrames.writePicture(tools, [sourceFrames.Tile(damaged, 59, (192, 108), ())], 1,
+        os.path.join(folder, "frame.png"))
+    self.assertRegex(str(raised.exception), r"\Affmpeg\.exe reported [0-9]+ errors, so what it read cannot be trusted")
+    self.assertEqual(os.listdir(folder), [])
+
+  def testAPictureWhoseProofFailsIsNotLeftUnderItsName(self):
+    clip = sourceFrames.clipOf(tools, roots, self.project, "plain")
+    other = dataclasses.replace(clip, frameTimes=sourceFrames.clipOf(tools, roots, self.project, "late").frameTimes)
+    folder = os.path.join(self.project, "review", "unproven")
+    os.makedirs(folder)
+    with self.assertRaises(MediaError) as raised:
+      sourceFrames.writePicture(tools, [sourceFrames.Tile(other, 1, (192, 108), ())], 1, os.path.join(folder, "frame.png"))
+    self.assertEqual((str(raised.exception), os.listdir(folder)), ("ffmpeg returned 0 frames where 1 were asked for", []))
 
   def testFewerFramesThanAskedForStopsThePicture(self):
     clip = sourceFrames.clipOf(tools, roots, self.project, "plain")
@@ -189,12 +237,11 @@ class ContactSheetTests(FrameTestCase):
       3 * self.tileHeight, 768, 3 * self.tileHeight))
 
   def testASheetOpensTheClipOnce(self):
-    opened = []
-    watched = type(tools).__new__(type(tools))
-    watched.__dict__.update(tools.__dict__)
-    watched.runFFmpeg = lambda arguments: opened.append(arguments.count("-i")) or tools.runFFmpeg(arguments)
-    result = sourceFrames.sourceContactSheet(watched, roots, self.project, "plain", 4, 3, None, None, frameWidth)
-    self.assertEqual((opened, len(result["tiles"])), ([1], 12))
+    runs = []
+    result = sourceFrames.sourceContactSheet(watchedTools(runs), roots, self.project, "plain", 4, 3, None, None,
+      frameWidth)
+    self.assertEqual(([(program, arguments.count("-i")) for program, arguments in runs], len(result["tiles"])),
+      ([("ffmpeg.exe", 1)], 12))
 
   def testARangeLimitsTheSheetToFramesOnScreenBeforeItsEnd(self):
     result = self.sheet("plain", 4, 3, start="1", end="2")

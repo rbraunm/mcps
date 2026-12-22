@@ -7,7 +7,7 @@ import os
 import re
 
 retentionDays = 90
-dailyName = re.compile(r"^(.+)-(\d{4}-\d{2}-\d{2})\.log$")
+dailyName = re.compile(r"\A(.+)-([0-9]{4}-[0-9]{2}-[0-9]{2})\.log\Z")
 
 
 class DailyFileHandler(logging.FileHandler):

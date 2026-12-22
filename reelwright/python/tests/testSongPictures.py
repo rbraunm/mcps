@@ -109,7 +109,7 @@ class SongStripTests(unittest.TestCase):
 
   def testTheSoundDrawnIsCheckedToBeTheSamplesOfTheStretch(self):
     with self.assertRaises(MediaError) as raised:
-      songPictures.checkShownSamples("[Parsed_ashowinfo_1 @ 0000] n:0 pts:48000 pts_time:1 fmt:s16 channels:1 "
+      songPictures.checkShownSamples("[Parsed_ashowinfo_1 @ 0000] [info] n:0 pts:48000 pts_time:1 fmt:s16 channels:1 "
         "chlayout:mono rate:48000 nb_samples:4096 checksum:0 \n", [(48000, 96000)])
     self.assertEqual(str(raised.exception), "ffmpeg drew the samples [(48000, 4096)] (first sample, count) where "
       "[(48000, 48000)] were asked for")

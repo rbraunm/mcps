@@ -1,0 +1,271 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
+
+from typing import Self
+
+from pydantic import ValidationError, model_validator
+
+from videoEdit import projectFiles
+from videoEdit import timelineEdits as edits
+from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, readModel, unfinished, writeModel
+from videoEdit.strictModel import StrictModel
+from videoEdit.timelineModel import changeTimeline, createTimeline, loadTimeline
+
+
+class Notes(StrictModel):
+  lines: list[str]
+
+  @model_validator(mode="after")
+  def everyLineSaysSomething(self) -> Self:
+    if "" in self.lines:
+      raise ValueError("a line is not empty")
+    return self
+
+
+# What a second server process does to the same file: it adds its own lines one at a time, each a read, a change and
+# a write under the file's lock.
+otherProcess = """
+import sys
+from videoEdit.projectFiles import changeModel
+from videoEdit.strictModel import StrictModel
+
+class Notes(StrictModel):
+  lines: list[str]
+
+project, path, writer = sys.argv[1], sys.argv[2], sys.argv[3]
+for line in range(25):
+  changeModel(project, path, Notes, lambda notes: Notes(lines=[*notes.lines, f"{writer}:{line}"]))
+"""
+
+
+class ProjectFileTestCase(unittest.TestCase):
+  def setUp(self):
+    self.holder = tempfile.TemporaryDirectory()
+    self.project = self.holder.name
+    self.path = os.path.join(self.project, "sources", "notes.json")
+
+  def tearDown(self):
+    self.holder.cleanup()
+
+  def added(self, line):
+    return changeModel(self.project, self.path, Notes,
+      lambda notes: Notes(lines=[*(notes.lines if notes else []), line]))
+
+  def written(self):
+    with open(self.path, encoding="utf-8") as notes:
+      return json.load(notes)["lines"]
+
+  def beside(self):
+    return sorted(os.listdir(os.path.dirname(self.path)))
+
+
+class ChangeTests(ProjectFileTestCase):
+  def testAChangeIsGivenTheFilesContentAndReturnsWhatWasThereAndWhatIsNow(self):
+    self.assertEqual(self.added("first"), (None, Notes(lines=["first"])))
+    self.assertEqual(self.added("second"), (Notes(lines=["first"]), Notes(lines=["first", "second"])))
+    with open(self.path, encoding="utf-8", newline="") as notes:
+      self.assertEqual(notes.read(), '{\n  "lines": [\n    "first",\n    "second"\n  ]\n}\n')
+
+  def testAChangeThatRaisesOrReturnsWhatTheFileCannotHoldLeavesTheFileAndNothingBesideIt(self):
+    self.added("first")
+    def fails(notes):
+      raise ProjectError("no")
+    with self.assertRaises(ProjectError):
+      changeModel(self.project, self.path, Notes, fails)
+    with self.assertRaises(ValidationError):
+      changeModel(self.project, self.path, Notes, lambda notes: notes.model_copy(update={"lines": ["first", ""]}))
+    self.assertEqual((self.written(), self.beside()), (["first"], ["notes.json"]))
+
+  def testChangesFromManyThreadsAreAllKept(self):
+    self.added("start")
+    with ThreadPoolExecutor(max_workers=16) as pool:
+      list(pool.map(lambda number: self.added(f"line {number}"), range(200)))
+    self.assertEqual(sorted(self.written()), sorted(["start", *(f"line {number}" for number in range(200))]))
+    self.assertEqual(self.beside(), ["notes.json"])
+
+  def testChangesFromSeveralProcessesAndThisOnesThreadsAreAllKept(self):
+    self.added("start")
+    processes = [subprocess.Popen([sys.executable, "-c", otherProcess, self.project, self.path, f"process{number}"],
+      stderr=subprocess.PIPE) for number in range(4)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+      list(pool.map(lambda number: self.added(f"thread:{number}"), range(50)))
+    failures = [process.communicate()[1].decode() for process in processes]
+    self.assertEqual((failures, [process.returncode for process in processes]), ([""] * 4, [0] * 4))
+    self.assertEqual(sorted(self.written()), sorted(["start", *(f"thread:{number}" for number in range(50)),
+      *(f"process{number}:{line}" for number in range(4) for line in range(25))]))
+    self.assertEqual(self.beside(), ["notes.json"])
+
+  def testAProcessesLinesStayInTheOrderItWroteThem(self):
+    self.added("start")
+    process = subprocess.run([sys.executable, "-c", otherProcess, self.project, self.path, "only"], capture_output=True)
+    self.assertEqual((process.returncode, self.written()), (0, ["start", *(f"only:{line}" for line in range(25))]))
+
+  def testLocksLieInAFolderThatKeepsItselfOutOfGitAndNotBesideTheFile(self):
+    self.added("first")
+    self.assertEqual((sorted(os.listdir(self.project)), sorted(os.listdir(os.path.join(self.project, "locks"))),
+      os.listdir(os.path.join(self.project, "locks", "sources"))),
+      (["locks", "sources"], [".gitignore", "sources"], ["notes.json.lock"]))
+    with open(os.path.join(self.project, "locks", ".gitignore"), encoding="ascii") as ignore:
+      self.assertEqual(ignore.read(), "*\n")
+
+
+class HeldOpenTests(ProjectFileTestCase):
+  def testAWriteWaitsWhileAnotherProgramReadsTheFile(self):
+    self.added("first")
+    released = []
+    def reader():
+      with open(self.path, encoding="utf-8") as held:
+        time.sleep(1.5)
+        released.append(time.monotonic())
+    thread = threading.Thread(target=reader)
+    thread.start()
+    time.sleep(0.3)
+    self.added("second")
+    finished = time.monotonic()
+    thread.join()
+    self.assertEqual((self.written(), self.beside(), finished >= released[0]),
+      (["first", "second"], ["notes.json"], True))
+
+  def testAFileHeldOpenForLongerThanTheWaitIsRefusedAndNoPartialFileStays(self):
+    self.added("first")
+    with open(self.path, encoding="utf-8") as held:
+      started = time.monotonic()
+      with self.assertRaises(ProjectError) as raised:
+        self.added("second")
+      waited = time.monotonic() - started
+      self.assertEqual(self.beside(), ["notes.json"])
+    self.assertRegex(str(raised.exception), r"notes\.json stayed out of reach for 10 seconds, as a file is that "
+      r"another program holds open: \[WinError 5\] ")
+    self.assertEqual((self.written(), 10 <= waited < 12), (["first"], True))
+
+  def testAReadWaitsWhileTheFileIsBeingReplaced(self):
+    self.added("x" * 2_000_000)
+    stop = threading.Event()
+    def writer():
+      while not stop.is_set():
+        writeModel(self.path, Notes(lines=["y" * 2_000_000]))
+    thread = threading.Thread(target=writer)
+    thread.start()
+    try:
+      lengths = {len(readModel(self.path, Notes).lines[0]) for _ in range(200)}
+    finally:
+      stop.set()
+      thread.join()
+    self.assertEqual((lengths, self.beside()), ({2_000_000}, ["notes.json"]))
+
+
+class UnfinishedTests(ProjectFileTestCase):
+  def testAFileMadeWellTakesItsNameAndOneThatFailsLeavesNothing(self):
+    os.makedirs(os.path.dirname(self.path))
+    target = os.path.join(os.path.dirname(self.path), "picture.png")
+    with unfinished(target) as partial:
+      self.assertEqual((os.path.dirname(partial), partial.endswith(".partial.picture.png")),
+        (os.path.dirname(target), True))
+      with open(partial, "w", encoding="ascii") as made:
+        made.write("first")
+    with self.assertRaises(ProjectError):
+      with unfinished(target) as partial:
+        with open(partial, "w", encoding="ascii") as made:
+          made.write("second")
+        raise ProjectError("the proof failed")
+    with open(target, encoding="ascii") as kept:
+      self.assertEqual((kept.read(), os.listdir(os.path.dirname(target))), ("first", ["picture.png"]))
+
+
+class ProjectMarkerTests(unittest.TestCase):
+  def setUp(self):
+    self.holder = tempfile.TemporaryDirectory()
+    self.folder = os.path.join(self.holder.name, "video")
+
+  def tearDown(self):
+    self.holder.cleanup()
+
+  def refusal(self, action):
+    with self.assertRaises(ProjectError) as raised:
+      action()
+    return str(raised.exception)
+
+  def testCreatingMakesTheFolderAndItsMarker(self):
+    self.assertEqual(projectFiles.createProject(self.folder), self.folder)
+    with open(os.path.join(self.folder, "reelwright.json"), encoding="utf-8") as marker:
+      self.assertEqual(json.load(marker), {"format": 1})
+    self.assertEqual(projectFiles.checkedProjectFolder(self.folder), self.folder)
+
+  def testAnExistingFolderBecomesAProjectAndKeepsWhatItHolds(self):
+    os.makedirs(os.path.join(self.folder, "footage"))
+    projectFiles.createProject(self.folder)
+    self.assertEqual(sorted(os.listdir(self.folder)), ["footage", "locks", "reelwright.json"])
+
+  def testAFolderWithoutTheMarkerIsNotAProject(self):
+    os.mkdir(self.folder)
+    self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{self.folder} is not a "
+      "reelwright project: it holds no reelwright.json; createProject makes a folder a project")
+    self.assertEqual(os.listdir(self.folder), [])
+
+  def testAProjectIsNotCreatedTwiceNorUnderAFolderThatIsNotThereNorByARelativePath(self):
+    projectFiles.createProject(self.folder)
+    self.assertEqual(self.refusal(lambda: projectFiles.createProject(self.folder)),
+      f"{self.folder} is already a reelwright project")
+    deep = os.path.join(self.holder.name, "absent", "video")
+    self.assertEqual(self.refusal(lambda: projectFiles.createProject(deep)), f"{os.path.dirname(deep)}, which would "
+      "hold the project folder, is not an existing folder")
+    self.assertEqual(self.refusal(lambda: projectFiles.createProject("video")),
+      "a project folder is given by its full path, got 'video'")
+
+  def testAMarkerOfAnotherFormatOrShapeIsRefused(self):
+    projectFiles.createProject(self.folder)
+    markerPath = os.path.join(self.folder, "reelwright.json")
+    with open(markerPath, "w", encoding="utf-8") as marker:
+      json.dump({"format": 2}, marker)
+    self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{self.folder} is a "
+      "reelwright project of format 2; this server works on format 1")
+    with open(markerPath, "w", encoding="utf-8") as marker:
+      json.dump({"version": 1}, marker)
+    self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{markerPath} is not valid: "
+      "version: Extra inputs are not permitted; format: Field required")
+
+
+class PlainNameTests(unittest.TestCase):
+  def testANameIsLettersDigitsDotsHyphensAndUnderscoresFromALetterOrDigit(self):
+    self.assertEqual([name for name in ("take1", "A", "7", "take.1", "take-1_b", "a.b.c", "console", "nulls")
+      if not isPlainName(name)], [])
+
+  def testNamesThatWouldMeanAnotherFileOrFolderOnWindowsAreNotPlain(self):
+    self.assertEqual([name for name in ("", ".take", "-take", "take one", "take/1", "take\\1", "..", "take1.", "take1\n",
+      "take١", "také", "NUL", "nul", "con.take", "COM1", "lpt9.a", "aux") if isPlainName(name)], [])
+
+
+class TimelineFileTests(ProjectFileTestCase):
+  def testTracksAddedFromManyThreadsAreAllOnTheTimeline(self):
+    createTimeline(self.project, "main", Fraction(24), 192, 108, 0)
+    with ThreadPoolExecutor(max_workers=12) as pool:
+      list(pool.map(lambda number: changeTimeline(self.project, "main", lambda cut: edits.addTrack(cut, f"V{number}")),
+        range(40)))
+    self.assertEqual(sorted(track.name for track in loadTimeline(self.project, "main").tracks),
+      sorted(f"V{number}" for number in range(40)))
+    self.assertEqual((os.listdir(os.path.join(self.project, "timelines")),
+      os.listdir(os.path.join(self.project, "locks", "timelines"))), (["main.json"], ["main.json.lock"]))
+
+  def testATimelineIsNotCreatedTwiceAndOneThatIsNotThereIsNotChanged(self):
+    createTimeline(self.project, "main", Fraction(24), 192, 108, 0)
+    with self.assertRaises(ProjectError) as raised:
+      createTimeline(self.project, "main", Fraction(30), 192, 108, 0)
+    self.assertEqual(str(raised.exception), "the project already has a timeline named main")
+    self.assertEqual(loadTimeline(self.project, "main").frameRate, Fraction(24))
+    with self.assertRaises(ProjectError) as raised:
+      changeTimeline(self.project, "other", lambda cut: edits.addTrack(cut, "V1"))
+    self.assertEqual(str(raised.exception), "the project has no timeline named other "
+      f"({os.path.join(self.project, 'timelines', 'other.json')})")
+    self.assertEqual(os.listdir(os.path.join(self.project, "timelines")), ["main.json"])
+
+
+if __name__ == "__main__":
+  unittest.main()

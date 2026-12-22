@@ -1,5 +1,5 @@
-"""One tool call's view of a project: its folder, the machine's tools and roots, and the library entries and song
-map it has read so far."""
+"""One tool call's view of a project: its folder, the machine's tools and roots, and the library entries, verified
+clips and song map it has read so far."""
 import os
 
 from videoEdit import songMap, sourceLibrary
@@ -13,6 +13,7 @@ class ProjectContext:
     self.roots = roots
     self.folder = folder
     self.sources = {}
+    self.verified = {}
     self.songRead = False
 
   def source(self, name):
@@ -22,6 +23,14 @@ class ProjectContext:
 
   def sourcePath(self, name):
     return self.roots.resolve(self.folder, self.source(name).file)
+
+  def verifiedSource(self, name):
+    """(path, frame times) of a source's clip, checked once to hold the content that was logged."""
+    if name not in self.verified:
+      entry, path = self.source(name), self.sourcePath(name)
+      sourceLibrary.requireAsLogged(self.tools, path, entry.measured.identity, name, sourceLibrary.logAgain)
+      self.verified[name] = (path, sourceLibrary.frameTimesAsLogged(self.tools, path, entry, name))
+    return self.verified[name]
 
   def song(self):
     """The song map, or None for a project without one."""

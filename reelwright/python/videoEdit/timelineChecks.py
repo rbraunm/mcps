@@ -3,7 +3,6 @@ a fact with its numbers."""
 import statistics
 from fractions import Fraction
 
-from videoEdit import sourceProbe
 from videoEdit.cutRender import visiblePieces
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
@@ -29,7 +28,7 @@ def usedFrames(context, timeline, entry, take):
   if video.constantFrameRate:
     return tuple(time.numerator * video.frameRate.numerator // (time.denominator * video.frameRate.denominator)
       for time in (start, last))
-  frameTimes = sourceProbe.frameTimesOf(context.tools, context.sourcePath(take.source))
+  _, frameTimes = context.verifiedSource(take.source)
   return frameTimes.indexAt(start), frameTimes.indexAt(last)
 
 

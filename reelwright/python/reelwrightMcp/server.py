@@ -8,28 +8,34 @@ from pydantic import ValidationError
 
 from videoEdit import (cutReview, songMap, songPictures, sourceAnalysis, sourceFrames, sourceLibrary, sourceSync,
   timelineChecks, timelineEdits, timelineModel)
+from videoEdit import projectFiles
 from videoEdit.dailyLog import configureLogging
 from videoEdit.exactTime import TimeError, formatTime, parseTime
+from videoEdit.mediaCache import MediaCache
 from videoEdit.mediaRoots import projectRoot, rootsFromEnvironment
-from videoEdit.mediaTools import MediaError, SettingError, toolsFromEnvironment
+from videoEdit.mediaTools import MediaError, SettingError, machineFolder, toolsFromEnvironment
 from videoEdit.projectContext import ProjectContext
 from videoEdit.projectFiles import ProjectError, checkedProjectFolder, problemsOf
 from videoEdit.sourceLibrary import AnalysisSettings
 
 serverName = "reelwright"
+cacheFileName = "mediaCache.sqlite3"
 log = logging.getLogger("reelwrightMcp")
 instructions = (
   "A video editor for Claude. A video project is a folder, usually a git repository, and every tool takes that "
   "folder as projectFolder; the edit lives in the folder's files, so git is its history and any session can pick it "
-  "up. Source clips are only ever read. A project names a media file by a root and a path under it, never by a "
+  "up. createProject makes a folder a project, and every other tool refuses a folder that is not one. Source clips "
+  "are only ever read. A project names a media file by a root and a path under it, never by a "
   f"folder of this machine: the root \"{projectRoot}\" is the project folder, and other roots are names this machine "
   "maps to folders (listMediaRoots, setMediaRoot). logSource measures a clip into the source library "
-  "(sources/<name>.json): duration, frame rate, size, codecs, colour tags and audio, with the file's SHA-256, size "
-  "and modified time; annotateSource records what Claude sees in it and which ranges are usable; analyseSource "
+  "(sources/<name>.json): duration, frame rate, size, codecs, colour tags and audio, with the file's SHA-256 and "
+  "size; a file with several video or audio streams needs the one to use named; annotateSource records what Claude "
+  "sees in it and which ranges are usable; analyseSource "
   "measures every frame for black frames, frozen frames, sudden frame-difference spikes and shot changes. Claude "
   "sees stills, not motion: grabSourceFrame, sourceContactSheet, sourceFrameStrip and compareSourceFrames write "
   "pictures into the project's review folder and return their paths for Read; every frame is checked to be the one "
-  "asked for. A clip whose size or modified time differs from its log entry is refused until it is logged again. "
+  "asked for. A clip is known by its content: a copy, a move or a new modified time changes nothing, and a file "
+  "holding other content than was logged is refused with both hashes. "
   "mapSong measures the project's song into song.json: its beats on a 10 ms grid and where its bars run. A beat "
   "tracker follows one pulse of the music and cannot hear which pulse is the beat or which beat starts the bar, so "
   "mapSong returns the candidate tempos and the accent at each possible bar start; a listener settles them, and "
@@ -74,8 +80,10 @@ def findings(entry, frameTimes):
   """An analysis with the time of every frame it names beside the frame."""
   analysis = entry.analysis
   time = lambda frame: formatTime(frameTimes.timeOf(frame))
+  # A run's end is the time its last frame leaves the screen, as every other end in a project is: the first time
+  # that is no longer inside it.
   runs = lambda found: [{"first": run.first, "last": run.last, "frames": run.last - run.first + 1,
-    "start": time(run.first), "end": time(run.last)} for run in found]
+    "start": time(run.first), "end": formatTime(frameTimes.endOf(run.last))} for run in found]
   return {"settings": analysis.model_dump(mode="json")["settings"], "blackRuns": runs(analysis.blackRuns),
     "frozenRuns": runs(analysis.frozenRuns),
     "spikes": [{"frame": spike.frame, "time": time(spike.frame), "difference": formatTime(spike.difference),
@@ -97,27 +105,28 @@ def songSummary(song):
 def buildServer(environment):
   """The server for a machine's settings; a missing or wrong setting stops it here with the setting named."""
   try:
-    tools = toolsFromEnvironment(environment)
     roots = rootsFromEnvironment(environment)
-    if not environment.get("LOCALAPPDATA"):
-      raise SettingError("LOCALAPPDATA is not set, so the log folder cannot be found")
-  except SettingError as error:
+    ownFolder = machineFolder(environment)
+    tools = toolsFromEnvironment(environment, MediaCache(os.path.join(ownFolder, cacheFileName)))
+  except (SettingError, MediaError) as error:
     raise SystemExit(f"the {serverName} MCP server cannot start: {error}") from error
-  configureLogging(os.path.join(environment["LOCALAPPDATA"], serverName, "logs"), serverName)
+  configureLogging(os.path.join(ownFolder, "logs"), serverName)
   server = MCPServer(name=serverName, instructions=instructions)
 
-  def inProject(toolName, projectFolder, action):
+  def inFolder(toolName, projectFolder, action):
     try:
-      folder = checkedProjectFolder(projectFolder)
-      result = action(folder)
+      result = action()
     except ValidationError as error:
       log.warning("%s in %s refused: %s", toolName, projectFolder, problemsOf(error))
       raise ToolError(problemsOf(error)) from error
     except (ProjectError, MediaError, SettingError, TimeError, OSError) as error:
       log.warning("%s in %s failed: %s", toolName, projectFolder, error)
       raise ToolError(str(error)) from error
-    log.info("%s in %s", toolName, folder)
+    log.info("%s in %s", toolName, projectFolder)
     return result
+
+  def inProject(toolName, projectFolder, action):
+    return inFolder(toolName, projectFolder, lambda: action(checkedProjectFolder(projectFolder)))
 
   def onMachine(toolName, action):
     try:
@@ -141,18 +150,30 @@ def buildServer(environment):
     return onMachine("setMediaRoot", lambda: {"file": roots.path, "roots": roots.setRoot(name, folder)})
 
   @server.tool()
-  def logSource(projectFolder: str, file: str, name: str, replace: bool = False) -> dict:
+  def createProject(projectFolder: str) -> dict:
+    """Makes a folder a reelwright project by writing its marker file, reelwright.json. projectFolder: the folder's
+    full path; it is made when only it is missing and the folder that holds it exists. Every other tool refuses a
+    folder without the marker, so a mistyped path never starts a second project."""
+    return inFolder("createProject", projectFolder, lambda: {"projectFolder": projectFiles.createProject(projectFolder),
+      "marker": projectFiles.markerFileName})
+
+  @server.tool()
+  def logSource(projectFolder: str, file: str, name: str, replace: bool = False, videoStream: int | None = None,
+      audioStream: int | None = None) -> dict:
     """Measures a media file and writes it into the project's source library as sources/<name>.json; the file itself
     is only read. file: the clip's full path, inside the project or under one of this machine's media roots. name:
-    what the edit calls the clip (letters, digits, dots, hyphens, underscores). Returns the entry: kind (video, audio
-    or still), file (root and path), and under measured the file's SHA-256, size and modified time, the container,
-    and per stream the codec, frame size, pixel format, bit depth, colour tags, pixel aspect, rotation, field order,
-    frame rate and whether it is constant, frame count, start time and duration (video), or sample rate, channels,
-    start time and duration of the decoded sound (audio). Interlaced, more than 8-bit, high dynamic range and
-    multi-stream files are refused with what was found. A name already logged is refused unless replace is set,
-    which measures the file again, keeps the description, tags and usable ranges, and drops the analysis."""
-    return inProject("logSource", projectFolder,
-      lambda folder: sourceDetail(name, sourceLibrary.logSource(tools, roots, folder, file, name, replace)))
+    what the edit calls the clip (letters, digits, dots, hyphens, underscores). Every frame is decoded once, so
+    logging takes as long as decoding the clip. Returns the entry: kind (video, audio or still), file (root and
+    path), and under measured the file's SHA-256 and size, the container, and per stream its number in the file, the
+    codec, frame size, pixel format, bit depth, colour tags, pixel aspect, rotation, field order, frame rate and
+    whether it is constant, frame count, start time and duration (video), or sample rate, channels, start time and
+    duration of the decoded sound (audio). The frames counted are those a decode puts out. A file with more than one
+    video or audio stream is refused with its streams listed until videoStream or audioStream names, by its number
+    in the file, the one this source uses. Interlaced, more than 8-bit and high dynamic range video, and a file
+    ffmpeg reports errors in, are refused with what was found. A name already logged is refused unless replace is
+    set, which measures the file again, keeps the description, tags and usable ranges, and drops the analysis."""
+    return inProject("logSource", projectFolder, lambda folder: sourceDetail(name,
+      sourceLibrary.logSource(tools, roots, folder, file, name, replace, videoStream, audioStream)))
 
   @server.tool()
   def annotateSource(projectFolder: str, name: str, description: str, tags: list[str],
@@ -180,9 +201,11 @@ def buildServer(environment):
       frozenDifference: str = "0.1", minimumFrozenFrames: int = 3, spikeRatio: str = "4", spikeFloor: str = "2",
       shotChangeScore: str = "10") -> dict:
     """Measures every frame of a logged clip in one decode, writes the findings into its library entry with the
-    limits used, and returns them with each frame's time. ffmpeg measures, per frame, the share of pixels whose
-    brightness is below blackLevel (0 to 255; video black is 16) and the difference from the frame before (mean
-    absolute difference in brightness, in percent of full scale). blackRuns: runs of frames at least blackShare percent
+    limits used, and returns them with each frame's time; a run's start is the time of its first frame and its end
+    the time its last frame leaves the screen, so a range from a run's end starts on the first frame after it.
+    ffmpeg measures, per frame, the share of pixels whose brightness is below blackLevel (0 to 255; video black is
+    16, at whatever range the clip is stored) and the difference from the frame before (mean absolute difference in
+    brightness, in percent of full scale). A clip of one frame is refused. blackRuns: runs of frames at least blackShare percent
     black. frozenRuns: runs of at least minimumFrozenFrames frames showing one picture (each differs from the one
     before by frozenDifference or less). shotChanges: frames where the picture changes and stays changed, by
     ffmpeg's scene score of shotChangeScore or more. spikes: other frames whose difference is at least spikeFloor
@@ -239,17 +262,21 @@ def buildServer(environment):
       folder, sources, optionalTime(time), frame, columns, tileWidth))
 
   @server.tool()
-  def mapSong(projectFolder: str, file: str, beatsPerBar: int, tempo: str | None = None) -> dict:
+  def mapSong(projectFolder: str, file: str, beatsPerBar: int, tempo: str | None = None,
+      audioStream: int | None = None) -> dict:
     """Measures the project's song and writes song.json: the song's measured facts, its beats (seconds on a 10 ms
-    grid), the tempo they were tracked at and where bars run. file: the song's full path. beatsPerBar: the beats in
-    a bar, such as 4. tempo: beats per minute to track at; left out, the tracker estimates one. A tracker can lock
+    grid), the tempo they were tracked at and where bars run. file: the song's full path; of a file with a picture
+    only the sound is measured. beatsPerBar: the beats in a bar, such as 4. tempo: beats per minute to track at;
+    left out, the tracker estimates one. audioStream: the number in the file of the stream that is the song, needed
+    when the file has more than one. Song time counts from the first sample of the sound. A tracker can lock
     onto double, half or a cross-rhythm of the pulse a listener would tap, so the result lists tempoCandidates (the
     strongest repeat periods of the song's onsets) to try, and barPhaseAccents: for each of the first beatsPerBar
     beats, the mean low-frequency accent if bars started there. Bars are written as starting at the strongest;
     near-equal accents mean the bar start is a guess for a listener to settle with setSongBars. Mapping the same
     file again replaces beats, tempo and bars and keeps the sections and lyrics."""
     def mapped(folder):
-      song, tempoCandidates, accents = songMap.mapSong(tools, roots, folder, file, beatsPerBar, optionalTime(tempo))
+      song, tempoCandidates, accents = songMap.mapSong(tools, roots, folder, file, beatsPerBar, optionalTime(tempo),
+        audioStream)
       return {**songSummary(song), "tempoCandidates": tempoCandidates, "barPhaseAccents": accents}
     return inProject("mapSong", projectFolder, mapped)
 
@@ -258,9 +285,9 @@ def buildServer(environment):
       end: str | None = None) -> dict:
     """Tracks one stretch of the mapped song again, for a song whose tempo or bar length changes: the beats from
     start to end (the song's end when left out; both on the 10 ms grid) are replaced by beats tracked at tempo
-    (estimated when left out), with bars of beatsPerBar from the strongest accent in the stretch. Beats and bars
-    outside the stretch stay exactly as they were. The tracker can drop or misplace a beat next to either end of a
-    stretch, so start it in the gap before its first beat and look at the result with songStrip. A change of bar
+    (estimated from the stretch when left out), with bars of beatsPerBar from the strongest accent in the stretch.
+    Beats and bars outside the stretch stay exactly as they were. The stretch is tracked together with three seconds
+    of the song either side of it, so the beats at its ends are placed as surely as those inside. A change of bar
     length alone needs no tracking: setSongBars records it. Returns the tempo candidates and bar accents of the
     stretch."""
     def tracked(folder):

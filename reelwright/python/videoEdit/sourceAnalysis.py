@@ -4,8 +4,7 @@ against stated limits.
 What ffmpeg measures per frame:
 - blackframe: the share of pixels, in percent, whose brightness is below a level (video black is 16).
 - scdet: the difference from the frame before (the mean absolute difference of the pixels' brightness, in percent
-  of full scale; of every channel for RGB pictures) and a scene score (the smaller of that difference and its
-  change since the frame before).
+  of full scale) and a scene score (the smaller of that difference and its change since the frame before).
 The same scdet on every second frame gives the difference between a frame's two neighbours, which tells a frame
 that differs from both (a flash) from a picture that changes and stays."""
 import os
@@ -14,6 +13,7 @@ import tempfile
 from decimal import Decimal
 from fractions import Fraction
 
+from videoEdit import sourceColour
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
@@ -23,8 +23,8 @@ surroundingFrames = 12
 # Of the frames around a frame, the share whose difference the surrounding level is at or above. Footage that
 # moves on every second or third frame has most of its frames near zero, so a median would call each move a spike.
 surroundingShare = Fraction(9, 10)
-printedFrame = re.compile(r"^frame:(\d+)\s+pts:(-?\d+)\s")
-printedValue = re.compile(r"^lavfi\.([a-z_.]+)=(\S+)$")
+printedFrame = re.compile(r"\Aframe:([0-9]+)\s+pts:(-?[0-9]+)\s")
+printedValue = re.compile(r"\Alavfi\.([a-z_.]+)=(\S+)\Z")
 
 
 def printedMetadata(path):
@@ -40,19 +40,22 @@ def printedMetadata(path):
   return frames
 
 
-def measuredSeries(tools, path, frameTimes, blackLevel):
+def measuredSeries(tools, path, video, frameTimes, blackLevel):
   """Per frame, in frame order: black share, difference from the frame before, scene score, and the difference
-  between the frames either side of it (None at the clip's two ends)."""
+  between the frames either side of it (None at the clip's two ends). Brightness is measured at limited range in
+  the clip's own matrix, whatever the clip is stored in, so that black is 16 for every clip."""
+  colour = sourceColour.colourOf(tools, video)
+  brightness = sourceColour.converting(sourceColour.brightnessColour(video, colour))
   with tempfile.TemporaryDirectory() as folder:
     files = [os.path.join(folder, f"{name}.txt") for name in ("every", "even", "odd")]
     targets = [file.replace("\\", "/").replace(":", "\\:") for file in files]
     graph = ";".join([
-      "[0:v]split=3[every][even][odd]",
+      f"[0:{video.stream}]{sourceColour.stated(colour)},scale={brightness},split=3[every][even][odd]",
       f"[every]blackframe=amount=0:threshold={blackLevel},scdet=threshold=0,metadata=mode=print:file='{targets[0]}'"
       "[everyOut]",
       f"[even]select='not(mod(n,2))',scdet=threshold=0,metadata=mode=print:file='{targets[1]}'[evenOut]",
       f"[odd]select='mod(n,2)',scdet=threshold=0,metadata=mode=print:file='{targets[2]}'[oddOut]"])
-    tools.runFFmpeg(["-v", "error", "-copyts", "-i", path, "-filter_complex", graph, "-map", "[everyOut]", "-f", "null",
+    tools.runFFmpeg(["-copyts", "-i", path, "-filter_complex", graph, "-map", "[everyOut]", "-f", "null",
       "-", "-map", "[evenOut]", "-f", "null", "-", "-map", "[oddOut]", "-f", "null", "-"])
     every, even, odd = (printedMetadata(file) for file in files)
   timestamps = frameTimes.timestamps
@@ -135,7 +138,11 @@ def analyseSource(tools, roots, projectFolder, name, settings):
   """Measures the clip, writes the findings into its library entry and returns the entry and its frame times."""
   checkedSettings(settings)
   entry, path, frameTimes = verifiedSource(tools, roots, projectFolder, name)
-  if entry.measured.video is None:
+  video = entry.measured.video
+  if video is None:
     raise ProjectError(f"{name} is an audio source; it has no frames to analyse")
-  analysis = judged(measuredSeries(tools, path, frameTimes, settings.blackLevel), settings)
-  return changeSource(projectFolder, name, analysis=analysis.model_dump(mode="json")), frameTimes
+  if video.frameCount < 2:
+    raise ProjectError(f"{name} has one frame; an analysis compares each frame with the one before it")
+  analysis = judged(measuredSeries(tools, path, video, frameTimes, settings.blackLevel), settings)
+  return changeSource(projectFolder, name, measuredFrom=entry.measured.identity,
+    analysis=analysis.model_dump(mode="json")), frameTimes

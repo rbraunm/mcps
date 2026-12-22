@@ -1,14 +1,44 @@
-"""A video project is a folder; its files are JSON that git tracks, read and written whole and checked on every read."""
+"""A video project is a folder that holds a marker file; its files are JSON that git tracks, read and written whole
+and checked on every read. Every change to one is a read, a change and a write under that file's lock, which holds
+across threads and across server processes, and a write is a new file moved over the old one, so a reader sees the
+old content or the new and never part of either."""
+import contextlib
 import json
+import msvcrt
 import os
+import re
+import tempfile
+import threading
+import time
+import uuid
 
 from pydantic import ValidationError
 
+from videoEdit.strictModel import StrictModel
+
+markerFileName = "reelwright.json"
+projectFormat = 1
 reviewFolderName = "review"
+locksFolderName = "locks"
+plainName = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\Z")
+plainNameRule = ("letters, digits, dots, hyphens and underscores, starting with a letter or digit, not ending with a "
+  "dot, and not a device name of Windows such as NUL")
+# Windows opens the device, not a file, for these names, with or without an extension.
+deviceNames = frozenset(["CON", "PRN", "AUX", "NUL", *(f"{port}{number}" for port in ("COM", "LPT")
+  for number in range(1, 10))])
+lockWaitSeconds = 60
+heldOpenSeconds = 10
+pollSeconds = 0.02
+threadLocks = {}
+threadLocksGuard = threading.Lock()
 
 
 class ProjectError(Exception):
   pass
+
+
+class ProjectMarker(StrictModel):
+  format: int
 
 
 def problemsOf(validationError):
@@ -17,16 +47,95 @@ def problemsOf(validationError):
     for problem in validationError.errors())
 
 
-def checkedProjectFolder(folder):
-  if not os.path.isabs(folder) or not os.path.isdir(folder):
-    raise ProjectError(f"the project folder must be an existing folder given by its full path, got {folder!r}")
-  return os.path.normpath(folder)
+def isPlainName(name):
+  """Whether a name can be a file's and a folder's name on Windows without meaning another one: Windows drops a
+  trailing dot, so take1. and take1 would be one folder."""
+  return bool(plainName.match(name)) and name.split(".")[0].upper() not in deviceNames
+
+
+def requirePlainName(name, what):
+  if not isPlainName(name):
+    raise ProjectError(f"{what} is {plainNameRule}, got {name!r}")
+
+
+def whileHeldOpen(action, path):
+  """Runs an action on a file again for as long as Windows refuses it, up to heldOpenSeconds. Windows refuses to
+  replace a file another program has open, and to open one that is being replaced at that moment; both pass."""
+  deadline = time.monotonic() + heldOpenSeconds
+  while True:
+    try:
+      return action()
+    except PermissionError as error:
+      if time.monotonic() >= deadline:
+        raise ProjectError(f"{path} stayed out of reach for {heldOpenSeconds} seconds, as a file is that another "
+          f"program holds open: {error}") from error
+      time.sleep(pollSeconds)
+
+
+@contextlib.contextmanager
+def lockedFile(lockPath, what):
+  """Holds a lock for one read-change-write. The first byte of the lock file is locked through the operating system,
+  which keeps other processes out and lets go when the process that holds it ends; a lock of this process keeps its
+  other threads out without polling."""
+  os.makedirs(os.path.dirname(lockPath), exist_ok=True)
+  with threadLocksGuard:
+    threadLock = threadLocks.setdefault(os.path.normcase(os.path.abspath(lockPath)), threading.Lock())
+  deadline = time.monotonic() + lockWaitSeconds
+  refusal = ProjectError(f"{what} stayed locked by another reelwright call for {lockWaitSeconds} seconds")
+  if not threadLock.acquire(timeout=lockWaitSeconds):
+    raise refusal
+  try:
+    with open(lockPath, "a+b") as lockFile:
+      while True:
+        lockFile.seek(0)
+        try:
+          msvcrt.locking(lockFile.fileno(), msvcrt.LK_NBLCK, 1)
+          break
+        except PermissionError:
+          if time.monotonic() >= deadline:
+            raise refusal
+          time.sleep(pollSeconds)
+      try:
+        yield
+      finally:
+        lockFile.seek(0)
+        msvcrt.locking(lockFile.fileno(), msvcrt.LK_UNLCK, 1)
+  finally:
+    threadLock.release()
+
+
+def projectLock(projectFolder, path):
+  """The lock of one file of a project. Lock files live in a folder of their own that keeps itself out of git."""
+  relative = os.path.relpath(path, projectFolder)
+  return lockedFile(os.path.join(derivedFolder(projectFolder, locksFolderName), f"{relative}.lock"), path)
+
+
+def readText(path):
+  def read():
+    with open(path, encoding="utf-8") as projectFile:
+      return projectFile.read()
+  return whileHeldOpen(read, path)
+
+
+def writeText(path, text):
+  """Writes a file whole, as a new file of a name no other write has, moved over the old one. The caller holds the
+  file's lock. No partial file is left behind, whatever happens."""
+  os.makedirs(os.path.dirname(path), exist_ok=True)
+  handle, partial = tempfile.mkstemp(dir=os.path.dirname(path), prefix=f"{os.path.basename(path)}.", suffix=".partial")
+  try:
+    with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as projectFile:
+      projectFile.write(text)
+      projectFile.flush()
+      os.fsync(projectFile.fileno())
+    whileHeldOpen(lambda: os.replace(partial, path), path)
+  finally:
+    with contextlib.suppress(FileNotFoundError):
+      os.remove(partial)
 
 
 def readModel(path, model):
   try:
-    with open(path, encoding="utf-8") as projectFile:
-      return model.model_validate_json(projectFile.read())
+    return model.model_validate_json(readText(path))
   except FileNotFoundError as error:
     raise ProjectError(f"{path} does not exist") from error
   except ValidationError as error:
@@ -34,12 +143,65 @@ def readModel(path, model):
 
 
 def writeModel(path, content):
-  os.makedirs(os.path.dirname(path), exist_ok=True)
-  text = json.dumps(content.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n"
-  partial = f"{path}.partial"
-  with open(partial, "w", encoding="utf-8", newline="\n") as projectFile:
-    projectFile.write(text)
-  os.replace(partial, path)
+  writeText(path, json.dumps(content.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n")
+
+
+def changeModel(projectFolder, path, model, change):
+  """One read-change-write of a project file under its lock. change is given the file's content (None when there is
+  no file) and returns the new content, which is checked whole and written whole. Returns (before, after); a change
+  that raises leaves the file as it was."""
+  with projectLock(projectFolder, path):
+    before = readModel(path, model) if os.path.exists(path) else None
+    after = model.model_validate(change(None if before is None else before.model_copy(deep=True)).model_dump(mode="json"))
+    writeModel(path, after)
+  return before, after
+
+
+def createProject(folder):
+  """Makes a folder a project by writing its marker file; the folder itself is made when only it is missing."""
+  if not os.path.isabs(folder):
+    raise ProjectError(f"a project folder is given by its full path, got {folder!r}")
+  folder = os.path.normpath(folder)
+  if not os.path.isdir(os.path.dirname(folder)):
+    raise ProjectError(f"{os.path.dirname(folder)}, which would hold the project folder, is not an existing folder")
+  if not os.path.isdir(folder):
+    os.mkdir(folder)
+
+  def marked(before):
+    if before is not None:
+      raise ProjectError(f"{folder} is already a reelwright project")
+    return ProjectMarker(format=projectFormat)
+  changeModel(folder, os.path.join(folder, markerFileName), ProjectMarker, marked)
+  return folder
+
+
+def checkedProjectFolder(folder):
+  if not os.path.isabs(folder) or not os.path.isdir(folder):
+    raise ProjectError(f"the project folder must be an existing folder given by its full path, got {folder!r}")
+  folder = os.path.normpath(folder)
+  markerPath = os.path.join(folder, markerFileName)
+  if not os.path.isfile(markerPath):
+    raise ProjectError(f"{folder} is not a reelwright project: it holds no {markerFileName}; createProject makes a "
+      "folder a project")
+  marker = readModel(markerPath, ProjectMarker)
+  if marker.format != projectFormat:
+    raise ProjectError(f"{folder} is a reelwright project of format {marker.format}; this server works on format "
+      f"{projectFormat}")
+  return folder
+
+
+@contextlib.contextmanager
+def unfinished(target):
+  """A file of a name no other call has, in which a derived file (a picture, a render) is made; it becomes the
+  target when the block ends well and is removed when it does not, so nothing half made ever carries the name."""
+  folder, fileName = os.path.split(target)
+  partial = os.path.join(folder, f"{uuid.uuid4().hex}.partial.{fileName}")
+  try:
+    yield partial
+    whileHeldOpen(lambda: os.replace(partial, target), target)
+  finally:
+    with contextlib.suppress(FileNotFoundError):
+      os.remove(partial)
 
 
 def reviewFolder(projectFolder, *parts):
@@ -48,8 +210,8 @@ def reviewFolder(projectFolder, *parts):
 
 
 def derivedFolder(projectFolder, name, *parts):
-  """A folder of the project for what is made from its files (pictures, renders, the render cache); it keeps itself
-  out of git."""
+  """A folder of the project for what is made from its files (pictures, renders, the render cache, locks); it keeps
+  itself out of git."""
   root = os.path.join(projectFolder, name)
   os.makedirs(root, exist_ok=True)
   ignoreFile = os.path.join(root, ".gitignore")

@@ -7,25 +7,30 @@ import os
 import re
 from fractions import Fraction
 
+from videoEdit import sourceColour
 from videoEdit.exactTime import formatMilliseconds, formatTime
 from videoEdit.mediaTools import MediaError
-from videoEdit.projectFiles import ProjectError, reviewFolder
+from videoEdit.projectFiles import ProjectError, reviewFolder, unfinished
 from videoEdit.sourceLibrary import verifiedSource
 
 labelLineHeight = 24
 labelFontSize = 16
 labelMargin = 4
 maximumTiles = 100
-shownFrame = re.compile(r"\[Parsed_showinfo_(\d+) @ [^\]]+\] n:\s*\d+ pts:\s*(-?\d+) ")
-shownTimeBase = re.compile(r"\[Parsed_showinfo_(\d+) @ [^\]]+\] config in time_base: (\d+)/(\d+)")
+shownFrame = re.compile(r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] n:\s*[0-9]+ pts:\s*(-?[0-9]+) ")
+shownTimeBase = re.compile(r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] config in time_base: ([0-9]+)/([0-9]+)")
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class Clip:
+  """A video stream pictures are taken from: a logged source with its measured video, or a file this server
+  rendered, which has none. colour is the (matrix, range) its pixels are in."""
   name: str
   path: str
   frameTimes: object
   video: object
+  stream: int
+  colour: tuple
 
 
 @dataclasses.dataclass(frozen=True)
@@ -54,7 +59,8 @@ def clipOf(tools, roots, projectFolder, name):
   entry, path, frameTimes = verifiedSource(tools, roots, projectFolder, name)
   if entry.measured.video is None:
     raise ProjectError(f"{name} is an audio source; it has no frames")
-  return Clip(name, path, frameTimes, entry.measured.video)
+  video = entry.measured.video
+  return Clip(name, path, frameTimes, video, video.stream, sourceColour.colourOf(tools, video))
 
 
 def frameLabel(index, time):
@@ -90,11 +96,11 @@ def checkShownFrames(errors, tiles):
 def writePicture(tools, tiles, columns, picture):
   """Writes the tiles as one picture, reading left to right then down, and returns (cell width, cell height).
   Each clip is one input decoded once from its earliest tile on; select hands each wanted frame, found by its
-  timestamp, to that tile's own chain."""
+  timestamp, to that tile's own chain. The picture appears under its name only once its frames are proven."""
   clips = list(dict.fromkeys(tile.clip for tile in tiles))
   cellWidth = max(tile.size[0] for tile in tiles)
   cellHeight = max(tile.size[1] + len(tile.labels) * labelLineHeight for tile in tiles)
-  arguments = ["-v", "info", "-nostats", "-copyts"]
+  arguments = ["-copyts"]
   chains = []
   for inputNumber, clip in enumerate(clips):
     wanted = [(number, tile) for number, tile in enumerate(tiles) if tile.clip is clip]
@@ -102,20 +108,22 @@ def writePicture(tools, tiles, columns, picture):
     arguments += ([] if seek is None else ["-ss", f"{float(seek):.6f}"]) + ["-i", clip.path]
     choice = "+".join(f"{place + 1}*eq(pts,{clip.frameTimes.timestamps[tile.index]})"
       for place, (_, tile) in enumerate(wanted))
-    chains.append(f"[{inputNumber}:v]select=n={len(wanted)}:e='{choice}'"
+    chains.append(f"[{inputNumber}:{clip.stream}]select=n={len(wanted)}:e='{choice}'"
       + "".join(f"[frame{number}]" for number, _ in wanted))
   for number, tile in enumerate(tiles):
     # setpts puts every picked frame at time zero, where xstack can line them up whatever their place in the clip.
-    filters = ["showinfo", "setpts=0", f"scale={tile.size[0]}:{tile.size[1]}", "format=rgb24",
+    filters = ["showinfo", "setpts=0", sourceColour.stated(tile.clip.colour), f"scale={tile.size[0]}:{tile.size[1]}",
+      "format=rgb24",
       f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.size, tile.labels)]
     chains.append(f"[frame{number}]{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
   if len(tiles) > 1:
     layout = "|".join(f"{number % columns * cellWidth}_{number // columns * cellHeight}" for number in range(len(tiles)))
     chains.append("".join(f"[tile{number}]" for number in range(len(tiles)))
       + f"xstack=inputs={len(tiles)}:layout={layout}:fill=black[picture]")
-  _, errors = tools.runFFmpeg([*arguments, "-filter_complex", ";".join(chains), "-map", "[picture]", "-frames:v", "1",
-    "-y", picture])
-  checkShownFrames(errors, tiles)
+  with unfinished(picture) as partial:
+    _, report = tools.runFFmpeg([*arguments, "-filter_complex", ";".join(chains), "-map", "[picture]", "-frames:v",
+      "1", "-y", partial], withReport=True)
+    checkShownFrames(report, tiles)
   return cellWidth, cellHeight
 
 

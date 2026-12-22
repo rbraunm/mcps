@@ -11,13 +11,13 @@ from pydantic import model_validator
 from videoEdit import beatAnalysis, sourceProbe
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
 from videoEdit.mediaRoots import MediaReference
-from videoEdit.mediaTools import MediaError
-from videoEdit.projectFiles import ProjectError, readModel, writeModel
+from videoEdit.projectFiles import ProjectError, changeModel, readModel
 from videoEdit.sourceLibrary import requireAsLogged
 from videoEdit.sourceProbe import MediaFacts
 from videoEdit.strictModel import StrictModel
 
 songFileName = "song.json"
+putBack = "put the mapped file back, or remove song.json and map this one"
 
 
 class TempoStretch(StrictModel):
@@ -118,11 +118,11 @@ def loadSong(projectFolder):
   return readModel(songPath(projectFolder), SongMap)
 
 
-def verifiedSong(roots, projectFolder):
-  """The song map and the song's path, refused when the file is not as it was when mapped."""
+def verifiedSong(tools, roots, projectFolder):
+  """The song map and the song's path, refused when the file does not hold the content that was mapped."""
   song = loadSong(projectFolder)
   path = roots.resolve(projectFolder, song.file)
-  requireAsLogged(path, song.measured.identity, "the song")
+  requireAsLogged(tools, path, song.measured.identity, "the song", putBack)
   return song, path
 
 
@@ -137,29 +137,36 @@ def requireBarLength(beatsPerBar):
     raise ProjectError(f"beatsPerBar is at least 1, got {beatsPerBar}")
 
 
-def mapSong(tools, roots, projectFolder, file, beatsPerBar, tempo):
-  """Measures the song and writes its map, keeping the sections and lyrics of a map of the same file."""
+def requireSameSong(projectFolder, previous, identity):
+  if previous is not None and previous.measured.identity.sha256 != identity.sha256:
+    raise ProjectError(f"{songPath(projectFolder)} maps a file with other content ({previous.file.root}: "
+      f"{previous.file.path}); a project has one song, so remove that map before mapping another")
+
+
+def mapSong(tools, roots, projectFolder, file, beatsPerBar, tempo, audioStream=None):
+  """Measures the song's sound and writes its map, keeping the sections and lyrics of a map of the same content.
+  The measuring comes first; the map is then read, decided on and written under its lock."""
   if not os.path.isabs(file):
     raise ProjectError(f"the song must be given by its full path, got {file!r}")
   requireBarLength(beatsPerBar)
   requireTempo(tempo)
   path = os.path.normpath(file)
   reference = roots.referenceFor(projectFolder, path)
-  measured = sourceProbe.measure(tools, path).facts
-  if measured.audio is None:
-    raise MediaError(f"{path} has no audio")
-  previous = loadSong(projectFolder) if os.path.exists(songPath(projectFolder)) else None
-  if previous and previous.measured.identity.sha256 != measured.identity.sha256:
-    raise ProjectError(f"{songPath(projectFolder)} maps a file with other content ({previous.file.root}: "
-      f"{previous.file.path}); a project has one song, so remove that map before mapping another")
-  analysis = beatAnalysis.analyse(tools, path, beatsPerBar, tempo, Fraction(0), None)
+  measured = sourceProbe.measure(tools, path, audioStream=audioStream, soundOnly=True)
+  requireSameSong(projectFolder, loadSong(projectFolder) if os.path.exists(songPath(projectFolder)) else None,
+    measured.identity)
+  analysis = beatAnalysis.analyse(tools, path, measured.audio.stream, measured.audio.duration, beatsPerBar, tempo,
+    Fraction(0), None)
   accents = analysis["barPhaseAccents"]
   beats = analysis["beats"]
-  song = SongMap(file=reference, measured=measured,
-    tempos=[TempoStretch(start=Fraction(0), beatsPerMinute=analysis["tempo"])], beats=beats,
-    bars=[BarStretch(start=beats[accents.index(max(accents))], beatsPerBar=beatsPerBar)],
-    sections=previous.sections if previous else [], lyrics=previous.lyrics if previous else [])
-  writeModel(songPath(projectFolder), song)
+
+  def mapped(previous):
+    requireSameSong(projectFolder, previous, measured.identity)
+    return SongMap(file=reference, measured=measured,
+      tempos=[TempoStretch(start=Fraction(0), beatsPerMinute=analysis["tempo"])], beats=beats,
+      bars=[BarStretch(start=beats[accents.index(max(accents))], beatsPerBar=beatsPerBar)],
+      sections=previous.sections if previous else [], lyrics=previous.lyrics if previous else [])
+  song = changeModel(projectFolder, songPath(projectFolder), SongMap, mapped)[1]
   return song, analysis["tempoCandidates"], accents
 
 
@@ -177,36 +184,46 @@ def trackSongRange(tools, roots, projectFolder, start, end, beatsPerBar, tempo):
   outside the stretch as it was."""
   requireBarLength(beatsPerBar)
   requireTempo(tempo)
-  song, path = verifiedSong(roots, projectFolder)
-  stretchEnd = song.duration if end is None else end
-  if not 0 <= start < stretchEnd <= song.duration:
+  measuredSong, path = verifiedSong(tools, roots, projectFolder)
+  duration = measuredSong.duration
+  stretchEnd = duration if end is None else end
+  if not 0 <= start < stretchEnd <= duration:
     raise ProjectError(f"the stretch {formatTime(start)} to {formatTime(stretchEnd)} is not inside the song, which "
-      f"runs from 0 to {formatTime(song.duration)}")
-  analysis = beatAnalysis.analyse(tools, path, beatsPerBar, tempo, start, None if stretchEnd == song.duration else end)
+      f"runs from 0 to {formatTime(duration)}")
+  analysis = beatAnalysis.analyse(tools, path, measuredSong.measured.audio.stream, duration, beatsPerBar, tempo, start,
+    None if stretchEnd == duration else end)
   accents = analysis["barPhaseAccents"]
   tracked = [beat for beat in analysis["beats"] if beat < stretchEnd]
-  beats = [beat for beat in song.beats if beat < start] + tracked + [beat for beat in song.beats if beat >= stretchEnd]
-  outside = lambda stretch: not start <= stretch.start < stretchEnd
-  tempos = [stretch for stretch in song.tempos if outside(stretch)] + [
-    TempoStretch(start=start, beatsPerMinute=analysis["tempo"])]
-  bars = [stretch for stretch in song.bars if outside(stretch)] + [
-    BarStretch(start=tracked[accents.index(max(accents))], beatsPerBar=beatsPerBar)]
-  if stretchEnd < song.duration:
-    # What follows the stretch keeps its own tempo and its own bar lines, restated where it now resumes.
-    tempos.append(TempoStretch(start=stretchEnd, beatsPerMinute=song.tempoAt(stretchEnd)))
-    resumed = [downbeat for downbeat in song.downbeats if downbeat >= stretchEnd]
-    if resumed:
-      bars.append(BarStretch(start=resumed[0], beatsPerBar=song.barLengthAt(resumed[0])))
-  changed = SongMap(file=song.file, measured=song.measured,
-    tempos=withoutRepeats(tempos, lambda stretch: stretch.beatsPerMinute), beats=beats,
-    bars=sorted({stretch.start: stretch for stretch in bars}.values(), key=lambda stretch: stretch.start),
-    sections=song.sections, lyrics=song.lyrics)
-  writeModel(songPath(projectFolder), changed)
+
+  def retracked(song):
+    """The map as it is when the tracking is done, with the stretch's beats, tempo and bars replaced: what another
+    call wrote in the meantime outside the stretch stays."""
+    if song is None or song.measured.identity != measuredSong.measured.identity:
+      raise ProjectError("the song was mapped again from other content while this stretch was being tracked; "
+        "nothing was written")
+    beats = [beat for beat in song.beats if beat < start] + tracked + [beat for beat in song.beats if beat >= stretchEnd]
+    outside = lambda stretch: not start <= stretch.start < stretchEnd
+    tempos = [stretch for stretch in song.tempos if outside(stretch)] + [
+      TempoStretch(start=start, beatsPerMinute=analysis["tempo"])]
+    bars = [stretch for stretch in song.bars if outside(stretch)] + [
+      BarStretch(start=tracked[accents.index(max(accents))], beatsPerBar=beatsPerBar)]
+    if stretchEnd < duration:
+      # What follows the stretch keeps its own tempo and its own bar lines, restated where it now resumes.
+      tempos.append(TempoStretch(start=stretchEnd, beatsPerMinute=song.tempoAt(stretchEnd)))
+      resumed = [downbeat for downbeat in song.downbeats if downbeat >= stretchEnd]
+      if resumed:
+        bars.append(BarStretch(start=resumed[0], beatsPerBar=song.barLengthAt(resumed[0])))
+    return SongMap(file=song.file, measured=song.measured,
+      tempos=withoutRepeats(tempos, lambda stretch: stretch.beatsPerMinute), beats=beats,
+      bars=sorted({stretch.start: stretch for stretch in bars}.values(), key=lambda stretch: stretch.start),
+      sections=song.sections, lyrics=song.lyrics)
+  changed = changeModel(projectFolder, songPath(projectFolder), SongMap, retracked)[1]
   return changed, analysis["tempoCandidates"], accents
 
 
 def changeSong(projectFolder, **changes):
-  song = loadSong(projectFolder)
-  changed = SongMap.model_validate({**song.model_dump(mode="json"), **changes})
-  writeModel(songPath(projectFolder), changed)
-  return changed
+  def changed(song):
+    if song is None:
+      raise ProjectError(f"{songPath(projectFolder)} does not exist")
+    return SongMap.model_validate({**song.model_dump(mode="json"), **changes})
+  return changeModel(projectFolder, songPath(projectFolder), SongMap, changed)[1]

@@ -8,21 +8,16 @@ A take is a logged source with a place in it. An unsynced take names that place 
 the entry's first frame); a synced take follows the song by its source's measured sync offset, so moving the entry
 moves the take's place with it. The source time shown on frame k of an entry is in + k * speed / frameRate, and the
 source frame shown is the one on screen at that time."""
-import contextlib
-import msvcrt
 import os
-import re
-from fractions import Fraction
 from typing import Self
 
 from pydantic import model_validator
 
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
-from videoEdit.projectFiles import ProjectError, readModel, writeModel
+from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plainNameRule, readModel, requirePlainName
 from videoEdit.strictModel import StrictModel
 
 timelinesFolderName = "timelines"
-itemName = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
 class Take(StrictModel):
@@ -35,8 +30,8 @@ class Take(StrictModel):
 
   @model_validator(mode="after")
   def placeIsStatedOnce(self) -> Self:
-    if not itemName.match(self.name):
-      raise ValueError(f"a take's name is letters, digits, dots, hyphens and underscores, got {self.name!r}")
+    if not isPlainName(self.name):
+      raise ValueError(f"a take's name is {plainNameRule}, got {self.name!r}")
     if self.synced == (self.sourceIn is not None):
       raise ValueError(f"take {self.name} must be synced or have a sourceIn, not both and not neither")
     if self.sourceIn is not None and self.sourceIn < 0:
@@ -134,8 +129,8 @@ class Timeline(StrictModel):
     if self.frameRate <= 0 or self.width < 2 or self.height < 2 or self.width % 2 or self.height % 2:
       raise ValueError("a timeline has a frame rate above 0 and an even width and height of at least 2")
     names = [track.name for track in self.tracks]
-    if len(set(names)) != len(names) or not all(itemName.match(name) for name in names):
-      raise ValueError(f"track names are letters, digits, dots, hyphens and underscores, each used once, got {names}")
+    if len(set(names)) != len(names) or not all(isPlainName(name) for name in names):
+      raise ValueError(f"a track's name is {plainNameRule}, and each is used once, got {names}")
     shots = [entry.shot for entry in self.entries]
     if len(set(shots)) != len(shots) or any(not 1 <= shot < self.nextShot for shot in shots):
       raise ValueError(f"shot numbers are used once each and lie below nextShot ({self.nextShot}), got {sorted(shots)}")
@@ -148,8 +143,7 @@ class Timeline(StrictModel):
 
 
 def timelinePath(projectFolder, name):
-  if not itemName.match(name):
-    raise ProjectError(f"a timeline's name is letters, digits, dots, hyphens and underscores, got {name!r}")
+  requirePlainName(name, "a timeline's name")
   return os.path.join(projectFolder, timelinesFolderName, f"{name}.json")
 
 
@@ -160,36 +154,22 @@ def loadTimeline(projectFolder, name):
   return readModel(path, Timeline)
 
 
-@contextlib.contextmanager
-def lockedTimeline(projectFolder, name):
-  """Holds the timeline's lock for a read-change-write, so two servers editing one project take turns and neither
-  writes over an edit it has not read. The lock is the operating system's and ends with the process that holds it."""
-  path = timelinePath(projectFolder, name)
-  os.makedirs(os.path.dirname(path), exist_ok=True)
-  with open(f"{path}.lock", "a+b") as lockFile:
-    lockFile.seek(0)
-    msvcrt.locking(lockFile.fileno(), msvcrt.LK_LOCK, 1)
-    try:
-      yield path
-    finally:
-      lockFile.seek(0)
-      msvcrt.locking(lockFile.fileno(), msvcrt.LK_UNLCK, 1)
-
-
 def createTimeline(projectFolder, name, frameRate, width, height, songStart):
-  with lockedTimeline(projectFolder, name) as path:
-    if os.path.exists(path):
+  def created(existing):
+    if existing is not None:
       raise ProjectError(f"the project already has a timeline named {name}")
-    timeline = Timeline(frameRate=frameRate, width=width, height=height, songStart=songStart, nextShot=1, tracks=[])
-    writeModel(path, timeline)
-  return timeline
+    return Timeline(frameRate=frameRate, width=width, height=height, songStart=songStart, nextShot=1, tracks=[])
+  return changeModel(projectFolder, timelinePath(projectFolder, name), Timeline, created)[1]
 
 
 def changeTimeline(projectFolder, name, change):
-  """Applies change(timeline) -> timeline under the lock, checks the result whole and writes it whole; returns
-  (before, after). A change that raises leaves the file as it was."""
-  with lockedTimeline(projectFolder, name) as path:
-    before = loadTimeline(projectFolder, name)
-    after = Timeline.model_validate(change(before.model_copy(deep=True)).model_dump(mode="json"))
-    writeModel(path, after)
-  return before, after
+  """Applies change(timeline) -> timeline under the file's lock, so two servers editing one project take turns and
+  neither writes over an edit it has not read; returns (before, after). A change that raises leaves the file as it
+  was."""
+  path = timelinePath(projectFolder, name)
+
+  def changed(timeline):
+    if timeline is None:
+      raise ProjectError(f"the project has no timeline named {name} ({path})")
+    return change(timeline)
+  return changeModel(projectFolder, path, Timeline, changed)

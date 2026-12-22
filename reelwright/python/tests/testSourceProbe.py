@@ -1,11 +1,13 @@
 import hashlib
 import os
+import shutil
+import tempfile
 import unittest
 from fractions import Fraction
 
-from syntheticMedia import standardSources, tools
+from syntheticMedia import h264, makeVideo, standardSources, tools, watchedTools
 from videoEdit.mediaTools import MediaError
-from videoEdit.sourceProbe import FrameTimes, measure
+from videoEdit.sourceProbe import FrameTimes, frameTimesFrom, frameTimesOf, measure
 
 
 def measured(fileName):
@@ -13,16 +15,16 @@ def measured(fileName):
 
 
 def videoOf(fileName):
-  return measured(fileName).facts.model_dump(mode="json")["video"]
+  return measured(fileName).model_dump(mode="json")["video"]
 
 
 def audioOf(fileName):
-  return measured(fileName).facts.model_dump(mode="json")["audio"]
+  return measured(fileName).model_dump(mode="json")["audio"]
 
 
 class VideoFactsTests(unittest.TestCase):
   def testAConstantRateClipHasItsRateCountAndDuration(self):
-    self.assertEqual(videoOf("plain.mp4"), {"codec": "h264", "width": 192, "height": 108, "pixelFormat": "yuv420p",
+    self.assertEqual(videoOf("plain.mp4"), {"stream": 0, "codec": "h264", "width": 192, "height": 108, "pixelFormat": "yuv420p",
       "bitDepth": 8, "colour": {"matrix": "unknown", "range": "unknown", "primaries": "unknown",
       "transfer": "unknown"}, "sampleAspectRatio": "1", "rotation": 0, "fieldOrder": "progressive", "frameRate": "30",
       "constantFrameRate": True, "frameCount": 90, "startTime": "0", "duration": "3"})
@@ -37,9 +39,9 @@ class VideoFactsTests(unittest.TestCase):
       ("30000/1001", 90, "3.003", True))
 
   def testMatroskaTimestampsRoundedToMillisecondsStillCountAsAConstantRate(self):
-    measurement = measured("late.mkv")
-    video = measurement.facts.video
-    self.assertEqual(measurement.frameTimes.timestamps[:4], (7500, 7542, 7583, 7625))
+    video = measured("late.mkv").video
+    frameTimes = frameTimesOf(tools, os.path.join(standardSources(), "late.mkv"), 0)
+    self.assertEqual((frameTimes.timestamps[:4], frameTimes.keyframes), ((7500, 7542, 7583, 7625), (7500, 8750, 10000)))
     self.assertEqual((video.frameRate, video.constantFrameRate, video.startTime, video.duration),
       (Fraction(24), True, Fraction(15, 2), Fraction(15, 4)))
 
@@ -54,37 +56,93 @@ class VideoFactsTests(unittest.TestCase):
     self.assertEqual((wide["width"], wide["height"], wide["sampleAspectRatio"]), (96, 108, "2"))
 
   def testAStillIsOneFrameWithoutSound(self):
-    facts = measured("still.png").facts
+    facts = measured("still.png")
     self.assertEqual((facts.container, facts.video.codec, facts.video.frameCount, facts.audio),
       ("png_pipe", "png", 1, None))
 
 
+class DecodedFrameTests(unittest.TestCase):
+  """The frames of a clip are those a decode puts out, which its packets alone do not tell."""
+
+  def testAClipTrimmedByStreamCopyHasTheFramesItsEditListLeavesAndStartsAtTheFirstOfThem(self):
+    video = videoOf("trimmed.mp4")
+    self.assertEqual((video["frameCount"], video["duration"], video["startTime"], video["frameRate"],
+      video["constantFrameRate"]), (45, "1.5", "0", "30", True))
+    frameTimes = frameTimesOf(tools, os.path.join(standardSources(), "trimmed.mp4"), 0)
+    self.assertEqual((frameTimes.timestamps[:3], frameTimes.timestamps[-1], frameTimes.keyframes),
+      ((0, 512, 1024), 22528, (-7680, 7680)))
+
+  def testAnAVIWhosePacketsCarryNoPresentationTimeIsMeasuredFromItsDecode(self):
+    with tempfile.TemporaryDirectory() as folder:
+      clip = makeVideo(os.path.join(folder, "capture.avi"), 9, 90, "30", [*h264, "-bf", "0"])
+      facts = measure(tools, clip)
+      frameTimes = frameTimesOf(tools, clip, 0)
+    self.assertEqual((facts.container, facts.video.frameCount, facts.video.frameRate, facts.video.constantFrameRate,
+      facts.video.duration, frameTimes.timestamps[:3], frameTimes.keyframes),
+      ("avi", 90, Fraction(30), True, Fraction(3), (0, 1, 2), (0, 30, 60)))
+
+  def testATransportStreamKeepsItsStartTime(self):
+    video = videoOf("whole.ts")
+    self.assertEqual((video["frameCount"], video["duration"], video["startTime"], video["frameRate"]),
+      (60, "2", "22/15", "30"))
+
+
+class StreamChoiceTests(unittest.TestCase):
+  path = property(lambda self: os.path.join(standardSources(), "twoSounds.mkv"))
+
+  def refusal(self, **chosen):
+    with self.assertRaises(MediaError) as raised:
+      measure(tools, self.path, **chosen)
+    return str(raised.exception).replace(self.path, "<file>")
+
+  def testAFileWithTwoSoundsIsRefusedWithItsStreamsUntilOneIsNamed(self):
+    self.assertEqual(self.refusal(), "<file> has 2 audio streams (stream 1 aac \"game\", stream 2 aac "
+      "\"microphone\"); name the one to use as audioStream")
+
+  def testTheNamedStreamIsTheOneMeasured(self):
+    game, microphone = (measure(tools, self.path, audioStream=stream).audio for stream in (1, 2))
+    self.assertEqual(((game.stream, game.sampleRate, game.duration), (microphone.stream, microphone.sampleRate,
+      microphone.duration)), ((1, 48000, Fraction(3)), (2, 44100, Fraction(2))))
+
+  def testAStreamThatIsNotThereOrNotOfTheKindIsRefused(self):
+    self.assertEqual(self.refusal(audioStream=0), "<file> has no audio stream 0; its audio streams are: stream 1 aac "
+      "\"game\", stream 2 aac \"microphone\"")
+    self.assertEqual(self.refusal(videoStream=1, audioStream=1), "<file> has no video stream 1; its video streams "
+      "are: stream 0 h264")
+
+  def testAStreamMayBeNamedThoughTheFileHasOnlyOne(self):
+    facts = measure(tools, os.path.join(standardSources(), "plain.mp4"), videoStream=0, audioStream=1)
+    self.assertEqual((facts.video.stream, facts.audio.stream), (0, 1))
+
+  def testASoundOnlyMeasurementLeavesThePictureOut(self):
+    facts = measure(tools, os.path.join(standardSources(), "plain.mp4"), soundOnly=True)
+    self.assertEqual((facts.video, facts.audio.duration), (None, Fraction(3)))
+
+
 class AudioFactsTests(unittest.TestCase):
   def testEncodedSoundIsMeasuredAsItDecodesWithoutTheEncodersPriming(self):
-    self.assertEqual(audioOf("plain.mp4"), {"codec": "aac", "sampleRate": 48000, "channels": 1,
+    self.assertEqual(audioOf("plain.mp4"), {"stream": 1, "codec": "aac", "sampleRate": 48000, "channels": 1,
       "channelLayout": "mono", "startTime": "0", "duration": "3"})
 
   def testASoundFileHasNoVideo(self):
-    facts = measured("tone.wav").facts.model_dump(mode="json")
+    facts = measured("tone.wav").model_dump(mode="json")
     self.assertEqual((facts["container"], facts["video"]), ("wav", None))
-    self.assertEqual(facts["audio"], {"codec": "pcm_s16le", "sampleRate": 44100, "channels": 1,
+    self.assertEqual(facts["audio"], {"stream": 0, "codec": "pcm_s16le", "sampleRate": 44100, "channels": 1,
       "channelLayout": "unknown", "startTime": "0", "duration": "2"})
 
   def testSoundThatStartsAfterThePictureKeepsItsStartTime(self):
-    facts = measured("lateSound.mkv").facts
+    facts = measured("lateSound.mkv")
     self.assertEqual((facts.video.startTime, facts.audio.startTime, facts.audio.duration),
       (Fraction(0), Fraction(1, 2), Fraction(1)))
 
 
 class IdentityTests(unittest.TestCase):
-  def testIdentityIsTheFilesHashSizeAndModifiedTime(self):
+  def testIdentityIsTheFilesHashAndSizeAndNothingOfThisMachine(self):
     path = os.path.join(standardSources(), "plain.mp4")
     with open(path, "rb") as clip:
       content = clip.read()
-    os.utime(path, ns=(1_800_000_000_123_456_700, 1_800_000_000_123_456_700))
-    identity = measured("plain.mp4").facts.identity
-    self.assertEqual((identity.sha256, identity.size, identity.modified),
-      (hashlib.sha256(content).hexdigest(), len(content), "2027-01-15T08:00:00.123456700Z"))
+    self.assertEqual(measured("plain.mp4").identity.model_dump(),
+      {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)})
 
 
 class RefusalTests(unittest.TestCase):
@@ -92,8 +150,8 @@ class RefusalTests(unittest.TestCase):
     path = os.path.join(standardSources(), "twoPictures.mkv")
     with self.assertRaises(MediaError) as raised:
       measure(tools, path)
-    self.assertEqual(str(raised.exception), f"{path} has 2 video streams (stream 0 h264, stream 1 h264); a source "
-      "has at most one")
+    self.assertEqual(str(raised.exception), f"{path} has 2 video streams (stream 0 h264, stream 1 h264); name the "
+      "one to use as videoStream")
 
   def refusalOf(self, fileName):
     path = os.path.join(standardSources(), fileName)
@@ -113,6 +171,33 @@ class RefusalTests(unittest.TestCase):
     self.assertEqual(self.refusalOf("brightRange.mp4"), "<file> is high dynamic range video (transfer smpte2084); it "
       "is not handled")
 
+  def testAVideoTurnedByOtherThanAQuarterTurnIsRefused(self):
+    self.assertEqual(self.refusalOf("tilted.mp4"), "the video of <file> is rotated by 45 degrees; only quarter turns "
+      "are handled")
+
+  def testATransportStreamThatStartsBetweenKeyframesIsRefusedWithWhatFFmpegReports(self):
+    self.assertRegex(self.refusalOf("midGroup.ts"), r"\Affprobe\.exe reported [0-9]+ errors, so what it read cannot be "
+      r"trusted; the first: \[h264 @ [0-9a-f]+\] \[error\] non-existing PPS 0 referenced\n")
+
+  def testADamagedFileIsRefusedWithWhatFFmpegReports(self):
+    self.assertRegex(self.refusalOf("damaged.mp4"), r"\Affprobe\.exe reported [0-9]+ errors, so what it read cannot "
+      r"be trusted; the first: \[h264 @ [0-9a-f]+\] \[error\] ")
+
+  def testAFileThatChangesAtAnyPointWhileItIsMeasuredIsRefused(self):
+    # Another program appends to the file: right after the first look at it, or after the last decode of it.
+    for point in ("-show_streams", "-vf"):
+      with tempfile.TemporaryDirectory() as folder:
+        clip = shutil.copyfile(os.path.join(standardSources(), "ntsc.mp4"), os.path.join(folder, "clip.mp4"))
+        def meanwhile(program, arguments):
+          if point in arguments:
+            with open(clip, "ab") as growing:
+              growing.write(bytes(8))
+        with self.assertRaises(MediaError) as raised:
+          measure(watchedTools([], meanwhile), clip)
+        self.assertEqual(str(raised.exception), f"{clip} changed while it was being read", point)
+        with self.assertRaises(MediaError):
+          measure(watchedTools([], meanwhile), clip)
+
   def testAMissingFileIsRefused(self):
     path = os.path.join(standardSources(), "absent.mp4")
     with self.assertRaises(MediaError) as raised:
@@ -130,9 +215,9 @@ class RefusalTests(unittest.TestCase):
 
 class FrameTimesTests(unittest.TestCase):
   constant = FrameTimes(tuple(range(0, 9009, 1001)), Fraction(1, 30000), Fraction(30000, 1001), True,
-    Fraction(9009, 30000), Fraction(0))
+    Fraction(9009, 30000), Fraction(0), (0,))
   variable = FrameTimes((100, 110, 120, 150, 160), Fraction(1, 100), Fraction(50, 7), False, Fraction(7, 10),
-    Fraction(1))
+    Fraction(1), (100,))
 
   def testAConstantRateFrameIsOnScreenFromItsTimeUntilTheNext(self):
     self.assertEqual(self.constant.timeOf(2), Fraction(2002, 30000))
@@ -145,10 +230,74 @@ class FrameTimesTests(unittest.TestCase):
     self.assertEqual([self.variable.indexAt(time) for time in (Fraction(0), Fraction(19, 100), Fraction(1, 5),
       Fraction(49, 100), Fraction(1, 2), Fraction(2))], [0, 1, 2, 2, 3, 4])
 
-  def testTheSeekPointLiesBetweenAFrameAndTheOneBeforeItInContainerTime(self):
-    self.assertEqual(self.variable.seekPoint(3), Fraction(135, 100) - 1)
-    self.assertEqual(self.constant.seekPoint(1), Fraction(1001, 60000))
-    self.assertIsNone(self.constant.seekPoint(0))
+  def testAFrameLeavesTheScreenWhenTheNextOneStartsAndTheLastAtTheClipsEnd(self):
+    self.assertEqual([self.variable.endOf(index) for index in range(5)],
+      [Fraction(1, 10), Fraction(1, 5), Fraction(1, 2), Fraction(3, 5), Fraction(7, 10)])
+    self.assertEqual((self.constant.endOf(0), self.constant.endOf(8)), (Fraction(1001, 30000), Fraction(9009, 30000)))
+
+  def testTheSeekPointIsTheKeyframeBeforeTheOneAFrameIsDecodedFromInContainerTime(self):
+    # Frames every 0.1 s from 5 s of a container that starts at 2 s; keyframes every second. Frame 30, at 8 s, is
+    # decoded from the keyframe at 8 s, so the seek goes to the one at 7 s, which is 5 s into the container.
+    times = FrameTimes(tuple(range(500, 1000, 10)), Fraction(1, 100), Fraction(10), True, Fraction(5), Fraction(2),
+      (500, 600, 700, 800, 900))
+    self.assertEqual([times.seekPoint(index) for index in (30, 39, 40, 49)],
+      [Fraction(5), Fraction(5), Fraction(6), Fraction(6)])
+
+  def testAFrameNearTheStartIsDecodedFromTheStartWithoutASeek(self):
+    times = FrameTimes(tuple(range(500, 1000, 10)), Fraction(1, 100), Fraction(10), True, Fraction(5), Fraction(2),
+      (500, 550, 600, 700, 800, 900))
+    # Frames 0 to 9 have no keyframe before theirs, or only the first; the one before frame 10's lies half a second
+    # in, short of the second a seek keeps from the start; the one before frame 20's lies a whole second in.
+    self.assertEqual([times.seekPoint(index) for index in (0, 5, 9, 10, 19)], [None] * 5)
+    self.assertEqual((times.seekPoint(20), times.seekPoint(29)), (Fraction(4), Fraction(4)))
+
+
+class FrameListTests(unittest.TestCase):
+  """The rules alone, on a packet report and decoded timestamps written by hand: 25 frames a second in 1/100 s."""
+
+  def report(self, packets):
+    return {"streams": [{"time_base": "1/100", "r_frame_rate": "25/1"}], "format": {"start_time": "0.000000"},
+      "packets": packets}
+
+  def packet(self, timestamp, flags="___", **fields):
+    return {"pts": timestamp, "dts": timestamp, "duration": 4, "flags": flags, **fields}
+
+  def refusal(self, packets, decoded):
+    with self.assertRaises(MediaError) as raised:
+      frameTimesFrom("clip.mp4", self.report(packets), decoded)
+    return str(raised.exception)
+
+  def testTheFramesAreThoseADecodePutsOutWhateverThePacketsAre(self):
+    packets = [self.packet(-8, "KD_"), self.packet(-4, "_D_"), self.packet(0), self.packet(4), self.packet(8, "K__")]
+    times = frameTimesFrom("clip.mp4", self.report(packets), [0, 4, 8])
+    self.assertEqual((times.timestamps, times.keyframes, times.isConstant, times.frameRate, times.duration),
+      ((0, 4, 8), (-8, 8), True, Fraction(25), Fraction(3, 25)))
+
+  def testPacketsWithoutAPresentationTimeGiveKeyframesByTheirDecodingTime(self):
+    packets = [{"dts": timestamp, "duration": 4, "flags": "K__" if timestamp % 40 == 0 else "___"}
+      for timestamp in range(0, 80, 4)]
+    times = frameTimesFrom("clip.avi", self.report(packets), list(range(0, 80, 4)))
+    self.assertEqual((times.count, times.keyframes), (20, (0, 40)))
+
+  def testTwoFramesWithOneTimestampAreRefused(self):
+    packets = [self.packet(0, "K__"), self.packet(4), self.packet(4)]
+    self.assertEqual(self.refusal(packets, [0, 4, 4]), "the video stream of clip.mp4 puts out a frame with the "
+      "timestamp 4 after one with 4; every frame needs a timestamp of its own, later than the one before")
+
+  def testAVariableRateClipWhoseLastFrameHasNoDurationIsRefused(self):
+    packets = [self.packet(0, "K__"), self.packet(4), {"pts": 20, "dts": 20, "flags": "___"}]
+    self.assertEqual(self.refusal(packets, [0, 4, 20]), "the last frame of clip.mp4 has no duration, so the length "
+      "of its variable-rate video is unknown")
+
+  def testAClipWithEqualTimestampsAndAMissingDurationIsRefusedForTheTimestamps(self):
+    packets = [self.packet(0, "K__"), {"pts": 4, "dts": 4, "flags": "___"}, self.packet(4)]
+    self.assertEqual(self.refusal(packets, [0, 4, 4]), "the video stream of clip.mp4 puts out a frame with the "
+      "timestamp 4 after one with 4; every frame needs a timestamp of its own, later than the one before")
+
+  def testAStreamThatDecodesToNothingOrHasNoKeyframeIsRefused(self):
+    self.assertEqual(self.refusal([self.packet(0, "K__")], []), "the video stream of clip.mp4 decodes to no frames")
+    self.assertEqual(self.refusal([self.packet(0), self.packet(4)], [0, 4]), "the video stream of clip.mp4 has no "
+      "keyframe a decode could start from")
 
 
 if __name__ == "__main__":

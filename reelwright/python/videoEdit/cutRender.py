@@ -2,10 +2,10 @@
 
 A stretch of the cut is rendered as pieces: each piece is the frames over which one shot (or nothing) is what shows,
 made by one ffmpeg command and kept in the project's cache under a key that is the hash of everything that decides
-its pixels: the source's content hash, where in the source it starts, speed, frame count, rate, size, encoding,
-anything burned in, this compiler's version and ffmpeg's version. A piece whose key is in the cache is not rendered
-again; an edit changes the keys of the pieces it touches and no others. The cut is the pieces joined without
-re-encoding, with the song laid under them.
+its pixels: the source's content hash, where in the source it starts, speed, frame count, rate, size, colour,
+encoding, anything burned in, this compiler's version and ffmpeg's version. A piece whose key is in the cache is
+not rendered again; an edit changes the keys of the pieces it touches and no others. The cut is the pieces joined
+without re-encoding, with the song laid under them.
 
 Which source frame shows on each frame of a piece is checked on every render: ffmpeg reports a checksum of every
 frame it decodes and of every frame it puts out, and each frame put out must carry the checksum of the source frame
@@ -15,22 +15,24 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import sourceProbe
+from videoEdit import mediaCache, songMap, sourceColour, sourceProbe
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError
-from videoEdit.projectFiles import ProjectError, derivedFolder
+from videoEdit.projectFiles import ProjectError, derivedFolder, unfinished
 from videoEdit.sourceFrames import displaySize
-from videoEdit.sourceLibrary import requireAsLogged
+from videoEdit.sourceLibrary import logAgain, requireAsLogged
 
-compilerVersion = 1
+compilerVersion = 2
 parallelRenders = 4
 finalEncoding = ("-c:v", "libx264", "-preset", "medium", "-crf", "16")
 draftEncoding = ("-c:v", "libx264", "-preset", "veryfast", "-crf", "24")
 soundEncoding = ("-c:a", "aac", "-b:a", "256k")
-shownFrame = re.compile(r"\[Parsed_showinfo_(\d+) @ [^\]]+\] n:\s*(\d+) pts:\s*(-?\d+) .*? checksum:([0-9A-F]+) ")
+shownFrame = re.compile(
+  r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] n:\s*([0-9]+) pts:\s*(-?[0-9]+) .*? checksum:([0-9A-F]+) ")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -155,25 +157,33 @@ class CutRenderer:
     self.checkedSources = {}
 
   def sourceOf(self, piece, fullHash):
-    """(library entry, path, source time on the piece's first frame) of a piece's active take; the clip is checked
-    against its log entry once per render, by its whole content when fullHash is set."""
+    """(library entry, path, frame times, source time on the piece's first frame) of a piece's active take. The
+    clip is checked against its log entry once per render; with fullHash its whole content is read and hashed for
+    that, whatever this machine remembers of the file."""
     entry = piece.entry
     take = entry.activeTake
     source = self.context.source(take.source)
-    path = self.context.sourcePath(take.source)
     start = self.context.requireFits(self.timeline, entry, take)
-    if take.source not in self.checkedSources:
-      requireAsLogged(path, source.measured.identity, take.source)
-      if fullHash and sourceProbe.hashOf(path) != source.measured.identity.sha256:
-        raise ProjectError(f"{path} is not the file logged as {take.source}: its content has changed; log it again "
-          "with replace")
+    path, frameTimes = self.context.verifiedSource(take.source)
+    if fullHash and take.source not in self.checkedSources:
+      stamp = mediaCache.stampOf(path)
+      sha256 = mediaCache.hashOf(path)
+      if sha256 != source.measured.identity.sha256:
+        raise ProjectError(f"{path} does not hold what was logged as {take.source}: that had the SHA-256 "
+          f"{source.measured.identity.sha256}, and the file read whole for this render has {sha256}; {logAgain}")
+      if mediaCache.stampOf(path) != stamp:
+        raise MediaError(f"{path} changed while it was being read")
       self.checkedSources[take.source] = True
-    return source, path, start + (piece.first - entry.start) * entry.speed / self.timeline.frameRate
+    return source, path, frameTimes, start + (piece.first - entry.start) * entry.speed / self.timeline.frameRate
 
   def pieceFile(self, piece, profile, fullHash):
-    """(cache file, command to make it or None when it is there, check of the command's report)."""
+    """(cache file, the command that makes it in a given file or None when it is there, check of the command's
+    report)."""
     timeline, size = self.timeline, renderSize(self.timeline, profile)
-    described = {"frames": piece.frames, "rate": formatTime(timeline.frameRate), "size": size,
+    # Every piece ends by stating the one matrix and range all of a render is in: pieces that named them
+    # differently, or left them to ffmpeg, could not be joined into one stream.
+    colour = sourceColour.outputColour(*size)
+    described = {"frames": piece.frames, "rate": formatTime(timeline.frameRate), "size": size, "colour": colour,
       "encoding": profile.encoding,
       "burnIn": {"shot": piece.entry.shot if piece.entry else None, "firstFrame": piece.first} if profile.burnIn else None}
     burnIn = burnInFilters(self.tools, timeline, size, piece.entry.shot if piece.entry else None, piece.first) \
@@ -181,31 +191,31 @@ class CutRenderer:
     if piece.entry is None:
       described["kind"] = "black"
       inputs = ["-f", "lavfi", "-i", f"color=c=black:s={size[0]}x{size[1]}:r={timeline.frameRate}"]
-      graph = "[0:v]" + ",".join(["format=yuv420p", *burnIn]) + "[v]"
+      graph = "[0:v]" + ",".join(["format=yuv420p", sourceColour.stated(colour), *burnIn]) + "[v]"
       check = None
     else:
-      source, path, start = self.sourceOf(piece, fullHash)
-      speed = piece.entry.speed
-      described.update(kind="shot", source=source.measured.identity.sha256, start=formatTime(start),
-        speed=formatTime(speed))
-      frameTimes = sourceProbe.frameTimesOf(self.tools, path)
+      source, path, frameTimes, start = self.sourceOf(piece, fullHash)
+      video, speed = source.measured.video, piece.entry.speed
+      described.update(kind="shot", source=source.measured.identity.sha256, stream=video.stream,
+        start=formatTime(start), speed=formatTime(speed))
       wanted = [frameTimes.indexAt(start + k * speed / timeline.frameRate) for k in range(piece.frames)]
       seek = frameTimes.seekPoint(wanted[0])
       inputs = ["-copyts", *([] if seek is None else ["-ss", f"{float(seek):.6f}"]), "-i", path, "-an"]
-      width, height, left, top = fittedBox(source.measured.video, size)
+      width, height, left, top = fittedBox(video, size)
       # tpad holds the clip's last frame for as long as the piece runs on at its end.
-      graph = "[0:v]" + ",".join(["showinfo", f"setpts='{slotExpression(frameTimes, start, speed, timeline.frameRate)}'",
-        "tpad=stop=-1:stop_mode=clone", f"fps={timeline.frameRate}:start_time=0", "showinfo",
-        f"scale={width}:{height}", "setsar=1", f"pad={size[0]}:{size[1]}:{left}:{top}:black", "format=yuv420p",
-        *burnIn]) + "[v]"
+      graph = f"[0:{video.stream}]" + ",".join(["showinfo",
+        f"setpts='{slotExpression(frameTimes, start, speed, timeline.frameRate)}'", "tpad=stop=-1:stop_mode=clone",
+        f"fps={timeline.frameRate}:start_time=0", "showinfo",
+        sourceColour.stated(sourceColour.colourOf(self.tools, video)),
+        f"scale={width}:{height}:{sourceColour.converting(colour)}", "setsar=1",
+        f"pad={size[0]}:{size[1]}:{left}:{top}:black", "format=yuv420p", sourceColour.stated(colour), *burnIn]) + "[v]"
       check = lambda report: checkShownFrames(report, frameTimes, wanted, piece)
     key = hashlib.sha256(json.dumps({"compiler": compilerVersion, "ffmpeg": self.tools.version, "piece": described},
       sort_keys=True).encode("ascii")).hexdigest()[:40]
     target = os.path.join(self.cache, f"{key}.mp4")
     if os.path.exists(target):
       return target, None, None
-    partial = os.path.join(self.cache, f"{key}.partial.mp4")
-    command = ["-v", "info", "-nostats", *inputs, "-filter_complex", graph,
+    command = lambda partial: [*inputs, "-filter_complex", graph,
       *outputArguments(timeline, profile, piece.frames, partial)]
     return target, command, check
 
@@ -222,10 +232,10 @@ class CutRenderer:
 
     def make(target):
       command, check = missing[target]
-      _, report = self.tools.runFFmpeg(command)
-      if check is not None:
-        check(report)
-      os.replace(command[-1], target)
+      with unfinished(target) as partial:
+        _, report = self.tools.runFFmpeg(command(partial), withReport=True)
+        if check is not None:
+          check(report)
 
     with ThreadPoolExecutor(max_workers=parallelRenders) as pool:
       list(pool.map(make, missing))
@@ -240,38 +250,37 @@ class CutRenderer:
     taken = (max(start, 0), min(start + wanted, songSamples))
     if taken[0] >= taken[1]:
       return None, wanted
-    return (f"atrim=start_sample={taken[0]}:end_sample={taken[1]},asetpts=N/SR/TB,"
+    # Samples are numbered from the first one decoded, which is the song's time 0 whatever its start in the file.
+    return (f"asetpts=N/SR/TB,atrim=start_sample={taken[0]}:end_sample={taken[1]},asetpts=N/SR/TB,"
       f"adelay=delays={max(-start, 0)}S:all=1,apad=whole_len={wanted},atrim=end_sample={wanted}"), wanted
 
   def joined(self, rendered, output, withSound):
     """Joins rendered pieces into one file without re-encoding them, the song under them when asked."""
-    listing = f"{output}.pieces.txt"
-    with open(listing, "w", encoding="utf-8", newline="\n") as listFile:
-      for _, pieceFile in rendered:
-        listFile.write(f"file '{pieceFile.replace(chr(92), '/')}'\n")
     first, end = rendered[0][0].first, rendered[-1][0].end
-    arguments = ["-v", "error", "-f", "concat", "-safe", "0", "-i", listing]
-    song = self.context.song() if withSound else None
-    if song is None:
-      arguments += ["-c", "copy"]
-    else:
-      songPath = self.context.roots.resolve(self.context.folder, song.file)
-      requireAsLogged(songPath, song.measured.identity, "the song")
-      sampleRate = song.measured.audio.sampleRate
-      chain, wanted = self.soundFilter(first, end, song, sampleRate)
-      if chain is None:
-        arguments += ["-f", "lavfi", "-i", f"anullsrc=sample_rate={sampleRate}:channel_layout=stereo",
-          "-filter_complex", f"[1:a]atrim=end_sample={wanted}[a]"]
+    with tempfile.TemporaryDirectory() as listFolder, unfinished(output) as partial:
+      listing = os.path.join(listFolder, "pieces.txt")
+      with open(listing, "w", encoding="utf-8", newline="\n") as listFile:
+        for _, pieceFile in rendered:
+          listFile.write(f"file '{pieceFile.replace(chr(92), '/')}'\n")
+      arguments = ["-f", "concat", "-safe", "0", "-i", listing]
+      song = self.context.song() if withSound else None
+      if song is None:
+        arguments += ["-c", "copy"]
       else:
-        arguments += ["-i", songPath, "-filter_complex", f"[1:a:0]{chain}[a]"]
-      arguments += ["-map", "0:v", "-map", "[a]", "-c:v", "copy", *soundEncoding]
-    partial = f"{output}.partial.mp4"
-    self.tools.runFFmpeg([*arguments, "-y", partial])
-    os.remove(listing)
-    frames = len(sourceProbe.frameTimesOf(self.tools, partial).timestamps)
-    if frames != end - first:
-      raise MediaError(f"the joined cut has {frames} frames where {end - first} were rendered")
-    os.replace(partial, output)
+        songPath = self.context.roots.resolve(self.context.folder, song.file)
+        requireAsLogged(self.tools, songPath, song.measured.identity, "the song", songMap.putBack)
+        sampleRate = song.measured.audio.sampleRate
+        chain, wanted = self.soundFilter(first, end, song, sampleRate)
+        if chain is None:
+          arguments += ["-f", "lavfi", "-i", f"anullsrc=sample_rate={sampleRate}:channel_layout=stereo",
+            "-filter_complex", f"[1:a]atrim=end_sample={wanted}[a]"]
+        else:
+          arguments += ["-i", songPath, "-filter_complex", f"[1:{song.measured.audio.stream}]{chain}[a]"]
+        arguments += ["-map", "0:v", "-map", "[a]", "-c:v", "copy", *soundEncoding]
+      self.tools.runFFmpeg([*arguments, "-y", partial])
+      frames = sourceProbe.frameTimesOf(self.tools, partial, 0).count
+      if frames != end - first:
+        raise MediaError(f"the joined cut has {frames} frames where {end - first} were rendered")
     return output
 
 

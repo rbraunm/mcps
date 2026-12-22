@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -7,14 +8,15 @@ from fractions import Fraction
 
 from pydantic import ValidationError
 
-from syntheticMedia import makeClickTrack, newRoots, runFFmpeg, standardSources, tools
-from videoEdit import songMap
+from syntheticMedia import (frameBytes, h264, makeClickTrack, newRoots, pixelAt, readPicture, runFFmpeg,
+  standardSources, tools, watchedTools)
+from videoEdit import mediaCache, songMap, songPictures
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError, problemsOf
 
 
 def setUpModule():
-  global media, roots, steady, steadyBeats, waltz, waltzBeats, shift, shiftFirst, shiftSecond
+  global media, roots, steady, steadyBeats, waltz, waltzBeats, shift, shiftFirst, shiftSecond, shiftAccents
   media = tempfile.TemporaryDirectory()
   roots = newRoots(songs=media.name, standard=standardSources())
   # Clicks every half second from 0.5 s: 39 beats at 120 a minute, with a thump under beats 2, 6, 10, ...
@@ -26,8 +28,8 @@ def setUpModule():
   # 120 a minute in fours up to 14.5 s, then 80 a minute in threes from 15 s.
   shiftFirst = [Fraction(1, 2) + Fraction(beat, 2) for beat in range(29)]
   shiftSecond = [Fraction(15) + Fraction(3 * beat, 4) for beat in range(20)]
-  shift = makeClickTrack(os.path.join(media.name, "shift.wav"), 48000, 30.5, shiftFirst + shiftSecond,
-    set(range(0, 29, 4)) | {29 + beat for beat in range(0, 20, 3)})
+  shiftAccents = set(range(0, 29, 4)) | {29 + beat for beat in range(0, 20, 3)}
+  shift = makeClickTrack(os.path.join(media.name, "shift.wav"), 48000, 30.5, shiftFirst + shiftSecond, shiftAccents)
 
 
 def tearDownModule():
@@ -77,6 +79,12 @@ class MapSongTests(SongTestCase):
     self.assertEqual((stretches(song.tempos), stretches(song.bars), song.measured.audio.sampleRate),
       ([(Fraction(0), Fraction(100))], [(Fraction(3, 2), 3)], 44100))
 
+  def testABeatOnTheSongsFirstSampleAndOneJustBeforeItsEndAreFound(self):
+    edgeBeats = [Fraction(beat, 2) for beat in range(41)]
+    edges = makeClickTrack(os.path.join(media.name, "edges.wav"), 48000, 20.05, edgeBeats, set(range(0, 41, 4)))
+    song, _, _ = self.mapped(edges, 4, tempo="120")
+    self.assertEqual((song.beats[0], song.beats[-1], song.beats), (Fraction(0), Fraction(20), edgeBeats))
+
   def testTheClicksOwnTempoIsTheStrongestCandidate(self):
     _, candidates, _ = self.mapped(steady, 4)
     self.assertEqual(candidates[0]["beatsPerMinute"], 120.0)
@@ -96,8 +104,12 @@ class MapSongTests(SongTestCase):
       written["sections"], written["lyrics"]),
       ({"root": "songs", "path": "steady.wav"}, [{"start": "0", "beatsPerMinute": "120"}],
       [{"start": "1.5", "beatsPerBar": 4}], ["0.5", "1", "1.5", "2"], "19.5", [], []))
-    self.assertEqual(written["measured"]["audio"], {"codec": "pcm_s16le", "sampleRate": 48000, "channels": 1,
-      "channelLayout": "unknown", "startTime": "0", "duration": "20"})
+    self.assertEqual(written["measured"]["audio"], {"stream": 0, "codec": "pcm_s16le", "sampleRate": 48000,
+      "channels": 1, "channelLayout": "unknown", "startTime": "0", "duration": "20"})
+    with open(steady, "rb") as song:
+      content = song.read()
+    self.assertEqual((written["measured"]["identity"], written["measured"]["video"]),
+      ({"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}, None))
 
   def testMappingTheSameSongAgainKeepsItsSectionsAndLyrics(self):
     self.mapped(steady, 4)
@@ -121,6 +133,7 @@ class MapSongTests(SongTestCase):
     with self.assertRaises(MediaError) as raised:
       self.mapped(path, 4)
     self.assertEqual(str(raised.exception), f"{path} has no audio")
+    self.assertFalse(os.path.exists(os.path.join(self.project, "song.json")))
 
   def testSilenceHasNoBeatsAndIsRefused(self):
     path = os.path.join(media.name, "silence.wav")
@@ -163,12 +176,52 @@ class TempoChangeTests(SongTestCase):
     self.assertEqual(outside(song.beats), outside(shiftFirst))
     self.assertEqual(outside(song.downbeats), outside(self.whole.downbeats))
     self.assertEqual(stretches(song.tempos), [(Fraction(0), Fraction(120))])
-    self.assertEqual(stretches(song.bars), [(Fraction(1, 2), 4), (Fraction(11, 2), 2), (Fraction(21, 2), 4)])
+    self.assertEqual(stretches(song.bars), [(Fraction(1, 2), 4), (Fraction(9, 2), 2), (Fraction(21, 2), 4)])
 
-  def testTheTrackerCanDropTheFirstBeatOfAStretch(self):
+  def inside(self, song, start, end):
+    return [beat for beat in song.beats if Fraction(start) <= beat < Fraction(end)]
+
+  def testAStretchWithTheSameTempoEitherSideHasEveryBeatFromItsFirstToItsLast(self):
     song = self.tracked("4.25", "10.25", 2, "120")
-    inside = [beat for beat in song.beats if Fraction(17, 4) <= beat < Fraction(41, 4)]
-    self.assertEqual(inside, [beat for beat in shiftFirst if 5 <= beat <= 10])
+    self.assertEqual(self.inside(song, "4.25", "10.25"), [Fraction(9, 2) + Fraction(beat, 2) for beat in range(12)])
+    self.assertEqual(song.beats, shiftFirst + [beat for beat in self.whole.beats if beat >= 15])
+
+  def testAStretchFromABeatToABeatHoldsTheFirstAndNotTheLast(self):
+    song = self.tracked("4.5", "10", 2, "120")
+    self.assertEqual(self.inside(song, "4.5", "10"), [Fraction(9, 2) + Fraction(beat, 2) for beat in range(11)])
+    self.assertEqual(self.inside(song, "10", "10.25"), [Fraction(10)])
+
+  def testAStretchThatStartsOnTheFirstBeatOfAnotherTempoHasThatBeat(self):
+    song = self.tracked("15", None, 3, "80")
+    self.assertEqual(song.beats, shiftFirst + shiftSecond)
+    self.assertEqual((song.beats[29], song.beats[-1]), (Fraction(15), Fraction(117, 4)))
+
+  def testAStretchThatEndsWhereAnotherTempoStartsHasItsLastBeat(self):
+    song = self.tracked("10", "14.75", 4, "120")
+    self.assertEqual(self.inside(song, "10", "14.75"), [Fraction(10) + Fraction(beat, 2) for beat in range(10)])
+
+  def testATempoLeftOutIsEstimatedFromTheStretchAlone(self):
+    song = self.tracked("14.75", None, 3, None)
+    self.assertEqual(song.beats, shiftFirst + shiftSecond)
+    self.assertEqual(stretches(song.tempos), [(Fraction(0), Fraction(120)), (Fraction(59, 4), Fraction(80))])
+
+  def testAStretchOfASongAtAnotherSampleRateIsCutOnTheSongsOwnClock(self):
+    for rate in (44100, 32000, 96000):
+      song = makeClickTrack(os.path.join(media.name, f"shift{rate}.wav"), rate, 30.5, shiftFirst + shiftSecond,
+        shiftAccents)
+      with tempfile.TemporaryDirectory() as project:
+        songMap.mapSong(tools, roots, project, song, 4, Fraction(120))
+        tracked = songMap.trackSongRange(tools, roots, project, Fraction(59, 4), None, 3, Fraction(80))[0]
+        self.assertEqual((tracked.measured.audio.sampleRate, tracked.beats), (rate, shiftFirst + shiftSecond))
+
+  def testWhatAnotherCallRecordedWhileAStretchWasTrackedIsKept(self):
+    sections = [{"name": "bridge", "start": "15", "end": "30"}]
+    def meanwhile(program, arguments):
+      if "-af" in arguments and "atrim" in arguments[arguments.index("-af") + 1]:
+        songMap.changeSong(self.project, sections=sections)
+    song = songMap.trackSongRange(watchedTools([], meanwhile), roots, self.project, Fraction(59, 4), None, 3,
+      Fraction(80))[0]
+    self.assertEqual((song.beats, self.songFile()["sections"]), (shiftFirst + shiftSecond, sections))
 
   def testTheChangedMapIsWrittenWithBothTempos(self):
     self.tracked("14.75", None, 3, "80")
@@ -185,16 +238,90 @@ class TempoChangeTests(SongTestCase):
         self.tracked(start, end, 3, "80")
       self.assertEqual(str(raised.exception), reason)
 
-  def testASongFileChangedSinceItWasMappedIsRefused(self):
-    copy = os.path.join(media.name, "shiftCopy.wav")
+  def testASongFileWithANewModifiedTimeAndTheSameContentIsStillTheSong(self):
+    copy = os.path.join(media.name, "shiftTouched.wav")
     shutil.copyfile(shift, copy)
     with tempfile.TemporaryDirectory() as project:
       songMap.mapSong(tools, roots, project, copy, 4, Fraction(120))
-      os.utime(copy, ns=(os.stat(copy).st_mtime_ns + 5_000_000_000,) * 2)
+      songMap.changeSong(project, bars=[{"start": "1", "beatsPerBar": 3}, {"start": "7", "beatsPerBar": 4}])
+      before = mediaCache.stampOf(copy)
+      with open(copy, "rb") as song:
+        content = song.read()
+      while mediaCache.stampOf(copy) == before:
+        with open(copy, "wb") as song:
+          song.write(content)
+      strip = songPictures.songStrip(tools, roots, project, None, Fraction(10), 1000, 1)
+      tracked = songMap.trackSongRange(tools, roots, project, Fraction(59, 4), None, 3, Fraction(80))[0]
+    self.assertEqual([marker["time"] for marker in strip["rows"][0]["markers"] if marker["kind"] == "bar"],
+      ["1", "2.5", "4", "5.5", "7", "9"])
+    self.assertEqual(stretches(tracked.bars), [(Fraction(1), 3), (Fraction(7), 4), (Fraction(15), 3)])
+
+  def testASongFileWithOtherContentIsRefusedWithBothHashes(self):
+    copy = os.path.join(media.name, "shiftChanged.wav")
+    shutil.copyfile(shift, copy)
+    with tempfile.TemporaryDirectory() as project:
+      mapped = songMap.mapSong(tools, roots, project, copy, 4, Fraction(120))[0].measured.identity
+      shutil.copyfile(steady, copy)
+      with open(steady, "rb") as song:
+        other = song.read()
       with self.assertRaises(ProjectError) as raised:
         songMap.trackSongRange(tools, roots, project, Fraction(59, 4), None, 3, Fraction(80))
-    self.assertRegex(str(raised.exception), r"shiftCopy\.wav is not as it was when logged as the song: it had 2928044 "
-      r"bytes modified \S+ and now has 2928044 bytes modified \S+; log it again with replace$")
+    self.assertEqual(str(raised.exception), f"{copy} does not hold what was logged as the song: that had the SHA-256 "
+      f"{mapped.sha256} and {mapped.size} bytes, and this has {hashlib.sha256(other).hexdigest()} and {len(other)} "
+      "bytes; put the mapped file back, or remove song.json and map this one")
+
+
+class SongInAVideoFileTests(SongTestCase):
+  """Clicks every half second from 0.5 s of the sound, in a file whose picture starts half a second before the
+  sound does, and beside a second sound with clicks from 0.25 s."""
+
+  @classmethod
+  def setUpClass(cls):
+    cls.beats = [Fraction(1, 2) + Fraction(beat, 2) for beat in range(19)]
+    cls.otherBeats = [Fraction(1, 4) + Fraction(beat, 2) for beat in range(19)]
+    clicks = makeClickTrack(os.path.join(media.name, "videoClicks.wav"), 48000, 10, cls.beats, set(range(0, 19, 4)))
+    others = makeClickTrack(os.path.join(media.name, "otherClicks.wav"), 48000, 10, cls.otherBeats, set(range(0, 19, 4)))
+    frames = b"".join(frameBytes(5, frameNumber) for frameNumber in range(60))
+    picture = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "192x108", "-r", "30", "-i", "-"]
+    cls.late = os.path.join(media.name, "musicVideo.mkv")
+    runFFmpeg([*picture, "-itsoffset", "0.5", "-i", clicks, *h264, "-c:a", "pcm_s16le", cls.late], frames)
+    cls.two = os.path.join(media.name, "twoSounds.mkv")
+    runFFmpeg([*picture, "-i", clicks, "-i", others, "-map", "0:v", "-map", "1:a", "-map", "2:a", *h264, "-c:a",
+      "pcm_s16le", "-metadata:s:a:0", "title=band", "-metadata:s:a:1", "title=room", cls.two], frames)
+
+  def testOnlyTheSoundIsMeasuredAndSongTimeCountsFromItsFirstSample(self):
+    song, _, _ = self.mapped(self.late, 4, tempo="120")
+    self.assertEqual((song.measured.video, song.measured.audio.stream, song.measured.audio.startTime,
+      song.measured.audio.duration, song.beats), (None, 1, Fraction(1, 2), Fraction(10), self.beats))
+
+  def testAStretchIsTrackedAtItsPlaceInTheSoundWhateverTheSoundsStartInTheFile(self):
+    self.mapped(self.late, 4, tempo="120")
+    song = self.tracked("4.25", "8.25", 4, "120")
+    self.assertEqual(song.beats, self.beats)
+
+  def testTheStripDrawsEachClickAtItsSongTime(self):
+    self.mapped(self.late, 4, tempo="120")
+    result = songPictures.songStrip(tools, roots, self.project, Fraction(0), Fraction(10), 1000, 1)
+    picture = readPicture(result["file"])
+    lane = range(songPictures.labelLaneHeight, songPictures.labelLaneHeight + songPictures.waveformHeight)
+    drawn = lambda x: sum(pixelAt(picture, x, y) != (0, 0, 0) for y in lane)
+    self.assertEqual([marker["x"] for marker in result["rows"][0]["markers"]], [50 + 50 * beat for beat in range(19)])
+    self.assertEqual([drawn(x) > 40 for x in (50, 100, 500, 950)], [True] * 4)
+    self.assertEqual([drawn(x) for x in (25, 49, 99, 975)], [0] * 4)
+
+  def testAFileWithTwoSoundsIsRefusedUntilOneIsNamed(self):
+    with self.assertRaises(MediaError) as raised:
+      self.mapped(self.two, 4, tempo="120")
+    self.assertEqual(str(raised.exception), f"{self.two} has 2 audio streams (stream 1 pcm_s16le \"band\", stream 2 "
+      "pcm_s16le \"room\"); name the one to use as audioStream")
+
+  def testTheNamedSoundIsTheSong(self):
+    song = songMap.mapSong(tools, roots, self.project, self.two, 4, Fraction(120), 2)[0]
+    self.assertEqual((song.measured.audio.stream, song.beats), (2, self.otherBeats))
+    with self.assertRaises(MediaError) as raised:
+      songMap.mapSong(tools, roots, self.project, self.two, 4, Fraction(120), 0)
+    self.assertEqual(str(raised.exception), f"{self.two} has no audio stream 0; its audio streams are: stream 1 "
+      "pcm_s16le \"band\", stream 2 pcm_s16le \"room\"")
 
 
 class ChangeSongTests(SongTestCase):

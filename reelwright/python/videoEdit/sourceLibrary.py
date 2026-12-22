@@ -1,7 +1,6 @@
 """The source library: one file per logged clip in the project's sources folder, holding what was measured about the
 clip's file and what Claude judged about its content. The clip's file is only ever read."""
 import os
-import re
 from typing import Self
 
 from pydantic import model_validator
@@ -9,12 +8,13 @@ from pydantic import model_validator
 from videoEdit import sourceProbe
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
 from videoEdit.mediaRoots import MediaReference
-from videoEdit.projectFiles import ProjectError, readModel, writeModel
+from videoEdit.mediaTools import MediaError
+from videoEdit.projectFiles import ProjectError, changeModel, readModel, requirePlainName
 from videoEdit.sourceProbe import MediaFacts
 from videoEdit.strictModel import StrictModel
 
 sourcesFolderName = "sources"
-sourceName = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+logAgain = "log it again with replace"
 
 
 class UsableRange(StrictModel):
@@ -106,9 +106,7 @@ class SourceEntry(StrictModel):
 
 
 def entryPath(projectFolder, name):
-  if not sourceName.match(name):
-    raise ProjectError(f"a source name is letters, digits, dots, hyphens and underscores, starting with a letter or "
-      f"digit, got {name!r}")
+  requirePlainName(name, "a source's name")
   return os.path.join(projectFolder, sourcesFolderName, f"{name}.json")
 
 
@@ -126,52 +124,82 @@ def loadSource(projectFolder, name):
   return readModel(path, SourceEntry)
 
 
-def logSource(tools, roots, projectFolder, file, name, replace):
+def requireOneSpelling(projectFolder, name):
+  """Stops when the name is logged in another letter case: Windows would hold both in one file."""
+  others = [logged for logged in loggedNames(projectFolder) if logged.lower() == name.lower() and logged != name]
+  if others:
+    raise ProjectError(f"a source named {others[0]} is already logged; names differ by more than letter case")
+
+
+def logSource(tools, roots, projectFolder, file, name, replace, videoStream=None, audioStream=None):
+  """Measures a file into the library. The measuring is done first and takes as long as the file is long; the
+  entry is then read, decided on and written under its lock."""
   if not os.path.isabs(file):
     raise ProjectError(f"the clip must be given by its full path, got {file!r}")
   path = entryPath(projectFolder, name)
-  sameNames = [logged for logged in loggedNames(projectFolder) if logged.lower() == name.lower()]
-  if sameNames and sameNames != [name]:
-    raise ProjectError(f"a source named {sameNames[0]} is already logged; names differ by more than letter case")
-  previous = readModel(path, SourceEntry) if sameNames else None
+  requireOneSpelling(projectFolder, name)
   reference = roots.referenceFor(projectFolder, os.path.normpath(file))
-  measured = sourceProbe.measure(tools, os.path.normpath(file)).facts
-  if previous and not replace:
-    same = "the same content" if previous.measured.identity.sha256 == measured.identity.sha256 else "other content"
-    raise ProjectError(f"a source named {name} is already logged, from a file with {same} "
-      f"({previous.file.root}: {previous.file.path}); replace must be set to measure it again")
-  entry = SourceEntry(file=reference, measured=measured, analysis=None, sync=None,
-    description=previous.description if previous else "", tags=previous.tags if previous else [],
-    usableRanges=previous.usableRanges if previous else [])
-  writeModel(path, entry)
-  return entry
+  measured = sourceProbe.measure(tools, os.path.normpath(file), videoStream, audioStream)
+
+  def logged(previous):
+    requireOneSpelling(projectFolder, name)
+    if previous and not replace:
+      same = "the same content" if previous.measured.identity.sha256 == measured.identity.sha256 else "other content"
+      raise ProjectError(f"a source named {name} is already logged, from a file with {same} "
+        f"({previous.file.root}: {previous.file.path}); replace must be set to measure it again")
+    return SourceEntry(file=reference, measured=measured, analysis=None, sync=None,
+      description=previous.description if previous else "", tags=previous.tags if previous else [],
+      usableRanges=previous.usableRanges if previous else [])
+  return changeModel(projectFolder, path, SourceEntry, logged)[1]
 
 
-def changeSource(projectFolder, name, **changes):
-  entry = loadSource(projectFolder, name)
-  changed = SourceEntry.model_validate({**entry.model_dump(mode="json"), **changes})
-  writeModel(entryPath(projectFolder, name), changed)
-  return changed
+def changeSource(projectFolder, name, measuredFrom=None, **changes):
+  """Changes fields of an entry under its lock. measuredFrom is the identity of the content a measurement was made
+  from: when the entry has since been logged again from other content, the measurement is not of it and nothing is
+  written."""
+  def changed(entry):
+    if entry is None or name not in loggedNames(projectFolder):
+      raise ProjectError(f"no source named {name} is logged in {projectFolder}")
+    if measuredFrom is not None and entry.measured.identity != measuredFrom:
+      raise ProjectError(f"{name} was logged again from other content while it was being measured, so what was "
+        "measured is not of the clip it now names; nothing was written")
+    return SourceEntry.model_validate({**entry.model_dump(mode="json"), **changes})
+  return changeModel(projectFolder, entryPath(projectFolder, name), SourceEntry, changed)[1]
 
 
 def annotateSource(projectFolder, name, description, tags, usableRanges):
   return changeSource(projectFolder, name, description=description, tags=tags, usableRanges=usableRanges)
 
 
-def requireAsLogged(path, identity, what):
-  """Stops unless the file has the size and modified time it had when it was logged. Its content is not read:
-  the full hash is for a final render."""
+def requireAsLogged(tools, path, identity, what, remedy):
+  """Stops unless the file holds the content that was logged. A file this machine has already read whole at its
+  present size and modified time is not read again; any other is hashed here, so a copy, a move or a touch of the
+  same content passes, and other content stops the tool with both hashes."""
   if not os.path.isfile(path):
     raise ProjectError(f"{path}, logged as {what}, is not there")
-  size, modified = sourceProbe.stampOf(path)
-  if (size, modified) != (identity.size, identity.modified):
-    raise ProjectError(f"{path} is not as it was when logged as {what}: it had {identity.size} bytes modified "
-      f"{identity.modified} and now has {size} bytes modified {modified}; log it again with replace")
+  sha256, size = tools.cache.contentOf(path)
+  if sha256 != identity.sha256:
+    raise ProjectError(f"{path} does not hold what was logged as {what}: that had the SHA-256 {identity.sha256} and "
+      f"{identity.size} bytes, and this has {sha256} and {size} bytes; {remedy}")
 
 
 def verifiedSource(tools, roots, projectFolder, name):
   """The entry, its clip's path and the clip's frame times (None without video)."""
   entry = loadSource(projectFolder, name)
   path = roots.resolve(projectFolder, entry.file)
-  requireAsLogged(path, entry.measured.identity, name)
-  return entry, path, sourceProbe.frameTimesOf(tools, path) if entry.measured.video else None
+  requireAsLogged(tools, path, entry.measured.identity, name, logAgain)
+  return entry, path, frameTimesAsLogged(tools, path, entry, name)
+
+
+def frameTimesAsLogged(tools, path, entry, name):
+  """The frame times of a verified clip's video, from this machine's media cache or measured into it now; they must
+  be the frames its entry was logged with."""
+  video = entry.measured.video
+  if video is None:
+    return None
+  frameTimes = sourceProbe.knownFrameTimes(tools, path, entry.measured.identity.sha256, video.stream)
+  found = (frameTimes.count, frameTimes.duration, frameTimes.frameRate, frameTimes.isConstant)
+  if found != (video.frameCount, video.duration, video.frameRate, video.constantFrameRate):
+    raise MediaError(f"{path} reads on this machine as {found[0]} frames over {formatTime(found[1])} seconds, and "
+      f"was logged as {name} with {video.frameCount} frames over {formatTime(video.duration)}; {logAgain}")
+  return frameTimes

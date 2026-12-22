@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import ValidationError
 
@@ -72,11 +73,28 @@ class MediaRootsTests(unittest.TestCase):
     self.assertEqual(MediaRoots(self.roots.path).folders(), folders)
 
   def testARootNamedProjectOrAFolderThatIsNotThereIsRefused(self):
-    self.assertEqual(self.refusal(lambda: self.roots.setRoot("project", self.takes)), "a media root's name is "
-      "letters, digits, dots, hyphens and underscores, and not \"project\", got 'project'")
+    self.assertEqual(self.refusal(lambda: self.roots.setRoot("project", self.takes)), "a media root cannot be named "
+      "\"project\", which names the project's own folder")
+    for name in ("my footage", "footage\n", "footage.", "aux"):
+      self.assertEqual(self.refusal(lambda: self.roots.setRoot(name, self.takes)), "a media root's name is letters, "
+        "digits, dots, hyphens and underscores, starting with a letter or digit, not ending with a dot, and not a "
+        f"device name of Windows such as NUL, got {name!r}")
     missing = os.path.join(self.holder.name, "absent")
     self.assertEqual(self.refusal(lambda: self.roots.setRoot("archive", missing)), "a media root maps to an existing "
       f"folder given by its full path, got {missing!r}")
+
+  def testRootsSetFromManyThreadsAndASecondServersObjectAreAllKept(self):
+    other = MediaRoots(self.roots.path)
+    folders = []
+    for number in range(24):
+      folders.append(os.path.join(self.holder.name, f"shoot{number}"))
+      os.mkdir(folders[-1])
+    with ThreadPoolExecutor(max_workers=12) as pool:
+      list(pool.map(lambda number: (self.roots if number % 2 else other).setRoot(f"shoot{number}", folders[number]),
+        range(24)))
+    self.assertEqual(self.roots.folders(), {"footage": self.footage,
+      **{f"shoot{number}": folders[number] for number in range(24)}})
+    self.assertEqual([name for name in os.listdir(os.path.dirname(self.roots.path)) if name.endswith(".partial")], [])
 
   def testAPathThatCouldLeaveItsRootIsRefused(self):
     for path in ("../walk.mp4", "day1/../../walk.mp4", "/walk.mp4", "C:/walk.mp4", "day1\\walk.mp4", ""):
@@ -113,9 +131,11 @@ class RootsFileTests(unittest.TestCase):
       r"^the media roots file .*mediaRoots\.json cannot be read: \[Errno 2\] No such file or directory")
 
   def testAFileThatIsNotAMapOfNamesToFullPathsIsRefused(self):
-    for text in ("[]", "{\"footage\": \"relative/folder\"}", "{\"project\": \"C:/footage\"}", "{\"my footage\": \"C:/x\"}"):
+    for text in ("[]", "{\"footage\": \"relative/folder\"}", "{\"project\": \"C:/footage\"}", "{\"my footage\": \"C:/x\"}",
+        "{\"footage\\n\": \"C:/x\"}"):
       self.assertEqual(self.refusal({"mediaRootsFile": self.written(text)}), f"the media roots file {self.path} must "
-        "hold one JSON object of root names (letters, digits, dots, hyphens, underscores; not \"project\") to full "
+        "hold one JSON object of root names (letters, digits, dots, hyphens and underscores, starting with a letter "
+        "or digit, not ending with a dot, and not a device name of Windows such as NUL; not \"project\") to full "
         "folder paths")
 
   def testAnEmptyMapIsAMachineWithNoRootsYet(self):

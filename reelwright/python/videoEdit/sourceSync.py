@@ -17,9 +17,10 @@ fineReach = 2 * fineRate // coarseRate
 runnerUpGap = coarseRate // 20
 
 
-def decoded(tools, path, rate):
-  pcm, _ = tools.runFFmpeg(["-v", "error", "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", str(rate), "-f", "f32le",
-    "-"])
+def decoded(tools, sound, rate):
+  """The sound of (path, audio stream) as mono samples at a rate."""
+  pcm, _ = tools.runFFmpeg(["-i", sound[0], "-map", f"0:{sound[1]}", "-af",
+    f"aresample={rate},aformat=sample_fmts=flt:channel_layouts=mono", "-f", "f32le", "-"])
   return numpy.frombuffer(pcm, dtype=numpy.float32).astype(numpy.float64)
 
 
@@ -33,10 +34,10 @@ def agreement(song, take, lag):
   return float(numpy.dot(songPart, takePart) / scale) if scale else 0.0
 
 
-def measuredLag(tools, songPath, takePath):
+def measuredLag(tools, songSound, takeSound):
   """(lag in 48 kHz samples at which the take's first sample lies on the song, strength there, strength of the best
-  other place)."""
-  song, take = decoded(tools, songPath, coarseRate), decoded(tools, takePath, coarseRate)
+  other place); each sound is (path, audio stream)."""
+  song, take = decoded(tools, songSound, coarseRate), decoded(tools, takeSound, coarseRate)
   if not len(song) or not len(take):
     raise ProjectError("the song or the take decoded to no sound")
   products = signal.correlate(song, take, mode="full", method="fft")
@@ -45,7 +46,7 @@ def measuredLag(tools, songPath, takePath):
   products[max(0, best - runnerUpGap):best + runnerUpGap + 1] = -numpy.inf
   other = int(numpy.argmax(products))
   runnerUp = agreement(song, take, other - (len(take) - 1)) if numpy.isfinite(products[other]) else 0.0
-  song, take = decoded(tools, songPath, fineRate), decoded(tools, takePath, fineRate)
+  song, take = decoded(tools, songSound, fineRate), decoded(tools, takeSound, fineRate)
   centre = coarseLag * fineRate // coarseRate
   scored = [(agreement(song, take, lag), lag) for lag in range(centre - fineReach, centre + fineReach + 1)]
   strength, lag = max(scored)
@@ -57,8 +58,9 @@ def measureSourceSync(tools, roots, projectFolder, name, minimumStrength):
   entry, takePath, _ = verifiedSource(tools, roots, projectFolder, name)
   if entry.measured.audio is None:
     raise ProjectError(f"{name} has no sound to measure against the song")
-  song, songPath = verifiedSong(roots, projectFolder)
-  lag, strength, runnerUp = measuredLag(tools, songPath, takePath)
+  song, songPath = verifiedSong(tools, roots, projectFolder)
+  lag, strength, runnerUp = measuredLag(tools, (songPath, song.measured.audio.stream),
+    (takePath, entry.measured.audio.stream))
   if strength < minimumStrength:
     raise ProjectError(f"the sound of {name} does not match the song clearly enough to trust: the best place agrees "
       f"{strength:.3f} (1 is identical) and the next best {runnerUp:.3f}, under the {formatTime(minimumStrength)} asked for")
@@ -66,4 +68,4 @@ def measureSourceSync(tools, roots, projectFolder, name, minimumStrength):
   soundStart = entry.measured.audio.startTime - (video.startTime if video else entry.measured.audio.startTime)
   sync = Sync(song=song.measured.identity.sha256, songOffset=Fraction(lag, fineRate) - soundStart,
     strength=Fraction(str(round(strength, 4))), runnerUp=Fraction(str(round(runnerUp, 4))))
-  return changeSource(projectFolder, name, sync=sync.model_dump(mode="json"))
+  return changeSource(projectFolder, name, measuredFrom=entry.measured.identity, sync=sync.model_dump(mode="json"))

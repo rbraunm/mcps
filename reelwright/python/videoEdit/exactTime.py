@@ -6,7 +6,7 @@ from typing import Annotated
 
 from pydantic import BeforeValidator, PlainSerializer
 
-timeText = re.compile(r"^-?\d+(\.\d+)?$|^-?\d+/[1-9]\d*$")
+timeText = re.compile(r"\A-?[0-9]+(\.[0-9]+)?\Z|\A-?[0-9]+/[1-9][0-9]*\Z")
 
 
 class TimeError(ValueError):

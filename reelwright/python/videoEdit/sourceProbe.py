@@ -1,31 +1,39 @@
-"""What ffprobe measures about one media file: its streams' facts and the timestamp of every video frame."""
+"""What is measured about one media file: its streams' facts and the time of every video frame. The frames of a
+stream are the frames a decode puts out, with the timestamps it gives them: a file can hold packets that never
+become frames (those an MP4's edit list cuts away, those before a stream's first keyframe) and frames whose packets
+carry no timestamp (AVI), so packets alone do not say what a picture tool will get."""
 import bisect
 import dataclasses
-import datetime
-import hashlib
 import json
 import os
 import re
 from decimal import Decimal
 from fractions import Fraction
 
+from videoEdit import sourceColour
 from videoEdit.exactTime import ExactRatio, ExactTime
+from videoEdit.mediaCache import hashOf, stampOf
 from videoEdit.mediaTools import MediaError
 from videoEdit.strictModel import StrictModel
 
 
 # ashowinfo counts a frame's timestamp in samples.
-firstShownSample = re.compile(r"\[Parsed_ashowinfo_0 @ [^\]]+\] n:0 pts:(-?\d+) ")
+firstShownSample = re.compile(r"\[Parsed_ashowinfo_0 @ [^\]]+\] \[info\] n:0 pts:(-?[0-9]+) ")
+printedFrame = re.compile(r"^frame:[0-9]+\s+pts:(-?[0-9]+)\s", re.MULTILINE)
 interlacedFieldOrders = ("tt", "bb", "tb", "bt")
 highDynamicRangeTransfers = ("smpte2084", "arib-std-b67")
+frameRule = 1
+# ffmpeg seeks up to 3/23 of a second before the time asked for when frames are stored out of order, and a seek to
+# before a stream's start fails and leaves the file somewhere else; a second from the start, a decode simply starts
+# at the start.
+seekMargin = Fraction(1)
 
 
 class Identity(StrictModel):
-  """A file as it was when logged. The hash is its content; size and modified time are what a later look can check
-  without reading the file."""
+  """A file's content, which is the same on every machine: its hash and its size. Where the file lies and when it
+  was last written are facts of one machine and are kept in that machine's media cache."""
   sha256: str
   size: int
-  modified: str
 
 
 class Colour(StrictModel):
@@ -36,6 +44,7 @@ class Colour(StrictModel):
 
 
 class VideoFacts(StrictModel):
+  stream: int
   codec: str
   width: int
   height: int
@@ -53,6 +62,7 @@ class VideoFacts(StrictModel):
 
 
 class AudioFacts(StrictModel):
+  stream: int
   codec: str
   sampleRate: int
   channels: int
@@ -70,13 +80,15 @@ class MediaFacts(StrictModel):
 
 @dataclasses.dataclass(frozen=True)
 class FrameTimes:
-  """Frame n of a video stream: where it sits in the container, and its time counted from the first frame."""
+  """Frame n of a video stream: where it sits in the container, and its time counted from the first frame.
+  keyframes are the timestamps a decode can start from."""
   timestamps: tuple
   timeBase: Fraction
   frameRate: Fraction
   isConstant: bool
   duration: Fraction
   containerStart: Fraction
+  keyframes: tuple
 
   @property
   def count(self):
@@ -87,6 +99,10 @@ class FrameTimes:
       return index / self.frameRate
     return (self.timestamps[index] - self.timestamps[0]) * self.timeBase
 
+  def endOf(self, index):
+    """The time a frame leaves the screen: the next frame's time, and for the last frame the clip's end."""
+    return self.timeOf(index + 1) if index + 1 < self.count else self.duration
+
   def indexAt(self, time):
     """The frame on screen at a time: the last one that starts at or before it."""
     if self.isConstant:
@@ -95,51 +111,34 @@ class FrameTimes:
     return bisect.bisect_right(self.timestamps, offset) - 1
 
   def seekPoint(self, index):
-    """A container time between the frame and the one before it, so a seek there starts output at the frame; None for
-    the first frame, which needs no seek."""
-    if index == 0:
+    """The container time to seek to before decoding towards a frame, or None to decode from the start. It is the
+    time of the keyframe before the one the frame is decoded from: a demuxer lands near the time asked for, not on
+    it, and landing a keyframe early only costs decoding, while landing late loses the frame."""
+    earlier = bisect.bisect_right(self.keyframes, self.timestamps[index]) - 2
+    if earlier < 0:
       return None
-    middle = Fraction(self.timestamps[index] + self.timestamps[index - 1], 2)
-    return middle * self.timeBase - self.containerStart
+    first = min(self.keyframes[0], self.timestamps[0])
+    if (self.keyframes[earlier] - first) * self.timeBase < seekMargin:
+      return None
+    return self.keyframes[earlier] * self.timeBase - self.containerStart
+
+  def packed(self):
+    return {"timestamps": list(self.timestamps), "keyframes": list(self.keyframes), "isConstant": self.isConstant,
+      **{name: str(getattr(self, name)) for name in ("timeBase", "frameRate", "duration", "containerStart")}}
+
+  @classmethod
+  def unpacked(cls, packed):
+    return cls(tuple(packed["timestamps"]), Fraction(packed["timeBase"]), Fraction(packed["frameRate"]),
+      packed["isConstant"], Fraction(packed["duration"]), Fraction(packed["containerStart"]), tuple(packed["keyframes"]))
 
 
-@dataclasses.dataclass(frozen=True)
-class Measurement:
-  facts: MediaFacts
-  frameTimes: FrameTimes | None
-
-
-def stampOf(path):
-  """(size, modified time as UTC text to the nanosecond) of a file."""
-  status = os.stat(path)
-  seconds, nanoseconds = divmod(status.st_mtime_ns, 10 ** 9)
-  moment = datetime.datetime.fromtimestamp(seconds, datetime.timezone.utc)
-  return status.st_size, f"{moment:%Y-%m-%dT%H:%M:%S}.{nanoseconds:09d}Z"
-
-
-def hashOf(path):
-  digest = hashlib.sha256()
-  with open(path, "rb") as mediaFile:
-    while block := mediaFile.read(1 << 20):
-      digest.update(block)
-  return digest.hexdigest()
-
-
-def identityOf(path):
-  size, modified = stampOf(path)
-  identity = Identity(sha256=hashOf(path), size=size, modified=modified)
-  if stampOf(path) != (size, modified):
-    raise MediaError(f"{path} changed while it was being read")
-  return identity
-
-
-def rotationOf(stream):
+def rotationOf(path, stream):
   rotations = [sideData["rotation"] for sideData in stream.get("side_data_list", ()) if "rotation" in sideData]
   if len(rotations) > 1:
-    raise MediaError(f"the video stream carries {len(rotations)} rotations")
+    raise MediaError(f"the video of {path} carries {len(rotations)} rotations")
   rotation = rotations[0] if rotations else 0
   if rotation != int(rotation) or rotation % 90 != 0:
-    raise MediaError(f"the video stream is rotated by {rotation} degrees; only quarter turns are handled")
+    raise MediaError(f"the video of {path} is rotated by {rotation} degrees; only quarter turns are handled")
   return int(rotation) % 360
 
 
@@ -149,20 +148,31 @@ def sampleAspectRatioOf(stream):
   return Fraction(numerator, denominator) if numerator else Fraction(1)
 
 
-def frameTimesOf(tools, path):
-  """The frame times of a file's one video stream, from the timestamp of every packet."""
-  output, _ = tools.runFFprobe(["-v", "error", "-select_streams", "V", "-show_entries",
-    "stream=time_base,r_frame_rate:format=start_time:packet=pts,duration", "-of", "json", path])
-  report = json.loads(output)
-  if len(report["streams"]) != 1:
-    raise MediaError(f"{path} has {len(report['streams'])} video streams where one was expected")
+def decodedTimestamps(tools, path, stream):
+  """The timestamp of every frame a decode of the stream puts out, in the order they come out."""
+  # The metadata filter prints a frame only when it carries an entry, so each is given one first. It prints to
+  # standard output: ffmpeg builds its filters anew when a stream's size or colour changes on the way, and a file
+  # named here would be started again there, keeping only the frames after the last change.
+  printed, _ = tools.runFFmpeg(["-copyts", "-i", path, "-map", f"0:{stream}", "-vf",
+    "metadata=mode=add:key=shown:value=1,metadata=mode=print:file=-", "-f", "null", "-"])
+  return [int(timestamp) for timestamp in printedFrame.findall(printed.decode("ascii"))]
+
+
+def frameTimesFrom(path, report, decoded):
+  """Frame times from ffprobe's report of a stream's packets and the timestamps a decode put out."""
   timeBase, nominalRate = (Fraction(report["streams"][0][key]) for key in ("time_base", "r_frame_rate"))
-  if any("pts" not in packet for packet in report["packets"]):
-    raise MediaError(f"the video stream of {path} has a frame without a timestamp")
-  packets = sorted((packet["pts"], packet.get("duration")) for packet in report["packets"])
-  timestamps = tuple(timestamp for timestamp, _ in packets)
-  if not timestamps or len(set(timestamps)) != len(timestamps):
-    raise MediaError(f"the video stream of {path} has no frames, or two frames with one timestamp")
+  if not decoded:
+    raise MediaError(f"the video stream of {path} decodes to no frames")
+  for earlier, later in zip(decoded, decoded[1:]):
+    if later <= earlier:
+      raise MediaError(f"the video stream of {path} puts out a frame with the timestamp {later} after one with "
+        f"{earlier}; every frame needs a timestamp of its own, later than the one before")
+  timestamps = tuple(decoded)
+  # A packet's presentation time, and where the container gives none (AVI) its decoding time, which is no later.
+  packets = [(packet.get("pts", packet.get("dts")), packet) for packet in report["packets"]]
+  keyframes = tuple(sorted({time for time, packet in packets if time is not None and packet["flags"].startswith("K")}))
+  if not keyframes:
+    raise MediaError(f"the video stream of {path} has no keyframe a decode could start from")
   ticksPerFrame = 1 / (nominalRate * timeBase)
   # Matroska rounds timestamps to its time base, so a constant rate shows as timestamps within one tick of the grid.
   isConstant = all(abs(timestamp - timestamps[0] - index * ticksPerFrame) < 1
@@ -170,22 +180,51 @@ def frameTimesOf(tools, path):
   if isConstant:
     duration = len(timestamps) / nominalRate
   else:
-    lastTimestamp, lastDuration = packets[-1]
-    if not lastDuration:
+    lastDurations = [packet.get("duration") for time, packet in packets if time == timestamps[-1]]
+    if len(lastDurations) != 1 or not lastDurations[0]:
       raise MediaError(f"the last frame of {path} has no duration, so the length of its variable-rate video is unknown")
-    duration = (lastTimestamp + lastDuration - timestamps[0]) * timeBase
+    duration = (timestamps[-1] + lastDurations[0] - timestamps[0]) * timeBase
   # A container without a start time is one ffmpeg seeks in from zero.
   containerStart = Fraction(Decimal(report["format"].get("start_time", "0")))
   return FrameTimes(timestamps, timeBase, nominalRate if isConstant else len(timestamps) / duration, isConstant,
-    duration, containerStart)
+    duration, containerStart, keyframes)
+
+
+def frameTimesOf(tools, path, stream):
+  """The frame times of a video stream, measured: its packets from ffprobe and one whole decode."""
+  output, _ = tools.runFFprobe(["-select_streams", str(stream), "-show_entries",
+    "stream=time_base,r_frame_rate:format=start_time:packet=pts,dts,duration,flags", "-of", "json", path])
+  return frameTimesFrom(path, json.loads(output), decodedTimestamps(tools, path, stream))
+
+
+def measuredBy(tools):
+  """What decides the frame times read from a content beside the content itself; the cache keeps them under both."""
+  return f"ffmpeg {tools.version}, frame rule {frameRule}"
+
+
+def knownFrameTimes(tools, path, sha256, stream):
+  """The frame times of a stream of a file whose content is known, measured once on this machine and then kept in
+  its media cache under the content's hash."""
+  kept = tools.cache.frameTimes(sha256, stream, measuredBy(tools))
+  if kept is not None:
+    return FrameTimes.unpacked(kept)
+  frameTimes = frameTimesOf(tools, path, stream)
+  tools.cache.storeFrameTimes(sha256, stream, measuredBy(tools), frameTimes.packed())
+  return frameTimes
+
+
+def frameTimesOfFile(tools, path, stream=0):
+  """The frame times of a file this server made itself (a rendered piece, a joined cut)."""
+  return knownFrameTimes(tools, path, tools.cache.contentOf(path)[0], stream)
 
 
 def measureVideo(tools, path, stream):
-  """The stream's facts, refused for the kinds of video nothing here handles yet, with what was found."""
+  """The stream's facts and frame times, refused for the kinds of video nothing here handles yet, with what was
+  found."""
   fieldOrder = stream.get("field_order", "unknown")
   if fieldOrder in interlacedFieldOrders:
     raise MediaError(f"{path} is interlaced (field order {fieldOrder}); interlaced video is not handled")
-  bitDepth = tools.bitDepthOf(stream["pix_fmt"])
+  bitDepth, _ = tools.pixelFormat(stream["pix_fmt"])
   if bitDepth != 8:
     raise MediaError(f"{path} has {bitDepth}-bit video (pixel format {stream['pix_fmt']}); only 8-bit video is handled")
   # ffprobe leaves a colour tag out when the file does not carry it.
@@ -193,48 +232,74 @@ def measureVideo(tools, path, stream):
     primaries=stream.get("color_primaries", "unknown"), transfer=stream.get("color_transfer", "unknown"))
   if colour.transfer in highDynamicRangeTransfers:
     raise MediaError(f"{path} is high dynamic range video (transfer {colour.transfer}); it is not handled")
-  frameTimes = frameTimesOf(tools, path)
-  facts = VideoFacts(codec=stream["codec_name"], width=stream["width"], height=stream["height"],
+  frameTimes = frameTimesOf(tools, path, stream["index"])
+  facts = VideoFacts(stream=stream["index"], codec=stream["codec_name"], width=stream["width"], height=stream["height"],
     pixelFormat=stream["pix_fmt"], bitDepth=bitDepth, colour=colour, sampleAspectRatio=sampleAspectRatioOf(stream),
-    rotation=rotationOf(stream), fieldOrder=fieldOrder, frameRate=frameTimes.frameRate,
+    rotation=rotationOf(path, stream), fieldOrder=fieldOrder, frameRate=frameTimes.frameRate,
     constantFrameRate=frameTimes.isConstant, frameCount=frameTimes.count,
     startTime=frameTimes.timestamps[0] * frameTimes.timeBase, duration=frameTimes.duration)
+  try:
+    sourceColour.colourOf(tools, facts)
+  except MediaError as error:
+    raise MediaError(f"{path} is refused: {error}") from error
   return facts, frameTimes
 
 
 def measureAudio(tools, path, stream):
   """Start and length are those of the decoded sound: packets also carry an encoder's priming and padding."""
   selection = ["-copyts", "-i", path, "-map", f"0:{stream['index']}"]
-  _, errors = tools.runFFmpeg(["-v", "info", "-nostats", *selection, "-af", "ashowinfo", "-frames:a", "1", "-f", "null",
-    "-"])
-  firstFrames = firstShownSample.findall(errors)
+  _, report = tools.runFFmpeg([*selection, "-af", "ashowinfo", "-frames:a", "1", "-f", "null", "-"], withReport=True)
+  firstFrames = firstShownSample.findall(report)
   if len(firstFrames) != 1:
     raise MediaError(f"the audio stream of {path} decoded to {len(firstFrames)} first frames")
   channels, sampleRate = stream["channels"], int(stream["sample_rate"])
-  byteCount = tools.countFFmpegOutput(["-v", "error", *selection, "-f", "s16le", "-"])
-  return AudioFacts(codec=stream["codec_name"], sampleRate=sampleRate, channels=channels,
+  byteCount = tools.countFFmpegOutput([*selection, "-f", "s16le", "-"])
+  return AudioFacts(stream=stream["index"], codec=stream["codec_name"], sampleRate=sampleRate, channels=channels,
     channelLayout=stream.get("channel_layout", "unknown"), startTime=Fraction(int(firstFrames[0]), sampleRate),
     duration=Fraction(byteCount, 2 * channels * sampleRate))
 
 
-def onlyStream(streams, kind, path):
-  if len(streams) > 1:
-    found = ", ".join(f"stream {stream['index']} {stream['codec_name']}" for stream in streams)
-    raise MediaError(f"{path} has {len(streams)} {kind} streams ({found}); a source has at most one")
-  return streams[0] if streams else None
+def described(streams):
+  return ", ".join(f"stream {stream['index']} {stream['codec_name']}"
+    + (f" \"{stream['tags']['title']}\"" if stream.get("tags", {}).get("title") else "") for stream in streams)
 
 
-def measure(tools, path):
+def chosenStream(streams, kind, chosen, path):
+  """The stream of a kind a source uses: the only one, or the one named by its number in the file. A file with
+  several is refused until one is named; none is ever picked for the caller."""
+  ofKind = [stream for stream in streams if stream["codec_type"] == kind]
+  if chosen is None:
+    if len(ofKind) > 1:
+      raise MediaError(f"{path} has {len(ofKind)} {kind} streams ({described(ofKind)}); name the one to use as "
+        f"{kind}Stream")
+    return ofKind[0] if ofKind else None
+  named = [stream for stream in ofKind if stream["index"] == chosen]
+  if not named:
+    raise MediaError(f"{path} has no {kind} stream {chosen}; its {kind} streams are: {described(ofKind) or 'none'}")
+  return named[0]
+
+
+def measure(tools, path, videoStream=None, audioStream=None, soundOnly=False):
+  """Measures a file and remembers its content and frame times in this machine's media cache. soundOnly leaves the
+  picture of a file out, for a song."""
   if not os.path.isfile(path):
     raise MediaError(f"{path} is not a file")
-  output, _ = tools.runFFprobe(["-v", "error", "-show_format", "-show_streams", "-of", "json", path])
+  stamp = stampOf(path)
+  output, _ = tools.runFFprobe(["-show_format", "-show_streams", "-of", "json", path])
   report = json.loads(output)
   streams = [stream for stream in report["streams"] if not stream["disposition"]["attached_pic"]]
-  video = onlyStream([stream for stream in streams if stream["codec_type"] == "video"], "video", path)
-  audio = onlyStream([stream for stream in streams if stream["codec_type"] == "audio"], "audio", path)
+  video = None if soundOnly else chosenStream(streams, "video", videoStream, path)
+  audio = chosenStream(streams, "audio", audioStream, path)
   if video is None and audio is None:
-    raise MediaError(f"{path} has neither a video nor an audio stream")
+    raise MediaError(f"{path} has no audio" if soundOnly else f"{path} has neither a video nor an audio stream")
   videoFacts, frameTimes = measureVideo(tools, path, video) if video else (None, None)
-  facts = MediaFacts(identity=identityOf(path), container=report["format"]["format_name"], video=videoFacts,
-    audio=measureAudio(tools, path, audio) if audio else None)
-  return Measurement(facts, frameTimes)
+  audioFacts = measureAudio(tools, path, audio) if audio else None
+  sha256 = hashOf(path)
+  # The file is read several times over; the stamp taken before the first read and after the last spans them all.
+  if stampOf(path) != stamp:
+    raise MediaError(f"{path} changed while it was being read")
+  tools.cache.remember(path, stamp, sha256)
+  if frameTimes is not None:
+    tools.cache.storeFrameTimes(sha256, videoFacts.stream, measuredBy(tools), frameTimes.packed())
+  return MediaFacts(identity=Identity(sha256=sha256, size=stamp[0]), container=report["format"]["format_name"],
+    video=videoFacts, audio=audioFacts)

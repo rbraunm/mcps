@@ -2,7 +2,7 @@
 same rendered pieces a preview is joined from, so what a picture shows is what the render shows."""
 import os
 
-from videoEdit import sourceProbe
+from videoEdit import sourceColour, sourceProbe
 from videoEdit.cutRender import CutRenderer, Profile, draftEncoding, finalEncoding, renderSize
 from videoEdit.exactTime import formatMilliseconds, formatTime
 from videoEdit.projectFiles import ProjectError, derivedFolder, reviewFolder
@@ -45,7 +45,8 @@ def cutTiles(renderer, frames, tileWidth):
   needed = list(dict.fromkeys(holding.values()))
   rendered, _ = renderer.rendered(needed, profile)
   clips = {piece: Clip(f"the cut's frames {piece.first} to {piece.end - 1}", pieceFile,
-    sourceProbe.frameTimesOf(renderer.tools, pieceFile), None) for piece, pieceFile in rendered}
+    sourceProbe.frameTimesOfFile(renderer.tools, pieceFile), None, 0, sourceColour.outputColour(*size))
+    for piece, pieceFile in rendered}
   return [Tile(clips[holding[frame]], frame - holding[frame].first, size, frameLabels(timeline, holding[frame], frame))
     for frame in frames]
 

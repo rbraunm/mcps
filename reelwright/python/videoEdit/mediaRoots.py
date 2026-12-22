@@ -3,19 +3,18 @@ any one machine: the root "project" is the project's own folder, and every other
 a folder in a file kept outside git."""
 import json
 import os
-import re
 from pathlib import Path, PurePosixPath
 from typing import Self
 
 from pydantic import model_validator
 
 from videoEdit.mediaTools import SettingError
-from videoEdit.projectFiles import ProjectError
+from videoEdit.projectFiles import (ProjectError, isPlainName, lockedFile, plainNameRule, readText, requirePlainName,
+  writeText)
 from videoEdit.strictModel import StrictModel
 
 mediaRootsFileVariable = "mediaRootsFile"
 projectRoot = "project"
-rootName = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
 class MediaReference(StrictModel):
@@ -24,8 +23,8 @@ class MediaReference(StrictModel):
 
   @model_validator(mode="after")
   def pathStaysUnderItsRoot(self) -> Self:
-    if not rootName.match(self.root):
-      raise ValueError(f"a media root's name is letters, digits, dots, hyphens and underscores, got {self.root!r}")
+    if not isPlainName(self.root):
+      raise ValueError(f"a media root's name is {plainNameRule}, got {self.root!r}")
     parts = PurePosixPath(self.path).parts
     if not parts or "\\" in self.path or PurePosixPath(self.path).is_absolute() or ".." in parts or ":" in parts[0]:
       raise ValueError(f"a media path is relative to its root, with forward slashes and no '..', got {self.path!r}")
@@ -41,14 +40,13 @@ class MediaRoots:
 
   def folders(self):
     try:
-      with open(self.path, encoding="utf-8") as rootsFile:
-        folders = json.load(rootsFile)
+      folders = json.loads(readText(self.path))
     except (OSError, ValueError) as error:
       raise SettingError(f"the media roots file {self.path} cannot be read: {error}") from error
-    if not isinstance(folders, dict) or not all(isinstance(folder, str) and os.path.isabs(folder) and rootName.match(name)
+    if not isinstance(folders, dict) or not all(isinstance(folder, str) and os.path.isabs(folder) and isPlainName(name)
         and name != projectRoot for name, folder in folders.items()):
-      raise SettingError(f"the media roots file {self.path} must hold one JSON object of root names (letters, digits, "
-        f"dots, hyphens, underscores; not \"{projectRoot}\") to full folder paths")
+      raise SettingError(f"the media roots file {self.path} must hold one JSON object of root names ({plainNameRule}; "
+        f"not \"{projectRoot}\") to full folder paths")
     return folders
 
   def folderOf(self, projectFolder, root):
@@ -76,16 +74,14 @@ class MediaRoots:
     return MediaReference(root=name, path=filePath.relative_to(folder).as_posix())
 
   def setRoot(self, name, folder):
-    if not rootName.match(name) or name == projectRoot:
-      raise ProjectError(f"a media root's name is letters, digits, dots, hyphens and underscores, and not "
-        f"\"{projectRoot}\", got {name!r}")
+    requirePlainName(name, "a media root's name")
+    if name == projectRoot:
+      raise ProjectError(f"a media root cannot be named \"{projectRoot}\", which names the project's own folder")
     if not os.path.isabs(folder) or not os.path.isdir(folder):
       raise ProjectError(f"a media root maps to an existing folder given by its full path, got {folder!r}")
-    folders = {**self.folders(), name: os.path.normpath(folder)}
-    partial = f"{self.path}.partial"
-    with open(partial, "w", encoding="utf-8", newline="\n") as rootsFile:
-      rootsFile.write(json.dumps(dict(sorted(folders.items())), indent=2, ensure_ascii=False) + "\n")
-    os.replace(partial, self.path)
+    with lockedFile(f"{self.path}.lock", self.path):
+      folders = {**self.folders(), name: os.path.normpath(folder)}
+      writeText(self.path, json.dumps(dict(sorted(folders.items())), indent=2, ensure_ascii=False) + "\n")
     return folders
 
 

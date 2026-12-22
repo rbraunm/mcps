@@ -8,7 +8,7 @@ from fractions import Fraction
 
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError
-from videoEdit.projectFiles import ProjectError, reviewFolder
+from videoEdit.projectFiles import ProjectError, reviewFolder, unfinished
 from videoEdit.songMap import verifiedSong
 
 labelLaneHeight = 36
@@ -23,7 +23,8 @@ sectionColour = "0xffd000"
 labelSpacing = 90
 tickSteps = [Fraction(1, 2), Fraction(1), Fraction(2), Fraction(5), Fraction(10), Fraction(15), Fraction(30),
   Fraction(60)]
-shownSamples = re.compile(r"\[Parsed_ashowinfo_(\d+) @ [^\]]+\] n:\d+ pts:(-?\d+) .* nb_samples:(\d+) ")
+shownSamples = re.compile(
+  r"\[Parsed_ashowinfo_([0-9]+) @ [^\]]+\] \[info\] n:[0-9]+ pts:(-?[0-9]+) .* nb_samples:([0-9]+) ")
 
 
 def columnOf(time, rowStart, rowEnd, width):
@@ -80,10 +81,10 @@ def rowChain(tools, song, number, rowStart, rowEnd, width, sampleRate, textFolde
   return f"[row{number}in]{','.join(filters)}[row{number}]", markers, (firstSample, lastSample)
 
 
-def checkShownSamples(errors, sampleRanges):
+def checkShownSamples(report, sampleRanges):
   """Raises unless ffmpeg's ashowinfo lines say that each row drew exactly the samples of its stretch."""
   drawn = {}
-  for number, timestamp, count in shownSamples.findall(errors):
+  for number, timestamp, count in shownSamples.findall(report):
     first, total = drawn.get(int(number), (int(timestamp), 0))
     drawn[int(number)] = (first, total + int(count))
   measured = [drawn[number] for number in sorted(drawn)]
@@ -93,7 +94,7 @@ def checkShownSamples(errors, sampleRanges):
 
 
 def songStrip(tools, roots, projectFolder, start, end, width, rows):
-  song, path = verifiedSong(roots, projectFolder)
+  song, path = verifiedSong(tools, roots, projectFolder)
   stripStart, stripEnd = Fraction(0) if start is None else start, song.duration if end is None else end
   if not 0 <= stripStart < stripEnd <= song.duration:
     raise ProjectError(f"the stretch {formatTime(stripStart)} to {formatTime(stripEnd)} is not inside the song, which "
@@ -113,12 +114,15 @@ def songStrip(tools, roots, projectFolder, start, end, width, rows):
       sampleRanges.append(samples)
       described.append({"row": number, "start": formatTime(rowStart), "end": formatTime(rowEnd),
         "markers": [{"kind": kind, "time": formatTime(time), "x": column} for kind, time, column in markers]})
-    split = "[0:a:0]" + (f"asplit={rows}" if rows > 1 else "anull") + "".join(f"[row{number}in]" for number in range(rows))
+    # Samples are numbered from the first one decoded, which is the song's time 0 whatever its start in the file.
+    split = f"[0:{song.measured.audio.stream}]asetpts=N/SR/TB," + (f"asplit={rows}" if rows > 1 else "anull") + "".join(
+      f"[row{number}in]" for number in range(rows))
     stack = "".join(f"[row{number}]" for number in range(rows)) + (
       f"vstack=inputs={rows}[picture]" if rows > 1 else "null[picture]")
-    _, errors = tools.runFFmpeg(["-v", "info", "-nostats", "-i", path, "-filter_complex",
-      ";".join([split, *chains, stack]), "-map", "[picture]", "-frames:v", "1", "-y", picture])
-  checkShownSamples(errors, sampleRanges)
+    with unfinished(picture) as partial:
+      _, report = tools.runFFmpeg(["-i", path, "-filter_complex", ";".join([split, *chains, stack]), "-map",
+        "[picture]", "-frames:v", "1", "-y", partial], withReport=True)
+      checkShownSamples(report, sampleRanges)
   rowHeight = labelLaneHeight + waveformHeight + markerLaneHeight
   return {"file": picture, "width": width, "height": rows * rowHeight, "rowHeight": rowHeight,
     "lanes": {"labels": [0, labelLaneHeight], "waveform": [labelLaneHeight, labelLaneHeight + waveformHeight],

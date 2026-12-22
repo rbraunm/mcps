@@ -9,8 +9,10 @@ import anyio
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from syntheticMedia import identityOfPicture, makeClickTrack, makeFaultyClip, projectWith, standardSources, tools
-from videoEdit.mediaTools import MediaTools, SettingError, ffmpegFolderVariable, toolsFromEnvironment
+from syntheticMedia import (identityOfPicture, makeClickTrack, makeFaultyClip, newCache, projectWith, readPicture,
+  runFFmpeg, standardSources, tools)
+from videoEdit import songPictures
+from videoEdit.mediaTools import MediaTools, SettingError, ffmpegFolderVariable, machineFolder, toolsFromEnvironment
 
 ffmpegFolder = os.path.dirname(tools.ffmpeg)
 settingNames = (ffmpegFolderVariable, "mediaRootsFile", "LOCALAPPDATA")
@@ -19,22 +21,31 @@ settingNames = (ffmpegFolderVariable, "mediaRootsFile", "LOCALAPPDATA")
 class SettingTests(unittest.TestCase):
   def testTheFFmpegFolderVariableIsRequired(self):
     with self.assertRaises(SettingError) as raised:
-      toolsFromEnvironment({"WINDIR": os.environ["WINDIR"]})
+      toolsFromEnvironment({"WINDIR": os.environ["WINDIR"]}, newCache())
     self.assertEqual(str(raised.exception), "the ffmpegFolder environment variable must name the folder holding "
       "ffmpeg.exe and ffprobe.exe")
 
   def testAFolderWithoutTheProgramsIsRefused(self):
     with tempfile.TemporaryDirectory() as empty:
       with self.assertRaises(SettingError) as raised:
-        toolsFromEnvironment({ffmpegFolderVariable: empty, "WINDIR": os.environ["WINDIR"]})
+        toolsFromEnvironment({ffmpegFolderVariable: empty, "WINDIR": os.environ["WINDIR"]}, newCache())
       self.assertEqual(str(raised.exception), "ffmpegFolder must name the folder holding ffmpeg.exe and ffprobe.exe; "
         f"{os.path.join(empty, 'ffmpeg.exe')} does not exist")
 
   def testAMissingLabelFontIsRefused(self):
     with tempfile.TemporaryDirectory() as empty:
       with self.assertRaises(SettingError) as raised:
-        MediaTools(ffmpegFolder, empty)
+        MediaTools(ffmpegFolder, empty, newCache())
       self.assertEqual(str(raised.exception), f"the label font {os.path.join(empty, 'consola.ttf')} does not exist")
+
+  def testTheMachinesOwnFolderLiesUnderItsLocalApplicationData(self):
+    self.assertEqual(machineFolder({"LOCALAPPDATA": "C:\\Users\\editor\\AppData\\Local"}),
+      "C:\\Users\\editor\\AppData\\Local\\reelwright")
+    for environment in ({}, {"LOCALAPPDATA": ""}, {"LOCALAPPDATA": "AppData"}):
+      with self.assertRaises(SettingError) as raised:
+        machineFolder(environment)
+      self.assertEqual(str(raised.exception), "LOCALAPPDATA is not set, so the folder for this machine's log and "
+        "media cache cannot be found")
 
 
 class ServerProcessTests(unittest.TestCase):
@@ -81,6 +92,11 @@ class ServerProcessTests(unittest.TestCase):
       "environment variable must name, by its full path, the file that maps this machine's media roots to folders"))
     self.assertEqual(os.listdir(self.machine.name), ["mediaRoots.json"])
 
+  def testTheServerStopsAtStartupWithoutLocalApplicationData(self):
+    del self.environment["LOCALAPPDATA"]
+    self.assertEqual(self.startupFailure(), (1, "", "the reelwright MCP server cannot start: LOCALAPPDATA is not "
+      "set, so the folder for this machine's log and media cache cannot be found"))
+
   def testTheToolsAreServedAndWorkThroughTheProtocol(self):
     with projectWith("plain.mp4", "ntsc.mp4", "tone.wav") as project:
       async def work(session):
@@ -99,7 +115,7 @@ class ServerProcessTests(unittest.TestCase):
         return names, found, everything, grabbed, refused
       names, found, everything, grabbed, refused = self.withServer(work)
       self.assertEqual(names, ["addTake", "addTrack", "analyseSource", "annotateSource", "checkTimeline",
-        "compareSourceFrames", "createTimeline", "cutContactSheet", "cutFrameStrip", "cutPointStrip", "grabCutFrame",
+        "compareSourceFrames", "createProject", "createTimeline", "cutContactSheet", "cutFrameStrip", "cutPointStrip", "grabCutFrame",
         "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "logSource", "mapSong", "markTake",
         "measureSourceSync", "moveShot", "placeShot", "previewCut", "removeShot", "removeTrack", "renderCut",
         "setActiveTake", "setMediaRoot", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
@@ -117,6 +133,7 @@ class ServerProcessTests(unittest.TestCase):
       self.assertEqual(identityOfPicture(picture["file"]), (1, 15))
       self.assertEqual((refused.is_error, refused.content[0].text), (True, "Error executing tool grabSourceFrame: a time "
         "is text holding seconds as a decimal or a fraction, such as \"12.5\" or \"1001/30000\", got '0:05'"))
+      self.assertEqual(sorted(os.listdir(os.path.join(self.machine.name, "reelwright"))), ["logs", "mediaCache.sqlite3"])
       logged = os.listdir(os.path.join(self.machine.name, "reelwright", "logs"))
       self.assertEqual(len(logged), 1)
       with open(os.path.join(self.machine.name, "reelwright", "logs", logged[0]), encoding="utf-8") as log:
@@ -157,9 +174,9 @@ class ServerProcessTests(unittest.TestCase):
         {"root": "standard", "path": "ntsc.mp4"}])
       found = json.loads(analysed.content[0].text)
       self.assertEqual((found["frameCount"], found["blackRuns"], found["frozenRuns"]), (120,
-        [{"first": 20, "last": 27, "frames": 8, "start": "2/3", "end": "0.9"}],
-        [{"first": 20, "last": 27, "frames": 8, "start": "2/3", "end": "0.9"},
-        {"first": 40, "last": 47, "frames": 8, "start": "4/3", "end": "47/30"}]))
+        [{"first": 20, "last": 27, "frames": 8, "start": "2/3", "end": "14/15"}],
+        [{"first": 20, "last": 27, "frames": 8, "start": "2/3", "end": "14/15"},
+        {"first": 40, "last": 47, "frames": 8, "start": "4/3", "end": "1.6"}]))
       self.assertEqual(([(change["frame"], change["time"]) for change in found["shotChanges"]],
         [(spike["frame"], spike["time"], spike["returns"]) for spike in found["spikes"]]),
         ([(20, "2/3"), (28, "14/15"), (80, "8/3")], [(60, "2", True), (100, "10/3", False)]))
@@ -199,7 +216,66 @@ class ServerProcessTests(unittest.TestCase):
         {"kind": "bar", "time": "4", "x": 400}, {"kind": "bar", "time": "5.5", "x": 550},
         {"kind": "bar", "time": "7", "x": 700}, {"kind": "bar", "time": "9", "x": 900},
         {"kind": "section", "time": "0", "x": 0}])
-      self.assertTrue(os.path.isfile(drawn["file"]))
+      picture = readPicture(drawn["file"])
+      self.assertEqual((picture[0], picture[1]), (1000, drawn["rowHeight"]))
+      # The labels are compared with the same texts drawn here from their literals: the section's name at its
+      # line, and the time labels the strip's own step of one second gives.
+      font = tools.labelFont.replace("\\", "/").replace(":", "\\:")
+      lane, size = songPictures.labelLaneHeight, songPictures.labelFontSize
+      texts = [(3, 2, "intro", "0xffd000")] + [(100 * second + 2, lane - size - 3, f"{second}s", "0x909090")
+        for second in range(10)]
+      expected = runFFmpeg(["-f", "lavfi", "-i", f"color=black:s=1000x{lane}", "-vf", "format=rgb24,"
+        + f"drawbox=x=0:y=0:w=1:h={lane}:color=0xffd000:t=fill," + ",".join(f"drawtext=fontfile='{font}':text='{text}':"
+        f"x={x}:y={y}:fontsize={size}:fontcolor={colour}" for x, y, text, colour in texts), "-frames:v", "1", "-f",
+        "rawvideo", "-pix_fmt", "rgb24", "-"])
+      self.assertEqual(picture[2][:1000 * lane * 3], expected)
+      self.assertGreater(sum(expected), 100000)
+
+  def testTwoChangesOfOneFileSentTogetherAreBothKeptEveryTime(self):
+    with projectWith() as project:
+      song = makeClickTrack(os.path.join(project, "song.wav"), 48000, 20, [0.5 + 0.5 * beat for beat in range(39)],
+        set(range(2, 39, 4)))
+
+      async def work(session):
+        await session.call_tool("mapSong", {"projectFolder": project, "file": song, "beatsPerBar": 4})
+        outcomes = []
+        for attempt in range(25):
+          results = {}
+
+          async def call(tool, arguments):
+            results[tool] = await session.call_tool(tool, {"projectFolder": project, **arguments})
+          async with anyio.create_task_group() as group:
+            group.start_soon(call, "setSongSections", {"sections": [{"name": f"part{attempt}", "start": "0",
+              "end": "4"}]})
+            group.start_soon(call, "setSongLyrics", {"lyrics": [{"start": "5", "end": "6", "text": f"line {attempt}"}]})
+          with open(os.path.join(project, "song.json"), encoding="utf-8") as songFile:
+            written = json.load(songFile)
+          outcomes.append((sorted(tool for tool, result in results.items() if result.is_error),
+            written["sections"][0]["name"], written["lyrics"][0]["text"]))
+        return outcomes
+      self.assertEqual(self.withServer(work), [([], f"part{attempt}", f"line {attempt}") for attempt in range(25)])
+      self.assertEqual(sorted(os.listdir(project)), ["locks", "media", "reelwright.json", "song.json", "song.wav"])
+
+  def testAFolderIsAProjectOnlyOnceCreateProjectHasMarkedIt(self):
+    with tempfile.TemporaryDirectory() as holder:
+      folder = os.path.join(holder, "video")
+
+      async def work(session):
+        unmarked = await session.call_tool("listSources", {"projectFolder": holder})
+        created = await session.call_tool("createProject", {"projectFolder": folder})
+        listed = await session.call_tool("listSources", {"projectFolder": folder})
+        again = await session.call_tool("createProject", {"projectFolder": folder})
+        return unmarked, created, listed, again
+      unmarked, created, listed, again = self.withServer(work)
+      self.assertEqual((unmarked.is_error, unmarked.content[0].text), (True, f"Error executing tool listSources: {holder} "
+        "is not a reelwright project: it holds no reelwright.json; createProject makes a folder a project"))
+      self.assertEqual(os.listdir(holder), ["video"])
+      self.assertEqual((json.loads(created.content[0].text), listed.structured_content),
+        ({"projectFolder": folder, "marker": "reelwright.json"}, {"result": []}))
+      with open(os.path.join(folder, "reelwright.json"), encoding="utf-8") as marker:
+        self.assertEqual(json.load(marker), {"format": 1})
+      self.assertEqual((again.is_error, again.content[0].text), (True, "Error executing tool createProject: "
+        f"{folder} is already a reelwright project"))
 
   def testAProjectFolderThatDoesNotExistIsRefused(self):
     missing = os.path.join(self.machine.name, "absent")

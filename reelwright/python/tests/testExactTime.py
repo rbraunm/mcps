@@ -27,6 +27,13 @@ class ParseTimeTests(unittest.TestCase):
       with self.assertRaises(TimeError, msg=text):
         parseTime(text)
 
+  def testATrailingLineEndOrDigitsThatAreNotASCIIAreRefused(self):
+    for text in ("12.5\n", "12\n", "1/2\n", "\u0661\u0662", "\uff11/\uff12", "1.\u0665"):
+      with self.assertRaises(TimeError) as raised:
+        parseTime(text)
+      self.assertEqual(str(raised.exception), "a time is text holding seconds as a decimal or a fraction, such as "
+        f"\"12.5\" or \"1001/30000\", got {text!r}")
+
 
 class FormatTimeTests(unittest.TestCase):
   def testATimeWithAnExactDecimalIsWrittenAsOne(self):

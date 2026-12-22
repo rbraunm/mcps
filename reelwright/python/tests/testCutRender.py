@@ -1,11 +1,12 @@
 import os
 import shutil
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
 from syntheticMedia import (frameHeight, frameWidth, identitiesOfVideo, identityOfPicture, loggedProject, makeClickTrack,
   roots, runFFmpeg, soundOf, standardSources, tools)
-from videoEdit import cutRender, cutReview, songMap, sourceLibrary, sourceProbe
+from videoEdit import cutRender, cutReview, mediaCache, songMap, sourceLibrary, sourceProbe
 from videoEdit import timelineEdits as edits
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
@@ -67,7 +68,7 @@ class FrameRuleTests(CutTestCase):
     self.assertEqual((os.path.basename(result["file"]), result["firstFrame"], result["lastFrame"]), ("main.40-59.mp4", 40, 59))
 
   def testTheJoinedFileHasTheTimelinesRateAndEveryFrameOnItsOwnTime(self):
-    times = sourceProbe.frameTimesOf(tools, self.render()["file"])
+    times = sourceProbe.frameTimesOf(tools, self.render()["file"], 0)
     self.assertEqual((times.frameRate, times.isConstant, times.count, times.duration),
       (Fraction(30), True, 109, Fraction(109, 30)))
 
@@ -75,7 +76,7 @@ class FrameRuleTests(CutTestCase):
     with loggedProject(roots, ntsc="ntsc.mp4", plain="plain.mp4")[0] as project:
       build(project, [("V1", 0, 20, "ntsc", "10010/30000", "1"), ("V1", 20, 20, "plain", "1", "1")], "30000/1001")
       result = cutReview.renderCut(type(self.context)(tools, roots, project), "main", None, None, None)
-      times = sourceProbe.frameTimesOf(tools, result["file"])
+      times = sourceProbe.frameTimesOf(tools, result["file"], 0)
       self.assertEqual((times.frameRate, times.isConstant, times.count), (Fraction(30000, 1001), True, 40))
       self.assertEqual(identitiesOfVideo(result["file"]), [(2, 10 + k) for k in range(20)]
         + [(1, (30 + k * 1001 // 1000)) for k in range(20)])
@@ -97,9 +98,9 @@ class ProofTests(CutTestCase):
     renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
     piece = [found for found in renderer.stretchPieces(0, 109) if found.entry and found.entry.shot == 2][0]
     target, command, check = renderer.pieceFile(piece, cutRender.Profile(None, False, cutRender.draftEncoding), False)
-    _, report = tools.runFFmpeg(command)
+    _, report = tools.runFFmpeg(command(os.path.join(self.project, "piece.mp4")), withReport=True)
     check(report)
-    frameTimes = sourceProbe.frameTimesOf(tools, self.context.sourcePath("late"))
+    frameTimes = sourceProbe.frameTimesOf(tools, self.context.sourcePath("late"), 0)
     nearest = [24 + (8 * k + 5) // 10 for k in range(30)]
     with self.assertRaises(MediaError) as raised:
       cutRender.checkShownFrames(report, frameTimes, nearest, piece)
@@ -108,10 +109,10 @@ class ProofTests(CutTestCase):
 
   def testTheSetptsFrameCounterAndFpsFilterPlaceFramesAsTheCompilerAssumes(self):
     # 24 a second into 30: slot k must take the last source frame that starts at or before k / 30.
-    frameTimes = sourceProbe.frameTimesOf(tools, self.context.sourcePath("late"))
+    frameTimes = sourceProbe.frameTimesOf(tools, self.context.sourcePath("late"), 0)
     expression = cutRender.slotExpression(frameTimes, Fraction(0), Fraction(1), Fraction(30))
     target = os.path.join(self.project, "slots.mp4")
-    tools.runFFmpeg(["-v", "error", "-copyts", "-i", self.context.sourcePath("late"), "-vf",
+    tools.runFFmpeg(["-copyts", "-i", self.context.sourcePath("late"), "-vf",
       f"setpts='{expression}',fps=30:start_time=0", "-frames:v", "20", "-c:v", "libx264", "-qp", "0", "-y", target])
     self.assertEqual(identitiesOfVideo(target), [(3, 4 * k // 5) for k in range(20)])
 
@@ -155,12 +156,14 @@ class CacheTests(CutTestCase):
     shutil.copyfile(os.path.join(standardSources(), "ntsc.mp4"), clip)
     with self.assertRaises(ProjectError) as raised:
       self.render(0, 10, previewWidth=64)
-    size, modified = sourceProbe.stampOf(clip)
-    self.assertEqual(str(raised.exception), f"{clip} is not as it was when logged as plain: it had {logged.size} bytes "
-      f"modified {logged.modified} and now has {size} bytes modified {modified}; log it again with replace")
+    self.assertEqual(str(raised.exception), f"{clip} does not hold what was logged as plain: that had the SHA-256 "
+      f"{logged.sha256} and {logged.size} bytes, and this has {mediaCache.hashOf(clip)} and {os.path.getsize(clip)} "
+      "bytes; log it again with replace")
 
-  def testTheFinalRenderChecksEachSourcesWholeContent(self):
+  def testTheFinalRenderReadsEachSourceWholeAndADraftTrustsWhatThisMachineRemembers(self):
+    # Bytes changed behind an unchanged size and modified time: only reading the file whole can tell.
     clip = os.path.join(self.project, "media", "plain.mp4")
+    logged = sourceLibrary.loadSource(self.project, "plain").measured.identity
     moment = os.stat(clip).st_mtime_ns
     with open(clip, "r+b") as media:
       media.seek(os.path.getsize(clip) - 1)
@@ -168,19 +171,39 @@ class CacheTests(CutTestCase):
       media.seek(os.path.getsize(clip) - 1)
       media.write(bytes([lastByte ^ 255]))
     os.utime(clip, ns=(moment, moment))
+    self.assertEqual(self.render(0, 10, previewWidth=64)["frames"], 10)
     with self.assertRaises(ProjectError) as raised:
       self.render()
-    self.assertEqual(str(raised.exception), f"{clip} is not the file logged as plain: its content has changed; log it "
-      "again with replace")
+    self.assertEqual(str(raised.exception), f"{clip} does not hold what was logged as plain: that had the SHA-256 "
+      f"{logged.sha256}, and the file read whole for this render has {mediaCache.hashOf(clip)}; log it again with "
+      "replace")
 
   def testARenderInterruptedHalfwayLeavesNoPieceThatLooksFinished(self):
     renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
     piece = renderer.stretchPieces(15, 45)[0]
     target, command, _ = renderer.pieceFile(piece, cutRender.Profile(None, False, cutRender.finalEncoding), False)
-    with open(command[-1], "wb") as partial:
+    folder, fileName = os.path.split(target)
+    with open(os.path.join(folder, f"{'0' * 32}.partial.{fileName}"), "wb") as partial:
       partial.write(b"half a file")
     self.assertFalse(os.path.exists(target))
     self.assertEqual(identitiesOfVideo(self.render(15, 45)["file"]), expected[15:45])
+
+  def testARenderThatFailsLeavesNothingUnderAPiecesOrARendersName(self):
+    renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
+    piece = renderer.stretchPieces(15, 45)[0]
+    profile = cutRender.Profile(None, False, ("-c:v", "noSuchEncoder"))
+    with self.assertRaises(MediaError):
+      renderer.rendered([piece], profile)
+    self.assertEqual(os.listdir(renderer.cache), [])
+
+  def testTwoRendersOfTheSamePiecesAtOnceBothFinish(self):
+    with ThreadPoolExecutor(max_workers=2) as pool:
+      rendered = list(pool.map(lambda width: self.render(0, 60, previewWidth=width)["frames"], (192, 192)))
+    self.assertEqual(rendered, [60, 60])
+    self.assertEqual(identitiesOfVideo(os.path.join(self.project, "renders", "main.preview.0-59.mp4")), expected[:60])
+    self.assertEqual(sorted(name for name in os.listdir(os.path.join(self.project, "cache", "pieces"))
+      if ".partial." in name), [])
+    self.assertEqual(os.listdir(os.path.join(self.project, "renders")), [".gitignore", "main.preview.0-59.mp4"])
 
 
 class SoundTests(unittest.TestCase):
@@ -286,7 +309,7 @@ class BurnInTests(CutTestCase):
 
   def testAPreviewIsSmallAndKeepsTheFramesShape(self):
     preview = self.render(0, 30, previewWidth=96)
-    probe = sourceProbe.measure(tools, preview["file"]).facts.video
+    probe = sourceProbe.measure(tools, preview["file"]).video
     self.assertEqual((probe.width, probe.height, probe.frameCount, os.path.basename(preview["file"])),
       (96, 54, 30, "main.preview.0-29.mp4"))
 

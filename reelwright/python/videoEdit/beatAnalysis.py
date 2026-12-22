@@ -1,6 +1,6 @@
 """Beats of a song measured with librosa on the song as ffmpeg decodes it. A beat tracker follows one pulse of the
 music; which pulse is the beat, and which beat starts the bar, is for a listener to settle, so the measurements
-that bear on both come back beside the beats."""
+that bear on both come back beside the beats. Time in a song counts from its first decoded sample."""
 from fractions import Fraction
 
 import librosa
@@ -15,6 +15,11 @@ analysisHop = 480
 framesPerSecond = analysisRate // analysisHop
 # librosa places an onset one analysis frame after the click that causes it, measured on clicks set on frame centres.
 onsetLagFrames = 1
+# A stretch is tracked inside a window this much wider at each end: the song's own sound there, and silence where
+# the song has none. Tracked alone, a stretch loses or misplaces the beat next to its ends, because the tracker has
+# no run-in there and trims weak beats off the ends of what it is given. Measured on click tracks, with the same
+# tempo either side, with another, and at the song's own start and end, three seconds make both ends exact.
+windowPadFrames = 3 * framesPerSecond
 lowBandHertz = 150
 accentReachFrames = 3
 tempoRange = (40, 240)
@@ -29,13 +34,21 @@ def gridFrame(time, what):
   return int(frame)
 
 
-def decodeMono(tools, path, startFrame, endFrame):
-  """The song's sound from one analysis frame up to another (to its end when None), as mono samples."""
+def decodeMono(tools, path, stream, duration, startFrame, endFrame):
+  """The song's sound from one analysis frame up to another (to its end when None), as mono samples at the analysis
+  rate. The sound is brought to that rate and numbered from its first sample before it is cut, so a frame is the same
+  10 ms of the song whatever rate and start time the file has."""
   cut = f"atrim=start_sample={startFrame * analysisHop}" + (
     "" if endFrame is None else f":end_sample={endFrame * analysisHop}")
-  pcm, _ = tools.runFFmpeg(["-v", "error", "-i", path, "-map", "0:a:0", "-ac", "1", "-ar", str(analysisRate), "-af",
-    cut, "-f", "f32le", "-"])
-  return numpy.frombuffer(pcm, dtype=numpy.float32)
+  pcm, _ = tools.runFFmpeg(["-i", path, "-map", f"0:{stream}", "-af", f"aresample={analysisRate},"
+    f"aformat=sample_fmts=flt:channel_layouts=mono,asetpts=N/SR/TB,{cut}", "-f", "f32le", "-"])
+  samples = numpy.frombuffer(pcm, dtype=numpy.float32)
+  wanted = (duration * analysisRate if endFrame is None else endFrame * analysisHop) - startFrame * analysisHop
+  # Resampling a whole song can end a fraction of a sample from its length at the analysis rate.
+  if abs(len(samples) - wanted) >= 1:
+    raise MediaError(f"{path} decoded to {len(samples)} samples from {formatTime(Fraction(startFrame, framesPerSecond))} "
+      f"where {formatTime(Fraction(wanted))} were expected")
+  return samples
 
 
 def tempoCandidates(envelope):
@@ -66,20 +79,36 @@ def barPhaseAccents(samples, beatFrames, beatsPerBar):
   return accents
 
 
-def analyse(tools, path, beatsPerBar, tempo, start, end):
-  """Beat times of the song from start to end (its end when None), in seconds on the 10 ms grid, with the tempo
-  they were tracked at and the evidence for tempo and bar start."""
+def analyse(tools, path, stream, duration, beatsPerBar, tempo, start, end):
+  """Beat times of the song from start up to end (its end when None), in seconds on the 10 ms grid, with the tempo
+  they were tracked at and the evidence for tempo and bar start. The tempo, when not given, and the evidence are
+  those of the stretch alone; the beats are tracked in a window wider than the stretch and those inside it kept."""
   startFrame = gridFrame(start, "the start of a tracked stretch")
   endFrame = None if end is None else gridFrame(end, "the end of a tracked stretch")
-  samples = decodeMono(tools, path, startFrame, endFrame)
+  decodedFrom = max(0, startFrame - windowPadFrames)
+  decodedTo = None if endFrame is None or (endFrame + windowPadFrames) * analysisHop >= duration * analysisRate \
+    else endFrame + windowPadFrames
+  decoded = decodeMono(tools, path, stream, duration, decodedFrom, decodedTo)
+  stretchSamples = len(decoded) - (startFrame - decodedFrom) * analysisHop if endFrame is None \
+    else (endFrame - startFrame) * analysisHop
+  lead = (windowPadFrames - (startFrame - decodedFrom)) * analysisHop
+  tail = windowPadFrames * analysisHop - (len(decoded) - (startFrame - decodedFrom) * analysisHop - stretchSamples)
+  samples = numpy.concatenate([numpy.zeros(lead, numpy.float32), decoded, numpy.zeros(tail, numpy.float32)])
   envelope = librosa.onset.onset_strength(y=samples, sr=analysisRate, hop_length=analysisHop)
-  trackedTempo, tracked = librosa.beat.beat_track(onset_envelope=envelope, sr=analysisRate, hop_length=analysisHop,
-    bpm=None if tempo is None else float(tempo))
-  beatFrames = tracked - onsetLagFrames
-  beatFrames = beatFrames[(beatFrames >= 0) & (beatFrames * analysisHop < len(samples))]
-  if len(beatFrames) < beatsPerBar:
-    raise MediaError(f"{len(beatFrames)} beats were found in {path} from {formatTime(start)}, fewer than one bar of "
+  # The stretch in the window: analysis frames windowPadFrames up to stretchEnd.
+  stretchEnd = windowPadFrames + -(-stretchSamples // analysisHop)
+  inside = envelope[windowPadFrames:stretchEnd]
+  estimated = None if tempo is not None else librosa.feature.tempo(onset_envelope=inside, sr=analysisRate,
+    hop_length=analysisHop)
+  _, tracked = librosa.beat.beat_track(onset_envelope=envelope, sr=analysisRate, hop_length=analysisHop,
+    bpm=estimated if tempo is None else float(tempo))
+  windowBeats = tracked - onsetLagFrames
+  windowBeats = windowBeats[(windowBeats >= windowPadFrames) & (windowBeats < stretchEnd)
+    & ((windowBeats - windowPadFrames) * analysisHop < stretchSamples)]
+  if len(windowBeats) < beatsPerBar:
+    raise MediaError(f"{len(windowBeats)} beats were found in {path} from {formatTime(start)}, fewer than one bar of "
       f"{beatsPerBar}")
-  usedTempo = Fraction(str(round(float(numpy.atleast_1d(trackedTempo)[0]), 2))) if tempo is None else tempo
-  return {"beats": [Fraction(startFrame + int(frame), framesPerSecond) for frame in beatFrames], "tempo": usedTempo,
-    "tempoCandidates": tempoCandidates(envelope), "barPhaseAccents": barPhaseAccents(samples, beatFrames, beatsPerBar)}
+  usedTempo = Fraction(str(round(float(numpy.atleast_1d(estimated)[0]), 2))) if tempo is None else tempo
+  return {"beats": [Fraction(startFrame - windowPadFrames + int(frame), framesPerSecond) for frame in windowBeats],
+    "tempo": usedTempo, "tempoCandidates": tempoCandidates(inside),
+    "barPhaseAccents": barPhaseAccents(samples, windowBeats, beatsPerBar)}

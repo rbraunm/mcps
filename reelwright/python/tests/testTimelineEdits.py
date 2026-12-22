@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from videoEdit import timelineEdits as edits
 from videoEdit.projectFiles import ProjectError, problemsOf
-from videoEdit.timelineModel import Timeline
+from videoEdit.timelineModel import Timeline, timelinePath
 
 
 def take(source, sourceIn="0", name="a", synced=False):
@@ -231,6 +231,26 @@ class TakeTests(unittest.TestCase):
   def testAnUnknownTakeOrShotIsRefused(self):
     self.assertEqual(refusal(lambda: edits.setActiveTake(three(), 2, "z")), "shot 2 has no take named z; it has ['a']")
     self.assertEqual(refusal(lambda: edits.setActiveTake(three(), 99, "a")), "the timeline has no shot 99")
+
+
+class NameTests(unittest.TestCase):
+  rule = ("letters, digits, dots, hyphens and underscores, starting with a letter or digit, not ending with a dot, and "
+    "not a device name of Windows such as NUL")
+
+  def testATrackNameWithALineEndOrAnotherAlphabetsDigitsIsRefused(self):
+    for name in ("V1\n", "V\u0661", "V1.", "nul"):
+      self.assertEqual(refusal(lambda: edits.addTrack(three(), name)), f"value: Value error, a track's name is "
+        f"{self.rule}, and each is used once, got {['V1', 'V2', name]}")
+
+  def testATakeNameWithALineEndIsRefused(self):
+    self.assertEqual(refusal(lambda: edits.addTake(three(), 2, edits.newTake("b\n", "b2", Fraction(0), False))),
+      f"value: Value error, a take's name is {self.rule}, got 'b\\n'")
+
+  def testATimelineNameThatCouldNotBeAFileOfItsOwnIsRefused(self):
+    for name in ("main\n", "main.", "../main", "con"):
+      with self.assertRaises(ProjectError) as raised:
+        timelinePath("C:\\video", name)
+      self.assertEqual(str(raised.exception), f"a timeline's name is {self.rule}, got {name!r}")
 
 
 class ChangeReportTests(unittest.TestCase):

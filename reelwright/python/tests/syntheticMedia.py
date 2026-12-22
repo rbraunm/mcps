@@ -13,14 +13,47 @@ import tempfile
 import wave
 import zlib
 
-from videoEdit import sourceLibrary
+from videoEdit import projectFiles, sourceLibrary
+from videoEdit.mediaCache import MediaCache
 from videoEdit.mediaRoots import MediaRoots
 from videoEdit.projectContext import ProjectContext
-from videoEdit.mediaTools import toolsFromEnvironment
+from videoEdit.mediaTools import MediaTools, toolsFromEnvironment
 
-tools = toolsFromEnvironment(os.environ)
 machineFolder = tempfile.TemporaryDirectory()
 atexit.register(machineFolder.cleanup)
+
+
+def newCache():
+  """A machine's media cache of its own, empty, in the tests' temporary folder."""
+  with tempfile.NamedTemporaryFile(suffix=".sqlite3", dir=machineFolder.name, delete=False) as file:
+    return MediaCache(file.name)
+
+
+tools = toolsFromEnvironment(os.environ, newCache())
+
+
+def newTools(**settings):
+  """Tools as on another machine: the same programs with a media cache of their own, empty."""
+  return MediaTools(os.path.dirname(tools.ffmpeg), os.path.dirname(tools.labelFont), newCache(), **settings)
+
+
+def watchedTools(seen, after=None):
+  """The tests' tools, noting in seen the program and arguments of every run they start; after(program, arguments)
+  is called when a run has ended, standing in for what another program does to a file meanwhile."""
+  class Watched(MediaTools):
+    def run(self, program, arguments, withReport):
+      seen.append((os.path.basename(program), arguments))
+      result = super().run(program, arguments, withReport)
+      if after is not None:
+        after(os.path.basename(program), arguments)
+      return result
+
+    def countFFmpegOutput(self, arguments):
+      seen.append((os.path.basename(self.ffmpeg), arguments))
+      return super().countFFmpegOutput(arguments)
+  watched = Watched.__new__(Watched)
+  watched.__dict__.update(tools.__dict__)
+  return watched
 
 
 def newRoots(**folders):
@@ -104,13 +137,41 @@ def standardSources():
       "h264_metadata=colour_primaries=9:transfer_characteristics=16:matrix_coefficients=9"])
     makeVideo(os.path.join(folder, "tagged.mp4"), 11, 10, "25", [*h264, "-color_range", "tv", "-bsf:v",
       "h264_metadata=colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1"])
+    # The last 45 frames of plain.mp4 by stream copy: the file holds the 60 packets from the keyframe before, and
+    # an edit list that says the picture starts 15 frames in.
+    runFFmpeg(["-ss", "1.5", "-i", os.path.join(folder, "plain.mp4"), "-c", "copy", os.path.join(folder, "trimmed.mp4")])
+    # A transport stream without its first ten packets, so that it starts between keyframes.
+    makeVideo(os.path.join(folder, "whole.ts"), 12, 60, "30", h264)
+    runFFmpeg(["-i", os.path.join(folder, "whole.ts"), "-c", "copy", "-bsf:v", "noise=drop=lt(n\\,10)",
+      os.path.join(folder, "midGroup.ts")])
+    runFFmpeg(["-display_rotation", "45", "-i", os.path.join(folder, "plain.mp4"), "-c", "copy", "-an",
+      os.path.join(folder, "tilted.mp4")])
+    # One picture and two sounds, as a game capture has: the game at 48 kHz and a microphone at 44.1 kHz.
+    runFFmpeg(["-i", os.path.join(folder, "plain.mp4"), "-f", "lavfi", "-i",
+      "sine=frequency=880:sample_rate=44100:duration=2", "-map", "0:v", "-map", "0:a", "-map", "1:a", "-c:v", "copy",
+      "-c:a", "aac", "-metadata:s:a:0", "title=game", "-metadata:s:a:1", "title=microphone",
+      os.path.join(folder, "twoSounds.mkv")])
+    damage(os.path.join(folder, "plain.mp4"), os.path.join(folder, "damaged.mp4"))
     standardFolder = folder
   return standardFolder
+
+
+def damage(source, target):
+  """Copies an MP4 with 600 bytes a third of the way into its media data overwritten."""
+  with open(source, "rb") as intact:
+    content = bytearray(intact.read())
+  mediaData = content.find(b"mdat")
+  first = mediaData + int.from_bytes(content[mediaData - 4:mediaData], "big") // 3
+  for offset in range(first, first + 600):
+    content[offset] = (content[offset] * 7 + 13) & 255
+  with open(target, "wb") as damaged:
+    damaged.write(content)
 
 
 def projectWith(*fileNames):
   """A new project folder holding copies of the named standard sources in its media folder."""
   project = tempfile.TemporaryDirectory()
+  projectFiles.createProject(project.name)
   os.makedirs(os.path.join(project.name, "media"))
   for fileName in fileNames:
     shutil.copyfile(os.path.join(standardSources(), fileName), os.path.join(project.name, "media", fileName))
@@ -186,6 +247,15 @@ def identityIn(picture, left, top, width, height, vertical=False, reverse=False)
 def identityOfPicture(path):
   picture = readPicture(path)
   return identityIn(picture, 0, 0, picture[0], picture[1])
+
+
+def identityThroughFFmpeg(path):
+  """identityOfPicture for a picture of the standard frame size, with ffmpeg reading the PNG: for tests that look at
+  hundreds of pictures, which readPicture's own decoder, kept simple to be trusted, is too slow for."""
+  pixels = runFFmpeg(["-i", path, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+  if len(pixels) != frameWidth * frameHeight * 3:
+    raise ValueError(f"{path} is not {frameWidth} by {frameHeight}")
+  return identityIn((frameWidth, frameHeight, pixels), 0, 0, frameWidth, frameHeight)
 
 
 def makeClickTrack(path, sampleRate, seconds, beatTimes, accentedBeats):
