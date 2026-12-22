@@ -6,6 +6,7 @@ project's own folder, never a pile of trimmed clips:
 
 - **Source clips are only read.** Nothing here cuts, trims or re-encodes a clip as an editing step.
 - **The cut is a timeline.** Shots on tracks, each naming a source and the exact place in it, on the song's time.
+  Tracks are layers: a shot has an opacity, a blend mode and a transform, and what changes over time is keyframed.
   A compiler turns the timeline into ffmpeg commands; every render and every picture of the cut is made from the
   original clips again, and only what an edit touched is made anew.
 - **The project is a folder**, usually a git repository. Its files are plain JSON, so git is the undo history and
@@ -21,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -52,6 +53,11 @@ project's own folder, never a pile of trimmed clips:
 | `copyTimeline` | Writes a timeline again under another name, for trying another cut beside it |
 | `listTimelines` | The project's timelines with their settings, tracks, shot counts and lengths |
 | `addTrack`, `removeTrack` | Adds an empty track above the others; removes an empty one |
+| `moveTrack` | Puts a track at another place among the layers |
+| `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
+| `setKeyframe`, `removeKeyframe`, `clearKeyframes` | A keyframed value of a shot (opacity and its transform) or of a track (opacity): set a keyframe, remove one, or make the value a number that never changes |
+| `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
+| `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
 | `setSongStart` | Sets the timeline frame on which the song's first sample plays |
 | `placeShot` | Puts a new shot on a track: on free frames, over what is there, or inserted with everything after it moved |
 | `trimShot` | Moves one edge of a shot: alone, rippling what follows, or rolling the cut against its neighbour |
@@ -64,12 +70,14 @@ project's own folder, never a pile of trimmed clips:
 | `setShotSpeed` | Plays a shot's source faster or slower in the same frames, by a speed or by the source time to end on |
 | `addTake`, `setActiveTake`, `markTake`, `removeTake` | A shot's alternates: add one, choose which shows, record a verdict, take one off |
 | `listShots` | The timeline as it stands, or the shots starting in a stretch of it, with what each shot's active take shows |
-| `checkTimeline` | Measures the cut or a stretch of it: gaps, hidden shots, source and media problems, flagged frames, cuts against beats and bars, reuse, shot lengths, conform |
+| `checkTimeline` | Measures the cut or a stretch of it: gaps, hidden and layered shots, shots that reach no pixel, source and media problems, flagged frames, cuts against beats and bars, reuse, shot lengths, conform |
 | `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG |
 | `cutFrameStrip` | A frame of the cut with the frames before and after it, in one labelled row |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
 | `cutPointSheet` | Every cut of a stretch as a row of frames, the cuts running down the middle |
 | `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number |
+| `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
+| `shotMotionStrip` | A shot at frames spread over its length, with the frame's outline drawn on its untransformed picture |
 | `previewCut` | A small draft of the cut with the song, the shot number and timecode burned into every frame |
 | `renderCut` | The cut at the timeline's size and final quality, with the song |
 | `pruneCache` | Removes from the render cache what no timeline is joined from any more, and what a stopped process left half made |
@@ -81,7 +89,7 @@ project's own folder, never a pile of trimmed clips:
 | `reelwright.json` | The marker that makes the folder a project: `{"format": 1}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats` and `bars`, or null while the beats are not mapped), `sections` and `lyrics` |
-| `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot` and its tracks of shots |
+| `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot` and its tracks of shots, each track and shot with its layer settings |
 | `review/` | Pictures made for review |
 | `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch |
 | `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/` |
@@ -269,8 +277,12 @@ The assumption can be wrong for a file that carries no tag: a small clip made wi
 as (45, 216, 68) where the source had (32, 192, 64). The tags a clip carries are in its library entry, `unknown`
 where it carries none.
 
-A render is limited range in the matrix of its own frame size by the same rule, and every source is converted to
-that. **Every piece of a render states one whole colour description**: that matrix and range, and the primaries
+A render is limited range in the matrix of its own frame size by the same rule. **Layers are laid on one another
+in R'G'B' at full range**: each source is converted to that from the matrix and range the rule gives it, and the
+finished frame once from R'G'B' to the render's matrix at limited range, both with the scaler told to work each
+pixel's colour out from that pixel's own samples and to round. So one rule decides what every source's numbers
+mean on the way in and what the render's mean on the way out, and blending happens between them on the levels a
+still or a screen holds, not on light. **Every piece of a render states one whole colour description**: that matrix and range, and the primaries
 and transfer curve of the same standard (BT.709 for both in a BT.709 render, SMPTE 170M for both in a BT.601 one),
 so the joined stream carries one description, and one sequence parameter set, from its first frame to its last,
 whatever its sources state. Primaries and transfer curves are not converted: a source tagged with others than the
@@ -372,10 +384,15 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
 ```json
 {
   "frameRate": "24", "width": 1920, "height": 1080, "songStart": -744, "nextShot": 8,
-  "tracks": [{"name": "V1", "entries": [
+  "tracks": [{"name": "V1", "opacity": "1", "blend": "normal", "entries": [
     {"shot": 3, "start": 122, "length": 60, "speed": "1.6",
       "takes": [{"name": "a", "source": "sc", "synced": false, "sourceIn": "7/240", "rejected": false, "note": ""}],
-      "active": "a"}
+      "active": "a",
+      "opacity": [{"frame": 0, "value": "0", "interpolation": "easeOut", "bezier": null},
+        {"frame": 12, "value": "1", "interpolation": "linear", "bezier": null}],
+      "blend": null,
+      "transform": {"positionX": "0", "positionY": "0", "scale": "1.04", "rotation": "0", "anchorX": "0",
+        "anchorY": "0", "cropLeft": "0", "cropTop": "0", "cropRight": "0", "cropBottom": "0"}}
   ]}]
 }
 ```
@@ -386,8 +403,9 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
 - **Shots.** A shot is a slot of whole frames on a track (`start`, `length`) filled from its active take. Shots are
   numbered once, from `nextShot`, and keep their number for life, through every move, trim and swap of takes; the
   later half of a split is a new shot. A track's shots are in order and do not overlap.
-- **Tracks.** Tracks are listed from the bottom. Where shots of several tracks cover a frame, the shot on the later
-  track shows, whole. Frames no shot covers are black in a render, and `checkTimeline` lists them as gaps.
+- **Tracks.** Tracks are layers, listed from the bottom. Where shots of several tracks cover a frame, they are laid
+  on one another from the bottom (see "Layers"). Frames no shot covers are black in a render, and `checkTimeline`
+  lists them as gaps.
 - **The song.** `songStart` is the timeline frame on which the song's first sample plays, negative when the cut
   starts inside the song. The cut's sound is the song from there.
 - **The frame rule.** Frame k of a shot shows the source frame on screen at `sourceIn + k * speed / frameRate`.
@@ -395,17 +413,26 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
   frame rate and of a varying one, so it is also how a clip of another rate is conformed: a 24 a second clip on a
   30 a second timeline shows every fourth frame twice. `sourceIn` is an exact time, not a frame number: at a speed
   other than 1 it decides which source frames the shot's frames land on.
-- **Size.** A source of another size or shape is scaled to fit inside the frame, keeping its shape, centred on
-  black. A rotated clip and a clip of non-square pixels are shown at display shape.
+- **Size.** A source of another size or shape is scaled to fit inside the frame, keeping its shape, centred: its
+  fitted picture has an even width and height, so the centre falls between whole pixels. Outside its picture a
+  layer is transparent, so the lowest one stands on black and an upper one shows what is below. A rotated clip and
+  a clip of non-square pixels are shown at display shape.
+- **Stills.** A logged still (a PNG, a JPEG: a source of one frame without sound) fills a shot of any length. Its
+  one frame is on screen at every time from 0 on, so the frame rule holds as it stands: every frame of the shot
+  shows that frame, whatever the take's `sourceIn`, which a trim or a split moves as for any clip and which changes
+  nothing. **Speed means nothing for a still, so a still's shot plays at speed 1** and any other is refused, as is
+  a synced take. A still of more than 8 bits a channel is refused at logging, as such video is.
 
 ### Takes
 
-A shot holds one or more takes: alternates for the same slot. Each take names a logged video source and its own
-place in it; the slot and the speed belong to the shot. So every take fills the same frames, and making another
+A shot holds one or more takes: alternates for the same slot. Each take names a logged source with a picture, a
+clip or a still, and its own place in it; the slot, the speed, the opacity, the blend mode and the transform belong
+to the shot. So every take fills the same frames, and making another
 take active moves nothing on the timeline. A take's out-point is not stored: it follows from its in-point, the
 slot's length and the speed. An edit that moves a shot's first frame while its picture stays put (a trim or roll of
-its head, a split) moves every take's `sourceIn` by the same source time, so each alternate goes on showing the same
-picture on the same frame. `markTake` records a verdict on a take, rejected or not, with a note; a rejected take
+its head, a split) moves every take's `sourceIn` by the same source time, and the shot's keyframes, which count
+from its first frame, the other way, so each alternate goes on showing the same picture, placed and faded the
+same, on the same frame. `markTake` records a verdict on a take, rejected or not, with a note; a rejected take
 stays on the shot and cannot be the active one.
 
 A take has its place in one of two ways:
@@ -447,13 +474,196 @@ project now has is refused at every use.
 Measured only on synthetic sound: noise, clicks and stretches of them. How strengths and leads fall for recorded
 music played back in a room is not known yet.
 
+## Layers
+
+Tracks are layers from the bottom, and a frame is built from the bottom up, starting from opaque black. Everything
+is worked out per pixel and per channel in **R'G'B' at full range, 8 bits a channel, with alpha**: the levels as
+they are stored, not light, so `multiply` and `screen` do to two pictures what they do in an editing program.
+
+A layer on a frame is a shot that covers it. It brings:
+
+- **Its picture's own alpha**: 255 inside the picture of a source without an alpha channel, the source's own where
+  it has one (a PNG, a clip with alpha), and 0 outside the picture, where the source is of another shape than the
+  frame or its transform has moved it.
+- **Its opacity level**, a whole number from 0 to 255: the track's opacity times the shot's on that frame, times
+  255, rounded to the nearest whole number. The layer's alpha on a pixel is its own alpha times that level, the
+  product divided by 255 and rounded down.
+- **Its blend mode**: the shot's own, or its track's where the shot names none.
+
+With `b` the level of the stack below, `s` the layer's level, `m` what the blend mode makes of the two (for
+`normal`, `s`) and `a` the layer's alpha, the stack with the layer on it is
+
+    round((b * (255 - a) + m * a) / 255)
+
+so alpha 0 leaves the stack as it was and alpha 255 puts the blend in its place. The lowest layer blends with the
+black the stack starts from, which `checkTimeline` names when its mode is not `normal`.
+
+**A layer hides everything below it** on a frame when it is laid on with `normal`, its opacity level is 255, its
+source has no alpha channel and its picture covers every pixel of the frame. What is hidden is not rendered and
+need not be renderable: a broken take under such a layer stops nothing. Nothing else hides: a layer at level 254,
+one moved by a pixel, or one whose pixel format holds alpha (a palette PNG's does, whatever its pixels) lets the
+layers below be rendered under it.
+
+`moveTrack` changes the order of the layers. `addTrack` adds one on top.
+
+### Blend modes
+
+Each mode is one of the modes of ffmpeg's `blend` filter that give, for all 65536 pairs of levels, exactly the
+whole number a formula states; the tests hold every one to its formula over every pair. `b` is the level below and
+`s` the layer's; a division drops its remainder; "held" means brought into 0 to 255.
+
+| Mode | Result |
+|---|---|
+| `normal` | `s` |
+| `add` | `min(255, b + s)` |
+| `average` | `(b + s) / 2` |
+| `multiply` | `b * s / 255` |
+| `screen` | `255 - (255 - b) * (255 - s) / 255` |
+| `overlay` | below 128 of `b`: `2 * (b * s / 255)`; else `255 - 2 * ((255 - b) * (255 - s) / 255)` |
+| `hardLight` | below 128 of `s`: `2 * (b * s / 255)`; else `255 - 2 * ((255 - b) * (255 - s) / 255)` |
+| `softLight` | `b * b / 255 + 2 * (s * (b * (255 - b) / 255) / 255)`, held |
+| `darken`, `lighten` | `min(b, s)`, `max(b, s)` |
+| `difference` | the distance between `b` and `s` |
+| `exclusion` | `b + s - 2 * b * s / 255` |
+| `subtract` | `max(0, b - s)` |
+| `divide` | 255 for `s` = 0; else `min(255, 255 * b / s)` |
+| `burn` | 0 for `s` = 0; else `max(0, 255 - 256 * (255 - b) / s)` |
+| `dodge` | 255 for `s` = 255; else `min(255, 256 * b / (255 - s))` |
+| `vividLight` | below 128 of `s`: `burn` with `2 * s` for `s`; else `dodge` with `2 * (s - 128)` for `s` |
+| `linearLight` | below 128 of `b`: `b + 2 * s - 255`; else `b + 2 * s - 256`; held |
+| `pinLight` | below 128 of `s`: `min(b, 2 * s)`; else `max(b, 2 * (s - 128))` |
+| `hardMix` | 0 while `b + s` is below 255, else 255 |
+| `reflect` | 255 for `s` = 255; else `min(255, b * b / (255 - s))` |
+| `glow` | 255 for `b` = 255; else `min(255, s * s / (255 - b))` |
+| `heat` | 0 for `b` = 0; else `255 - min(255, (255 - s) * (255 - s) / b)` |
+| `freeze` | 0 for `s` = 0; else `255 - min(255, (255 - b) * (255 - b) / s)` |
+| `negation` | 255 less the distance between `b + s` and 255 |
+| `phoenix` | `min(b, s) - max(b, s) + 255` |
+| `extremity` | the distance between `b + s` and 255 |
+| `grainMerge`, `grainExtract` | `b + s - 128`, `128 + b - s`, held |
+| `multiply128` | `(b - 128) * s / 32 + 128` with its fraction cut off, held |
+| `softDifference` | for `b` above `s`: `(b - s) * 255 / (255 - s)`; else 0 for `s` = 0, else `(s - b) * 255 / s` |
+| `geometric` | the square root of `b * s`, rounded to the nearest whole number |
+| `harmonic` | 0 for `b` = `s` = 0; else `2 * b * s / (b + s)` |
+| `hardOverlay` | 255 for `b` = 255; above 128 of `b`: `min(255, 255 * s / (510 - 2 * b))`; else `min(255, 2 * b * s / 255)` |
+| `and`, `or`, `xor` | the two levels' bits combined so |
+
+ffmpeg's formulas are not symmetric and not all the same way round, so each mode is fed so that it means what its
+name means elsewhere: `overlay` goes by the level below and `hardLight` by the layer's; `burn`, `dodge`,
+`vividLight` and `linearLight` take the layer as ffmpeg's first input, the others the stack. Three of ffmpeg's
+modes are left out: `bleach` and `stain`, whose results wrap around below 0, and `interpolate`, which is worked
+out with a cosine in single precision that another build of ffmpeg may round another way.
+
+### Keyframes
+
+**Every value that can change over time is a keyframed value**, and there is one mechanism for all of them
+(`keyframes.py`): a shot's opacity and the ten values of its transform, a track's opacity, and whatever later
+gets one. A keyframed value is
+
+- a number, as text (`"0.5"`, `"1/3"`), which it then is on every frame; or
+- a list of keyframes in order of their frames, each `{"frame", "value", "interpolation", "bezier"}`.
+
+A keyframe's `frame` is a whole frame of the timeline's rate, **counted from the first frame of what owns the
+value**: from the shot's first frame for a shot's values (0 is its first frame), from the timeline's frame 0 for a
+track's. It may lie before or after the owner's own frames, as a trim leaves it: such a keyframe shapes the value
+inside the shot and is itself never reached. Before the first keyframe the value is the first one's; from the last
+one on, the last one's.
+
+`interpolation` says how the value leaves that keyframe for the next. Between a keyframe on frame f0 with value
+v0 and the next on f1 with v1, the value on frame f is `v0 + (v1 - v0) * e(x)` with `x = (f - f0) / (f1 - f0)`,
+worked out in exact fractions:
+
+| Interpolation | e(x) |
+|---|---|
+| `hold` | 0: the value stays until the next keyframe's own frame |
+| `linear` | x |
+| `easeIn` | x * x |
+| `easeOut` | 1 - (1 - x) * (1 - x) |
+| `easeInOut` | x * x * (3 - 2 * x) |
+| `bezier` | the cubic Bezier curve from (0, 0) to (1, 1) through the control points (x1, y1) and (x2, y2) that `bezier` holds as `[x1, y1, x2, y2]`, each from 0 to 1: the curve's y at the parameter t whose x is x. t is found by halving the range from 0 to 1 thirty-two times and taking the lower end, so it is the largest multiple of 2^-32 whose x does not pass x |
+
+Every e runs from 0 to 1 without leaving that range, so a value never leaves the range between two keyframes (no
+overshoot), and a limit that holds for the keyframes (an opacity from 0 to 1, a scale above 0) holds on every
+frame. The last keyframe's interpolation is used once a later keyframe is set.
+
+`setKeyframe` sets one keyframe, in place of the one on its frame or as one more. **Set on a value that was a
+number, it makes that one keyframe the whole value**: the number is gone, so a change over time needs a keyframe
+where it starts as well as where it ends. `removeKeyframe` takes one off, `clearKeyframes` makes the value a number
+again, and is also how a value that does not change is set. `readValueCurve` returns a value's keyframes and its
+exact value on every frame of a stretch, as fractions and as decimals.
+
+An edit that moves a shot's first frame while its picture stays (a trim or roll of its head, the later half of a
+split) moves the shot's keyframes the other way, so every frame keeps its values. A move of the whole shot takes
+its keyframes along. A track's keyframes stay on their timeline frames whatever moves.
+
+To ffmpeg a keyframed value goes as the numbers it has on the frames of a piece, picked **by each frame's time**,
+never by a count of frames: ffmpeg's filters do not agree on where a count starts (`blend` and `overlay` count
+the first frame as 1, `geq` as 0), and all agree on time.
+
+### Transforms
+
+A shot's `transform` places its picture. The numbers are **pixels of the timeline's frame, x to the right and y
+down**. The picture is first fitted inside the frame, centred; that is the shot without a transform.
+
+| Value | Is | Without a transform |
+|---|---|---|
+| `anchorX`, `anchorY` | the anchor: a point of the fitted picture, counted from the picture's centre | 0, 0: the centre |
+| `scale` | the factor by which the picture is scaled about its anchor, from 1/64 to 64. **Scale 1 is the fitted picture**, whatever the source's own size | 1 |
+| `rotation` | degrees by which the picture is turned about its anchor, clockwise | 0 |
+| `positionX`, `positionY` | how far the anchor is moved from where it lay | 0, 0 |
+| `cropLeft`, `cropTop`, `cropRight`, `cropBottom` | pixels of the fitted picture taken off that side, before scaling and turning | 0 |
+
+So a point of the fitted picture at `q` in the frame, with the anchor at `A`, is shown at
+`A + position + turned(scale * (q - A))`. All ten are keyframed values.
+
+**A shot whose transform values all hold "without a transform", on every keyframe, is not resampled**: its source
+is scaled to its fitted size once by ffmpeg's bicubic scaler and placed on whole pixels. Any other shot is
+resampled, on all of its frames, by one stated rule:
+
+- The source is scaled once, by the same scaler, to the size the fitted picture has **at the largest value among
+  the shot's scale keyframes**, so that no frame of the shot enlarges it further and a push-in on a still larger
+  than the frame is drawn from the still's own pixels. A picture that would be larger than 16384 pixels a side is
+  refused when the scale is set.
+- Every pixel of the frame takes **the bilinear mean of the four pixels of that picture around the point the
+  transform maps the pixel's centre back to**, rounded to the nearest level. On whole pixels that is a copy; half a
+  pixel across, the mean of two neighbours.
+- Beyond an edge of the picture, or of what crop leaves of it, the colour at the edge goes on and **the alpha
+  falls to 0 over one pixel of that picture**: an edge on whole pixels is sharp, one between pixels soft. Colour
+  and alpha are sampled apart (the alpha is not premultiplied), so a source whose transparent pixels hold another
+  colour than their neighbours shows a little of it in its own soft edges.
+
+The place is worked out in exact fractions for a picture that is not turned or is turned by whole quarter turns,
+and the tests hold every pixel of every frame of a keyframed move to it. For any other angle the cosine and sine
+are binary fractions, and a level may round the other way: the tests allow one level there. Frames where a shot
+scaled up elsewhere is small are drawn from the larger picture by the same bilinear rule, without a filter for the
+reduction; a shot that goes from 1 to 4 shows that as shimmer at its small end.
+
+A frame on which a resampled shot's transform happens to be none shows the pixels of a shot without a transform,
+as long as its largest scale is 1.
+
+`animateFraming` writes a push-in, a pull-out or a pan as ordinary keyframes: two each of `scale`, `positionX` and
+`positionY`, so that the frame shows one framing on one frame of the shot and another on a later one. A framing is
+`[left, top, width]`, a rectangle of the frame as the shot lies in it without a transform, its height following
+from the frame's shape: `[0, 0, 1920]` is all of a 1920 wide frame, `[480, 270, 960]` its middle at twice the size.
+Scale and position then move by the interpolation given, so every point of the picture moves on a straight line.
+
+A draft or a picture at a smaller width places everything as the full size does, at its own scale.
+
+**What resampling costs.** ffmpeg has one filter that samples a picture between pixels at a place worked out from
+a frame's time, `geq`, and it works an expression out for every pixel. Measured at 1920 by 1080 on 24 threads: a
+clip alone renders at 51 ms a frame and two clips with the upper at half opacity at 91 ms; a still pushed in, which
+covers the frame, at 490 ms a frame, and a picture that moves or turns inside the frame at 1.0 to 1.1 s. At a
+preview's 640 pixels the same are 60 to 180 ms. `perspective`, which is some twenty times as fast, knows no time,
+only a count of frames, and is not used.
+
 ## Editing
 
 Each editing tool is one read, change and write of the timeline file under its lock. The changed timeline is
 checked whole before it is written, and **an edit may not leave a take, active or not, without a source frame for
-each of its shot's frames**: the source must be logged, be video, and hold the range the frame rule asks of it. An
-edit that fails any of this is refused with the reason, and the file stays byte for byte as it was. Stills and
-sound-only sources are not placed on a timeline.
+each of its shot's frames**: the source must be logged, have a picture, and hold the range the frame rule asks of
+it (a still holds any), and the shot's largest scale must leave its picture within 16384 pixels a side. An edit
+that fails any of this is refused with the reason, and the file stays byte for byte as it was. A source of sound
+alone is not placed on a timeline.
 
 ### A take that no longer fits
 
@@ -469,8 +679,9 @@ the shot can be repaired without losing its number or its other takes: make anot
 one, slip it, trim the shot until it fits, or log the clip again.
 
 An edit returns what it changed by shot number: `added` and `removed` shots as they are or were, and `changed` shots
-with the value before and after of only the fields that differ, plus `tracks` and `songStart` when the edit changed
-them, and `brokenTakes`. `placeShot` also returns the new shot's number as `shot`, and `splitShot` the later half's
+with the value before and after of only the fields that differ (a keyframed value as its number or its
+keyframes), plus `tracks` (each with its opacity and blend mode) and `songStart` when the edit changed them, and
+`brokenTakes`. `placeShot` also returns the new shot's number as `shot`, and `splitShot` the later half's
 as `newShot`.
 
 | Tool | Operation |
@@ -486,6 +697,10 @@ as `newShot`.
 | `setShotSpeed` | Sets a shot's speed, or fits the active take from its `sourceIn` to a `sourceOut`; each take's first picture stays |
 | `addTake`, `setActiveTake`, `markTake`, `removeTake` | Alternates. The active take cannot be removed or rejected |
 | `setSongStart` | Moves the song against the timeline; shots stay on their frames and synced takes show another stretch |
+| `moveTrack` | Puts a track at `position` among the layers, 0 being the bottom |
+| `setBlendMode` | Sets the blend mode of a track or of a shot; a shot's `null` means its track's |
+| `setKeyframe`, `removeKeyframe`, `clearKeyframes` | Edit a keyframed value of a shot or a track, named by `value`; see "Keyframes" |
+| `animateFraming` | Replaces a shot's scale and position keyframes by those of a move from one framing to another; the shot's rotation must be 0 and its anchor not keyframed |
 
 `ripple` on `placeShot`, `trimShot` and `removeShot` is `track` (the shot's own track moves) or `all` (every track
 moves). The new shot of `placeShot` takes the next number before any shot the edit splits off.
@@ -509,13 +724,17 @@ there, and the cuts, gaps and flagged frames inside it.
 | Finding | Is |
 |---|---|
 | `gaps` | Runs of frames no shot covers |
-| `hidden` | Shots, or parts of them, under a shot of a later track: the frames, and the shot on top |
-| `sourceProblems` | Takes, active or not, that cannot fill their shot: the source is not logged, is not video, or lacks frames for part of the shot; a synced take without an offset that holds for this song |
+| `hidden` | Shots, or parts of them, under a shot of a later track that hides everything below it (see "Layers"): the frames, and that shot |
+| `layered` | The stretches where more than one layer reaches the screen: the shots from the bottom, and the blend mode of each |
+| `unseen` | Shots on frames where nothing of them can reach a pixel though nothing hides them, by `why`: `opacity` (the level is 0), `crop` (nothing is left of the picture), `outsideFrame` (the transform puts the picture wholly outside the frame, to within a pixel); `wholeShot` says whether that holds for every frame of the shot |
+| `blendedOntoBlack` | Stretches whose lowest layer has another blend mode than `normal`, and so blends with black |
+| `keyframesOutsideTheirShot` | Keyframes on frames before a shot's first or after its last |
+| `sourceProblems` | Takes, active or not, that cannot fill their shot: the source is not logged, has no picture, or lacks frames for part of the shot; a still at another speed than 1 or synced; a picture scaled past 16384 pixels a side; a synced take without an offset that holds for this song |
 | `mediaProblems` | Sources, and the song, whose file is missing on this machine or holds other content than was logged: what a render would stop at |
-| `flaggedFrames` | What `analyseSource` marked (black, frozen, spike, shotChange) among the source frames an active take shows **on screen**, with those `sourceFrames` and the `cutFrames` of the timeline that show them. Frames under a shot of a later track are not looked at: a run is cut to the part of it that shows, and a wholly hidden shot has nothing flagged. A black or frozen run, or a single odd frame, that the shot's speed steps over is left out; a change of picture is seen on the first frame after it |
-| `sourcesNotAnalysed` | Sources on screen with no analysis, of which nothing can be flagged |
+| `flaggedFrames` | What `analyseSource` marked (black, frozen, spike, shotChange) among the source frames an active take shows **on screen**, with those `sourceFrames` and the `cutFrames` of the timeline that show them. Frames hidden under a shot of a later track are not looked at: a run is cut to the part of it that shows, and a wholly hidden shot has nothing flagged. A black or frozen run, or a single odd frame, that the shot's speed steps over is left out; a change of picture is seen on the first frame after it |
+| `sourcesNotAnalysed` | Clips on screen with no analysis, of which nothing can be flagged; a still has one frame and nothing to analyse |
 | `outsideUsableRanges` | Shots whose frames, on screen or hidden, show source time outside every usable range annotated on their clip |
-| `cuts` | Every change of what shows, with its time in the song and, where the song has a beat map, its distance from the nearest beat and the nearest bar start, in seconds and in frames, positive when the cut comes after; `isNearestFrame` is true when no frame starts nearer. Of two equally near beats the earlier is named |
+| `cuts` | Every frame on which a layer that reaches the screen starts or one that reached it ends, with the shots on screen before and after it from the bottom (`from`, `to`), its time in the song and, where the song has a beat map, its distance from the nearest beat and the nearest bar start, in seconds and in frames, positive when the cut comes after; `isNearestFrame` is true when no frame starts nearer. Of two equally near beats the earlier is named |
 | `reuse` | Sources shown by more than one shot of the whole cut, on screen or hidden, and the pairs of shots that show source frames in common, with how many. The frames themselves are compared: two shots that step through one stretch of a clip on different frames share none |
 | `shotLengths` | The shortest and the longest length with their shots, and the median |
 | `conform` | Per used source, how it differs from the timeline: frame rate, a varying rate, picture size, shape, pixel shape, rotation, which the render makes up for; and primaries or a transfer curve tagged otherwise than the render states, which nothing converts |
@@ -532,22 +751,38 @@ frame), and continues the same way.
 
 ## Rendering
 
-A stretch of the cut is rendered as **pieces**: each piece is the frames over which one shot, or nothing, is what
-shows, made by one ffmpeg command and kept in the cache under a key that is the hash of everything that decides its
-pixels: the source's SHA-256 and video stream, the source time it starts at, speed, frame count, frame rate, frame
-size, colour description, encoding, what is burned in and the font it is drawn with, the compiler's version and
-ffmpeg's version. A piece that is in the cache is not rendered again. An edit changes the keys of the pieces it
-touched and of no others: after a slip, one shot is rendered; after a move of a shot that shows the same pictures,
-none. Four pieces at final quality are rendered at once, or eight drafts. Pieces with the same pixels are one file.
+A stretch of the cut is rendered as **pieces**: each piece is the frames over which the same layers reach the
+screen (one shot, several laid on one another, or none), made by one ffmpeg command and kept in the cache under a
+key that is the hash of everything that decides its pixels: per layer the source's SHA-256 and video stream, the
+source time it starts at and the speed (neither for a still), its blend mode, its opacity level on every frame of
+the piece, and for a resampled shot the ten values of its transform on every frame of the piece and its largest
+scale; and frame count, frame rate, frame size, colour description, encoding, what is burned in and the font it is
+drawn with, the compiler's version and ffmpeg's version. A piece that is in the cache is not rendered again. An
+edit changes the keys of the pieces it touched and of no others: after a slip, one shot is rendered; after a move
+of a shot that shows the same pictures, none; **after a change of a keyframe, the pieces on whose frames a value
+changed**, since the key holds the values and not the keyframes (a keyframe that leaves every frame's value as it
+was renders nothing; one that raises a shot's largest scale renders all of that shot's pieces). Four pieces at
+final quality are rendered at once, or eight drafts. Pieces with the same pixels are one file.
+
+A piece ends wherever the layers that reach the screen change: where a shot starts or ends, and where a layer
+begins or ceases to hide what is below it, as on the frame a fade-in reaches full opacity.
+
+Each layer of a piece is a chain of its own: its source's frames put on the piece's frames by the frame rule,
+turned into R'G'B' with alpha at its fitted size, placed (or resampled by its transform) in a frame-sized picture
+that is transparent elsewhere, and given its opacity. The chains are laid onto black from the bottom, each by its
+blend mode and alpha, and the result is turned once into the render's colours. Every chain is brought to the
+timeline's frame rate and time base before two meet: ffmpeg's filters of several inputs pair frames by time, and
+streams that count time differently would give frames too many or too few.
 
 Everything a render needs is checked before its first piece is made: every source it shows, the song's file, and
 room in the frame for what is burned in.
 
 Three things are proven at every render, and a render that fails one leaves no file under its name:
 
-- **Every frame of every piece is the source frame the frame rule names, with the pixels it was logged with.**
-  ffmpeg reports a checksum of every frame it puts out, before scaling; each must be the checksum the frame that
-  belongs there had in the whole decode at logging.
+- **Every frame of every layer of every piece is the source frame the frame rule names, with the pixels it was
+  logged with.** ffmpeg reports a checksum of every frame each layer's chain puts out, before anything is done to
+  its pixels; each must be the checksum the frame that belongs there had in the whole decode at logging. A still's
+  one frame is proven once a piece and then held.
 - **Every frame of the joined cut is on its own time.** Pieces are joined without re-encoding. Each piece's length
   is stated to the join, because a file's header may hold it rounded to the millisecond; every frame is then put on
   its exact tick and checked there, so a cut of hundreds of pieces does not drift against the song.
@@ -574,7 +809,7 @@ a song renders without sound, and the result says `hasSound: false`.
 | File | `renders/<timeline>/cut.mp4` | `renders/<timeline>/preview.mp4` |
 | Size | the timeline's | `width` pixels wide (640), even, at least 64, the timeline's shape |
 | Picture | H.264, preset medium, CRF 16, 4:2:0 | H.264, preset veryfast, CRF 24, 4:2:0 |
-| Burned in | nothing | top left on every frame: the shot's number large, and under it the timeline frame and the time as `f150 0:06.250` (minutes, seconds, milliseconds); a dash for a frame no shot covers |
+| Burned in | nothing | top left on every frame: the shot's number large (the numbers of all the layers on screen from the bottom, as `12+47`), and under it the timeline frame and the time as `f150 0:06.250` (minutes, seconds, milliseconds); a dash for a frame no shot covers |
 | Sound | AAC, 256 kbit/s | the same |
 | Sources | read whole and hashed | checked by size and modified time, and every frame by its checksum |
 
@@ -641,9 +876,10 @@ rendered again when asked for.
 Claude reviews the cut as stills. A picture's frames come out of the same pieces a render is joined from: the pieces
 that hold the wanted frames are rendered or taken from the cache and joined as a render is, and the tiles are frames
 of that join, each proven by its timestamp. With a tile width the pieces are drafts of that width; `grabCutFrame`
-without a width shows the frame at the timeline's size and final quality. Each tile is labelled with its shot
-(`shot 12`, or `no shot`) over its frame number and time (`f150 6.250s`), and the result lists every tile with its
-row, column, frame, time and shot number.
+without a width shows the frame at the timeline's size and final quality. Each tile is labelled with its shots
+(`shot 12`, `shot 12+47` for two layers from the bottom, or `no shot`) over its frame number and time
+(`f150 6.250s`), and the result lists every tile with its row, column, frame, time and shots. **Every picture of
+the cut shows the composite**: what the layers, blends, opacities and transforms make of the frame.
 
 - `grabCutFrame`: one frame, by frame number or by a time of the timeline.
 - `cutFrameStrip`: a frame with the frames before and after it in a row.
@@ -652,8 +888,22 @@ row, column, frame, time and shot number.
   right, so the cuts run down the middle of the picture. A cut is where what shows changes, to another shot or to
   black. Cuts closer together than the frames shown either side share frames between their rows: a gap of one
   frame, or a shot of two, shows whole in each row it belongs to.
-- `cutContactSheet`: one tile per stretch of a shot that shows, in cut order: the middle frame of what is seen of
-  the shot there.
+- `cutContactSheet`: one tile per piece that shows a shot, in cut order: the middle frame of the stretch over which
+  the same layers reach the screen.
+- `cutLayerSheet`: the layers of one frame in a row, from the bottom: each layer that reaches the screen **alone
+  over a grey checkerboard**, as it is laid on the stack (placed by its transform, at its opacity, the checkerboard
+  showing where it is transparent; its blend mode is named, not applied), labelled with its shot and track and
+  with its blend mode and opacity level (`screen 128/255`); last the frame as the render has it. The result also
+  names the shots that cover the frame and are hidden.
+- `shotMotionStrip`: a shot at frames spread evenly from its first to its last, in two rows, for following a
+  keyframed transform as stills. On top the cut's frame as the render has it. Under it the shot's own picture
+  before its transform, over a checkerboard, with **a yellow outline of what the frame shows of it** on that frame:
+  a push-in is an outline that shrinks, a pan one that travels, a turn one that tilts the other way. The lower
+  tiles all show the same stretch of the untransformed frame, wide enough for the picture and every outline, and
+  are labelled with the scale, rotation, position and opacity level; the result gives every value on each frame.
+
+The layer tiles and the lower row of a motion strip are not in any render by themselves; they are made by the
+compiler's own chains for that frame, every source frame proven by its checksum as in a render.
 
 A sheet holds `columns` times `rows` tiles (a cut point sheet `rows` cuts), at most 100. A stretch with more is
 shown up to the last tile; the result counts the rest (`shotsFollowing`, `cutsFollowing`) and gives `nextFirstFrame`,
@@ -700,8 +950,10 @@ Tests run real ffmpeg on sources they generate themselves: every frame of a gene
 and frame number as colour bands, so a test reads back exactly which frame a picture or a render shows; the clip
 for the analysis has its faults planted on known frames; the colour clips are one known colour turned into YUV with
 a known matrix; the clips with open groups, the stream cut between keyframes and the AVIs are made as a camera or a
-broadcast makes them; and the songs for sound placement are clicks over noise that repeats nowhere, so a stretch is
-found to the sample. They write only into temporary folders, with a media cache of their own.
+broadcast makes them; the songs for sound placement are clicks over noise that repeats nowhere, so a stretch is
+found to the sample; and the stills for the layer tests hold every level across and down, so that one laid on
+another holds every pair of levels, or hold their own coordinates as colour, so that the place a pixel was taken
+from is read off it, and the composite is read before it is encoded, level for level. They write only into temporary folders, with a media cache of their own.
 
 ```powershell
 cd python
@@ -711,8 +963,11 @@ $env:ffmpegFolder = 'C:\Program Files\WinGet\Links'
 
 One area alone is its file's pattern in place of `test*.py`: `testCutRender.py` for the compiler, the renders and
 the cache, `testCutReview.py` for pictures of the cut, `testTimelineEdits.py`, `testTimelineChecks.py` and
-`testTimelineTools.py` for the timeline, `testSourceProbe.py`, `testSourceFrames.py` and `testMediaTools.py` for
-logging, pictures of sources and what ffmpeg reports, `testSongMap.py` and `testSourceSync.py` for the song.
+`testTimelineTools.py` for the timeline, `testKeyframes.py` for keyframed values, `testCutLayers.py` for layers,
+blend modes, opacity and transforms as pixels, `testLayerTools.py` for stills, the layer checks, the layer pictures,
+what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
+`testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,
+`testSongMap.py` and `testSourceSync.py` for the song.
 
 Registered for Claude Code at user scope:
 

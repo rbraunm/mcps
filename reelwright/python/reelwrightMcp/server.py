@@ -78,8 +78,8 @@ instructions = (
   "the same layers reach the screen) under a hash of everything that decides the pixels, so after an edit only "
   "what it touched is rendered again, and every frame of every layer is checked to be the source frame the "
   "timeline names, by the checksum the frame had when its clip was logged. A shot that is resampled by a "
-  "transform renders slowly at full size, about a second a frame of 1920 by 1080; pictures and previews at small "
-  "widths are quick. pruneCache removes from the cache what no timeline uses any more.")
+  "transform renders slowly at full size, half a second to a second a frame of 1920 by 1080; pictures and previews "
+  "at small widths are quick. pruneCache removes from the cache what no timeline uses any more.")
 
 
 def optionalTime(text):
