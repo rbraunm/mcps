@@ -1,10 +1,17 @@
 """The editing operations. Each takes a timeline and returns it changed; none touches a file. Frames count timeline
 frames; a positive count moves later. Where an entry's first frame moves while its picture stays put (a trim or roll
-of its head, the later half of a split), every unsynced take's sourceIn moves with it, so each alternate keeps
-showing the same picture on the same timeline frame."""
+of its head, the later half of a split), every unsynced take's sourceIn moves with it, and the entry's keyframes,
+which count from its first frame, move the other way, so each alternate keeps showing the same picture, placed and
+blended the same, on the same timeline frame. A track's keyframes count frames of the timeline and stay on them
+whatever moves."""
+from fractions import Fraction
+
+from videoEdit import keyframes
+from videoEdit.blendModes import normal
 from videoEdit.exactTime import formatTime
+from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import Entry, Take, Track
+from videoEdit.timelineModel import Entry, Take, Track, identityTransform, shotValues
 
 rippleScopes = ("track", "all")
 
@@ -23,6 +30,8 @@ def moveHead(timeline, entry, frames):
   for take in entry.takes:
     if not take.synced:
       take.sourceIn += frames * entry.speed / timeline.frameRate
+  for name in shotValues:
+    entry.setValue(name, keyframes.shifted(entry.value(name), -frames))
 
 
 def moveTail(entry, frames):
@@ -83,7 +92,17 @@ def clearRange(timeline, track, first, end):
 
 
 def addTrack(timeline, name):
-  timeline.tracks.append(Track(name=name, entries=[]))
+  timeline.tracks.append(Track(name=name, opacity=keyframes.constant(Fraction(1)), blend=normal, entries=[]))
+  return timeline
+
+
+def moveTrack(timeline, name, position):
+  """Puts a track at another place among the layers: 0 is the bottom."""
+  track = timeline.track(name)
+  if not 0 <= position < len(timeline.tracks):
+    raise ProjectError(f"a track's place is 0, the bottom, to {len(timeline.tracks) - 1}, the top, got {position}")
+  timeline.tracks.remove(track)
+  timeline.tracks.insert(position, track)
   return timeline
 
 
@@ -112,7 +131,8 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
     shiftFrom(rippled(timeline, track, ripple), start, length)
   elif mode != "place":
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
-  track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, takes=[take], active=take.name))
+  track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, takes=[take], active=take.name,
+    opacity=keyframes.constant(Fraction(1)), blend=None, transform=identityTransform()))
   sortTrack(track)
   return timeline
 
@@ -268,12 +288,87 @@ def setSongStart(timeline, frame):
   return timeline
 
 
+def owner(timeline, shot, trackName):
+  """(the shot or the track that a tool names, what to call it): exactly one of the two is named."""
+  if (shot is None) == (trackName is None):
+    raise ProjectError("give exactly one of shot and track")
+  return (timeline.located(shot)[1], f"shot {shot}") if trackName is None else (timeline.track(trackName),
+    f"track {trackName}")
+
+
+def setKeyframe(timeline, shot, trackName, name, frame, value, interpolation, bezier):
+  """Sets a keyframe of one of a shot's or a track's values, in place of the one on its frame or as one more."""
+  owned, _ = owner(timeline, shot, trackName)
+  owned.setValue(name, keyframes.withKeyframe(owned.value(name),
+    Keyframe(frame=frame, value=value, interpolation=interpolation, bezier=bezier)))
+  return timeline
+
+
+def removeKeyframe(timeline, shot, trackName, name, frame):
+  owned, what = owner(timeline, shot, trackName)
+  owned.setValue(name, keyframes.withoutKeyframe(owned.value(name), frame, f"the {name} of {what}"))
+  return timeline
+
+
+def clearKeyframes(timeline, shot, trackName, name, value):
+  """Makes a value one that never changes: its keyframes go, and it is the number given."""
+  owned, _ = owner(timeline, shot, trackName)
+  owned.setValue(name, keyframes.constant(value))
+  return timeline
+
+
+def setBlend(timeline, shot, trackName, blend):
+  """Sets the blend mode of a track, or of a shot; a shot with none (None) takes its track's."""
+  owned, what = owner(timeline, shot, trackName)
+  if blend is None and shot is None:
+    raise ProjectError(f"{what} has a blend mode of its own; only a shot can leave it to its track")
+  owned.blend = blend
+  return timeline
+
+
+def framing(timeline, entry, rectangle):
+  """(scale, positionX, positionY) that make a rectangle of the frame, as the shot lies in it untransformed, fill
+  the frame: (left, top, width), its height following from the frame's shape."""
+  left, top, width = rectangle
+  if width <= 0:
+    raise ProjectError(f"a framing is a rectangle of the frame with a width above 0, got {formatTime(width)}")
+  scale = timeline.width / width
+  centre = (left + width / 2, top + width * timeline.height / timeline.width / 2)
+  frameCentre = (Fraction(timeline.width, 2), Fraction(timeline.height, 2))
+  anchor = [entry.value(name)[0].value for name in ("anchorX", "anchorY")]
+  return (scale, *(-anchor[axis] - scale * (centre[axis] - frameCentre[axis] - anchor[axis]) for axis in (0, 1)))
+
+
+def animateFraming(timeline, shot, fromRectangle, toRectangle, firstFrame, lastFrame, interpolation, bezier):
+  """Writes the keyframes of a push-in, a pull-out or a pan: scale and position go from showing one rectangle of
+  the untransformed frame to showing another, between two frames of the shot. Whatever keyframes scale and
+  position had are replaced by these two each. The shot must not turn, and its anchor must stay put."""
+  _, entry = timeline.located(shot)
+  first, last = 0 if firstFrame is None else firstFrame, entry.length - 1 if lastFrame is None else lastFrame
+  if not first < last:
+    raise ProjectError(f"a framing moves from one frame of the shot to a later one, got {first} to {last}")
+  if any(keyframe.value != 0 for keyframe in entry.value("rotation")) or any(
+      len(entry.value(name)) > 1 for name in ("anchorX", "anchorY")):
+    raise ProjectError(f"shot {shot} turns or has a keyframed anchor; a framing is written for a shot with rotation "
+      "0 and an anchor that stays put")
+  ends = [framing(timeline, entry, rectangle) for rectangle in (fromRectangle, toRectangle)]
+  for place, name in enumerate(("scale", "positionX", "positionY")):
+    entry.setValue(name, [Keyframe(frame=frame, value=values[place], interpolation=interpolation, bezier=bezier)
+      for frame, values in zip((first, last), ends)])
+  return timeline
+
+
+def describedTrack(track):
+  return {"name": track.name, "opacity": keyframes.described(track.opacity), "blend": track.blend}
+
+
 def described(track, entry):
   take = entry.activeTake
   return {"track": track.name, "start": entry.start, "length": entry.length, "speed": formatTime(entry.speed),
     "active": entry.active, "source": take.source, "takes": [{"name": other.name, "source": other.source,
     "synced": other.synced, "sourceIn": None if other.sourceIn is None else formatTime(other.sourceIn),
-    "rejected": other.rejected, "note": other.note} for other in entry.takes]}
+    "rejected": other.rejected, "note": other.note} for other in entry.takes], "blend": entry.blend,
+    **{name: keyframes.described(entry.value(name)) for name in shotValues}}
 
 
 def touchedShots(before, after):
@@ -298,7 +393,7 @@ def changesBetween(before, after):
     if fields:
       changed.append({"shot": shot, **fields})
   settings = {name: {"before": was, "after": now} for name, was, now in (
-    ("tracks", [track.name for track in before.tracks], [track.name for track in after.tracks]),
+    ("tracks", [describedTrack(track) for track in before.tracks], [describedTrack(track) for track in after.tracks]),
     ("songStart", before.songStart, after.songStart)) if was != now}
   return {"added": [{"shot": shot, **later[shot]} for shot in sorted(set(later) - set(earlier))],
     "removed": [{"shot": shot, **earlier[shot]} for shot in sorted(set(earlier) - set(later))], "changed": changed,

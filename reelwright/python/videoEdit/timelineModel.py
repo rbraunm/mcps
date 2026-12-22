@@ -7,13 +7,26 @@ Shots are numbered once and keep their number for life: a number is never given 
 A take is a logged source with a place in it. An unsynced take names that place (sourceIn, the source time shown on
 the entry's first frame); a synced take follows the song by its source's measured sync offset, so moving the entry
 moves the take's place with it. The source time shown on frame k of an entry is in + k * speed / frameRate, and the
-source frame shown is the one on screen at that time."""
+source frame shown is the one on screen at that time.
+
+Tracks are layers, listed from the bottom. A track and an entry each have an opacity; an entry has a transform; and
+each is laid over what is below with a blend mode, the entry's own or, where it names none, its track's. Opacity
+and every value of a transform are keyframed values (keyframes.py): an entry's count frames from its own first
+frame, a track's frames of the timeline.
+
+A transform places the picture of an entry, which is first fitted inside the frame, centred. Its numbers are pixels
+of the timeline's frame, x to the right and y down. The anchor is a point of the fitted picture, counted from the
+picture's centre. The picture is scaled by scale and turned by rotation degrees clockwise about its anchor, and the
+anchor is put position away from where it lay. crop takes pixels of the fitted picture off its four sides."""
 import os
+from fractions import Fraction
 from typing import Self
 
 from pydantic import model_validator
 
+from videoEdit.blendModes import blendModes
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
+from videoEdit.keyframes import Animated, constant
 from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plainNameRule, readModel, requirePlainName
 from videoEdit.strictModel import StrictModel
 
@@ -25,6 +38,10 @@ frameRates = (1, 240)
 largestRateNumerator = 2 ** 31 - 1
 # The most 16 by 16 blocks a frame of the highest H.264 level (6.2) holds: 8192 by 4320 fits, either way up.
 largestFrameBlocks = 139264
+largestScale = 64
+cropSides = ("cropLeft", "cropTop", "cropRight", "cropBottom")
+shotValues = ("opacity", "positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", *cropSides)
+trackValues = ("opacity",)
 
 
 class Take(StrictModel):
@@ -49,6 +66,45 @@ class Take(StrictModel):
     return self
 
 
+def requireLevels(what, keyframes, lowest, highest, rule):
+  if any(not lowest <= keyframe.value <= highest for keyframe in keyframes):
+    raise ValueError(f"{what} is {rule}, got {[formatTime(keyframe.value) for keyframe in keyframes]}")
+
+
+def requireOpacity(what, keyframes):
+  requireLevels(f"{what}'s opacity", keyframes, 0, 1, "from 0 to 1")
+
+
+def requireBlend(what, blend):
+  if blend not in blendModes:
+    raise ValueError(f"{what}'s blend mode is one of {list(blendModes)}, got {blend!r}")
+
+
+class Transform(StrictModel):
+  positionX: Animated
+  positionY: Animated
+  scale: Animated
+  rotation: Animated
+  anchorX: Animated
+  anchorY: Animated
+  cropLeft: Animated
+  cropTop: Animated
+  cropRight: Animated
+  cropBottom: Animated
+
+  @model_validator(mode="after")
+  def valuesAreInRange(self) -> Self:
+    requireLevels("a scale", self.scale, Fraction(1, largestScale), largestScale,
+      f"from 1/{largestScale} to {largestScale}")
+    for side in cropSides:
+      requireLevels(f"{side}", getattr(self, side), 0, frameSides[1], f"from 0 to {frameSides[1]} pixels")
+    return self
+
+
+def identityTransform():
+  return Transform(**{name: constant(Fraction(1 if name == "scale" else 0)) for name in Transform.model_fields})
+
+
 class Entry(StrictModel):
   shot: int
   start: int
@@ -56,6 +112,9 @@ class Entry(StrictModel):
   speed: ExactRatio
   takes: list[Take]
   active: str
+  opacity: Animated
+  blend: str | None
+  transform: Transform
 
   @property
   def end(self):
@@ -70,6 +129,19 @@ class Entry(StrictModel):
     if not found:
       raise ProjectError(f"shot {self.shot} has no take named {name}; it has {[take.name for take in self.takes]}")
     return found[0]
+
+  def value(self, name):
+    """The keyframes of one of the shot's keyframed values."""
+    if name not in shotValues:
+      raise ProjectError(f"a shot's keyframed values are {list(shotValues)}, got {name!r}")
+    return self.opacity if name == "opacity" else getattr(self.transform, name)
+
+  def setValue(self, name, keyframes):
+    self.value(name)
+    if name == "opacity":
+      self.opacity = keyframes
+    else:
+      setattr(self.transform, name, keyframes)
 
   @model_validator(mode="after")
   def slotAndTakesAgree(self) -> Self:
@@ -86,12 +158,32 @@ class Entry(StrictModel):
       raise ValueError(f"shot {self.shot}'s active take {self.active} is marked rejected")
     if self.speed != 1 and any(take.synced for take in self.takes):
       raise ValueError(f"shot {self.shot} has a synced take, which plays at speed 1, and speed {formatTime(self.speed)}")
+    requireOpacity(f"shot {self.shot}", self.opacity)
+    if self.blend is not None:
+      requireBlend(f"shot {self.shot}", self.blend)
     return self
 
 
 class Track(StrictModel):
   name: str
+  opacity: Animated
+  blend: str
   entries: list[Entry]
+
+  def value(self, name):
+    if name not in trackValues:
+      raise ProjectError(f"a track's keyframed values are {list(trackValues)}, got {name!r}")
+    return self.opacity
+
+  def setValue(self, name, keyframes):
+    self.value(name)
+    self.opacity = keyframes
+
+  @model_validator(mode="after")
+  def layerIsValid(self) -> Self:
+    requireOpacity(f"track {self.name}", self.opacity)
+    requireBlend(f"track {self.name}", self.blend)
+    return self
 
 
 class Timeline(StrictModel):
@@ -115,6 +207,13 @@ class Timeline(StrictModel):
     if not found:
       raise ProjectError(f"the timeline has no track named {name}; it has {[track.name for track in self.tracks]}")
     return found[0]
+
+  def blendOf(self, track, entry):
+    """The blend mode an entry is laid over what is below it with: its own, or its track's."""
+    return track.blend if entry.blend is None else entry.blend
+
+  def trackOf(self, entry):
+    return next(track for track in self.tracks if any(other is entry for other in track.entries))
 
   def located(self, shot):
     """(track, entry) of a shot number."""

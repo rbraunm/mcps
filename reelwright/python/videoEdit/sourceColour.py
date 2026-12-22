@@ -20,7 +20,7 @@ def matrixBySize(width, height):
 
 def colourOf(tools, video):
   """(matrix, range) of a measured video stream, in ffmpeg's names: its tags, and the rule where it has none."""
-  _, isRGB = tools.pixelFormat(video.pixelFormat)
+  _, isRGB, _ = tools.pixelFormat(video.pixelFormat)
   matrix, pixelRange = video.colour.matrix, video.colour.range
   if isRGB:
     if matrix not in (unknown, rgbMatrix):

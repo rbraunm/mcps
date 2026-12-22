@@ -251,7 +251,7 @@ def measureVideo(tools, path, stream, sha256):
   fieldOrder = stream.get("field_order", "unknown")
   if fieldOrder in interlacedFieldOrders:
     raise MediaError(f"{path} is interlaced (field order {fieldOrder}); interlaced video is not handled")
-  bitDepth, _ = tools.pixelFormat(stream["pix_fmt"])
+  bitDepth, _, _ = tools.pixelFormat(stream["pix_fmt"])
   if bitDepth != 8:
     raise MediaError(f"{path} has {bitDepth}-bit video (pixel format {stream['pix_fmt']}); only 8-bit video is handled")
   # ffprobe leaves a colour tag out when the file does not carry it.

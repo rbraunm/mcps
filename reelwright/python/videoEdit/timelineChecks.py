@@ -5,12 +5,14 @@ import statistics
 from fractions import Fraction
 
 from videoEdit import songMap, sourceColour
-from videoEdit.cutRender import visiblePieces
+from videoEdit.blendModes import normal
+from videoEdit.cutLayers import Layers, cutsOf, nowhere, runsOf
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceFrames import displaySize
 from videoEdit.sourceLibrary import loggedNames, requireAsLogged
+from videoEdit.timelineModel import shotValues
 
 halfAFrame = Fraction(1, 2)
 # A result lists its cuts one by one, and a tool's result has to stay readable: a cut of hundreds of shots is
@@ -79,7 +81,7 @@ def conformOf(timeline, source):
   width, height = displaySize(video)
   stated = sourceColour.outputPrimariesAndTransfer(sourceColour.outputColour(timeline.width, timeline.height)[0])
   differences = []
-  if video.frameRate != timeline.frameRate:
+  if source.kind != "still" and video.frameRate != timeline.frameRate:
     differences.append(f"its rate is {formatTime(video.frameRate)} and the timeline's {formatTime(timeline.frameRate)}")
   if not video.constantFrameRate:
     differences.append("its frame rate varies")
@@ -99,18 +101,54 @@ def conformOf(timeline, source):
 
 
 def hiddenParts(entries, pieces):
-  """Per shot of the entries that is not seen whole, the stretches of it under shots of later tracks."""
+  """Per shot of the entries that does not reach the screen on all its frames, the stretches of it under a shot of
+  a later track that hides what is below it; the lowest layer of a piece is the one that hides the rest."""
   firsts = [piece.first for piece in pieces]
   hidden = []
   for entry in entries:
     under = [piece for piece in pieces[bisect.bisect_right(firsts, entry.start) - 1:bisect.bisect_left(firsts, entry.end)]
-      if piece.entry is not entry]
+      if all(layer is not entry for layer in piece.layers)]
     if under:
-      covered = [(max(piece.first, entry.start), min(piece.end, entry.end), piece.entry.shot) for piece in under]
+      covered = [(max(piece.first, entry.start), min(piece.end, entry.end), piece.layers[0].shot) for piece in under]
       hidden.append({"shot": entry.shot, "frames": entry.length,
         "framesHidden": sum(end - first for first, end, _ in covered),
         "under": [{"firstFrame": first, "lastFrame": end - 1, "shot": shot} for first, end, shot in covered]})
   return sorted(hidden, key=lambda found: found["shot"])
+
+
+def stretchesOf(flags, first):
+  """[[first frame, last frame]] of the runs of true among one flag a frame, from frame first on."""
+  return [[runFirst, runEnd - 1] for runFirst, runEnd, flag in runsOf(flags, first) if flag]
+
+
+def unseenParts(layers, entries):
+  """Per shot of the entries, the frames on which nothing of it can reach a pixel though it is there: its opacity
+  level is 0, crop leaves nothing of its picture, or its transform puts the picture outside the frame."""
+  unseen = []
+  for entry in entries:
+    if layers.facts(entry).problem is not None:
+      continue
+    transparent = [level == 0 for level in layers.levels(entry, entry.start, entry.end)]
+    outside = layers.outside(entry, entry.start, entry.end)
+    cropped = [False] * entry.length
+    if layers.isTransformed(entry):
+      layout, found = layers.ownLayout(entry), {}
+      cropped = [found.setdefault(values, layout.sampling(values)[4] == nowhere)
+        for values in layers.placements(entry, entry.start, entry.end)]
+    for why, flags in (("opacity", transparent), ("crop", cropped),
+        ("outsideFrame", [out and not gone for out, gone in zip(outside, cropped)])):
+      if any(flags):
+        unseen.append({"shot": entry.shot, "why": why, "frames": stretchesOf(flags, entry.start),
+          "wholeShot": all(flags)})
+  return unseen
+
+
+def strayKeyframes(entries):
+  """Per shot and keyframed value, the keyframes that lie outside the shot's own frames: they shape the value
+  inside the shot and are themselves never reached."""
+  return [{"shot": entry.shot, "value": name, "keyframes": outside} for entry in entries for name in shotValues
+    if len(entry.value(name)) > 1
+    and (outside := [keyframe.frame for keyframe in entry.value(name) if not 0 <= keyframe.frame < entry.length])]
 
 
 def cutsOf(timeline, changes, song):
@@ -120,8 +158,8 @@ def cutsOf(timeline, changes, song):
   downbeats = beatMap.downbeats if beatMap is not None else []
   cuts = []
   for earlier, later in changes:
-    cut = {"frame": later.first, "time": formatTime(timeline.timeOf(later.first)), "from": earlier.shot,
-      "to": later.shot}
+    cut = {"frame": later.first, "time": formatTime(timeline.timeOf(later.first)), "from": earlier.shots,
+      "to": later.shots}
     if song is not None:
       songTime = timeline.songTimeOf(later.first)
       cut["songTime"] = formatTime(songTime)
@@ -182,12 +220,13 @@ def checkTimeline(context, timeline, first=None, end=None):
   """What the checks find in a stretch of the cut, from frame first up to, not including, frame end; the whole cut
   where neither is given. A stretch that holds more than cutsPerCheck cuts is checked up to the cut after those,
   and the result says where the next check goes on."""
+  layers = Layers(context, timeline)
   if timeline.length == 0 and first is None and end is None:
     pieces, changes, following = [], [], []
   else:
     first, end = timeline.stretch(first, end)
-    pieces = visiblePieces(timeline, 0, timeline.length)
-    changes = [(earlier, later) for earlier, later in zip(pieces, pieces[1:]) if first <= later.first < end]
+    pieces = layers.pieces(0, timeline.length)
+    changes = [(earlier, later) for earlier, later in cutsOf(pieces) if first <= later.first < end]
     changes, following = changes[:cutsPerCheck], changes[cutsPerCheck:]
     if following:
       end = following[0][1].first
@@ -195,9 +234,14 @@ def checkTimeline(context, timeline, first=None, end=None):
     if timeline.length and entry.start < end and entry.end > first]
   # Per shot, the stretches of it that are on screen inside the stretch checked.
   onScreen = {}
-  for piece in pieces:
-    if piece.entry is not None and piece.first < end and piece.end > first:
-      onScreen.setdefault(piece.entry.shot, []).append((max(piece.first, first), min(piece.end, end)))
+  inStretch = [piece for piece in pieces if end is not None and piece.first < end and piece.end > first]
+  for piece in inStretch:
+    for entry in piece.layers:
+      stretches = onScreen.setdefault(entry.shot, [])
+      if stretches and stretches[-1][1] == max(piece.first, first):
+        stretches[-1] = (stretches[-1][0], min(piece.end, end))
+      else:
+        stretches.append((max(piece.first, first), min(piece.end, end)))
   problems, flagged, outsideUsable, notAnalysed, shown = [], [], [], set(), set()
   for track, entry in checked:
     for take in entry.takes:
@@ -211,7 +255,7 @@ def checkTimeline(context, timeline, first=None, end=None):
         continue
       shown.add(take.source)
       source = context.source(take.source)
-      if source.analysis is None and entry.shot in onScreen:
+      if source.analysis is None and entry.shot in onScreen and source.kind != "still":
         notAnalysed.add(take.source)
       elif source.analysis is not None:
         flagged += [{"shot": entry.shot, "source": take.source, **found}
@@ -229,9 +273,15 @@ def checkTimeline(context, timeline, first=None, end=None):
     "hasSong": song is not None, "hasBeatMap": song is not None and song.beatMap is not None,
     "firstFrame": first, "lastFrame": None if end is None else end - 1,
     "gaps": [{"firstFrame": max(piece.first, first), "lastFrame": min(piece.end, end) - 1,
-      "frames": min(piece.end, end) - max(piece.first, first)} for piece in pieces
-      if piece.entry is None and piece.first < end and piece.end > first],
-    "hidden": hiddenParts([entry for _, entry in checked], pieces), "sourceProblems": problems,
+      "frames": min(piece.end, end) - max(piece.first, first)} for piece in inStretch if not piece.layers],
+    "hidden": hiddenParts([entry for _, entry in checked], pieces),
+    "layered": [{"firstFrame": max(piece.first, first), "lastFrame": min(piece.end, end) - 1, "shots": piece.shots,
+      "blends": [layers.blend(entry) for entry in piece.layers]} for piece in inStretch if len(piece.layers) > 1],
+    "unseen": unseenParts(layers, [entry for _, entry in checked]),
+    "blendedOntoBlack": [{"firstFrame": max(piece.first, first), "lastFrame": min(piece.end, end) - 1,
+      "shot": piece.layers[0].shot, "blend": layers.blend(piece.layers[0])} for piece in inStretch
+      if piece.layers and layers.blend(piece.layers[0]) != normal],
+    "keyframesOutsideTheirShot": strayKeyframes([entry for _, entry in checked]), "sourceProblems": problems,
     "mediaProblems": mediaProblems(context, {take.source for _, entry in checked for take in entry.takes}),
     "flaggedFrames": flagged, "sourcesNotAnalysed": sorted(notAnalysed), "outsideUsableRanges": outsideUsable,
     "cuts": cutsOf(timeline, changes, song), "reuse": reuseOf(context, timeline, shown),

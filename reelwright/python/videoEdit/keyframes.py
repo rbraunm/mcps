@@ -1,0 +1,150 @@
+"""Keyframes: the one way a value of the timeline changes over frames. A value is a list of keyframes, at least one,
+in order of their frames. A keyframe holds a frame, the value on that frame, and how the value goes on from there to
+the next keyframe. Before the first keyframe the value is the first one's, from the last keyframe on the last one's,
+so a value that never changes is one keyframe.
+
+The frames count frames of the timeline from the first frame of whatever owns the value: of a shot for a shot's
+values, of the timeline for a track's. They are whole numbers and may lie before or after the owner's own frames.
+
+Between a keyframe on frame f0 with value v0 and the next on f1 with v1, the value on frame f is
+v0 + (v1 - v0) * e(x) with x = (f - f0) / (f1 - f0), worked out in exact fractions:
+
+  hold       e(x) = 0
+  linear     e(x) = x
+  easeIn     e(x) = x * x
+  easeOut    e(x) = 1 - (1 - x) * (1 - x)
+  easeInOut  e(x) = x * x * (3 - 2 * x)
+  bezier     the cubic Bezier curve through (0, 0), (x1, y1), (x2, y2) and (1, 1), its four numbers from 0 to 1:
+             e(x) is the curve's y at the parameter t whose x is x, t being found by halving the range from 0 to 1
+             bezierHalvings times and taking the lower end, so it is a multiple of 2 ** -bezierHalvings.
+
+Every e runs from 0 to 1 without leaving that range, so a value never leaves the range between two keyframes."""
+import bisect
+from fractions import Fraction
+from typing import Annotated, Self
+
+from pydantic import AfterValidator, model_validator
+
+from videoEdit.exactTime import ExactRatio, formatTime
+from videoEdit.projectFiles import ProjectError
+from videoEdit.strictModel import StrictModel
+
+interpolations = ("hold", "linear", "easeIn", "easeOut", "easeInOut", "bezier")
+bezierHalvings = 32
+
+
+class Keyframe(StrictModel):
+  frame: int
+  value: ExactRatio
+  interpolation: str
+  bezier: list[ExactRatio] | None
+
+  @model_validator(mode="after")
+  def interpolationIsKnown(self) -> Self:
+    if self.interpolation not in interpolations:
+      raise ValueError(f"a keyframe's interpolation is one of {list(interpolations)}, got {self.interpolation!r}")
+    if (self.interpolation == "bezier") != (self.bezier is not None):
+      raise ValueError("a keyframe has the four numbers x1, y1, x2, y2 of a Bezier curve when its interpolation is "
+        "bezier, and only then")
+    if self.bezier is not None and (len(self.bezier) != 4 or any(not 0 <= number <= 1 for number in self.bezier)):
+      raise ValueError("a Bezier curve is four numbers x1, y1, x2, y2, each from 0 to 1, got "
+        f"{[formatTime(number) for number in self.bezier]}")
+    return self
+
+
+def inOrder(keyframes):
+  if not keyframes:
+    raise ValueError("a value has at least one keyframe")
+  frames = [keyframe.frame for keyframe in keyframes]
+  if any(later <= earlier for earlier, later in zip(frames, frames[1:])):
+    raise ValueError(f"a value's keyframes are in order of their frames, one a frame, got frames {frames}")
+  return keyframes
+
+
+Animated = Annotated[list[Keyframe], AfterValidator(inOrder)]
+
+
+def bezierShare(curve, share):
+  x1, y1, x2, y2 = curve
+  along = lambda t, first, second: 3 * (1 - t) ** 2 * t * first + 3 * (1 - t) * t ** 2 * second + t ** 3
+  low, high = Fraction(0), Fraction(1)
+  for _ in range(bezierHalvings):
+    middle = (low + high) / 2
+    if along(middle, x1, x2) <= share:
+      low = middle
+    else:
+      high = middle
+  return along(low, y1, y2)
+
+
+def eased(keyframe, share):
+  """e(x) of a keyframe's interpolation."""
+  if keyframe.interpolation == "hold":
+    return Fraction(0)
+  if keyframe.interpolation == "linear":
+    return share
+  if keyframe.interpolation == "easeIn":
+    return share * share
+  if keyframe.interpolation == "easeOut":
+    return 1 - (1 - share) * (1 - share)
+  if keyframe.interpolation == "easeInOut":
+    return share * share * (3 - 2 * share)
+  return bezierShare(keyframe.bezier, share)
+
+
+def valueAt(keyframes, frame):
+  """The value on a frame, as an exact fraction."""
+  place = bisect.bisect_right([keyframe.frame for keyframe in keyframes], frame)
+  if place == 0:
+    return keyframes[0].value
+  earlier = keyframes[place - 1]
+  if place == len(keyframes) or earlier.frame == frame:
+    return earlier.value
+  later = keyframes[place]
+  return earlier.value + (later.value - earlier.value) * eased(earlier, Fraction(frame - earlier.frame,
+    later.frame - earlier.frame))
+
+
+def valuesOver(keyframes, first, end):
+  """The value on each of the frames first to end - 1."""
+  if len(keyframes) == 1 or end <= keyframes[0].frame or first >= keyframes[-1].frame:
+    return [valueAt(keyframes, first)] * (end - first)
+  return [valueAt(keyframes, frame) for frame in range(first, end)]
+
+
+def isConstant(keyframes):
+  return all(keyframe.value == keyframes[0].value for keyframe in keyframes)
+
+
+def constant(value):
+  """A value that never changes: one keyframe."""
+  return [Keyframe(frame=0, value=value, interpolation="linear", bezier=None)]
+
+
+def withKeyframe(keyframes, keyframe):
+  """The keyframes with one set: in place of the one on its frame, or as one more."""
+  return sorted([kept for kept in keyframes if kept.frame != keyframe.frame] + [keyframe], key=lambda kept: kept.frame)
+
+
+def withoutKeyframe(keyframes, frame, what):
+  kept = [keyframe for keyframe in keyframes if keyframe.frame != frame]
+  if len(kept) == len(keyframes):
+    raise ProjectError(f"{what} has no keyframe on frame {frame}; it has them on "
+      f"{[keyframe.frame for keyframe in keyframes]}")
+  if not kept:
+    raise ProjectError(f"{what} has one keyframe, which is its value; change it instead of removing it")
+  return kept
+
+
+def shifted(keyframes, frames):
+  """The keyframes moved by a number of frames."""
+  return [keyframe.model_copy(update={"frame": keyframe.frame + frames}) for keyframe in keyframes]
+
+
+def described(keyframes):
+  """A value for a result: its number while it never changes, else its keyframes."""
+  if len(keyframes) == 1:
+    return formatTime(keyframes[0].value)
+  return [{"frame": keyframe.frame, "value": formatTime(keyframe.value), "interpolation": keyframe.interpolation,
+    **({} if keyframe.bezier is None else {"bezier": [formatTime(number) for number in keyframe.bezier]})}
+    for keyframe in keyframes]

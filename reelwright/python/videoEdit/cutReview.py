@@ -6,6 +6,7 @@ import os
 import tempfile
 
 from videoEdit import cutRender, sourceColour
+from videoEdit.cutLayers import cutsOf
 from videoEdit.cutRender import CutRenderer, Profile, renderSize
 from videoEdit.exactTime import formatMilliseconds, formatTime
 from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, makingDerived, removeHalfMade,
@@ -36,8 +37,8 @@ def stretch(timeline, first, end):
   return timeline.stretch(first, end)
 
 
-def shotLabel(shot):
-  return "no shot" if shot is None else f"shot {shot}"
+def shotLabel(shots):
+  return f"shot {cutRender.shotText(shots)}" if shots else "no shot"
 
 
 def frameLabel(timeline, frame):
@@ -45,8 +46,9 @@ def frameLabel(timeline, frame):
 
 
 def cutTiles(renderer, frames, tileWidth, folder):
-  """(tiles showing frames of the cut, the shot each shows or None). The pieces that hold the frames are rendered
-  or taken from the cache and joined into one file in folder, and the tiles are frames of that file."""
+  """(tiles showing frames of the cut, the shots each shows from the bottom layer up). The pieces that hold the
+  frames are rendered or taken from the cache and joined into one file in folder, and the tiles are frames of that
+  file."""
   timeline = renderer.timeline
   profile = Profile(tileWidth, False, "draft" if tileWidth is not None else "final", False)
   size = renderSize(timeline, profile)
@@ -60,9 +62,9 @@ def cutTiles(renderer, frames, tileWidth, folder):
   for piece, _ in rendered:
     place[piece] = framesBefore - piece.first
     framesBefore += piece.frames
-  shots = [piece.shot for piece in holding]
-  return [Tile(clip, frame + place[piece], size, (shotLabel(shot), frameLabel(timeline, frame)))
-    for frame, piece, shot in zip(frames, holding, shots)], shots
+  shots = [piece.shots for piece in holding]
+  return [Tile(clip, frame + place[piece], size, (shotLabel(found), frameLabel(timeline, frame)))
+    for frame, piece, found in zip(frames, holding, shots)], shots
 
 
 def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName):
@@ -74,8 +76,8 @@ def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName):
     cellWidth, cellHeight = writePicture(context.tools, tiles, cells, picture)
   return {"file": picture, "width": (max(column for column, _ in cells) + 1) * cellWidth,
     "height": (max(row for _, row in cells) + 1) * cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
-    "tiles": [{"row": row, "column": column, "frame": frame, "time": formatTime(timeline.timeOf(frame)), "shot": shot}
-      for (column, row), frame, shot in zip(cells, frames, shots)]}
+    "tiles": [{"row": row, "column": column, "frame": frame, "time": formatTime(timeline.timeOf(frame)), "shots": found}
+      for (column, row), frame, found in zip(cells, frames, shots)]}
 
 
 def grabCutFrame(context, name, time, frame, width):
@@ -84,9 +86,9 @@ def grabCutFrame(context, name, time, frame, width):
   picture = os.path.join(reviewFolder(context.folder, "cut", name),
     f"frame{found:06d}{'' if width is None else f'w{width}'}.png")
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
-    (tile,), (shot,) = cutTiles(CutRenderer(context, timeline), [found], width, folder)
+    (tile,), (shots,) = cutTiles(CutRenderer(context, timeline), [found], width, folder)
     writePicture(context.tools, [Tile(tile.clip, tile.index, tile.size, ())], [(0, 0)], picture)
-  return {"file": picture, "frame": found, "time": formatTime(timeline.timeOf(found)), "shot": shot,
+  return {"file": picture, "frame": found, "time": formatTime(timeline.timeOf(found)), "shots": shots,
     "width": tile.size[0], "height": tile.size[1]}
 
 
@@ -129,7 +131,7 @@ def cutPointSheet(context, name, first, end, frames, rows, tileWidth):
     raise ProjectError(f"a sheet has at least one row, got {rows}")
   requireTileCount(2 * frames * rows, f"{rows} rows of {frames} frames either side of a cut")
   pieces = CutRenderer(context, timeline).stretchPieces(0, timeline.length)
-  cuts = [(earlier, later) for earlier, later in zip(pieces, pieces[1:]) if first <= later.first < end]
+  cuts = [(earlier, later) for earlier, later in cutsOf(pieces) if first <= later.first < end]
   if not cuts:
     raise ProjectError(f"frames {first} to {end - 1} of the cut hold no cut")
   shown, following = cuts[:rows], cuts[rows:]
@@ -137,7 +139,7 @@ def cutPointSheet(context, name, first, end, frames, rows, tileWidth):
     for frame in range(max(0, later.first - frames), min(timeline.length, later.first + frames))]
   result = cutPicture(context, timeline, name, [frame for frame, _ in placed], tileWidth, [cell for _, cell in placed],
     f"cuts{shown[0][1].first:06d}-{shown[-1][1].first:06d}-{frames}w{tileWidth}.png")
-  return {**result, "cuts": [{"row": row, "frame": later.first, "from": earlier.shot, "to": later.shot}
+  return {**result, "cuts": [{"row": row, "frame": later.first, "from": earlier.shots, "to": later.shots}
     for row, (earlier, later) in enumerate(shown)], "cutsFollowing": len(following),
     "nextFirstFrame": following[0][1].first if following else None}
 
@@ -151,7 +153,7 @@ def cutContactSheet(context, name, columns, rows, first, end, tileWidth):
   if columns < 1 or rows < 1:
     raise ProjectError(f"a contact sheet has at least one column and one row, got {columns} by {rows}")
   requireTileCount(columns * rows, f"{columns} columns by {rows} rows")
-  pieces = [piece for piece in CutRenderer(context, timeline).stretchPieces(first, end) if piece.entry is not None]
+  pieces = [piece for piece in CutRenderer(context, timeline).stretchPieces(first, end) if piece.layers]
   if not pieces:
     raise ProjectError(f"no shot shows in frames {first} to {end - 1} of the cut")
   shown, following = pieces[:columns * rows], pieces[columns * rows:]
@@ -188,8 +190,8 @@ def renderCut(context, name, first, end, previewWidth):
   return {"file": output, "firstFrame": first, "lastFrame": end - 1, "frames": end - first,
     "seconds": formatTime(timeline.timeOf(end - first)), "width": size[0], "height": size[1], "pieces": len(pieces),
     "piecesFromCache": len(pieces) - done["piecesRendered"], **done,
-    "shots": list(dict.fromkeys(piece.shot for piece in pieces if piece.entry is not None)),
-    "framesWithoutAShot": sum(piece.frames for piece in pieces if piece.entry is None)}
+    "shots": list(dict.fromkeys(shot for piece in pieces for shot in piece.shots)),
+    "framesWithoutAShot": sum(piece.frames for piece in pieces if not piece.layers)}
 
 
 def pruneCache(context):

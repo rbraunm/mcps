@@ -59,10 +59,16 @@ class ProjectContext:
 
   def requireFits(self, timeline, entry, take):
     """The source time a take shows on its entry's first frame; stops unless every frame of the entry has a frame
-    of the take's source to show."""
+    of the take's source to show. A still has one frame, which is on screen at every time from 0 on: it fills a
+    shot of any length, and its shot plays at speed 1, a still being no other picture faster or slower."""
     source = self.source(take.source)
-    if source.kind != "video":
-      raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is {source.kind}, not video")
+    if source.kind == "audio":
+      raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is sound without a picture")
+    if source.kind == "still":
+      if take.synced or entry.speed != 1:
+        raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is a still: it has one "
+          "frame, so it is not synced to the song and its shot plays at speed 1")
+      return take.sourceIn
     first = self.takeIn(timeline, entry, take)
     last = first + (entry.length - 1) * entry.speed / timeline.frameRate
     if first < 0 or last >= source.duration:
@@ -105,7 +111,10 @@ class ProjectContext:
 
   def frameAt(self, name, time):
     """The frame of a source's video on screen at a time of the source."""
-    video = self.source(name).measured.video
+    source = self.source(name)
+    video = source.measured.video
+    if source.kind == "still":
+      return 0
     if video.constantFrameRate:
       return time.numerator * video.frameRate.numerator // (time.denominator * video.frameRate.denominator)
     return self.verifiedSource(name)[1].indexAt(time)

@@ -185,12 +185,13 @@ class MediaTools:
 
   @functools.cached_property
   def pixelFormats(self):
-    """{pixel format: (bits of its deepest component, whether it holds RGB, as such or through a palette)}."""
+    """{pixel format: (bits of its deepest component, whether it holds RGB, as such or through a palette, whether
+    it holds alpha)}."""
     # ffprobe lists its pixel formats only alongside an input, so it is given a generated one.
     output, _ = self.runFFprobe(["-show_pixel_formats", "-of", "json", "-f", "lavfi", "-i",
       "color=size=16x16:duration=0.04"])
     return {pixelFormat["name"]: (max(component["bit_depth"] for component in pixelFormat["components"]),
-      bool(pixelFormat["flags"]["rgb"] or pixelFormat["flags"]["palette"]))
+      bool(pixelFormat["flags"]["rgb"] or pixelFormat["flags"]["palette"]), bool(pixelFormat["flags"]["alpha"]))
       for pixelFormat in json.loads(output)["pixel_formats"]
       if pixelFormat.get("components")}
 
