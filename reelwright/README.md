@@ -859,7 +859,10 @@ at that size.
 
 A render stopped halfway (a killed process, a closed session) leaves the files it was making under the names they
 were being made under, and none under a name that looks finished. The next call that makes pictures or renders
-alone removes them; see "Changing a project's files".
+alone removes them; see "Changing a project's files". An ffmpeg the stopped process had started is not always
+stopped with it (Windows' `taskkill /T` left such runs alive in 6 of 30 trials) and then writes its piece to the
+end: the next call waits up to 10 seconds for a file such a run holds open, and a file it opens only after that stays, under its
+half-made name, until the call after removes it.
 
 The cache grows with every state of the cut that was rendered: nothing is removed from it by rendering. Measured
 on a moving test pattern at 1920 by 1080, 30 frames a second: a piece of two seconds is 2.8 MB at final quality
