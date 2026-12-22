@@ -99,7 +99,9 @@ class ChangeTests(ProjectFileTestCase):
     with ThreadPoolExecutor(max_workers=4) as pool:
       list(pool.map(lambda number: self.added(f"thread:{number}"), range(50)))
     failures = [process.communicate()[1].decode() for process in processes]
-    self.assertEqual((failures, [process.returncode for process in processes]), ([""] * 4, [0] * 4))
+    # What a process that failed said is the message, whole: a comparison would cut it short.
+    self.assertEqual([process.returncode for process in processes], [0] * 4, "".join(failures))
+    self.assertEqual(failures, [""] * 4)
     self.assertEqual(sorted(self.written()), sorted(["start", *(f"thread:{number}" for number in range(50)),
       *(f"process{number}:{line}" for number in range(4) for line in range(25))]))
     self.assertEqual(self.beside(), ["notes.json"])

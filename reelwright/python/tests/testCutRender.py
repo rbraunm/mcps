@@ -617,15 +617,17 @@ class PruneTests(CutTestCase):
     self.render(previewWidth=96)
     left = [os.path.join(self.project, *parts) for parts in (("cache", "pieces", "seen-96-burned-draft",
       f"{'0' * 32}.partial.{'a' * 40}.mp4"), ("renders", "main", f"{'1' * 32}.partial.cut.mp4"),
-      ("review", f"{'2' * 32}.partial.frame.png"), ("cache", "pieces", "seen-640-plain-draft", "stray.mp4"))]
+      ("review", f"{'2' * 32}.partial.frame.png"), ("cache", "pieces", "seen-640-plain-draft", "stray.mp4"),
+      # A piece as an older layout of the cache kept it, beside the folders.
+      ("cache", "pieces", f"{'b' * 40}.mp4"))]
     for path in left:
       os.makedirs(os.path.dirname(path), exist_ok=True)
       with open(path, "wb") as partial:
         partial.write(b"half a file")
     pruned = cutReview.pruneCache(self.fresh())
     self.assertEqual(([os.path.exists(path) for path in left], pruned["halfMadeFilesRemoved"], pruned["removedFiles"],
-      pruned["removedBytes"], pruned["keptFiles"], sorted(cached(self.project))),
-      ([False] * 4, 3, 1, 11, 11, ["seen-96-burned-draft"]))
+      pruned["removedBytes"], pruned["keptFiles"], sorted(os.listdir(os.path.join(self.project, "cache", "pieces")))),
+      ([False] * 5, 3, 2, 22, 11, ["seen-96-burned-draft"]))
 
   def testPruningIsRefusedWhileAnotherCallMakesPicturesOrRenders(self):
     self.render(previewWidth=96)

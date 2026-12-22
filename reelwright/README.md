@@ -206,6 +206,9 @@ encoder's by the name ffmpeg gives each input's streams):
   the whole decode at logging gave them, so a complaint that did touch one of them still stops the tool, saying
   which frame and what the decoder reported.
 
+A file this server rendered itself gets neither allowance: where its pieces are joined, its packets counted or a
+picture of the cut taken from it, any error line is a failure.
+
 Limits, each a refusal at logging with the decoder's words: a stream cut out of the middle of a longer one *whose
 first keyframe leaves its group open* makes the decode itself complain at its start, which nothing here can tell
 from damage; cut it at a keyframe that closes its group, or wrap it again from the whole recording. A bare H.264 or
@@ -601,7 +604,7 @@ and looks into it, and for H.264 that look decodes a frame: 39 ms a piece at 192
 measured on, whatever the piece's length. Joined straight from its pieces, a ten-minute cut of 300 pieces takes
 12.6 s to join, of which 0.7 s is moving its bytes. So the pieces are first joined into groups of sixteen on
 average, kept in the cache under the hash of their pieces' keys, and the cut is joined from the groups: 4.7 s for
-that cut. Where a group ends is decided by its pieces' own keys (one key in sixteen ends a group, and 64 pieces do
+that cut in 19 groups. Where a group ends is decided by its pieces' own keys (one key in sixteen ends a group, and 64 pieces do
 at the latest), not by their place in the cut, so an edit joins the one or two groups it touched again and leaves
 the others, also when it moves every later shot. Each group is proven as a join is, every frame on its own time.
 An unchanged final render of that cut, every file of the cache read whole for its proof, takes 11 to 12.5 s in
@@ -620,10 +623,11 @@ once for final renders and once for previews. Footage is not a test pattern, and
 
 `pruneCache` removes every piece, every group and every encoded sound that no render of a *whole* timeline of the
 project, as the timelines stand, is joined from, in every kind the cache holds: pieces of earlier states of the
-cut, of shots no timeline holds any more, of stretches rendered alone, of other compiler or ffmpeg versions. What a copy of a timeline still uses stays. It also removes
-what a stopped process left half made. It is refused while any call is making pictures or renders, which holds
-`locks/derived.lock`, so nothing a running render is about to join is ever removed. The whole `cache/` folder can
-also be deleted while no call is running; everything is rendered again when asked for.
+cut, of shots no timeline holds any more, of stretches rendered alone, of other compiler or ffmpeg versions. What a
+copy of a timeline still uses stays. It also removes what a stopped process left half made. It is refused while
+any call is making pictures or renders, which holds `locks/derived.lock`, so nothing a running render is about to
+join is ever removed. The whole `cache/` folder can also be deleted while no call is running; everything is
+rendered again when asked for.
 
 ## Pictures of the cut
 

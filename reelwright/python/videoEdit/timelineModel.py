@@ -39,6 +39,9 @@ class Take(StrictModel):
   def placeIsStatedOnce(self) -> Self:
     if not isPlainName(self.name):
       raise ValueError(f"a take's name is {plainNameRule}, got {self.name!r}")
+    if not isPlainName(self.source):
+      raise ValueError(f"take {self.name} names its source as the library does, which is {plainNameRule}, got "
+        f"{self.source!r}")
     if self.synced == (self.sourceIn is not None):
       raise ValueError(f"take {self.name} must be synced or have a sourceIn, not both and not neither")
     if self.sourceIn is not None and self.sourceIn < 0:

@@ -53,6 +53,7 @@ burnInLeft, burnInTop, burnInBorder = 8, 8, 4
 burnInAdvance = Fraction(1126, 2048)
 burnInGlyphHeight = Fraction(3, 4)
 proofDigits = 16
+cacheKinds = ("pieces", "groups", "sound")
 proofsAtOnce = 8
 # A cut of fewer pieces is joined straight from them. In a longer one a group ends after a piece whose key is one
 # of every sixteenth, and at the latest after sixty-four pieces.
@@ -462,7 +463,9 @@ class CutRenderer:
     the song where the project has one. Returns what was done: how many pieces were made now, how many groups the
     cut was joined through and how many of those were joined now, how many files of the cache failed their proof
     and were made again, and whether the cut has sound. The song's file and every source are checked before
-    anything is made."""
+    anything is made, and a shot that cannot be shown stops the render before any file is read."""
+    for piece in pieces:
+      self.pieceKey(piece, profile)
     song = self.checkedSong(profile.readWhole)
     for piece in pieces:
       if piece.entry is not None:
@@ -604,9 +607,10 @@ def usedByTimelines(context):
   timelines stand, is joined from}, for every folder the cache has; a folder's name says how its files were
   made. A shot that cannot be rendered as it stands has no piece, and a cut that holds one no groups."""
   folders = {}
-  for kind in ("pieces", "groups", "sound"):
+  for kind in cacheKinds:
     holder = derivedFolder(context.folder, cacheFolderName, kind)
-    folders[kind] = [(os.path.join(holder, name), Profile.ofFolder(name)) for name in sorted(os.listdir(holder))]
+    folders[kind] = [(os.path.join(holder, name), Profile.ofFolder(name)) for name in sorted(os.listdir(holder))
+      if os.path.isdir(os.path.join(holder, name))]
   used = {folder: set() for found in folders.values() for folder, _ in found}
   song = context.song()
   for name in timelineNames(context.folder):
@@ -633,15 +637,19 @@ def pruneCache(context):
   """Removes from the project's render cache every file that no render of a whole timeline, as the timelines
   stand, is joined from, and returns what went and what stayed. The caller holds the derived lock alone."""
   kinds = {"removed": [0, 0], "kept": [0, 0]}
-  for folder, keys in usedByTimelines(context).items():
+  # A file that lies beside the folders, as an older layout of the cache kept its pieces, is used by nothing.
+  holders = {os.path.join(context.folder, cacheFolderName, kind): set() for kind in cacheKinds}
+  for folder, keys in {**usedByTimelines(context), **holders}.items():
     for fileName in os.listdir(folder):
       path = os.path.join(folder, fileName)
+      if os.path.isdir(path):
+        continue
       found = keptFile.match(fileName)
       count = kinds["kept" if found and found.group(1) in keys else "removed"]
       count[0] += 1
       count[1] += os.path.getsize(path)
       if count is kinds["removed"]:
         os.remove(path)
-    if not os.listdir(folder):
+    if folder not in holders and not os.listdir(folder):
       os.rmdir(folder)
   return {f"{kind}{what}": count for kind, counts in kinds.items() for what, count in zip(("Files", "Bytes"), counts)}
