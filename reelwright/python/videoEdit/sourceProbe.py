@@ -244,6 +244,10 @@ def measureVideo(tools, path, stream, sha256):
   """The stream's facts, its frame times and whether those were measured now (they are not when this machine's cache
   already holds them for the content); refused for the kinds of video nothing here handles yet, with what was
   found."""
+  # ffprobe leaves these out when the look it takes at the file's first packets finds no picture it can decode.
+  if not all(stream.get(key) for key in ("pix_fmt", "width", "height")):
+    raise MediaError(f"ffprobe could not tell the frame size and pixel format of the video of {path}: nothing of "
+      "what it read of the stream could be decoded")
   fieldOrder = stream.get("field_order", "unknown")
   if fieldOrder in interlacedFieldOrders:
     raise MediaError(f"{path} is interlaced (field order {fieldOrder}); interlaced video is not handled")

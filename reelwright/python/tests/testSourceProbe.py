@@ -1,6 +1,8 @@
 import hashlib
+import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 import zlib
@@ -176,6 +178,42 @@ class RefusalTests(unittest.TestCase):
   def testAVideoTurnedByOtherThanAQuarterTurnIsRefused(self):
     self.assertEqual(self.refusalOf("tilted.mp4"), "the video of <file> is rotated by 45 degrees; only quarter turns "
       "are handled")
+
+  def damagedIn(self, fileName, keyframe):
+    """A copy of a standard source with the middle of one of its keyframes overwritten, more bytes than a packet
+    of a transport stream holds."""
+    source = os.path.join(standardSources(), fileName)
+    listed = json.loads(subprocess.run([tools.ffprobe, "-v", "quiet", "-select_streams", "v:0", "-show_entries",
+      "packet=pos,size,flags", "-of", "json", source], capture_output=True, check=True).stdout)["packets"]
+    packet = [found for found in listed if found["flags"].startswith("K")][keyframe]
+    with open(source, "rb") as intact:
+      content = bytearray(intact.read())
+    first = int(packet["pos"]) + int(packet["size"]) // 4
+    for offset in range(first, first + max(200, int(packet["size"]) // 3)):
+      content[offset] = (content[offset] * 7 + 13) & 255
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    target = os.path.join(folder.name, fileName)
+    with open(target, "wb") as damaged:
+      damaged.write(content)
+    return target
+
+  def testAStreamWhoseContainerMarksAPacketAsDamagedIsRefusedThoughFFmpegOnlyWarns(self):
+    # The last keyframe of whole.ts overwritten: the transport stream's own counters tell, the decoder passes the
+    # pictures on without an error line, and one of them is another picture.
+    with self.assertRaises(MediaError) as raised:
+      measure(tools, self.damagedIn("whole.ts", -1))
+    self.assertRegex(str(raised.exception), r"\Aff(probe|mpeg)\.exe reported [0-9]+ errors, so what it read cannot be "
+      r"trusted; the first: \[(in#0/)?mpegts @ [0-9a-f]+\] \[warning\] Packet corrupt \(stream = 0, dts = [0-9]+\)\.")
+
+  def testAStreamOfWhichNothingCanBeDecodedIsRefusedWithThatReason(self):
+    # whole.ts without its keyframes: the look ffprobe takes finds no picture, and what the decoder says during
+    # that look is no failure by itself.
+    with tempfile.TemporaryDirectory() as folder:
+      runFFmpeg(["-i", os.path.join(standardSources(), "whole.ts"), "-c", "copy", "-bsf:v", "noise=drop=key",
+        os.path.join(folder, "noKeyframe.ts")])
+      self.assertEqual(self.refusalOf(os.path.join(folder, "noKeyframe.ts")), "ffprobe could not tell the frame size "
+        "and pixel format of the video of <file>: nothing of what it read of the stream could be decoded")
 
   def testAStreamWhoseFirstKeyframeLeansOnPicturesItDoesNotHoldIsRefusedWithWhatTheDecoderReports(self):
     # Cut out of the middle of a stream of open groups: the decode itself complains, at its start, and nothing

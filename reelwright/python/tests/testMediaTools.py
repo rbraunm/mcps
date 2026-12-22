@@ -136,9 +136,14 @@ class JudgedErrorTests(unittest.TestCase):
       "[info]   Stream #0:0[0x1](und): Video: mov (avc1 / 0x31637661), yuv420p, 192x108", *self.mapping]
     self.assertEqual(self.judged(lines, provenFrames), (lines[:1], []))
 
-  def testASeekThatFailedAndATimeThatDoesNotRiseAreFailuresThoughTheFramesAreProven(self):
+  def testWhatFFmpegOnlyWarnsOfAndCannotBeTrustedAfterIsAFailureThoughTheFramesAreProven(self):
+    # A seek that failed, a time that does not rise, a packet its container marks as damaged and a frame its
+    # decoder marks so.
     warnings = ["[in#0/flv @ 000001eb58189000] [warning] could not seek to position 0.033",
-      "[vost#0:0/copy @ 000001eb58189000] [warning] Non-monotonic DTS; previous: 3000, current: 2000; changing to 3001."]
+      "[vost#0:0/copy @ 000001eb58189000] [warning] Non-monotonic DTS; previous: 3000, current: 2000; changing to 3001.",
+      "[mpegts @ 000001eb58189000] [warning] Packet corrupt (stream = 0, dts = 216000).",
+      "[in#0/mpegts @ 000001eb58189000] [warning] corrupt input packet in stream 0",
+      "[vist#0:0/h264 @ 000001eb58189000] [warning] corrupt decoded frame"]
     self.assertEqual(self.judged([*self.opened, *self.mapping, *warnings,
       "[h264 @ 000001eb58189000] [warning] Increasing reorder buffer"], provenFrames), (warnings, []))
 

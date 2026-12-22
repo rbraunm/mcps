@@ -30,9 +30,11 @@ versionBanner = re.compile(r"\Affmpeg version (\S+)")
 labelFontName = "consola.ttf"
 # With -loglevel level+..., every line carries its level after the name of the part that wrote it. A seek that
 # fails is only a warning to ffmpeg, which then reads on from wherever the file was left; so is a packet whose
-# decoding time does not follow the one before, which ffmpeg then writes with another time than it was given.
+# decoding time does not follow the one before, which ffmpeg then writes with another time than it was given; and
+# so is a packet its container marks as damaged, and a frame its decoder marks so, which ffmpeg passes on.
 reportedError = re.compile(r"^((?:\[[^\]\n]*\] )*)(?:\[(error|fatal|panic)\] .*"
-  r"|\[warning\] could not seek to position .*|\[warning\] Non-monotonic DTS.*)$")
+  r"|\[warning\] could not seek to position .*|\[warning\] Non-monotonic DTS.*|\[warning\] Packet corrupt .*"
+  r"|\[warning\] corrupt input packet .*|\[warning\] corrupt decoded frame.*)$")
 # The lines with which ffmpeg and ffprobe describe an input once it is open, and the line after which ffmpeg starts
 # to decode.
 describedInput = re.compile(r"^\[info\] Input #[0-9]+, (\S+), from ")

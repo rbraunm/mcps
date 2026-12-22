@@ -190,8 +190,10 @@ measured.
 ### What ffmpeg reports
 
 **Anything ffmpeg or ffprobe reports at error level is a failure of the tool, with their words as the reason**, even
-when the program exits 0, as ffmpeg does after decoding a damaged file. So a damaged clip is not logged. A seek
-ffmpeg could not make, which it reports only as a warning before reading on from somewhere else, is a failure too.
+when the program exits 0, as ffmpeg does after decoding a damaged file. So a damaged clip is not logged. Four
+things ffmpeg reports only as warnings are failures too: a seek it could not make, after which it reads on from
+somewhere else; a decoding time that does not rise; a packet its container marks as damaged (a transport stream's
+own counters tell); and a frame its decoder marks so.
 
 Two kinds of error line are not failures, and both are a decoder's own lines only (told from a demuxer's and an
 encoder's by the name ffmpeg gives each input's streams):
@@ -208,6 +210,11 @@ encoder's by the name ffmpeg gives each input's streams):
 
 A file this server rendered itself gets neither allowance: where its pieces are joined, its packets counted or a
 picture of the cut taken from it, any error line is a failure.
+
+What no line reports cannot be refused: a transport stream that lost whole packets where neither its counters nor
+the decoder notice (H.264 fills in for a picture it never got without a word above debug level) decodes with
+frames missing and, where later pictures leaned on them, with wrong ones, and is logged as it decodes. Every later
+use is then proven against those frames, not against the pictures the camera took.
 
 Limits, each a refusal at logging with the decoder's words: a stream cut out of the middle of a longer one *whose
 first keyframe leaves its group open* makes the decode itself complain at its start, which nothing here can tell
