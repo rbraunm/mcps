@@ -73,16 +73,16 @@ def whileHeldOpen(action, path):
 
 
 @contextlib.contextmanager
-def lockedFile(lockPath, what):
+def lockedFile(lockPath, what, waitSeconds=lockWaitSeconds):
   """Holds a lock for one read-change-write. The first byte of the lock file is locked through the operating system,
   which keeps other processes out and lets go when the process that holds it ends; a lock of this process keeps its
-  other threads out without polling."""
+  other threads out without polling. A lock that stays taken for waitSeconds is a failure, not a wait without end."""
   os.makedirs(os.path.dirname(lockPath), exist_ok=True)
   with threadLocksGuard:
     threadLock = threadLocks.setdefault(os.path.normcase(os.path.abspath(lockPath)), threading.Lock())
-  deadline = time.monotonic() + lockWaitSeconds
-  refusal = ProjectError(f"{what} stayed locked by another reelwright call for {lockWaitSeconds} seconds")
-  if not threadLock.acquire(timeout=lockWaitSeconds):
+  deadline = time.monotonic() + waitSeconds
+  refusal = ProjectError(f"{what} stayed locked by another reelwright call for {waitSeconds} seconds")
+  if not threadLock.acquire(timeout=waitSeconds):
     raise refusal
   try:
     with open(lockPath, "a+b") as lockFile:

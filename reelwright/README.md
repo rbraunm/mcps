@@ -120,8 +120,8 @@ The cache can be deleted at any time; every row is measured again when it is nex
 ## What a clip may be
 
 The frames of a clip are the frames a decode puts out, with the timestamps it gives them, not the packets of the
-file. `logSource` decodes the whole clip once for this, so logging takes as long as decoding. This is what makes
-these right:
+file. `logSource` decodes the whole clip once for this, so logging takes as long as decoding, unless this machine
+has measured the same content before. This is what makes these right:
 
 - An MP4 trimmed without re-encoding carries packets before its first shown frame and an edit list that cuts them
   away; its frames are the ones shown, and its time 0 is the first of them.

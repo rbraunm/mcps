@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from fractions import Fraction
 
-from syntheticMedia import h264, makeVideo, standardSources, tools, watchedTools
+from syntheticMedia import h264, makeVideo, newCache, standardSources, tools, watchedTools
 from videoEdit.mediaTools import MediaError
 from videoEdit.sourceProbe import FrameTimes, frameTimesFrom, frameTimesOf, measure
 
@@ -192,11 +192,23 @@ class RefusalTests(unittest.TestCase):
           if point in arguments:
             with open(clip, "ab") as growing:
               growing.write(bytes(8))
+        watched = watchedTools([], meanwhile)
+        watched.cache = newCache()
         with self.assertRaises(MediaError) as raised:
-          measure(watchedTools([], meanwhile), clip)
+          measure(watched, clip)
         self.assertEqual(str(raised.exception), f"{clip} changed while it was being read", point)
-        with self.assertRaises(MediaError):
-          measure(watchedTools([], meanwhile), clip)
+        self.assertEqual((watched.cache.run("SELECT COUNT(*) FROM verifiedFiles", ()),
+          watched.cache.run("SELECT COUNT(*) FROM frameTimes", ())), ([(0,)], [(0,)]))
+
+  def testAContentThisMachineHasMeasuredIsNotDecodedAgainWhenLoggedFromAnotherFile(self):
+    with tempfile.TemporaryDirectory() as folder:
+      runs = []
+      watched = watchedTools(runs)
+      watched.cache = newCache()
+      first = measure(watched, shutil.copyfile(os.path.join(standardSources(), "ntsc.mp4"), os.path.join(folder, "a.mp4")))
+      decodes = sum("-vf" in arguments for _, arguments in runs)
+      second = measure(watched, shutil.copyfile(os.path.join(standardSources(), "ntsc.mp4"), os.path.join(folder, "b.mp4")))
+    self.assertEqual((decodes, sum("-vf" in arguments for _, arguments in runs), first), (1, 1, second))
 
   def testAMissingFileIsRefused(self):
     path = os.path.join(standardSources(), "absent.mp4")

@@ -15,7 +15,8 @@ from pydantic import ValidationError, model_validator
 
 from videoEdit import projectFiles
 from videoEdit import timelineEdits as edits
-from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, readModel, unfinished, writeModel
+from videoEdit.projectFiles import (ProjectError, changeModel, isPlainName, lockedFile, readModel, unfinished,
+  writeModel)
 from videoEdit.strictModel import StrictModel
 from videoEdit.timelineModel import changeTimeline, createTimeline, loadTimeline
 
@@ -115,6 +116,58 @@ class ChangeTests(ProjectFileTestCase):
       (["locks", "sources"], [".gitignore", "sources"], ["notes.json.lock"]))
     with open(os.path.join(self.project, "locks", ".gitignore"), encoding="ascii") as ignore:
       self.assertEqual(ignore.read(), "*\n")
+
+
+class LockTests(ProjectFileTestCase):
+  lockPath = property(lambda self: os.path.join(self.project, "locks", "notes.lock"))
+
+  def testALockTakenByAnotherThreadIsWaitedForAndThenRefused(self):
+    taken, release = threading.Event(), threading.Event()
+    def holder():
+      with lockedFile(self.lockPath, "notes"):
+        taken.set()
+        release.wait()
+    thread = threading.Thread(target=holder)
+    thread.start()
+    taken.wait()
+    try:
+      started = time.monotonic()
+      with self.assertRaises(ProjectError) as raised:
+        with lockedFile(self.lockPath, "notes", waitSeconds=1):
+          self.fail("the lock was given twice")
+      waited = time.monotonic() - started
+    finally:
+      release.set()
+      thread.join()
+    self.assertEqual((str(raised.exception), 1 <= waited < 3),
+      ("notes stayed locked by another reelwright call for 1 seconds", True))
+    with lockedFile(self.lockPath, "notes", waitSeconds=1):
+      pass
+
+  def testALockTakenByAnotherProcessIsWaitedForAndThenRefused(self):
+    process = subprocess.Popen([sys.executable, "-c", "import sys, time\nfrom videoEdit.projectFiles import lockedFile\n"
+      "with lockedFile(sys.argv[1], 'notes'):\n  print('taken', flush=True)\n  sys.stdin.read()\n", self.lockPath],
+      stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+      self.assertEqual(process.stdout.readline().strip(), b"taken")
+      with self.assertRaises(ProjectError) as raised:
+        with lockedFile(self.lockPath, "notes", waitSeconds=1):
+          self.fail("the lock was given twice")
+    finally:
+      process.communicate(b"")
+    self.assertEqual(str(raised.exception), "notes stayed locked by another reelwright call for 1 seconds")
+    with lockedFile(self.lockPath, "notes", waitSeconds=1):
+      pass
+
+  def testAProcessThatEndsWithoutLettingGoLeavesNoLockBehind(self):
+    process = subprocess.Popen([sys.executable, "-c", "import os, sys\nfrom videoEdit.projectFiles import lockedFile\n"
+      "with lockedFile(sys.argv[1], 'notes'):\n  print('taken', flush=True)\n  sys.stdin.read()\n  os._exit(3)\n",
+      self.lockPath], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    self.assertEqual(process.stdout.readline().strip(), b"taken")
+    process.communicate(b"")
+    self.assertEqual(process.returncode, 3)
+    with lockedFile(self.lockPath, "notes", waitSeconds=1):
+      pass
 
 
 class HeldOpenTests(ProjectFileTestCase):
@@ -240,7 +293,7 @@ class PlainNameTests(unittest.TestCase):
 
   def testNamesThatWouldMeanAnotherFileOrFolderOnWindowsAreNotPlain(self):
     self.assertEqual([name for name in ("", ".take", "-take", "take one", "take/1", "take\\1", "..", "take1.", "take1\n",
-      "take١", "také", "NUL", "nul", "con.take", "COM1", "lpt9.a", "aux") if isPlainName(name)], [])
+      "take\u0661", "tak\u00e9", "NUL", "nul", "con.take", "COM1", "lpt9.a", "aux") if isPlainName(name)], [])
 
 
 class TimelineFileTests(ProjectFileTestCase):

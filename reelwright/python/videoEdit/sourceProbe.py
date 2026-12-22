@@ -218,8 +218,9 @@ def frameTimesOfFile(tools, path, stream=0):
   return knownFrameTimes(tools, path, tools.cache.contentOf(path)[0], stream)
 
 
-def measureVideo(tools, path, stream):
-  """The stream's facts and frame times, refused for the kinds of video nothing here handles yet, with what was
+def measureVideo(tools, path, stream, sha256):
+  """The stream's facts, its frame times and whether those were measured now (they are not when this machine's cache
+  already holds them for the content); refused for the kinds of video nothing here handles yet, with what was
   found."""
   fieldOrder = stream.get("field_order", "unknown")
   if fieldOrder in interlacedFieldOrders:
@@ -232,7 +233,8 @@ def measureVideo(tools, path, stream):
     primaries=stream.get("color_primaries", "unknown"), transfer=stream.get("color_transfer", "unknown"))
   if colour.transfer in highDynamicRangeTransfers:
     raise MediaError(f"{path} is high dynamic range video (transfer {colour.transfer}); it is not handled")
-  frameTimes = frameTimesOf(tools, path, stream["index"])
+  kept = tools.cache.frameTimes(sha256, stream["index"], measuredBy(tools))
+  frameTimes = frameTimesOf(tools, path, stream["index"]) if kept is None else FrameTimes.unpacked(kept)
   facts = VideoFacts(stream=stream["index"], codec=stream["codec_name"], width=stream["width"], height=stream["height"],
     pixelFormat=stream["pix_fmt"], bitDepth=bitDepth, colour=colour, sampleAspectRatio=sampleAspectRatioOf(stream),
     rotation=rotationOf(path, stream), fieldOrder=fieldOrder, frameRate=frameTimes.frameRate,
@@ -242,7 +244,7 @@ def measureVideo(tools, path, stream):
     sourceColour.colourOf(tools, facts)
   except MediaError as error:
     raise MediaError(f"{path} is refused: {error}") from error
-  return facts, frameTimes
+  return facts, frameTimes, kept is None
 
 
 def measureAudio(tools, path, stream):
@@ -281,10 +283,12 @@ def chosenStream(streams, kind, chosen, path):
 
 def measure(tools, path, videoStream=None, audioStream=None, soundOnly=False):
   """Measures a file and remembers its content and frame times in this machine's media cache. soundOnly leaves the
-  picture of a file out, for a song."""
+  picture of a file out, for a song. The file is read several times over; the stamp taken before the first read and
+  after the last spans them all, and nothing is remembered of a file that changed in between."""
   if not os.path.isfile(path):
     raise MediaError(f"{path} is not a file")
   stamp = stampOf(path)
+  sha256 = hashOf(path)
   output, _ = tools.runFFprobe(["-show_format", "-show_streams", "-of", "json", path])
   report = json.loads(output)
   streams = [stream for stream in report["streams"] if not stream["disposition"]["attached_pic"]]
@@ -292,14 +296,12 @@ def measure(tools, path, videoStream=None, audioStream=None, soundOnly=False):
   audio = chosenStream(streams, "audio", audioStream, path)
   if video is None and audio is None:
     raise MediaError(f"{path} has no audio" if soundOnly else f"{path} has neither a video nor an audio stream")
-  videoFacts, frameTimes = measureVideo(tools, path, video) if video else (None, None)
+  videoFacts, frameTimes, measuredNow = measureVideo(tools, path, video, sha256) if video else (None, None, False)
   audioFacts = measureAudio(tools, path, audio) if audio else None
-  sha256 = hashOf(path)
-  # The file is read several times over; the stamp taken before the first read and after the last spans them all.
   if stampOf(path) != stamp:
     raise MediaError(f"{path} changed while it was being read")
   tools.cache.remember(path, stamp, sha256)
-  if frameTimes is not None:
+  if measuredNow:
     tools.cache.storeFrameTimes(sha256, videoFacts.stream, measuredBy(tools), frameTimes.packed())
   return MediaFacts(identity=Identity(sha256=sha256, size=stamp[0]), container=report["format"]["format_name"],
     video=videoFacts, audio=audioFacts)
