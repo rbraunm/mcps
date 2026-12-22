@@ -1,14 +1,17 @@
 """Looking at the cut: renders of it, and pictures taken from those renders. A picture's frames come out of the
 same rendered pieces a preview is joined from, joined the same way, so what a picture shows is what the render
-shows."""
+shows. Where a picture also shows what a render does not hold by itself (a layer alone, a shot's picture before its
+transform), that is made by the compiler's own chains of the same frame, each source frame proven as in a render."""
 import bisect
+import math
 import os
 import tempfile
 
-from videoEdit import cutRender, sourceColour
-from videoEdit.cutLayers import cutsBetween
-from videoEdit.cutRender import CutRenderer, Profile, renderSize
+from videoEdit import cutRender, keyframes, sourceColour, sourceProbe
+from videoEdit.cutLayers import Piece, cutsBetween, opaque, transformValues
+from videoEdit.cutRender import CutRenderer, Profile, checkShownFrames, literal, renderSize
 from videoEdit.exactTime import formatMilliseconds, formatTime
+from videoEdit.mediaTools import provenFrames
 from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, makingDerived, removeHalfMade,
   rendersFolderName, reviewFolder)
 from videoEdit.sourceFrames import Clip, Tile, inRows, requireTileCount, writePicture
@@ -160,6 +163,189 @@ def cutContactSheet(context, name, columns, rows, first, end, tileWidth):
   result = cutPicture(context, timeline, name, [(piece.first + piece.end - 1) // 2 for piece in shown], tileWidth,
     inRows(len(shown), columns), f"sheet{first:06d}-{shown[-1].end - 1:06d}-{columns}x{rows}w{tileWidth}.png")
   return {**result, "shotsFollowing": len(following), "nextFirstFrame": following[0].first if following else None}
+
+
+checkerSquare = 16
+outline = (255, 220, 0)
+largestStrip = 12
+largestCurve = 2000
+
+
+def checkerboard(renderer, size, label):
+  """A chain that draws grey squares, on which what is transparent shows as such."""
+  across, down = (math.ceil(side / checkerSquare) for side in size)
+  squares = "96+64*mod(X+Y,2)"
+  return (f"color=c=black:s={across}x{down}:r={renderer.timeline.frameRate},format=gbrp,"
+    f"geq=r='{squares}':g='{squares}':b='{squares}',scale={across * checkerSquare}:{down * checkerSquare}:flags=neighbor,"
+    f"crop={size[0]}:{size[1]}:0:0[{label}]")
+
+
+def ownPictures(context, inputs, chains, labels, proofs, folder):
+  """A clip of one frame per labelled chain, in a file of the folder: frames that no render holds by themselves,
+  made from proven source frames."""
+  path = os.path.join(folder, "own.mov")
+  # Each chain's one frame is given its place in the clip as its time, and the frames are put out in that order.
+  chains = [*chains, *(f"[{label}]trim=end_frame=1,setpts={place}[{label}one]" for place, label in enumerate(labels))]
+  if len(labels) > 1:
+    chains.append("".join(f"[{label}one]" for label in labels) + f"interleave=nb_inputs={len(labels)}[own]")
+    shown = "[own]"
+  else:
+    shown = f"[{labels[0]}one]"
+  graph = os.path.join(folder, "own.txt")
+  with open(graph, "w", encoding="utf-8", newline="\n") as graphFile:
+    graphFile.write(";\n".join(chains))
+  _, report = context.tools.runFFmpeg([*inputs, "-/filter_complex", graph, "-map", shown, "-an", "-frames:v",
+    str(len(labels)), "-fps_mode", "passthrough", "-c:v", "png", "-y", path], reads=provenFrames)
+  checkShownFrames(report, proofs)
+  return Clip("own", path, sourceProbe.renderedFrameTimes(context.tools, path)[0], None, 0, cutRender.composited)
+
+
+def cutLayerSheet(context, name, time, frame, tileWidth):
+  """The layers that reach the screen on one frame of the cut, each alone over a checkerboard as it is laid on the
+  stack (placed by its transform, with its opacity), from the bottom, and then the frame as the render has it."""
+  timeline = loadTimeline(context.folder, name)
+  found = cutFrame(timeline, time, frame)
+  renderer = CutRenderer(context, timeline)
+  layers = renderer.layers
+  piece, = renderer.stretchPieces(found, found + 1)
+  if not piece.layers:
+    raise ProjectError(f"no shot covers frame {found} of the cut, so it has no layers to show")
+  requireTileCount(len(piece.layers) + 1, f"{len(piece.layers)} layers and the result")
+  size = renderSize(timeline, Profile(tileWidth, False, "draft", False))
+  picture = os.path.join(reviewFolder(context.folder, "cut", name), f"layers{found:06d}w{tileWidth}.png")
+  described = [{"shot": entry.shot, "track": layers.trackOf[entry.shot].name, "blend": layers.blend(entry),
+    "opacityLevel": layers.levels(entry, found, found + 1)[0], "isTransformed": layers.isTransformed(entry)}
+    for entry in piece.layers]
+  under = [entry for track in timeline.tracks for entry in track.entries if entry.start <= found < entry.end
+    and all(entry is not layer for layer in piece.layers)]
+  with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
+    inputs, chains, labels, proofs = renderer.layerChains(piece, size, False)
+    chains.append(checkerboard(renderer, size, "checker"))
+    chains.append(f"[checker]split={len(labels)}" + "".join(f"[checker{place}]" for place in range(len(labels))))
+    chains += [f"[checker{place}][{label}]overlay=format=gbrp:alpha=straight[alone{place}]"
+      for place, label in enumerate(labels)]
+    clip = ownPictures(context, inputs, chains, [f"alone{place}" for place in range(len(labels))], proofs, folder)
+    tiles = [Tile(clip, place, size, (f"shot {layer['shot']} on {layer['track']}",
+      f"{layer['blend']} {layer['opacityLevel']}/{opaque}")) for place, layer in enumerate(described)]
+    (result,), _ = cutTiles(renderer, [found], tileWidth, folder)
+    tiles.append(Tile(result.clip, result.index, result.size, ("result", frameLabel(timeline, found))))
+    cells = inRows(len(tiles), len(tiles))
+    cellWidth, cellHeight = writePicture(context.tools, tiles, cells, picture)
+  return {"file": picture, "frame": found, "time": formatTime(timeline.timeOf(found)), "width": len(tiles) * cellWidth,
+    "height": cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
+    "layers": [{"column": place, **layer} for place, layer in enumerate(described)], "resultColumn": len(described),
+    "hidden": [entry.shot for entry in under]}
+
+
+def turned(rotation):
+  return math.cos(math.radians(rotation)), math.sin(math.radians(rotation))
+
+
+def shownOf(timeline, values):
+  """The corners, in the timeline's frame as the shot lies in it untransformed, of what the frame shows of the shot
+  under a transform."""
+  positionX, positionY, scale, rotation, anchorX, anchorY = (float(value) for value in values[:6])
+  cosine, sine = turned(rotation)
+  pivot = (timeline.width / 2 + anchorX, timeline.height / 2 + anchorY)
+  corners = []
+  for x in (0, timeline.width):
+    for y in (0, timeline.height):
+      fromPivot = (x - pivot[0] - positionX, y - pivot[1] - positionY)
+      corners.append((pivot[0] + (cosine * fromPivot[0] + sine * fromPivot[1]) / scale,
+        pivot[1] + (-sine * fromPivot[0] + cosine * fromPivot[1]) / scale))
+  return corners
+
+
+def outlined(timeline, values, view, zoom):
+  """A filter that draws, on a view of the untransformed frame (its left, top and how many of its pixels one of the
+  timeline's is), the outline of what the frame shows under a transform: the pixels whose place in the frame is
+  within a pixel of the view of the frame's edge."""
+  positionX, positionY, scale, rotation, anchorX, anchorY = (float(value) for value in values[:6])
+  cosine, sine = turned(rotation)
+  pivot = (timeline.width / 2 + anchorX, timeline.height / 2 + anchorY)
+  # Where pixel (X, Y) of the view lies in the frame: its place in the untransformed frame, scaled and turned about
+  # the pivot and moved.
+  first = (view[0] + 0.5 / zoom - pivot[0], view[1] + 0.5 / zoom - pivot[1])
+  across = (scale * cosine / zoom, -scale * sine / zoom, pivot[0] + positionX + scale * (cosine * first[0] - sine * first[1]))
+  down = (scale * sine / zoom, scale * cosine / zoom, pivot[1] + positionY + scale * (sine * first[0] + cosine * first[1]))
+  place = ";".join(f"st({number},({literal(perColumn)})*X+({literal(perRow)})*Y+({literal(start)}))"
+    for number, (perColumn, perRow, start) in ((1, across), (2, down)))
+  edge = literal(scale / zoom)
+  onEdge = (f"between(ld(1),-{edge},{timeline.width}+{edge})*between(ld(2),-{edge},{timeline.height}+{edge})"
+    f"*(1-between(ld(1),{edge},{timeline.width}-{edge})*between(ld(2),{edge},{timeline.height}-{edge}))")
+  return "geq=" + ":".join(f"{plane}='{place};if({onEdge},{level},p(X,Y))'" for plane, level in zip("rgb", outline))
+
+
+def motionLabels(values, level):
+  """The lines under a tile that shows a shot's picture before its transform: the transform there, in short."""
+  return (f"scale {float(values[2]):.3f} turn {float(values[3]):.1f}", f"move {float(values[0]):.1f} {float(values[1]):.1f}",
+    f"level {level}")
+
+
+def shotMotionStrip(context, name, shot, count, tileWidth):
+  """A shot at frames spread over its length, in two rows: the cut's frame as the render has it, and under it the
+  shot's own picture before its transform, over a checkerboard, with the outline of what the frame shows of it
+  drawn in. Every tile of the lower row shows the same stretch of the untransformed frame, wide enough for the
+  picture and every outline."""
+  timeline = loadTimeline(context.folder, name)
+  _, entry = timeline.located(shot)
+  if not 2 <= count <= largestStrip:
+    raise ProjectError(f"a strip that follows a shot has 2 to {largestStrip} frames, got {count}")
+  renderer = CutRenderer(context, timeline)
+  layers = renderer.layers
+  facts = layers.shown(entry)
+  frames = list(dict.fromkeys(entry.start + place * (entry.length - 1) // (count - 1) for place in range(count)))
+  placements = [layers.placements(entry, found, found + 1)[0] for found in frames]
+  levels = [layers.levels(entry, found, found + 1)[0] for found in frames]
+  width, height, left, top = facts.box
+  points = [(left, top), (left + width, top + height), *(corner for values in placements
+    for corner in shownOf(timeline, values))]
+  view = (min(x for x, _ in points), min(y for _, y in points))
+  extent = (max(x for x, _ in points) - view[0], max(y for _, y in points) - view[1])
+  zoom = tileWidth / extent[0]
+  size = (tileWidth, max(2, round(extent[1] * zoom)))
+  placed = (max(1, round(width * zoom)), max(1, round(height * zoom)), round((left - view[0]) * zoom),
+    round((top - view[1]) * zoom))
+  picture = os.path.join(reviewFolder(context.folder, "cut", name), f"motion{shot:04d}-{len(frames)}w{tileWidth}.png")
+  with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
+    inputs, chains, proofs = ["-copyts"], [checkerboard(renderer, size, "checker"),
+      f"[checker]split={len(frames)}" + "".join(f"[checker{place}]" for place in range(len(frames)))], []
+    for place, (found, values) in enumerate(zip(frames, placements)):
+      source, chain, proof = renderer.sourceChain(Piece(found, found + 1, (entry,)), place, entry, placed[:2], False)
+      inputs += source
+      proofs.append(proof)
+      chains += [f"{chain}[own{place}]", f"[checker{place}][own{place}]overlay=x={placed[2]}:y={placed[3]}:format=gbrp:"
+        f"alpha=straight,{outlined(timeline, values, view, zoom)}[framed{place}]"]
+    clip = ownPictures(context, inputs, chains, [f"framed{place}" for place in range(len(frames))], proofs, folder)
+    rendered, shots = cutTiles(renderer, frames, tileWidth, folder)
+    own = [Tile(clip, place, size, motionLabels(values, level))
+      for place, (values, level) in enumerate(zip(placements, levels))]
+    cells = [(place, row) for row in (0, 1) for place in range(len(frames))]
+    cellWidth, cellHeight = writePicture(context.tools, [*rendered, *own], cells, picture)
+  return {"file": picture, "shot": shot, "width": len(frames) * cellWidth, "height": 2 * cellHeight,
+    "tileWidth": cellWidth, "tileHeight": cellHeight,
+    "view": {key: f"{float(length):.3f}" for key, length in zip(("left", "top", "width", "height"), (*view, *extent))},
+    "tiles": [{"column": place, "frame": found, "time": formatTime(timeline.timeOf(found)), "shots": seen,
+      "opacityLevel": level, **{value: formatTime(level) for value, level in zip(transformValues, values)}}
+      for place, (found, seen, values, level) in enumerate(zip(frames, shots, placements, levels))]}
+
+
+def valueCurve(context, name, shot, track, value, first, end):
+  """A keyframed value of a shot or a track as numbers: its keyframes, and its value on each frame of a stretch of
+  the frames it counts (a shot's own frames from its first, the timeline's frames for a track)."""
+  timeline = loadTimeline(context.folder, name)
+  if (shot is None) == (track is None):
+    raise ProjectError("give exactly one of shot and track")
+  owned = timeline.located(shot)[1] if track is None else timeline.track(track)
+  length = owned.length if track is None else timeline.length
+  curve = owned.value(value)
+  first, end = 0 if first is None else first, length if end is None else end
+  if not first < end or end - first > largestCurve:
+    raise ProjectError(f"a curve is read over 1 to {largestCurve} frames, got {first} to {end - 1}")
+  levels = keyframes.valuesOver(curve, first, end)
+  return {"value": value, "countsFrom": "the shot's first frame" if track is None else "the timeline's first frame",
+    "keyframes": keyframes.described(curve) if keyframes.isKeyed(curve) else [], "firstFrame": first, "lastFrame": end - 1,
+    "values": [formatTime(level) for level in levels], "decimals": [f"{float(level):.6f}" for level in levels]}
 
 
 def renderFile(projectFolder, name, isPreview, stretchOfCut):

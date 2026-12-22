@@ -24,7 +24,6 @@ from fractions import Fraction
 
 from videoEdit import keyframes
 from videoEdit.blendModes import normal
-from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceFrames import displaySize
@@ -227,11 +226,6 @@ class Layers:
         source = self.context.source(take.source)
         video = source.measured.video
         box = fittedBox(video, (self.timeline.width, self.timeline.height))
-        largest = self.largestScale(entry)
-        if self.isTransformed(entry) and max(box[0], box[1]) * largest > largestPictureSide:
-          raise ProjectError(f"shot {entry.shot} scaled by {formatTime(largest)} is a picture of "
-            f"{rounded(box[0] * largest)} by {rounded(box[1] * largest)} pixels; the largest handled is "
-            f"{largestPictureSide} a side")
         self.known[entry.shot] = LayerFacts(source, start, box, self.context.tools.pixelFormat(video.pixelFormat)[2],
           None)
       except (ProjectError, MediaError) as error:

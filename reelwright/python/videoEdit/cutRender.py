@@ -345,7 +345,7 @@ def kept(folder, wanted, readWhole, make):
 class Compiled:
   """A piece as ffmpeg makes it: its frame size, the inputs, the chains of its filter graph up to the composite,
   which carries the label composite in planar R'G'B', the filters that turn the composite into the piece's
-  picture, and per layer (the showinfo of its chain being the layers' in their order) what proves its frames."""
+  picture, and per layer what proves its frames (checkShownFrames)."""
   piece: Piece
   size: tuple
   inputs: list
@@ -357,19 +357,25 @@ class Compiled:
     return ";\n".join([*self.chains, "[composite]" + ",".join(self.ending) + "[v]"])
 
   def check(self, report):
-    """Raises unless each frame every layer's chain put out carries the checksum that the source frame which
-    belongs there had when its clip was logged."""
-    put = {}
-    for number, count, _, checksum in sourceProbe.shownFrames(report):
-      put.setdefault(number, {})[count] = checksum
-    if len(put) != len(self.proofs):
-      raise MediaError(f"ffmpeg reported the frames of {len(put)} layers where frames {self.piece.first} to "
-        f"{self.piece.end - 1} of the cut have {len(self.proofs)}" + decoderComplaints(report))
-    for (_, shown), (entry, frameTimes, wanted) in zip(sorted(put.items()), self.proofs):
-      for k, index in enumerate(wanted):
-        if shown.get(k) != frameTimes.checksums[index]:
-          raise MediaError(f"frame {self.piece.first + k} of the cut (shot {entry.shot}) should show source frame "
-            f"{index}, and ffmpeg put out another picture there" + decoderComplaints(report))
+    checkShownFrames(report, self.proofs)
+
+
+def checkShownFrames(report, proofs):
+  """Raises unless each frame every layer's chain put out carries the checksum that the source frame which belongs
+  there had when its clip was logged. A proof is (the layer's entry, the cut's frame its chain starts on, its
+  source's frame times, the source frame wanted on each frame from there), and the chains' showinfo filters stand
+  in the graph in the order of the proofs."""
+  put = {}
+  for number, count, _, checksum in sourceProbe.shownFrames(report):
+    put.setdefault(number, {})[count] = checksum
+  if len(put) != len(proofs):
+    raise MediaError(f"ffmpeg reported the frames of {len(put)} layers where {len(proofs)} were to be shown"
+      + decoderComplaints(report))
+  for (_, shown), (entry, first, frameTimes, wanted) in zip(sorted(put.items()), proofs):
+    for k, index in enumerate(wanted):
+      if shown.get(k) != frameTimes.checksums[index]:
+        raise MediaError(f"frame {first + k} of the cut (shot {entry.shot}) should show source frame {index}, and "
+          "ffmpeg put out another picture there" + decoderComplaints(report))
 
 
 class CutRenderer:
@@ -439,9 +445,9 @@ class CutRenderer:
       self.requireWhole(path, source.measured.identity, name, logAgain)
     return source, path, frameTimes
 
-  def layerChain(self, piece, place, entry, size, readWhole):
-    """(the input arguments of a layer's source, the chain that turns input number place into the layer as it lies
-    in the frame on each frame of the piece, with its own alpha, what proves its frames)."""
+  def sourceChain(self, piece, place, entry, scaled, readWhole):
+    """(the input arguments of a layer's source, the chain that turns input number place into the source frame the
+    layer shows on each frame of the piece, scaled to a size in planar R'G'B' with alpha, what proves the frames)."""
     timeline, facts = self.timeline, self.layers.shown(entry)
     source, path, frameTimes = self.checkedSource(entry, readWhole)
     video = source.measured.video
@@ -451,20 +457,27 @@ class CutRenderer:
       start, speed = self.start(piece, entry), entry.speed
       wanted = [frameTimes.indexAt(start + k * speed / timeline.frameRate) for k in range(piece.frames)]
     seek = frameTimes.seekPoint(wanted[0])
-    layout = self.layers.layout(entry, size)
-    if self.layers.isTransformed(entry):
-      scaled = layout.picture
-      placing = resampleFilters(layout, self.layers.placements(entry, piece.first, piece.end), facts.hasAlpha,
-        timeline.frameRate)
-    else:
-      width, height, left, top = layout.placed
-      scaled, placing = (width, height), [f"pad={size[0]}:{size[1]}:{left}:{top}:color=black@0"]
     # tpad holds the clip's last frame for as long as the piece runs on at its end, and a still's one frame.
     chain = f"[{place}:{video.stream}]" + ",".join([*slotFilters(frameTimes, start, speed, timeline.frameRate),
       "tpad=stop=-1:stop_mode=clone", f"fps={timeline.frameRate}:start_time=0", "showinfo",
       sourceColour.stated(sourceColour.colourOf(self.tools, video)),
-      f"scale={scaled[0]}:{scaled[1]}:out_range=pc:{conversion}", "format=gbrap", "setsar=1", *placing])
-    return [*([] if seek is None else ["-ss", f"{float(seek):.6f}"]), "-i", path], chain, (entry, frameTimes, wanted)
+      f"scale={scaled[0]}:{scaled[1]}:out_range=pc:{conversion}", "format=gbrap", "setsar=1"])
+    return ([*([] if seek is None else ["-ss", f"{float(seek):.6f}"]), "-i", path], chain,
+      (entry, piece.first, frameTimes, wanted))
+
+  def layerChain(self, piece, place, entry, size, readWhole):
+    """(the input arguments of a layer's source, the chain that turns input number place into the layer as it lies
+    in the frame on each frame of the piece, with its own alpha, what proves its frames)."""
+    facts, layout = self.layers.shown(entry), self.layers.layout(entry, size)
+    if self.layers.isTransformed(entry):
+      scaled = layout.picture
+      placing = resampleFilters(layout, self.layers.placements(entry, piece.first, piece.end), facts.hasAlpha,
+        self.timeline.frameRate)
+    else:
+      width, height, left, top = layout.placed
+      scaled, placing = (width, height), [f"pad={size[0]}:{size[1]}:{left}:{top}:color=black@0"]
+    inputs, chain, proof = self.sourceChain(piece, place, entry, scaled, readWhole)
+    return inputs, ",".join([chain, *placing]), proof
 
   def levelled(self, label, levels, size):
     """Chains that give a layer its opacity on each frame of a piece: its own alpha times the frame's level, a

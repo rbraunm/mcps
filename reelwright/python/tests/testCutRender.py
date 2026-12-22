@@ -246,11 +246,11 @@ class ProofTests(CutTestCase):
     profile = Profile(None, False, "draft", False)
     compiled = renderer.compiled(piece, profile)
     renderer.makePiece(compiled, profile, os.path.join(self.project, "piece.mp4"))
-    (entry, frameTimes, wanted), = compiled.proofs
+    (entry, first, frameTimes, wanted), = compiled.proofs
     nearest = [24 + (8 * k + 5) // 10 for k in range(30)]
     self.assertEqual(wanted, [24 + 4 * k // 5 for k in range(30)])
     with self.assertRaises(MediaError) as raised:
-      renderer.makePiece(dataclasses.replace(compiled, proofs=[(entry, frameTimes, nearest)]), profile,
+      renderer.makePiece(dataclasses.replace(compiled, proofs=[(entry, first, frameTimes, nearest)]), profile,
         os.path.join(self.project, "other.mp4"))
     self.assertEqual(str(raised.exception), "frame 16 of the cut (shot 2) should show source frame 25, and ffmpeg put "
       "out another picture there")

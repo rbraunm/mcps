@@ -144,6 +144,20 @@ def unseenParts(layers, entries):
   return unseen
 
 
+def blendedOntoBlack(layers, pieces, first, end):
+  """The stretches whose lowest layer is laid on with another blend mode than normal: it blends with the black the
+  stack starts from."""
+  found = []
+  for piece in pieces:
+    if piece.layers and layers.blend(piece.layers[0]) != normal:
+      lowest, start, last = piece.layers[0], max(piece.first, first), min(piece.end, end) - 1
+      if found and found[-1]["shot"] == lowest.shot and found[-1]["lastFrame"] == start - 1:
+        found[-1]["lastFrame"] = last
+      else:
+        found.append({"firstFrame": start, "lastFrame": last, "shot": lowest.shot, "blend": layers.blend(lowest)})
+  return found
+
+
 def strayKeyframes(entries):
   """Per shot and keyframed value, the keyframes that lie outside the shot's own frames: they shape the value
   inside the shot and are themselves never reached."""
@@ -279,9 +293,7 @@ def checkTimeline(context, timeline, first=None, end=None):
     "layered": [{"firstFrame": max(piece.first, first), "lastFrame": min(piece.end, end) - 1, "shots": piece.shots,
       "blends": [layers.blend(entry) for entry in piece.layers]} for piece in inStretch if len(piece.layers) > 1],
     "unseen": unseenParts(layers, [entry for _, entry in checked]),
-    "blendedOntoBlack": [{"firstFrame": max(piece.first, first), "lastFrame": min(piece.end, end) - 1,
-      "shot": piece.layers[0].shot, "blend": layers.blend(piece.layers[0])} for piece in inStretch
-      if piece.layers and layers.blend(piece.layers[0]) != normal],
+    "blendedOntoBlack": blendedOntoBlack(layers, inStretch, first, end),
     "keyframesOutsideTheirShot": strayKeyframes([entry for _, entry in checked]), "sourceProblems": problems,
     "mediaProblems": mediaProblems(context, {take.source for _, entry in checked for take in entry.takes}),
     "flaggedFrames": flagged, "sourcesNotAnalysed": sorted(notAnalysed), "outsideUsableRanges": outsideUsable,

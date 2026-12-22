@@ -2,7 +2,8 @@
 clips and song it has read so far."""
 import os
 
-from videoEdit import songMap, sourceLibrary
+from videoEdit import keyframes, songMap, sourceLibrary
+from videoEdit.cutLayers import fittedBox, largestPictureSide, rounded
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineEdits import touchedShots
@@ -64,6 +65,12 @@ class ProjectContext:
     source = self.source(take.source)
     if source.kind == "audio":
       raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is sound without a picture")
+    width, height, _, _ = fittedBox(source.measured.video, (timeline.width, timeline.height))
+    largest = max(keyframes.levelsOf(entry.value("scale")))
+    if max(width, height) * largest > largestPictureSide:
+      raise ProjectError(f"take {take.name} of shot {entry.shot} scaled by {formatTime(largest)} is a picture of "
+        f"{rounded(width * largest)} by {rounded(height * largest)} pixels; the largest handled is "
+        f"{largestPictureSide} a side")
     if source.kind == "still":
       if take.synced or entry.speed != 1:
         raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is a still: it has one "

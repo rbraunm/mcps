@@ -65,11 +65,21 @@ instructions = (
   "and shown on sheets a stretch at a time, each result giving the nextFirstFrame to go on from. grabCutFrame, cutFrameStrip, "
   "cutPointStrip, cutPointSheet and cutContactSheet are pictures of the cut; previewCut renders a small draft with "
   "shot numbers and timecode burned in for the owner to give notes against, and renderCut the final picture, both "
-  "with the song from the timeline's songStart. Where tracks overlap the later track shows; frames no shot covers "
-  "are black. Renders are cached per shot under a hash of everything that decides the pixels, so after an edit "
-  "only the shots it touched are rendered again, and every rendered frame is checked to be the source frame the "
-  "timeline names, by the checksum the frame had when its clip was logged. pruneCache removes from the cache "
-  "what no timeline uses any more.")
+  "with the song from the timeline's songStart. Tracks are layers from the bottom: where shots of several tracks "
+  "cover a frame they are laid on one another over black, each by its blend mode (setBlendMode), its own alpha and "
+  "its opacity, in R'G'B' at 8 bits; a layer laid on with normal at full opacity that has no alpha channel and "
+  "covers the frame hides what is below. A logged still fills a shot of any length. Opacity and a shot's transform "
+  "(position, scale, rotation, anchor, crop, in pixels of the timeline's frame about the fitted, centred picture) "
+  "are keyframed values: a number, or keyframes with hold, linear, eased or Bezier interpolation, on frames counted "
+  "from the shot's first frame (a track's on timeline frames); setKeyframe, removeKeyframe and clearKeyframes edit "
+  "them, animateFraming writes a push-in or pan, readValueCurve gives a value on every frame as numbers, "
+  "moveTrack reorders the layers. cutLayerSheet shows a frame's layers one by one beside the result, and "
+  "shotMotionStrip follows a shot's transform over its frames. Renders are cached per piece (a stretch over which "
+  "the same layers reach the screen) under a hash of everything that decides the pixels, so after an edit only "
+  "what it touched is rendered again, and every frame of every layer is checked to be the source frame the "
+  "timeline names, by the checksum the frame had when its clip was logged. A shot that is resampled by a "
+  "transform renders slowly at full size, about a second a frame of 1920 by 1080; pictures and previews at small "
+  "widths are quick. pruneCache removes from the cache what no timeline uses any more.")
 
 
 def optionalTime(text):
@@ -449,7 +459,8 @@ def buildServer(environment):
 
   @server.tool()
   def addTrack(projectFolder: str, name: str, timeline: str = "main") -> dict:
-    """Adds an empty track above the others. Where tracks hold shots on the same frames, the later track shows."""
+    """Adds an empty track above the others, with opacity 1 and the blend mode normal. Tracks are layers from the
+    bottom: where tracks hold shots on the same frames, each is laid on those below."""
     return edited("addTrack", projectFolder, timeline, lambda cut: timelineEdits.addTrack(cut, name))
 
   @server.tool()
@@ -458,21 +469,105 @@ def buildServer(environment):
     return edited("removeTrack", projectFolder, timeline, lambda cut: timelineEdits.removeTrack(cut, name))
 
   @server.tool()
+  def moveTrack(projectFolder: str, name: str, position: int, timeline: str = "main") -> dict:
+    """Puts a track at another place among the layers: position 0 is the bottom, and the tracks that were at or
+    above that place move up by one. Tracks are layers: where shots of several tracks cover a frame, they are laid
+    on one another from the bottom."""
+    return edited("moveTrack", projectFolder, timeline, lambda cut: timelineEdits.moveTrack(cut, name, position))
+
+  @server.tool()
+  def setBlendMode(projectFolder: str, mode: str | None, shot: int | None = None, track: str | None = None,
+      timeline: str = "main") -> dict:
+    """Sets the blend mode with which a track's shots, or one shot, are laid on the layers below (give exactly one
+    of shot and track). mode: normal, add, average, multiply, screen, overlay, hardLight, softLight, darken, lighten,
+    difference, exclusion, subtract, divide, burn, dodge, vividLight, linearLight, pinLight, hardMix, reflect, glow,
+    heat, freeze, negation, phoenix, extremity, grainMerge, grainExtract, multiply128, softDifference, geometric,
+    harmonic, hardOverlay, and, or, xor; each is an exact formula of the level below and the layer's level, per
+    channel of R'G'B' in 8 bits, which the README lists. A shot's mode null means its track's. Whatever the mode,
+    the blend is then merged onto what is below by the layer's alpha times its opacity. The stack starts from
+    black, so the lowest layer of a frame blends with black."""
+    return edited("setBlendMode", projectFolder, timeline, lambda cut: timelineEdits.setBlend(cut, shot, track, mode))
+
+  @server.tool()
+  def setKeyframe(projectFolder: str, value: str, frame: int, level: str, interpolation: str = "linear",
+      bezier: list[str] | None = None, shot: int | None = None, track: str | None = None,
+      timeline: str = "main") -> dict:
+    """Sets a keyframe of a keyframed value of a shot or of a track (give exactly one of shot and track). value: for
+    a shot opacity, positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight or
+    cropBottom; for a track opacity. frame: for a shot, counted from the shot's first frame (0); for a track, a frame
+    of the timeline; it may lie outside the shot. level: the value on that frame, exact, such as "0.5" or "1/3".
+    interpolation: how the value goes on to the next keyframe: hold (stays until the next keyframe's frame), linear,
+    easeIn (x * x), easeOut (1 - (1 - x) * (1 - x)), easeInOut (x * x * (3 - 2 * x)), or bezier with bezier: the
+    four numbers x1, y1, x2, y2 of a cubic Bezier curve from (0, 0) to (1, 1), each from 0 to 1. A keyframe on a
+    frame that has one replaces it. A value that was a number becomes this one keyframe: the number is gone, so a
+    change over time needs a keyframe for where it starts as well. Before the first keyframe a value is the first
+    one's, from the last one on the last one's. Opacity is 0 to 1 and multiplies the track's with the shot's; the
+    transform values are pixels of the timeline's frame (x to the right, y down), scale a factor from 1/64 to 64,
+    rotation degrees clockwise: the picture, fitted inside the frame and centred, is scaled and turned about its
+    anchor (a point counted from the picture's centre) and moved by position; crop takes pixels of the fitted
+    picture off a side."""
+    return edited("setKeyframe", projectFolder, timeline, lambda cut: timelineEdits.setKeyframe(cut, shot, track, value,
+      frame, parseTime(level), interpolation, None if bezier is None else [parseTime(number) for number in bezier]))
+
+  @server.tool()
+  def removeKeyframe(projectFolder: str, value: str, frame: int, shot: int | None = None, track: str | None = None,
+      timeline: str = "main") -> dict:
+    """Removes the keyframe on a frame from a keyframed value of a shot or a track. A value's only keyframe is not
+    removed: clearKeyframes makes the value a number."""
+    return edited("removeKeyframe", projectFolder, timeline,
+      lambda cut: timelineEdits.removeKeyframe(cut, shot, track, value, frame))
+
+  @server.tool()
+  def clearKeyframes(projectFolder: str, value: str, level: str, shot: int | None = None, track: str | None = None,
+      timeline: str = "main") -> dict:
+    """Makes a keyframed value of a shot or a track the number level on every frame; whatever keyframes it had go.
+    This is also how a value that is not keyframed is set: an opacity of "0.5", a scale of "1.2"."""
+    return edited("clearKeyframes", projectFolder, timeline,
+      lambda cut: timelineEdits.clearKeyframes(cut, shot, track, value, parseTime(level)))
+
+  @server.tool()
+  def animateFraming(projectFolder: str, shot: int, fromFraming: list[str], toFraming: list[str],
+      firstFrame: int | None = None, lastFrame: int | None = None, interpolation: str = "linear",
+      bezier: list[str] | None = None, timeline: str = "main") -> dict:
+    """Writes the keyframes of a push-in, a pull-out or a pan on a shot: its scale, positionX and positionY get two
+    keyframes each, replacing whatever they held, so that the frame shows fromFraming on firstFrame and toFraming
+    on lastFrame (frames of the shot; its first and last when left out). A framing is [left, top, width]: a
+    rectangle of the timeline's frame as the shot lies in it without a transform, in pixels, its height following
+    from the frame's shape; [0, 0, the frame's width] is the whole frame, and a narrower rectangle is a closer
+    framing. Scale and position move by interpolation between the two (as for setKeyframe), so every point of the
+    picture moves in a straight line. The shot's rotation must be 0 and its anchor not keyframed."""
+    return edited("animateFraming", projectFolder, timeline, lambda cut: timelineEdits.animateFraming(cut, shot,
+      tuple(parseTime(number) for number in fromFraming), tuple(parseTime(number) for number in toFraming), firstFrame,
+      lastFrame, interpolation, None if bezier is None else [parseTime(number) for number in bezier]))
+
+  @server.tool()
+  def readValueCurve(projectFolder: str, value: str, shot: int | None = None, track: str | None = None,
+      firstFrame: int | None = None, lastFrame: int | None = None, timeline: str = "main") -> dict:
+    """A keyframed value of a shot or a track as numbers: its keyframes, and under values its exact value on every
+    frame from firstFrame to lastFrame, with the same as decimals. The frames are the ones the value's keyframes
+    count: a shot's own from its first (the whole shot when left out), the timeline's for a track (the whole cut).
+    At most 2000 frames a call."""
+    return inProject("readValueCurve", projectFolder, lambda folder: cutReview.valueCurve(context(folder), timeline,
+      shot, track, value, firstFrame, None if lastFrame is None else lastFrame + 1))
+
+  @server.tool()
   def placeShot(projectFolder: str, track: str, length: int, source: str, start: int | None = None,
       atSongTime: str | None = None, sourceIn: str | None = None, synced: bool = False, speed: str | None = None,
       sourceOut: str | None = None, mode: str = "place", ripple: str = "track", take: str = "a",
       timeline: str = "main") -> dict:
     """Puts a new shot on a track and returns its number as shot. start: its first frame, or atSongTime: a time of
     the song, the frame starting nearest which is its first (give exactly one). length: frames. source: a logged
-    clip with video. sourceIn: the source time shown on the shot's first frame; or synced: true for a take that
+    clip with video, or a logged still, whose one frame fills a shot of any length (at speed 1, with any sourceIn
+    from 0). sourceIn: the source time shown on the shot's first frame; or synced: true for a take that
     follows the song by the clip's measured sync offset (give exactly one). speed: source seconds per timeline
     second, such as "0.5" or "8/5", 1 when left out; or sourceOut: the source time the shot stops short of, which
     sets the speed that fits sourceIn to sourceOut into the shot's frames. Frame k of the shot shows the source
     frame on screen at sourceIn + k * speed / frameRate. mode: place (the frames must be free), overwrite (what is
     there gives way: covered shots go, shots across an edge are trimmed, a shot across the whole range is split
     around it), or insert (everything from start on moves later by length; a shot across start is split there).
-    ripple: track or all, which tracks an insert moves. take: the name of the shot's first take. A source that is
-    not video, or that has no frame for one of the shot's frames, is refused."""
+    ripple: track or all, which tracks an insert moves. take: the name of the shot's first take. The shot starts
+    with opacity 1, its track's blend mode and no transform. A source without a picture, or one that has no frame
+    for one of the shot's frames, is refused."""
     return edited("placeShot", projectFolder, timeline, lambda cut: timelineEdits.placeShot(cut, track,
       startFrame(cut, start, atSongTime), length, takeFrom(take, source, sourceIn, synced),
       placedSpeed(cut, length, sourceIn, speed, sourceOut), mode, ripple), lambda before: {"shot": before.nextShot})
@@ -603,7 +698,8 @@ def buildServer(environment):
     """The timeline as it stands: its settings and tracks from the bottom, and the shots that start between
     firstFrame and lastFrame (all of them when left out), in order of their first frame, each with its number,
     track, first and last frame, length, its time on the timeline and in the song, speed, its takes with the active
-    one named, and under shows what the active take shows: the source time on the shot's first frame and its first
+    one named, its blend mode (null for its track's), its opacity and the values of its transform (each a number,
+    or its keyframes), and under shows what the active take shows: the source time on the shot's first frame and its first
     and last source frame, or the problem that keeps it from showing. At most mostShotsListed shots (60) are listed:
     shotsFollowing counts the rest and nextFirstFrame is the firstFrame that continues the list."""
     def listed(folder):
@@ -632,8 +728,15 @@ def buildServer(environment):
   def checkTimeline(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None,
       timeline: str = "main") -> dict:
     """Measures the cut between firstFrame and lastFrame (the whole cut when left out) and returns facts, not
-    judgements, about the shots that have frames there. gaps: frames where nothing shows (black in a render).
-    hidden: shots, or parts of them, under a shot of a later track, with the frames and the shot on top.
+    judgements, about the shots that have frames there. gaps: frames no shot covers (black in a render).
+    hidden: shots, or parts of them, under a shot of a later track that hides everything below it (laid on with
+    normal at full opacity, without an alpha channel, its picture covering the frame), with the frames and that
+    shot. layered: the stretches where more than one layer reaches the screen, with the shots from the bottom and
+    their blend modes. unseen: shots on frames where nothing of them can reach a pixel though nothing hides them,
+    by why: opacity (level 0), crop (nothing left of the picture), outsideFrame (the transform puts the picture
+    outside the frame); wholeShot says whether that holds for all of the shot. blendedOntoBlack: stretches whose
+    lowest layer has another blend mode than normal, so it blends with black. keyframesOutsideTheirShot: keyframes
+    on frames before a shot's first or after its last, which shape the value inside the shot.
     sourceProblems: takes, active or not, whose source is not logged, is not video, or has no frame for part of the
     shot. mediaProblems: sources, and the song, whose file is missing on this machine or holds other content than
     was logged: what a render would stop at. flaggedFrames: what the clip's analysis marked (black, frozen, spike,
@@ -641,7 +744,8 @@ def buildServer(environment):
     of the timeline that show them; frames under a shot of a later track are not looked at. sourcesNotAnalysed
     lists clips on screen with no analysis. outsideUsableRanges: shots whose frames, on screen or hidden, show
     source time outside every usable range annotated on their clip. cuts: every change of what shows, with its
-    time in the song and, where the song has a beat map (hasBeatMap), its distance from the nearest beat and the
+    time in the song, the shots on screen before and after it from the bottom layer up (a cut is where a layer
+    that reaches the screen starts or ends), and, where the song has a beat map (hasBeatMap), its distance from the nearest beat and the
     nearest bar start (after it when positive) in seconds and in frames; isNearestFrame is true when no frame
     starts nearer that beat or bar. reuse: sources shown by more than one shot of the whole cut, and the pairs of
     shots that show source frames in common, with how many. shotLengths: the shortest and the longest with their
@@ -702,11 +806,35 @@ def buildServer(environment):
       timeline, columns, rows, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth))
 
   @server.tool()
+  def cutLayerSheet(projectFolder: str, time: str | None = None, frame: int | None = None, tileWidth: int = 320,
+      timeline: str = "main") -> dict:
+    """Writes the layers of one frame of the cut as a row: each layer that reaches the screen alone over a grey
+    checkerboard, as it is laid on the stack (placed by its transform, faded by its opacity; transparent where the
+    checkerboard shows), from the bottom layer on the left, and last the frame as the render has it. Each layer is
+    labelled with its shot and track and with its blend mode and opacity level of 255. Returns the layers by
+    column, and under hidden the shots that cover the frame and are hidden by a layer above."""
+    return inProject("cutLayerSheet", projectFolder, lambda folder: cutReview.cutLayerSheet(context(folder), timeline,
+      optionalTime(time), frame, tileWidth))
+
+  @server.tool()
+  def shotMotionStrip(projectFolder: str, shot: int, frames: int = 5, tileWidth: int = 320,
+      timeline: str = "main") -> dict:
+    """Writes a shot at frames spread evenly from its first to its last, in two rows, to follow a keyframed
+    transform: on top each frame of the cut as the render has it, and under it the shot's own picture before its
+    transform over a checkerboard, with a yellow outline of what the frame shows of it on that frame; the lower
+    tiles all show the same stretch of the untransformed frame, wide enough for the picture and every outline
+    (view, in pixels of the timeline). Each lower tile is labelled with the shot's scale, rotation, position and
+    opacity level there; the result gives every value of the transform on each of the frames, exact."""
+    return inProject("shotMotionStrip", projectFolder, lambda folder: cutReview.shotMotionStrip(context(folder),
+      timeline, shot, frames, tileWidth))
+
+  @server.tool()
   def previewCut(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, width: int = 640,
       timeline: str = "main") -> dict:
     """Renders a draft of the cut, or of firstFrame to lastFrame of it, for the owner to watch and give notes
     against: width pixels wide, with the song, and on every frame the shot's number large and under it the timeline
-    frame and the time as minutes, seconds and milliseconds; a frame no shot covers is black and carries a dash. A
+    frame and the time as minutes, seconds and milliseconds; a frame on which several layers reach the screen
+    carries their numbers from the bottom up, as 12+47, and a frame no shot covers is black and carries a dash. A
     note such as "47 runs long" then names one shot. A width too small to carry the shot number and the clock is
     refused with the smallest that does. Returns the file, renders/<timeline>/preview.mp4 (preview.<first>-<last>.mp4
     for a stretch), how many pieces were rendered now and how many came from the cache, the groups a long cut was
