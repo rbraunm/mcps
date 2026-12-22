@@ -26,7 +26,7 @@ from pydantic import model_validator
 
 from videoEdit.blendModes import blendModes
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
-from videoEdit.keyframes import Animated, constant
+from videoEdit.keyframes import Animated, levelsOf
 from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plainNameRule, readModel, requirePlainName
 from videoEdit.strictModel import StrictModel
 
@@ -66,9 +66,9 @@ class Take(StrictModel):
     return self
 
 
-def requireLevels(what, keyframes, lowest, highest, rule):
-  if any(not lowest <= keyframe.value <= highest for keyframe in keyframes):
-    raise ValueError(f"{what} is {rule}, got {[formatTime(keyframe.value) for keyframe in keyframes]}")
+def requireLevels(what, value, lowest, highest, rule):
+  if any(not lowest <= level <= highest for level in levelsOf(value)):
+    raise ValueError(f"{what} is {rule}, got {[formatTime(level) for level in levelsOf(value)]}")
 
 
 def requireOpacity(what, keyframes):
@@ -102,7 +102,7 @@ class Transform(StrictModel):
 
 
 def identityTransform():
-  return Transform(**{name: constant(Fraction(1 if name == "scale" else 0)) for name in Transform.model_fields})
+  return Transform(**{name: Fraction(1 if name == "scale" else 0) for name in Transform.model_fields})
 
 
 class Entry(StrictModel):
@@ -131,7 +131,7 @@ class Entry(StrictModel):
     return found[0]
 
   def value(self, name):
-    """The keyframes of one of the shot's keyframed values."""
+    """One of the shot's keyframed values: a number or keyframes."""
     if name not in shotValues:
       raise ProjectError(f"a shot's keyframed values are {list(shotValues)}, got {name!r}")
     return self.opacity if name == "opacity" else getattr(self.transform, name)

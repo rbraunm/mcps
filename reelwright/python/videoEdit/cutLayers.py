@@ -35,9 +35,10 @@ transformValues = ("positionX", "positionY", "scale", "rotation", "anchorX", "an
 noTransform = tuple(Fraction(1 if name == "scale" else 0) for name in transformValues)
 # The picture of a shot at its largest scale is scaled to in one step and held in memory once per frame.
 largestPictureSide = 16384
-# By how much of a pixel a turned picture has to reach past the frame's corners to count as covering them: its place
-# is worked out in binary fractions there.
+# By how much of a pixel a picture turned by other than quarter turns has to reach past the frame's corners to
+# count as covering them: its place is worked out in binary fractions there.
 turnedMargin = 1e-6
+quarterTurns = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
 nowhere = -1e9
 
 
@@ -97,12 +98,12 @@ class Layout:
     """(columnPerColumn, columnPerRow, column0, row0, lowColumn, highColumn, lowRow, highRow): pixel (X, Y) of the
     render takes the resampled picture at column columnPerColumn * X + columnPerRow * Y + column0 and at row
     downFactors[0] * columnPerRow * X + downFactors[1] * columnPerColumn * Y + row0, both held between the low and
-    high that crop leaves. Exact fractions for a picture that is not turned."""
+    high that crop leaves. Exact fractions for a picture turned by whole quarter turns or not at all."""
     positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight, cropBottom = values
     (across, down), (perColumn, perRow) = self.ratio, self.perPixel
     width, height, left, top = self.box
-    if rotation % 360 == 0:
-      cosine, sine = Fraction(1), Fraction(0)
+    if rotation % 360 in quarterTurns:
+      cosine, sine = (Fraction(part) for part in quarterTurns[rotation % 360])
     else:
       cosine, sine, scale = math.cos(math.radians(rotation)), math.sin(math.radians(rotation)), float(scale)
     pivot = (Fraction(self.frame[0], 2) + anchorX, Fraction(self.frame[1], 2) + anchorY)
@@ -131,7 +132,7 @@ def coversFrame(layout, values):
   """Whether a resampled picture is opaque on every pixel of the frame: the frame's four corner pixels take it
   from inside what crop leaves of it."""
   sampled = layout.sampling(values)
-  margin = 0 if values[3] % 360 == 0 else turnedMargin
+  margin = 0 if values[3] % 360 in quarterTurns else turnedMargin
   return all(sampled[4] + margin <= column <= sampled[5] - margin and sampled[6] + margin <= row <= sampled[7] - margin
     for column, row in layout.corners(sampled, frameCorners(layout.size)))
 
@@ -255,11 +256,11 @@ class Layers:
 
   def isTransformed(self, entry):
     """Whether a shot is resampled: any of its transform keyframes holds another value than no transform has."""
-    return any(keyframe.value != identity for name, identity in zip(transformValues, noTransform)
-      for keyframe in entry.value(name))
+    return any(level != identity for name, identity in zip(transformValues, noTransform)
+      for level in keyframes.levelsOf(entry.value(name)))
 
   def largestScale(self, entry):
-    return max(keyframe.value for keyframe in entry.value("scale"))
+    return max(keyframes.levelsOf(entry.value("scale")))
 
   def placements(self, entry, first, end):
     """The ten values of a shot's transform on each of the timeline's frames first to end - 1."""

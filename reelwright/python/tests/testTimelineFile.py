@@ -8,7 +8,7 @@ from fractions import Fraction
 
 from pydantic import ValidationError
 
-from plainLayers import noTransform, plainShot, plainTrack, unmoved
+from plainLayers import noTransform, plainShot, plainTrack
 from syntheticMedia import projectWith
 from videoEdit import timelineEdits as edits
 from videoEdit.blendModes import blendModes
@@ -33,6 +33,7 @@ def changed(content, path, value):
 
 
 firstShot = ("tracks", 0, "entries", 0)
+key = lambda frame, value: {"frame": frame, "value": value, "interpolation": "linear", "bezier": None}
 firstTake = (*firstShot, "takes", 0)
 
 
@@ -185,25 +186,33 @@ class ReadTests(TimelineFileTestCase):
       (changed(valid, ("nextShot",), 0), "value: Value error, nextShot is the number the next new shot gets, 1 or "
         "more, got 0"),
       ({key: value for key, value in valid.items() if key != "songStart"}, "songStart: Field required"),
-      (changed(valid, (*firstShot, "opacity"), unmoved("1.5")), "tracks.0.entries.0: Value error, shot 1's opacity is "
-        "from 0 to 1, got ['1.5']"),
-      (changed(valid, (*firstShot, "opacity"), []), "tracks.0.entries.0.opacity: Value error, a value has at least one "
-        "keyframe"),
-      (changed(valid, (*firstShot, "opacity"), "1"), "tracks.0.entries.0.opacity: Input should be a valid array"),
+      (changed(valid, (*firstShot, "opacity"), "1.5"), "tracks.0.entries.0: Value error, shot 1's opacity is from 0 "
+        "to 1, got ['1.5']"),
+      (changed(valid, (*firstShot, "opacity"), [key(0, "0.5"), key(9, "-1")]), "tracks.0.entries.0: Value error, shot "
+        "1's opacity is from 0 to 1, got ['0.5', '-1']"),
+      (changed(valid, (*firstShot, "opacity"), []), "tracks.0.entries.0.opacity: Value error, a keyframed value has at "
+        "least one keyframe"),
+      (changed(valid, (*firstShot, "opacity"), [key(4, "1"), key(4, "0")]), "tracks.0.entries.0.opacity: Value error, "
+        "a value's keyframes are in order of their frames, one a frame, got frames [4, 4]"),
+      (changed(valid, (*firstShot, "opacity"), 1), "tracks.0.entries.0.opacity.number: Value error, a time is text "
+        "holding seconds as a decimal or a fraction, such as \"12.5\" or \"1001/30000\", got 1"),
+      (changed(valid, (*firstShot, "opacity"), [{**key(0, "1"), "interpolation": "smooth"}]),
+        "tracks.0.entries.0.opacity.keyframes.0: Value error, a keyframe's interpolation is one of ['hold', 'linear', "
+        "'easeIn', 'easeOut', 'easeInOut', 'bezier'], got 'smooth'"),
       (changed(valid, (*firstShot, "blend"), "dissolve"), "tracks.0.entries.0: Value error, shot 1's blend mode is one "
         f"of {list(blendModes)}, got 'dissolve'"),
       (changed(valid, ("tracks", 0, "blend"), None), "tracks.0.blend: Input should be a valid string"),
-      (changed(valid, ("tracks", 0, "opacity"), unmoved("-0.25")), "tracks.0: Value error, track V1's opacity is from "
+      (changed(valid, ("tracks", 0, "opacity"), "-0.25"), "tracks.0: Value error, track V1's opacity is from "
         "0 to 1, got ['-0.25']"),
-      (changed(valid, (*firstShot, "transform", "scale"), unmoved("0")), "tracks.0.entries.0.transform: Value error, "
+      (changed(valid, (*firstShot, "transform", "scale"), "0"), "tracks.0.entries.0.transform: Value error, "
         "a scale is from 1/64 to 64, got ['0']"),
-      (changed(valid, (*firstShot, "transform", "scale"), unmoved("65")), "tracks.0.entries.0.transform: Value error, "
+      (changed(valid, (*firstShot, "transform", "scale"), "65"), "tracks.0.entries.0.transform: Value error, "
         "a scale is from 1/64 to 64, got ['65']"),
-      (changed(valid, (*firstShot, "transform", "cropLeft"), unmoved("-1")), "tracks.0.entries.0.transform: Value "
+      (changed(valid, (*firstShot, "transform", "cropLeft"), "-1"), "tracks.0.entries.0.transform: Value "
         "error, cropLeft is from 0 to 8192 pixels, got ['-1']"),
       (changed(valid, (*firstShot, "transform"), {key: value for key, value in noTransform.items() if key != "rotation"}),
         "tracks.0.entries.0.transform.rotation: Field required"),
-      (changed(valid, (*firstShot, "transform", "skew"), unmoved("1")), "tracks.0.entries.0.transform.skew: Extra "
+      (changed(valid, (*firstShot, "transform", "skew"), "1"), "tracks.0.entries.0.transform.skew: Extra "
         "inputs are not permitted"))
     for content, problem in cases:
       self.write(content)
@@ -224,11 +233,8 @@ class ChangeTests(TimelineFileTestCase):
     before, after = changeTimeline(self.project, "main", lambda cut: edits.trimShot(cut, 2, "start", 6, "trim", "track"))
     self.assertEqual(([entry.start for entry in before.entries], [entry.start for entry in after.entries]),
       ([0, 24], [0, 30]))
-    # The shot's keyframes count from its first frame, which is six frames later now.
-    earlier = lambda value: [{"frame": -6, "value": value, "interpolation": "linear", "bezier": None}]
-    self.assertEqual(json.loads(self.stored()), changed(valid, ("tracks", 0, "entries", 1), {**shot, "shot": 2,
-      "start": 30, "length": 18, "takes": [{**take, "sourceIn": "1.75"}], "opacity": earlier("1"),
-      "transform": {name: earlier(keys[0]["value"]) for name, keys in noTransform.items()}}))
+    self.assertEqual(json.loads(self.stored()), changed(changed(changed(valid, ("tracks", 0, "entries", 1, "start"), 30),
+      ("tracks", 0, "entries", 1, "length"), 18), ("tracks", 0, "entries", 1, "takes"), [{**take, "sourceIn": "1.75"}]))
     self.assertEqual(self.stored()[:28], b'{\n  "frameRate": "24",\n  "wi')
 
   def testAChangeThatIsRefusedLeavesTheFileByteForByteAndNoOtherFile(self):

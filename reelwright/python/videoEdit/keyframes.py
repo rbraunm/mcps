@@ -1,7 +1,7 @@
-"""Keyframes: the one way a value of the timeline changes over frames. A value is a list of keyframes, at least one,
-in order of their frames. A keyframe holds a frame, the value on that frame, and how the value goes on from there to
-the next keyframe. Before the first keyframe the value is the first one's, from the last keyframe on the last one's,
-so a value that never changes is one keyframe.
+"""Keyframes: the one way a value of the timeline changes over frames. A value is a number, which it then is on
+every frame, or a list of keyframes, at least one, in order of their frames. A keyframe holds a frame, the value on
+that frame, and how the value goes on from there to the next keyframe. Before the first keyframe the value is the
+first one's, from the last keyframe on the last one's.
 
 The frames count frames of the timeline from the first frame of whatever owns the value: of a shot for a shot's
 values, of the timeline for a track's. They are whole numbers and may lie before or after the owner's own frames.
@@ -23,7 +23,7 @@ import bisect
 from fractions import Fraction
 from typing import Annotated, Self
 
-from pydantic import AfterValidator, model_validator
+from pydantic import AfterValidator, Discriminator, Tag, model_validator
 
 from videoEdit.exactTime import ExactRatio, formatTime
 from videoEdit.projectFiles import ProjectError
@@ -52,16 +52,22 @@ class Keyframe(StrictModel):
     return self
 
 
-def inOrder(keyframes):
-  if not keyframes:
-    raise ValueError("a value has at least one keyframe")
-  frames = [keyframe.frame for keyframe in keyframes]
-  if any(later <= earlier for earlier, later in zip(frames, frames[1:])):
-    raise ValueError(f"a value's keyframes are in order of their frames, one a frame, got frames {frames}")
-  return keyframes
+def isKeyed(value):
+  return isinstance(value, list)
 
 
-Animated = Annotated[list[Keyframe], AfterValidator(inOrder)]
+def inOrder(value):
+  if isKeyed(value):
+    if not value:
+      raise ValueError("a keyframed value has at least one keyframe")
+    frames = [keyframe.frame for keyframe in value]
+    if any(later <= earlier for earlier, later in zip(frames, frames[1:])):
+      raise ValueError(f"a value's keyframes are in order of their frames, one a frame, got frames {frames}")
+  return value
+
+
+Animated = Annotated[Annotated[ExactRatio, Tag("number")] | Annotated[list[Keyframe], Tag("keyframes")],
+  Discriminator(lambda value: "keyframes" if isKeyed(value) else "number"), AfterValidator(inOrder)]
 
 
 def bezierShare(curve, share):
@@ -92,59 +98,60 @@ def eased(keyframe, share):
   return bezierShare(keyframe.bezier, share)
 
 
-def valueAt(keyframes, frame):
+def valueAt(value, frame):
   """The value on a frame, as an exact fraction."""
-  place = bisect.bisect_right([keyframe.frame for keyframe in keyframes], frame)
+  if not isKeyed(value):
+    return value
+  place = bisect.bisect_right([keyframe.frame for keyframe in value], frame)
   if place == 0:
-    return keyframes[0].value
-  earlier = keyframes[place - 1]
-  if place == len(keyframes) or earlier.frame == frame:
+    return value[0].value
+  earlier = value[place - 1]
+  if place == len(value) or earlier.frame == frame:
     return earlier.value
-  later = keyframes[place]
+  later = value[place]
   return earlier.value + (later.value - earlier.value) * eased(earlier, Fraction(frame - earlier.frame,
     later.frame - earlier.frame))
 
 
-def valuesOver(keyframes, first, end):
+def valuesOver(value, first, end):
   """The value on each of the frames first to end - 1."""
-  if len(keyframes) == 1 or end <= keyframes[0].frame or first >= keyframes[-1].frame:
-    return [valueAt(keyframes, first)] * (end - first)
-  return [valueAt(keyframes, frame) for frame in range(first, end)]
+  if not isKeyed(value) or end <= value[0].frame or first >= value[-1].frame:
+    return [valueAt(value, first)] * (end - first)
+  return [valueAt(value, frame) for frame in range(first, end)]
 
 
-def isConstant(keyframes):
-  return all(keyframe.value == keyframes[0].value for keyframe in keyframes)
+def levelsOf(value):
+  """Every number a value is given as: its own, or its keyframes'. On no frame is it outside their range."""
+  return [keyframe.value for keyframe in value] if isKeyed(value) else [value]
 
 
-def constant(value):
-  """A value that never changes: one keyframe."""
-  return [Keyframe(frame=0, value=value, interpolation="linear", bezier=None)]
+def withKeyframe(value, keyframe):
+  """The value with a keyframe set: in place of the one on its frame, as one more, or as the first of a value that
+  was a number."""
+  kept = [other for other in value if other.frame != keyframe.frame] if isKeyed(value) else []
+  return sorted([*kept, keyframe], key=lambda other: other.frame)
 
 
-def withKeyframe(keyframes, keyframe):
-  """The keyframes with one set: in place of the one on its frame, or as one more."""
-  return sorted([kept for kept in keyframes if kept.frame != keyframe.frame] + [keyframe], key=lambda kept: kept.frame)
+def withoutKeyframe(value, frame, what):
+  frames = [keyframe.frame for keyframe in value] if isKeyed(value) else []
+  if frame not in frames:
+    raise ProjectError(f"{what} has no keyframe on frame {frame}; it has them on {frames}")
+  if len(frames) == 1:
+    raise ProjectError(f"{what} has one keyframe; clearKeyframes makes it a number that never changes")
+  return [keyframe for keyframe in value if keyframe.frame != frame]
 
 
-def withoutKeyframe(keyframes, frame, what):
-  kept = [keyframe for keyframe in keyframes if keyframe.frame != frame]
-  if len(kept) == len(keyframes):
-    raise ProjectError(f"{what} has no keyframe on frame {frame}; it has them on "
-      f"{[keyframe.frame for keyframe in keyframes]}")
-  if not kept:
-    raise ProjectError(f"{what} has one keyframe, which is its value; change it instead of removing it")
-  return kept
-
-
-def shifted(keyframes, frames):
-  """The keyframes moved by a number of frames."""
-  return [keyframe.model_copy(update={"frame": keyframe.frame + frames}) for keyframe in keyframes]
+def shifted(value, frames):
+  """The value with its keyframes moved by a number of frames."""
+  if not isKeyed(value):
+    return value
+  return [keyframe.model_copy(update={"frame": keyframe.frame + frames}) for keyframe in value]
 
 
 def described(keyframes):
-  """A value for a result: its number while it never changes, else its keyframes."""
-  if len(keyframes) == 1:
-    return formatTime(keyframes[0].value)
+  """A value for a result: its number, or its keyframes."""
+  if not isKeyed(keyframes):
+    return formatTime(keyframes)
   return [{"frame": keyframe.frame, "value": formatTime(keyframe.value), "interpolation": keyframe.interpolation,
     **({} if keyframe.bezier is None else {"bezier": [formatTime(number) for number in keyframe.bezier]})}
     for keyframe in keyframes]

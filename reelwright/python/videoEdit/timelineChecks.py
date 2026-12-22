@@ -8,6 +8,7 @@ from videoEdit import songMap, sourceColour
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Layers, cutsBetween, nowhere, runsOf
 from videoEdit.exactTime import formatTime
+from videoEdit.keyframes import isKeyed
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceFrames import displaySize
@@ -147,7 +148,7 @@ def strayKeyframes(entries):
   """Per shot and keyframed value, the keyframes that lie outside the shot's own frames: they shape the value
   inside the shot and are themselves never reached."""
   return [{"shot": entry.shot, "value": name, "keyframes": outside} for entry in entries for name in shotValues
-    if len(entry.value(name)) > 1
+    if isKeyed(entry.value(name))
     and (outside := [keyframe.frame for keyframe in entry.value(name) if not 0 <= keyframe.frame < entry.length])]
 
 

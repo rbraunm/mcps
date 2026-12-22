@@ -19,8 +19,9 @@ class Holder(StrictModel):
 
 
 class ValueTests(unittest.TestCase):
-  def testOneKeyframeIsItsValueOnEveryFrame(self):
-    self.assertEqual([valueAt([key(5, "3/7")], frame) for frame in (-100, 4, 5, 6, 1000)], [Fraction(3, 7)] * 5)
+  def testANumberOrOneKeyframeIsThatValueOnEveryFrame(self):
+    for value in (Fraction(3, 7), [key(5, "3/7")]):
+      self.assertEqual([valueAt(value, frame) for frame in (-100, 4, 5, 6, 1000)], [Fraction(3, 7)] * 5)
 
   def testBeforeTheFirstKeyframeAndFromTheLastOnTheValueIsTheirs(self):
     curve = [key(10, 2), key(20, 6)]
@@ -82,7 +83,11 @@ class ValueTests(unittest.TestCase):
     curve = [key(2, 0), key(6, 8, "hold"), key(9, 1)]
     self.assertEqual(keyframes.valuesOver(curve, -1, 12), [valueAt(curve, frame) for frame in range(-1, 12)])
     self.assertEqual(keyframes.valuesOver(curve, 9, 12), [1, 1, 1])
-    self.assertEqual(keyframes.valuesOver([key(4, 5)], 0, 3), [5, 5, 5])
+    self.assertEqual((keyframes.valuesOver([key(4, 5)], 0, 3), keyframes.valuesOver(Fraction(2), 0, 3)),
+      ([5, 5, 5], [2, 2, 2]))
+
+  def testTheLevelsOfAValueAreItsNumberOrItsKeyframesValues(self):
+    self.assertEqual((keyframes.levelsOf(Fraction(3)), keyframes.levelsOf([key(0, 1), key(9, 4)])), ([3], [1, 4]))
 
 
 class ShapeTests(unittest.TestCase):
@@ -91,9 +96,16 @@ class ShapeTests(unittest.TestCase):
       Holder.model_validate({"value": value})
     return problemsOf(raised.exception)
 
-  def testAValueNeedsAKeyframeAndItsKeyframesInOrderOneAFrame(self):
+  def testAValueIsANumberAsTextOrKeyframes(self):
+    self.assertEqual((Holder.model_validate({"value": "2.5"}).value, Holder(value=Fraction(1, 3)).model_dump(mode="json")),
+      (Fraction(5, 2), {"value": "1/3"}))
+    for wrong in (2.5, 1, None):
+      self.assertEqual(self.refused(wrong), "value.number: Value error, a time is text holding seconds as a decimal or "
+        f"a fraction, such as \"12.5\" or \"1001/30000\", got {wrong!r}")
+
+  def testAKeyframedValueNeedsAKeyframeAndItsKeyframesInOrderOneAFrame(self):
     plain = lambda frame: {"frame": frame, "value": "1", "interpolation": "linear", "bezier": None}
-    self.assertEqual(self.refused([]), "value: Value error, a value has at least one keyframe")
+    self.assertEqual(self.refused([]), "value: Value error, a keyframed value has at least one keyframe")
     for frames in ([3, 3], [5, 2]):
       self.assertEqual(self.refused([plain(frame) for frame in frames]), "value: Value error, a value's keyframes "
         f"are in order of their frames, one a frame, got frames {frames}")
@@ -102,15 +114,15 @@ class ShapeTests(unittest.TestCase):
 
   def testAnUnknownInterpolationOrAMisplacedOrWrongBezierIsRefused(self):
     self.assertEqual(self.refused([{"frame": 0, "value": "1", "interpolation": "smooth", "bezier": None}]),
-      "value.0: Value error, a keyframe's interpolation is one of ['hold', 'linear', 'easeIn', 'easeOut', "
+      "value.keyframes.0: Value error, a keyframe's interpolation is one of ['hold', 'linear', 'easeIn', 'easeOut', "
       "'easeInOut', 'bezier'], got 'smooth'")
     for interpolation, bezier in (("bezier", None), ("linear", ["0", "0", "1", "1"])):
       self.assertEqual(self.refused([{"frame": 0, "value": "1", "interpolation": interpolation, "bezier": bezier}]),
-        "value.0: Value error, a keyframe has the four numbers x1, y1, x2, y2 of a Bezier curve when its "
+        "value.keyframes.0: Value error, a keyframe has the four numbers x1, y1, x2, y2 of a Bezier curve when its "
         "interpolation is bezier, and only then")
     for bezier in (["0", "0", "1"], ["0", "0", "1", "1.5"], ["-0.1", "0", "1", "1"]):
       self.assertEqual(self.refused([{"frame": 0, "value": "1", "interpolation": "bezier", "bezier": bezier}]),
-        f"value.0: Value error, a Bezier curve is four numbers x1, y1, x2, y2, each from 0 to 1, got {bezier}")
+        f"value.keyframes.0: Value error, a Bezier curve is four numbers x1, y1, x2, y2, each from 0 to 1, got {bezier}")
 
   def testAKeyframeIsWrittenWithItsExactValue(self):
     held = Holder(value=[key(0, "1/3", "bezier", ("0.25", "0", "0.5", "1"))])
@@ -119,7 +131,8 @@ class ShapeTests(unittest.TestCase):
 
 
 class EditTests(unittest.TestCase):
-  def testAKeyframeIsSetInPlaceOfTheOneOnItsFrameOrAsOneMore(self):
+  def testAKeyframeIsSetInPlaceOfTheOneOnItsFrameOrAsOneMoreOrAsTheFirstOfWhatWasANumber(self):
+    self.assertEqual(keyframes.withKeyframe(Fraction(7), key(12, 3, "easeIn")), [key(12, 3, "easeIn")])
     curve = [key(0, 1), key(10, 2)]
     self.assertEqual(keyframes.withKeyframe(curve, key(5, 9, "hold")), [key(0, 1), key(5, 9, "hold"), key(10, 2)])
     self.assertEqual(keyframes.withKeyframe(curve, key(10, 7)), [key(0, 1), key(10, 7)])
@@ -129,8 +142,9 @@ class EditTests(unittest.TestCase):
     curve = [key(0, 1), key(10, 2)]
     self.assertEqual(keyframes.withoutKeyframe(curve, 0, "the scale of shot 4"), [key(10, 2)])
     for frame, kept, problem in ((3, curve, "the scale of shot 4 has no keyframe on frame 3; it has them on [0, 10]"),
-        (10, [key(10, 2)], "the scale of shot 4 has one keyframe, which is its value; change it instead of removing "
-        "it")):
+        (3, Fraction(1), "the scale of shot 4 has no keyframe on frame 3; it has them on []"),
+        (10, [key(10, 2)], "the scale of shot 4 has one keyframe; clearKeyframes makes it a number that never "
+        "changes")):
       with self.assertRaises(ProjectError) as raised:
         keyframes.withoutKeyframe(kept, frame, "the scale of shot 4")
       self.assertEqual(str(raised.exception), problem)
@@ -138,11 +152,11 @@ class EditTests(unittest.TestCase):
   def testShiftedKeyframesGiveTheSameValuesThatManyFramesAway(self):
     curve = [key(2, 0, "easeIn"), key(8, 5)]
     moved = keyframes.shifted(curve, -4)
-    self.assertEqual(([keyframe.frame for keyframe in moved], [valueAt(moved, frame - 4) for frame in range(12)]),
-      ([-2, 4], [valueAt(curve, frame) for frame in range(12)]))
+    self.assertEqual(([keyframe.frame for keyframe in moved], [valueAt(moved, frame - 4) for frame in range(12)],
+      keyframes.shifted(Fraction(5), -4)), ([-2, 4], [valueAt(curve, frame) for frame in range(12)], 5))
 
-  def testAValueIsDescribedAsItsNumberWhileItHasOneKeyframeAndElseAsItsKeyframes(self):
-    self.assertEqual(keyframes.described(keyframes.constant(Fraction(3, 4))), "0.75")
+  def testAValueIsDescribedAsItsNumberOrItsKeyframes(self):
+    self.assertEqual(keyframes.described(Fraction(3, 4)), "0.75")
     self.assertEqual(keyframes.described([key(0, 1, "hold"), key(4, "1/3", "bezier", ("0", "0", "1", "1"))]),
       [{"frame": 0, "value": "1", "interpolation": "hold"},
       {"frame": 4, "value": "1/3", "interpolation": "bezier", "bezier": ["0", "0", "1", "1"]}])

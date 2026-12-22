@@ -92,7 +92,7 @@ def clearRange(timeline, track, first, end):
 
 
 def addTrack(timeline, name):
-  timeline.tracks.append(Track(name=name, opacity=keyframes.constant(Fraction(1)), blend=normal, entries=[]))
+  timeline.tracks.append(Track(name=name, opacity=Fraction(1), blend=normal, entries=[]))
   return timeline
 
 
@@ -132,7 +132,7 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
   elif mode != "place":
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
   track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, takes=[take], active=take.name,
-    opacity=keyframes.constant(Fraction(1)), blend=None, transform=identityTransform()))
+    opacity=Fraction(1), blend=None, transform=identityTransform()))
   sortTrack(track)
   return timeline
 
@@ -297,7 +297,8 @@ def owner(timeline, shot, trackName):
 
 
 def setKeyframe(timeline, shot, trackName, name, frame, value, interpolation, bezier):
-  """Sets a keyframe of one of a shot's or a track's values, in place of the one on its frame or as one more."""
+  """Sets a keyframe of one of a shot's or a track's values: in place of the one on its frame, as one more, or as
+  the first of a value that was a number, which it then no longer is."""
   owned, _ = owner(timeline, shot, trackName)
   owned.setValue(name, keyframes.withKeyframe(owned.value(name),
     Keyframe(frame=frame, value=value, interpolation=interpolation, bezier=bezier)))
@@ -311,9 +312,9 @@ def removeKeyframe(timeline, shot, trackName, name, frame):
 
 
 def clearKeyframes(timeline, shot, trackName, name, value):
-  """Makes a value one that never changes: its keyframes go, and it is the number given."""
+  """Makes a value a number that never changes; whatever keyframes it had go."""
   owned, _ = owner(timeline, shot, trackName)
-  owned.setValue(name, keyframes.constant(value))
+  owned.setValue(name, value)
   return timeline
 
 
@@ -335,7 +336,7 @@ def framing(timeline, entry, rectangle):
   scale = timeline.width / width
   centre = (left + width / 2, top + width * timeline.height / timeline.width / 2)
   frameCentre = (Fraction(timeline.width, 2), Fraction(timeline.height, 2))
-  anchor = [entry.value(name)[0].value for name in ("anchorX", "anchorY")]
+  anchor = [entry.value(name) for name in ("anchorX", "anchorY")]
   return (scale, *(-anchor[axis] - scale * (centre[axis] - frameCentre[axis] - anchor[axis]) for axis in (0, 1)))
 
 
@@ -347,8 +348,8 @@ def animateFraming(timeline, shot, fromRectangle, toRectangle, firstFrame, lastF
   first, last = 0 if firstFrame is None else firstFrame, entry.length - 1 if lastFrame is None else lastFrame
   if not first < last:
     raise ProjectError(f"a framing moves from one frame of the shot to a later one, got {first} to {last}")
-  if any(keyframe.value != 0 for keyframe in entry.value("rotation")) or any(
-      len(entry.value(name)) > 1 for name in ("anchorX", "anchorY")):
+  if any(level != 0 for level in keyframes.levelsOf(entry.value("rotation"))) or any(
+      keyframes.isKeyed(entry.value(name)) for name in ("anchorX", "anchorY")):
     raise ProjectError(f"shot {shot} turns or has a keyframed anchor; a framing is written for a shot with rotation "
       "0 and an anchor that stays put")
   ends = [framing(timeline, entry, rectangle) for rectangle in (fromRectangle, toRectangle)]
