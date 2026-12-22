@@ -39,7 +39,7 @@ from fractions import Fraction
 
 from videoEdit import mediaCache, songMap, sourceColour, sourceProbe
 from videoEdit.blendModes import blendModes, normal
-from videoEdit.cutLayers import Layers, Piece, opaque, runsOf
+from videoEdit.cutLayers import Layers, Piece, coversFrame, opaque, runsOf
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, provenFrames
 from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder, partialMark, unfinished, whileHeldOpen
@@ -139,20 +139,34 @@ def onTime(values, frameRate):
 
 def resampleFilters(layout, placements, hasAlpha, frameRate):
   """Filters that turn a shot's scaled picture into the frame as its transform places it on each frame of a piece.
-  Per frame the eight numbers of Layout.sampling are picked by time, once a frame: geq works an expression out for
-  every pixel, and keeps what the expression stores from one pixel to the next, so variable 0 holds the time the
-  stored numbers are of."""
+  Per frame the numbers of Layout.sampling are picked by time, once a frame: geq works an expression out for every
+  pixel, and keeps what the expression stores from one pixel to the next, so variable 0 holds the time the stored
+  numbers are of. geq takes as long as its expressions are, so they hold no more than the piece needs: no terms of
+  a turn for a picture that is not turned on any of its frames, and neither the hold inside what crop leaves nor
+  the fall of the alpha at the picture's edge for one that covers the frame on every one of them."""
   width, height = layout.size
   sampled = [layout.sampling(values) for values in placements]
-  numbers = ";".join(f"st({place + 1},{onTime([frame[place] for frame in sampled], frameRate)})" for place in range(8))
+  rowPerColumn, rowPerRow = layout.downFactors
+  if any(frame[1] != 0 for frame in sampled):
+    stored = [frame[:4] for frame in sampled]
+    column, row = "ld(1)*X+ld(2)*Y+ld(3)", f"({literal(rowPerColumn)})*ld(2)*X+({literal(rowPerRow)})*ld(1)*Y+ld(4)"
+  else:
+    stored = [(frame[0], frame[2], rowPerRow * frame[0], frame[3]) for frame in sampled]
+    column, row = "ld(1)*X+ld(2)", "ld(3)*Y+ld(4)"
+  covers = all(coversFrame(layout, values) for values in placements)
+  if not covers:
+    stored = [(*numbers, *frame[4:]) for numbers, frame in zip(stored, sampled)]
+  numbers = ";".join(f"st({place + 1},{onTime([frame[place] for frame in stored], frameRate)})"
+    for place in range(len(stored[0])))
   kept = f"ifnot(eq(ld(0),T+1),{numbers};st(0,T+1))"
-  rowPerColumn, rowPerRow = (literal(factor) for factor in layout.downFactors)
-  column, row = "ld(1)*X+ld(2)*Y+ld(3)", f"({rowPerColumn})*ld(2)*X+({rowPerRow})*ld(1)*Y+ld(4)"
-  taken = f"clip({column},ld(5),ld(6)),clip({row},ld(7),ld(8))"
+  taken = f"{column},{row}" if covers else f"clip({column},ld(5),ld(6)),clip({row},ld(7),ld(8))"
   colour = f"{kept};0.5+p({taken})"
-  own = f"alpha({taken})" if hasAlpha else str(opaque)
-  alpha = (f"{kept};st(9,{column});st(9,clip(ld(9)-ld(5)+1,0,1)*clip(ld(6)-ld(9)+1,0,1));"
-    f"0.5+{own}*ld(9)*clip({row}-ld(7)+1,0,1)*clip(ld(8)-({row})+1,0,1)")
+  if covers:
+    alpha = f"{kept};0.5+alpha({taken})" if hasAlpha else str(opaque)
+  else:
+    own = f"alpha({taken})" if hasAlpha else str(opaque)
+    alpha = (f"{kept};st(9,{column});st(9,clip(ld(9)-ld(5)+1,0,1)*clip(ld(6)-ld(9)+1,0,1));"
+      f"0.5+{own}*ld(9)*clip({row}-ld(7)+1,0,1)*clip(ld(8)-({row})+1,0,1)")
   return [f"pad={max(width, layout.picture[0])}:{max(height, layout.picture[1])}:0:0:color=black@0",
     f"geq=r='{colour}':g='{colour}':b='{colour}':a='{alpha}':interpolation=bilinear", f"crop={width}:{height}:0:0"]
 
@@ -452,16 +466,18 @@ class CutRenderer:
     source, path, frameTimes = self.checkedSource(entry, readWhole)
     video = source.measured.video
     if facts.isStill:
-      start, speed, wanted = Fraction(0), Fraction(1), [0] * piece.frames
+      start, speed, wanted = Fraction(0), Fraction(1), [0]
     else:
       start, speed = self.start(piece, entry), entry.speed
       wanted = [frameTimes.indexAt(start + k * speed / timeline.frameRate) for k in range(piece.frames)]
     seek = frameTimes.seekPoint(wanted[0])
     # tpad holds the clip's last frame for as long as the piece runs on at its end, and a still's one frame.
-    chain = f"[{place}:{video.stream}]" + ",".join([*slotFilters(frameTimes, start, speed, timeline.frameRate),
-      "tpad=stop=-1:stop_mode=clone", f"fps={timeline.frameRate}:start_time=0", "showinfo",
-      sourceColour.stated(sourceColour.colourOf(self.tools, video)),
-      f"scale={scaled[0]}:{scaled[1]}:out_range=pc:{conversion}", "format=gbrap", "setsar=1"])
+    placed = [*slotFilters(frameTimes, start, speed, timeline.frameRate), "tpad=stop=-1:stop_mode=clone",
+      f"fps={timeline.frameRate}:start_time=0"]
+    shown = ["showinfo", sourceColour.stated(sourceColour.colourOf(self.tools, video)),
+      f"scale={scaled[0]}:{scaled[1]}:out_range=pc:{conversion}", "format=gbrap", "setsar=1"]
+    # A still's one frame is proven and scaled once and then held; a clip's frames are each proven where they show.
+    chain = f"[{place}:{video.stream}]" + ",".join([*shown, *placed] if facts.isStill else [*placed, *shown])
     return ([*([] if seek is None else ["-ss", f"{float(seek):.6f}"]), "-i", path], chain,
       (entry, piece.first, frameTimes, wanted))
 
