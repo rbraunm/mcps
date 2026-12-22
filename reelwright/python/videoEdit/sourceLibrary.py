@@ -58,10 +58,20 @@ class Analysis(StrictModel):
   shotChanges: list[ShotChange]
 
 
+class Sync(StrictModel):
+  """Where a take sits against the song: the song time at which the source's time 0 plays, measured from the
+  take's own sound, with the song it was measured against and how clear the match was."""
+  song: str
+  songOffset: ExactTime
+  strength: ExactRatio
+  runnerUp: ExactRatio
+
+
 class SourceEntry(StrictModel):
   file: MediaReference
   measured: MediaFacts
   analysis: Analysis | None
+  sync: Sync | None
   description: str
   tags: list[str]
   usableRanges: list[UsableRange]
@@ -130,7 +140,7 @@ def logSource(tools, roots, projectFolder, file, name, replace):
     same = "the same content" if previous.measured.identity.sha256 == measured.identity.sha256 else "other content"
     raise ProjectError(f"a source named {name} is already logged, from a file with {same} "
       f"({previous.file.root}: {previous.file.path}); replace must be set to measure it again")
-  entry = SourceEntry(file=reference, measured=measured, analysis=None,
+  entry = SourceEntry(file=reference, measured=measured, analysis=None, sync=None,
     description=previous.description if previous else "", tags=previous.tags if previous else [],
     usableRanges=previous.usableRanges if previous else [])
   writeModel(path, entry)

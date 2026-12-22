@@ -43,8 +43,14 @@ def writeModel(path, content):
 
 
 def reviewFolder(projectFolder, *parts):
-  """A folder for pictures made for review; they are derived, so the review folder keeps itself out of git."""
-  root = os.path.join(projectFolder, reviewFolderName)
+  """A folder for pictures made for review."""
+  return derivedFolder(projectFolder, reviewFolderName, *parts)
+
+
+def derivedFolder(projectFolder, name, *parts):
+  """A folder of the project for what is made from its files (pictures, renders, the render cache); it keeps itself
+  out of git."""
+  root = os.path.join(projectFolder, name)
   os.makedirs(root, exist_ok=True)
   ignoreFile = os.path.join(root, ".gitignore")
   if not os.path.exists(ignoreFile):

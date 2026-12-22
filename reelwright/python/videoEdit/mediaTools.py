@@ -2,10 +2,15 @@
 import functools
 import json
 import os
+import re
 import subprocess
 import tempfile
 
 ffmpegFolderVariable = "ffmpegFolder"
+# The ffmpeg whose behaviour the tests prove. Filters differ between versions in ways that move frames (where a
+# frame counter starts, how timestamps round), so another version is refused until the tests have been run on it.
+provenFFmpegVersion = "9.1"
+versionBanner = re.compile(r"^ffmpeg version (\S+)")
 labelFontName = "consola.ttf"
 
 
@@ -33,6 +38,8 @@ class MediaTools:
           f"{program} does not exist")
     if not os.path.isfile(self.labelFont):
       raise SettingError(f"the label font {self.labelFont} does not exist")
+    banner, _ = self.run(self.ffmpeg, ["-version"])
+    self.version = provenVersion(banner.decode("utf-8", errors="replace"), self.ffmpeg)
 
   def runFFmpeg(self, arguments):
     return self.run(self.ffmpeg, ["-nostdin", *arguments])
@@ -75,6 +82,18 @@ class MediaTools:
         errorFile.seek(0)
         raise failure(self.ffmpeg, process.returncode, errorFile.read().decode("utf-8", errors="replace"))
     return byteCount
+
+
+def provenVersion(banner, program):
+  """The version an ffmpeg -version banner states, refused unless it is the proven one."""
+  stated = versionBanner.match(banner)
+  if not stated:
+    raise SettingError(f"{program} does not state its version")
+  version = stated.group(1)
+  if version != provenFFmpegVersion and not version.startswith(f"{provenFFmpegVersion}-"):
+    raise SettingError(f"{program} is ffmpeg {version}; this server is proven on ffmpeg {provenFFmpegVersion} and "
+      "refuses another until its tests have passed on it")
+  return version
 
 
 def toolsFromEnvironment(environment):

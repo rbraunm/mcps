@@ -98,9 +98,13 @@ class ServerProcessTests(unittest.TestCase):
           "time": "0:05"})
         return names, found, everything, grabbed, refused
       names, found, everything, grabbed, refused = self.withServer(work)
-      self.assertEqual(names, ["analyseSource", "annotateSource", "compareSourceFrames", "grabSourceFrame",
-        "listMediaRoots", "listSources", "logSource", "mapSong", "setMediaRoot", "setSongBars", "setSongLyrics",
-        "setSongSections", "songStrip", "sourceContactSheet", "sourceFrameStrip", "trackSongRange"])
+      self.assertEqual(names, ["addTake", "addTrack", "analyseSource", "annotateSource", "checkTimeline",
+        "compareSourceFrames", "createTimeline", "cutContactSheet", "cutFrameStrip", "cutPointStrip", "grabCutFrame",
+        "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "logSource", "mapSong", "markTake",
+        "measureSourceSync", "moveShot", "placeShot", "previewCut", "removeShot", "removeTrack", "renderCut",
+        "setActiveTake", "setMediaRoot", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
+        "shiftShotsAfter", "slideShot", "slipShot", "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot",
+        "trackSongRange", "trimShot"])
       self.assertEqual(found.structured_content, {"result": [{"name": "run", "kind": "video",
         "file": {"root": "project", "path": "media/ntsc.mp4"}, "duration": "3.003", "hasAudio": False,
         "isAnalysed": False, "description": "Running by the River", "tags": ["exterior"],

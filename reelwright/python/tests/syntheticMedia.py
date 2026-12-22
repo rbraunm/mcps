@@ -1,6 +1,7 @@
 """Sources the tests generate with real ffmpeg. Every video frame carries its clip's number and its own frame number
 as six colour bands (three bits a band, each channel low or high), which survive encoding and scaling, so a test
 can read back exactly which frame of which clip a picture shows."""
+import array
 import atexit
 import json
 import math
@@ -12,7 +13,9 @@ import tempfile
 import wave
 import zlib
 
+from videoEdit import sourceLibrary
 from videoEdit.mediaRoots import MediaRoots
+from videoEdit.projectContext import ProjectContext
 from videoEdit.mediaTools import toolsFromEnvironment
 
 tools = toolsFromEnvironment(os.environ)
@@ -240,3 +243,37 @@ def makeFaultyClip(path):
   runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{frameWidth}x{frameHeight}", "-r", "30", "-i", "-", "-c:v",
     "libx264", "-qp", "0", "-pix_fmt", "yuv444p", "-g", "30", path], frames)
   return path
+
+
+def identitiesOfVideo(path):
+  """(clip number, frame number) of every frame of a 192 by 108 video, in order; a black frame reads as (0, 0)."""
+  pixels = runFFmpeg(["-i", path, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+  size = frameWidth * frameHeight * 3
+  if len(pixels) % size:
+    raise ValueError(f"{path} is not {frameWidth} by {frameHeight}")
+  return [identityIn((frameWidth, frameHeight, pixels[offset:offset + size]), 0, 0, frameWidth, frameHeight)
+    for offset in range(0, len(pixels), size)]
+
+
+def soundOf(path, sampleRate=48000):
+  """The sound of a file as mono 16-bit samples."""
+  return array.array("h", runFFmpeg(["-i", path, "-map", "0:a:0", "-ac", "1", "-ar", str(sampleRate), "-f", "s16le", "-"]))
+
+
+def writeWave(path, sampleRate, samples):
+  """A mono 16-bit WAV of samples from -1 to 1."""
+  with wave.open(path, "wb") as track:
+    track.setnchannels(1)
+    track.setsampwidth(2)
+    track.setframerate(sampleRate)
+    track.writeframes(struct.pack(f"<{len(samples)}h", *(round(max(-1.0, min(1.0, sample)) * 32767) for sample in samples)))
+  return path
+
+
+def loggedProject(roots, **sources):
+  """A new project whose library holds the named standard sources, logged under the given names; returns
+  (the project's temporary folder, its ProjectContext)."""
+  holder = projectWith(*set(sources.values()))
+  for name, fileName in sources.items():
+    sourceLibrary.logSource(tools, roots, holder.name, os.path.join(holder.name, "media", fileName), name, False)
+  return holder, ProjectContext(tools, roots, holder.name)

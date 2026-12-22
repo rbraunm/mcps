@@ -55,7 +55,7 @@ class LibraryTests(LibraryTestCase):
         "constantFrameRate": True, "frameCount": 90, "startTime": "0", "duration": "3"},
       "audio": {"codec": "aac", "sampleRate": 48000, "channels": 1, "channelLayout": "mono", "startTime": "0",
         "duration": "3"}},
-      "analysis": None, "description": "", "tags": [], "usableRanges": []})
+      "analysis": None, "sync": None, "description": "", "tags": [], "usableRanges": []})
 
   def testAClipUnderAMediaRootIsNamedByRootAndPathAndHoldsNoFolderOfThisMachine(self):
     outside = os.path.join(standardSources(), "plain.mp4")
