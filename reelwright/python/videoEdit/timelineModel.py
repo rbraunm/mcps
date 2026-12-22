@@ -212,9 +212,6 @@ class Timeline(StrictModel):
     """The blend mode an entry is laid over what is below it with: its own, or its track's."""
     return track.blend if entry.blend is None else entry.blend
 
-  def trackOf(self, entry):
-    return next(track for track in self.tracks if any(other is entry for other in track.entries))
-
   def located(self, shot):
     """(track, entry) of a shot number."""
     for track in self.tracks:

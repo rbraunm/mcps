@@ -116,14 +116,15 @@ class ServerProcessTests(ServerTestCase):
           "time": "0:05"})
         return names, found, everything, grabbed, refused
       names, found, everything, grabbed, refused = self.withServer(work)
-      self.assertEqual(names, ["addTake", "addTrack", "analyseSource", "annotateSource", "checkTimeline",
-        "compareSourceFrames", "copyTimeline", "createProject", "createTimeline", "cutContactSheet", "cutFrameStrip",
-        "cutPointSheet", "cutPointStrip", "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots",
-        "listSources", "listTimelines", "logSource", "mapSong", "markTake", "measureSourceSync", "moveShot",
-        "placeShot", "previewCut", "pruneCache", "removeShot", "removeTake", "removeTrack", "renderCut", "setActiveTake",
-        "setMediaRoot", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
-        "setSourceSync", "shiftShotsAfter", "slideShot", "slipShot", "songStrip", "sourceContactSheet",
-        "sourceFrameStrip", "splitShot", "trackSongRange", "trimShot"])
+      self.assertEqual(names, ["addTake", "addTrack", "analyseSource", "animateFraming", "annotateSource",
+        "checkTimeline", "clearKeyframes", "compareSourceFrames", "copyTimeline", "createProject", "createTimeline",
+        "cutContactSheet", "cutFrameStrip", "cutLayerSheet", "cutPointSheet", "cutPointStrip", "grabCutFrame",
+        "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource", "mapSong",
+        "markTake", "measureSourceSync", "moveShot", "moveTrack", "placeShot", "previewCut", "pruneCache",
+        "readValueCurve", "removeKeyframe", "removeShot", "removeTake", "removeTrack", "renderCut", "setActiveTake",
+        "setBlendMode", "setKeyframe", "setMediaRoot", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics",
+        "setSongSections", "setSongStart", "setSourceSync", "shiftShotsAfter", "shotMotionStrip", "slideShot", "slipShot",
+        "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "trackSongRange", "trimShot"])
       self.assertEqual(found.structured_content, {"result": [{"name": "run", "kind": "video",
         "file": {"root": "project", "path": "media/ntsc.mp4"}, "duration": "3.003", "hasAudio": False,
         "isAnalysed": False, "description": "Running by the River", "tags": ["exterior"],

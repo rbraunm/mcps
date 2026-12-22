@@ -274,6 +274,16 @@ class OpacityTests(LayerTestCase):
     self.assertEqual([int(frame[0, 30, 30]) for frame in found], wanted)
     self.assertEqual(self.levelsOf(name, 2), wanted)
 
+  def testKeyframedValuesArePickedByEachFramesTimeAtARateThatIsNoWholeNumber(self):
+    # At 30000/1001 a second a frame's time is no round number; white fades in over blue while it moves a pixel a
+    # frame, and each frame has its own level and its own place.
+    name = self.built([("V1", 0, 9, "blue"), ("V2", 0, 9, "white")], frameRate="30000/1001")
+    keyed(self.project, name, "opacity", [(0, 0, "linear"), (8, "0.8", "linear")], shot=2)
+    keyed(self.project, name, "positionX", [(0, 0, "linear"), (8, 8, "linear")], shot=2)
+    found = composite(self.context(), name)
+    self.assertEqual([(int(frame[0, 30, k]), int(frame[0, 30, k - 1]) if k else 0) for k, frame in enumerate(found)],
+      [(math.floor(255 * Fraction(k, 10) + half), 0) for k in range(9)])
+
   def testALayersOwnAlphaTimesItsLevelIsRoundedDown(self):
     name = self.built([("V1", 0, 1, "blue"), ("V2", 0, 1, "window")])
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "opacity", half))
