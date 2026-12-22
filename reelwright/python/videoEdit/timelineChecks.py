@@ -6,7 +6,7 @@ from fractions import Fraction
 
 from videoEdit import songMap, sourceColour
 from videoEdit.blendModes import normal
-from videoEdit.cutLayers import Layers, cutsOf, nowhere, runsOf
+from videoEdit.cutLayers import Layers, cutsBetween, nowhere, runsOf
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
@@ -226,7 +226,7 @@ def checkTimeline(context, timeline, first=None, end=None):
   else:
     first, end = timeline.stretch(first, end)
     pieces = layers.pieces(0, timeline.length)
-    changes = [(earlier, later) for earlier, later in cutsOf(pieces) if first <= later.first < end]
+    changes = [(earlier, later) for earlier, later in cutsBetween(pieces) if first <= later.first < end]
     changes, following = changes[:cutsPerCheck], changes[cutsPerCheck:]
     if following:
       end = following[0][1].first

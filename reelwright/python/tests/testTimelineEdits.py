@@ -3,6 +3,7 @@ from fractions import Fraction
 
 from pydantic import ValidationError
 
+from plainLayers import describedPlain, describedTrack, plainShot, plainTrack
 from videoEdit import timelineEdits as edits
 from videoEdit.projectFiles import ProjectError, problemsOf
 from videoEdit.timelineModel import Timeline, timelinePath
@@ -15,12 +16,13 @@ def take(source, sourceIn="0", name="a", synced=False):
 
 def entry(shot, start, length, source="walk", sourceIn="0", speed="1"):
   return {"shot": shot, "start": start, "length": length, "speed": speed, "takes": [take(source, sourceIn)],
-    "active": "a"}
+    "active": "a", **plainShot}
 
 
 def timeline(*tracks, nextShot=10, frameRate="24"):
   return Timeline.model_validate({"frameRate": frameRate, "width": 192, "height": 108, "songStart": 0,
-    "nextShot": nextShot, "tracks": [{"name": name, "entries": list(entries)} for name, entries in tracks]})
+    "nextShot": nextShot, "tracks": [{"name": name, **plainTrack, "entries": list(entries)}
+    for name, entries in tracks]})
 
 
 def checked(changed):
@@ -359,12 +361,13 @@ class ChangeReportTests(unittest.TestCase):
   def testARemovedShotIsReportedAsItWas(self):
     self.assertEqual(edits.changesBetween(three(), checked(edits.removeShot(three(), 4, False, "track"))), {"added": [],
       "removed": [{"shot": 4, "track": "V2", "start": 36, "length": 24, "speed": "1", "active": "a", "source": "d",
-      "takes": [{"name": "a", "source": "d", "synced": False, "sourceIn": "2", "rejected": False, "note": ""}]}],
-      "changed": []})
+      "takes": [{"name": "a", "source": "d", "synced": False, "sourceIn": "2", "rejected": False, "note": ""}],
+      **describedPlain}], "changed": []})
 
   def testAChangeOfTracksOrOfTheSongsStartIsReported(self):
     self.assertEqual(edits.changesBetween(three(), checked(edits.addTrack(three(), "V3"))), {"added": [], "removed": [],
-      "changed": [], "tracks": {"before": ["V1", "V2"], "after": ["V1", "V2", "V3"]}})
+      "changed": [], "tracks": {"before": [describedTrack("V1"), describedTrack("V2")],
+      "after": [describedTrack("V1"), describedTrack("V2"), describedTrack("V3")]}})
     self.assertEqual(edits.changesBetween(three(), checked(edits.setSongStart(three(), -48))), {"added": [], "removed": [],
       "changed": [], "songStart": {"before": 0, "after": -48}})
 

@@ -618,11 +618,12 @@ def buildServer(environment):
         following.insert(0, shown.pop())
       return {"timeline": timeline, "frameRate": formatTime(cut.frameRate), "width": cut.width, "height": cut.height,
         "songStart": cut.songStart, "frames": cut.length, "seconds": formatTime(cut.timeOf(cut.length)),
-        "tracks": [track.name for track in cut.tracks], "shots": [{"shot": entry.shot, "track": track.name,
+        "tracks": [timelineEdits.describedTrack(track) for track in cut.tracks], "shots": [{"shot": entry.shot,
+          "track": track.name,
           "firstFrame": entry.start, "lastFrame": entry.end - 1, "frames": entry.length,
           "time": formatTime(cut.timeOf(entry.start)), "songTime": formatTime(cut.songTimeOf(entry.start)),
           **{key: value for key, value in timelineEdits.described(track, entry).items()
-          if key in ("speed", "active", "source", "takes")}, "shows": shownBy(project, cut, entry)}
+          if key not in ("track", "start", "length")}, "shows": shownBy(project, cut, entry)}
           for _, _, track, entry in shown], "mostShotsListed": shotsPerListing, "shotsFollowing": len(following),
         "nextFirstFrame": following[0][0] if following else None}
     return inProject("listShots", projectFolder, listed)

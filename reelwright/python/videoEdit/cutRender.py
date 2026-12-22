@@ -343,10 +343,11 @@ def kept(folder, wanted, readWhole, make):
 
 @dataclasses.dataclass(frozen=True)
 class Compiled:
-  """A piece as ffmpeg makes it: the inputs, the chains of its filter graph up to the composite, which carries the
-  label composite in planar R'G'B', the filters that turn the composite into the piece's picture, and per layer
-  (the showinfo of its chain being the layers' in their order) what proves its frames."""
+  """A piece as ffmpeg makes it: its frame size, the inputs, the chains of its filter graph up to the composite,
+  which carries the label composite in planar R'G'B', the filters that turn the composite into the piece's
+  picture, and per layer (the showinfo of its chain being the layers' in their order) what proves its frames."""
   piece: Piece
+  size: tuple
   inputs: list
   chains: list
   ending: list
@@ -516,7 +517,7 @@ class CutRenderer:
     burnIn = burnInFilters(self.tools, timeline, size, piece.shots, piece.first) if profile.burnIn else []
     ending = [sourceColour.stated(composited), f"scale={sourceColour.converting(colour)}:{conversion}", "format=yuv420p",
       sourceColour.statedWhole(colour), *burnIn]
-    return Compiled(piece, inputs, chains, ending, proofs)
+    return Compiled(piece, size, inputs, chains, ending, proofs)
 
   def makePiece(self, compiled, profile, partial):
     """Runs the command that makes a piece into a file and proves the frames of its layers."""

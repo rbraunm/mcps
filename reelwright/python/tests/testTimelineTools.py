@@ -8,6 +8,7 @@ from fractions import Fraction
 import anyio
 import numpy
 
+from plainLayers import describedPlain, describedTrack
 from syntheticMedia import (identitiesOfVideo, identityOfPicture, loggedProject, makeClickTrack, makeSoundVideo, noise,
   roots, soundOf, standardSources, tools, writeWave)
 from testServer import ServerTestCase
@@ -26,7 +27,7 @@ def take(source, sourceIn, name="a", rejected=False, note="", synced=False):
 
 def described(number, track, start, length, source, sourceIn, speed="1"):
   return {"shot": number, "track": track, "start": start, "length": length, "speed": speed, "active": "a",
-    "source": source, "takes": [take(source, sourceIn)]}
+    "source": source, "takes": [take(source, sourceIn)], **describedPlain}
 
 
 def moved(number, **fields):
@@ -116,8 +117,9 @@ class EveryToolTests(TimelineToolTestCase):
     lateTake = lambda sourceIn: [take("late", sourceIn)]
     self.assertEqual(steps, [
       {"timeline": "main", "file": self.timelineFile},
-      {"timeline": "main", "frames": 0, **nothing, "tracks": {"before": [], "after": ["V1"]}},
-      {"timeline": "main", "frames": 0, **nothing, "tracks": {"before": ["V1"], "after": ["V1", "V2"]}},
+      {"timeline": "main", "frames": 0, **nothing, "tracks": {"before": [], "after": [describedTrack("V1")]}},
+      {"timeline": "main", "frames": 0, **nothing, "tracks": {"before": [describedTrack("V1")],
+        "after": [describedTrack("V1"), describedTrack("V2")]}},
       {"timeline": "main", "frames": 30, "shot": 1, **nothing, "added": [described(1, "V1", 0, 30, "plain", "0")]},
       # The frame that starts nearest 0.99 s of the song is frame 30.
       {"timeline": "main", "frames": 60, "shot": 2, **nothing, "added": [described(2, "V1", 30, 30, "late", "1")]},
@@ -152,7 +154,8 @@ class EveryToolTests(TimelineToolTestCase):
       {"timeline": "main", "frames": 80, **nothing, "changed": [moved(3, speed=("2.5", "1"))]},
       {"timeline": "main", "frames": 80, **nothing, "songStart": {"before": 0, "after": -15}},
       {"timeline": "main", "frames": 80, **nothing, "removed": [described(5, "V2", 0, 5, "late", "0")]},
-      {"timeline": "main", "frames": 80, **nothing, "tracks": {"before": ["V1", "V2"], "after": ["V1"]}},
+      {"timeline": "main", "frames": 80, **nothing, "tracks": {"before": [describedTrack("V1"),
+        describedTrack("V2")], "after": [describedTrack("V1")]}},
       {"timeline": "alternate", "file": os.path.join(self.project, "timelines", "alternate.json")}])
 
     summary = {"frameRate": "30", "width": 192, "height": 108, "songStart": -15, "frames": 80, "seconds": "8/3"}
@@ -161,8 +164,8 @@ class EveryToolTests(TimelineToolTestCase):
     listed = lambda number, first, length, time, songTime, source, sourceIn, frames, active="a": {"shot": number,
       "track": "V1", "firstFrame": first, "lastFrame": first + length - 1, "frames": length, "time": time,
       "songTime": songTime, "speed": "1", "active": active, "source": source, "takes": [take(source, sourceIn, active)],
-      "shows": {"sourceIn": sourceIn, "sourceFrames": frames}}
-    self.assertEqual(looks["listShots"], {"timeline": "main", **summary, "tracks": ["V1"], "shots": [
+      **describedPlain, "shows": {"sourceIn": sourceIn, "sourceFrames": frames}}
+    self.assertEqual(looks["listShots"], {"timeline": "main", **summary, "tracks": [describedTrack("V1")], "shots": [
       listed(1, 0, 10, "0", "0.5", "plain", "0.5", [15, 24]), listed(6, 15, 5, "0.5", "1", "plain", "0.4", [12, 16]),
       listed(4, 20, 10, "2/3", "7/6", "plain", "2", [60, 69]), listed(2, 36, 15, "1.2", "1.7", "plain", "1", [30, 44], "b"),
       listed(3, 56, 24, "28/15", "71/30", "ntsc", "0.5", [14, 37])], "mostShotsListed": 60, "shotsFollowing": 0,
@@ -180,28 +183,29 @@ class EveryToolTests(TimelineToolTestCase):
       [{"source": "ntsc", "differences": ["its rate is 30000/1001 and the timeline's 30"]}]))
     # Frame 15 of the timeline plays the song's first sample, so the cut at frame 15 lies on the beat at 1 s.
     self.assertEqual([(cut["frame"], cut["from"], cut["to"], cut["songTime"], cut["nearestBeat"]["time"],
-      cut["nearestBeat"]["framesAfter"]) for cut in checked["cuts"]], [(10, 1, None, "5/6", "1", "-5"),
-      (15, None, 6, "1", "1", "0"), (20, 6, 4, "7/6", "1", "5"), (30, 4, None, "1.5", "1.5", "0"),
-      (36, None, 2, "1.7", "1.5", "6"), (51, 2, None, "2.2", "2", "6"), (56, None, 3, "71/30", "2.5", "-4")])
+      cut["nearestBeat"]["framesAfter"]) for cut in checked["cuts"]], [(10, [1], [], "5/6", "1", "-5"),
+      (15, [], [6], "1", "1", "0"), (20, [6], [4], "7/6", "1", "5"), (30, [4], [], "1.5", "1.5", "0"),
+      (36, [], [2], "1.7", "1.5", "6"), (51, [2], [], "2.2", "2", "6"), (56, [], [3], "71/30", "2.5", "-4")])
 
     shown = ([(1, 15 + k) for k in range(10)] + [black] * 5 + [(1, 12 + k) for k in range(5)] + [(1, 60 + k) for k in range(10)]
       + [black] * 6 + [(1, 30 + k) for k in range(15)] + [black] * 5 + [(2, 14 + k) for k in range(24)])
     review = os.path.join(self.project, "review", "cut", "main")
     self.assertEqual(looks["grabCutFrame"], {"file": os.path.join(review, "frame000022.png"), "frame": 22,
-      "time": "11/15", "shot": 4, "width": 192, "height": 108})
+      "time": "11/15", "shots": [4], "width": 192, "height": 108})
     self.assertEqual(identityOfPicture(looks["grabCutFrame"]["file"]), shown[22])
     self.assertEqual([(os.path.basename(looks[tool]["file"]), [(found["row"], found["column"], found["frame"],
-      found["shot"]) for found in looks[tool]["tiles"]]) for tool in ("cutFrameStrip", "cutPointStrip", "cutPointSheet",
+      found["shots"]) for found in looks[tool]["tiles"]]) for tool in ("cutFrameStrip", "cutPointStrip", "cutPointSheet",
       "cutContactSheet")], [
-      ("strip000019-000021w96.png", [(0, 0, 19, 6), (0, 1, 20, 4), (0, 2, 21, 4)]),
-      ("cutAtShot0002-1w96.png", [(0, 0, 35, None), (0, 1, 36, 2)]),
-      ("cuts000010-000020-1w96.png", [(0, 0, 9, 1), (0, 1, 10, None), (1, 0, 14, None), (1, 1, 15, 6), (2, 0, 19, 6),
-        (2, 1, 20, 4)]),
-      ("sheet000000-000079-3x2w96.png", [(0, 0, 4, 1), (0, 1, 17, 6), (0, 2, 24, 4), (1, 0, 43, 2), (1, 1, 67, 3)])])
+      ("strip000019-000021w96.png", [(0, 0, 19, [6]), (0, 1, 20, [4]), (0, 2, 21, [4])]),
+      ("cutAtShot0002-1w96.png", [(0, 0, 35, []), (0, 1, 36, [2])]),
+      ("cuts000010-000020-1w96.png", [(0, 0, 9, [1]), (0, 1, 10, []), (1, 0, 14, []), (1, 1, 15, [6]), (2, 0, 19, [6]),
+        (2, 1, 20, [4])]),
+      ("sheet000000-000079-3x2w96.png", [(0, 0, 4, [1]), (0, 1, 17, [6]), (0, 2, 24, [4]), (1, 0, 43, [2]),
+        (1, 1, 67, [3])])])
     self.assertEqual((looks["cutPointStrip"]["cutFrame"], looks["cutPointSheet"]["cuts"],
       looks["cutPointSheet"]["cutsFollowing"], looks["cutPointSheet"]["nextFirstFrame"],
-      looks["cutContactSheet"]["shotsFollowing"]), (36, [{"row": 0, "frame": 10, "from": 1, "to": None},
-      {"row": 1, "frame": 15, "from": None, "to": 6}, {"row": 2, "frame": 20, "from": 6, "to": 4}], 4, 30, 0))
+      looks["cutContactSheet"]["shotsFollowing"]), (36, [{"row": 0, "frame": 10, "from": [1], "to": []},
+      {"row": 1, "frame": 15, "from": [], "to": [6]}, {"row": 2, "frame": 20, "from": [6], "to": [4]}], 4, 30, 0))
     rendered = {"firstFrame": 0, "lastFrame": 79, "frames": 80, "seconds": "8/3", "pieces": 8, "piecesRendered": 8,
       "piecesFromCache": 0, "groups": 0, "groupsJoined": 0, "cacheFilesThatFailedTheirProof": 0, "hasSound": True,
       "shots": [1, 6, 4, 2, 3],
@@ -228,9 +232,9 @@ class EveryToolTests(TimelineToolTestCase):
       ["runnerUp", "strength"]))
     # Frame 105 plays the song's fourth second, which is the clip's first frame.
     self.assertEqual(placed, {"timeline": "main", "frames": 115, "shot": 8, **nothing, "added": [{"shot": 8, "track": "V1",
-      "start": 105, "length": 10, "speed": "1", "active": "a", "source": "sung", "takes": [take("sung", None, synced=True)]}]})
+      "start": 105, "length": 10, "speed": "1", "active": "a", "source": "sung", "takes": [take("sung", None, synced=True)], **describedPlain}]})
     self.assertEqual(listed["shots"][-1]["shows"], {"sourceIn": "0", "sourceFrames": [0, 7]})
-    self.assertEqual((grabbed["shot"], identityOfPicture(grabbed["file"])), (8, (20, 4)))
+    self.assertEqual((grabbed["shots"], identityOfPicture(grabbed["file"])), ([8], (20, 4)))
     # A stated offset half a second earlier shows the clip half a second further on: frame 111 of the cut, 4.2 s
     # into the song, shows the clip at 0.7 s.
     self.assertEqual((stated[0], identityOfPicture(stated[1]["file"]), stated[2]), ({"name": "sung",
@@ -251,9 +255,10 @@ class RefusalTests(TimelineToolTestCase):
       ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "plain", "sourceIn": "2.5"}, "take a of shot 3 "
         "needs plain from 2.5 to 52/15, and the clip runs from 0 to 3"),
       ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "tone", "sourceIn": "0"}, "take a of shot 3 "
-        "uses tone, which is audio, not video"),
-      ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "still", "sourceIn": "0"}, "take a of shot 3 "
-        "uses still, which is still, not video"),
+        "uses tone, which is sound without a picture"),
+      ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "still", "sourceIn": "0", "speed": "2"},
+        "take a of shot 3 uses still, which is a still: it has one frame, so it is not synced to the song and its shot "
+        "plays at speed 1"),
       ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "ghost", "sourceIn": "0"}, "no source named "
         f"ghost is logged in {self.project}"),
       ("placeShot", {"track": "V2", "start": 0, "atSongTime": "1", "length": 30, "source": "plain", "sourceIn": "0"},
@@ -297,7 +302,7 @@ class RefusalTests(TimelineToolTestCase):
       ("shiftShotsAfter", {"frame": 30, "frames": -5, "track": "V1"}, "value: Value error, on track V1 shot 2 starts at "
         "frame 25, before shot 1 ends at frame 30; a track's entries are in order and do not overlap"),
       ("addTake", {"shot": 1, "take": "b", "source": "tone", "sourceIn": "0"}, "take b of shot 1 uses tone, which is "
-        "audio, not video"),
+        "sound without a picture"),
       ("addTake", {"shot": 1, "take": "b", "source": "late", "sourceIn": "3"}, "take b of shot 1 needs late from 3 to "
         "119/30, and the clip runs from 0 to 3.75"),
       ("addTake", {"shot": 1, "take": "a", "source": "late", "sourceIn": "0"}, "tracks.0.entries.0: Value error, shot 1 "
@@ -353,7 +358,7 @@ class RefusalTests(TimelineToolTestCase):
       shown = {"checked": (await call("checkTimeline"))["sourceProblems"],
         "listed": (await call("listShots"))["shots"][0]["shows"], "render": await call("renderCut"),
         "preview": await call("previewCut", width=192), "picture": await call("grabCutFrame", frame=5),
-        "pictureOfShot2": (await call("grabCutFrame", frame=70))["shot"]}
+        "pictureOfShot2": (await call("grabCutFrame", frame=70))["shots"]}
       # What makes something worse is refused: a second shot with the take, a new take that does not fit, and
       # taking away the take that does.
       with open(self.timelineFile, "rb") as timelineFile:
@@ -372,7 +377,7 @@ class RefusalTests(TimelineToolTestCase):
     shown, refused, unchanged, through, swapped, back, removed, checked, render = self.withServer(work)
     self.assertEqual(shown, {"checked": broken(True), "listed": {"problem": needs},
       "render": f"Error executing tool renderCut: {needs}", "preview": f"Error executing tool previewCut: {needs}",
-      "picture": f"Error executing tool grabCutFrame: {needs}", "pictureOfShot2": 2})
+      "picture": f"Error executing tool grabCutFrame: {needs}", "pictureOfShot2": [2]})
     self.assertEqual((refused, unchanged), ([
       "Error executing tool splitShot: take a of shot 3 needs plain from 1.5 to 37/15, and the clip runs from 0 to 0.4",
       "Error executing tool addTake: take c of shot 1 needs plain from 0.3 to 34/15, and the clip runs from 0 to 0.4",

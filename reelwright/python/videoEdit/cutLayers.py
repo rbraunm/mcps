@@ -190,7 +190,7 @@ class Piece:
     return [entry.shot for entry in self.layers]
 
 
-def cutsOf(pieces):
+def cutsBetween(pieces):
   """The cuts among pieces in order, each (piece before, piece after): where a layer that reaches the screen starts
   or one that reached it ends. A piece that ends only because a layer above came to hide what is below it, or
   ceased to, ends on no cut: the picture goes on."""

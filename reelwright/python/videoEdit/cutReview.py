@@ -6,7 +6,7 @@ import os
 import tempfile
 
 from videoEdit import cutRender, sourceColour
-from videoEdit.cutLayers import cutsOf
+from videoEdit.cutLayers import cutsBetween
 from videoEdit.cutRender import CutRenderer, Profile, renderSize
 from videoEdit.exactTime import formatMilliseconds, formatTime
 from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, makingDerived, removeHalfMade,
@@ -131,7 +131,7 @@ def cutPointSheet(context, name, first, end, frames, rows, tileWidth):
     raise ProjectError(f"a sheet has at least one row, got {rows}")
   requireTileCount(2 * frames * rows, f"{rows} rows of {frames} frames either side of a cut")
   pieces = CutRenderer(context, timeline).stretchPieces(0, timeline.length)
-  cuts = [(earlier, later) for earlier, later in cutsOf(pieces) if first <= later.first < end]
+  cuts = [(earlier, later) for earlier, later in cutsBetween(pieces) if first <= later.first < end]
   if not cuts:
     raise ProjectError(f"frames {first} to {end - 1} of the cut hold no cut")
   shown, following = cuts[:rows], cuts[rows:]

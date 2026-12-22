@@ -41,7 +41,7 @@ def seconds(frame):
 
 
 def tile(row, column, frame):
-  return {"row": row, "column": column, "frame": frame, "time": seconds(frame), "shot": shotOnFrame[frame]}
+  return {"row": row, "column": column, "frame": frame, "time": seconds(frame), "shots": shotOnFrame[frame]}
 
 
 class PictureTestCase(unittest.TestCase):
@@ -79,7 +79,7 @@ class GrabTests(PictureTestCase):
   def testAGrabOfTheCutIsThatFrameOfTheFinalRender(self):
     grabbed = cutReview.grabCutFrame(context(), "main", None, 47, None)
     self.assertEqual(grabbed, {"file": os.path.join(project, "review", "cut", "main", "frame000047.png"), "frame": 47,
-      "time": "47/30", "shot": 3, "width": 192, "height": 108})
+      "time": "47/30", "shots": [3], "width": 192, "height": 108})
     picture = readPicture(grabbed["file"])
     self.assertEqual((picture[0], picture[1], identityIn(picture, 0, 0, 192, 108)), (192, 108, expected[47]))
 
@@ -90,7 +90,7 @@ class GrabTests(PictureTestCase):
 
   def testAGrabOfAFrameNoShotCoversIsBlackAndNamesNoShot(self):
     grabbed = cutReview.grabCutFrame(context(), "main", None, 81, None)
-    self.assertEqual((grabbed["shot"], identityOfPicture(grabbed["file"])), (None, black))
+    self.assertEqual((grabbed["shots"], identityOfPicture(grabbed["file"])), ([], black))
     self.assertEqual(pixelAt(readPicture(grabbed["file"]), 96, 54), (0, 0, 0))
 
   def testAGrabWithAWidthIsADraftOfThatSize(self):
@@ -129,7 +129,7 @@ class StripTests(PictureTestCase):
     self.assertEqual(result, {"file": os.path.join(project, "review", "cut", "main", "strip000042-000047w192.png"),
       "width": 6 * 192, "height": cellHeight, "tileWidth": 192, "tileHeight": cellHeight,
       "tiles": [tile(0, column, 42 + column) for column in range(6)]})
-    self.assertEqual([found["shot"] for found in result["tiles"]], [2, 2, 2, 3, 3, 3])
+    self.assertEqual([found["shots"] for found in result["tiles"]], [[2], [2], [2], [3], [3], [3]])
     self.assertEqual(self.shown(result), expected[42:48])
     picture = readPicture(result["file"])
     self.assertEqual((picture[0], picture[1]), (6 * 192, cellHeight))
@@ -139,7 +139,7 @@ class StripTests(PictureTestCase):
     for number, lines in ((0, ("shot 2", "f42 1.400s")), (2, ("shot 2", "f44 1.466s")), (3, ("shot 3", "f45 1.500s"))):
       self.assertLabelled(result, number, lines)
     gap = self.strip(frame=79, before=1, after=1)
-    self.assertEqual([found["shot"] for found in gap["tiles"]], [5, None, None])
+    self.assertEqual([found["shots"] for found in gap["tiles"]], [[5], [], []])
     self.assertLabelled(gap, 0, ("shot 5", "f78 2.600s"))
     self.assertLabelled(gap, 1, ("no shot", "f79 2.633s"))
 
@@ -175,7 +175,7 @@ class ContactSheetTests(PictureTestCase):
       "width": 4 * 192, "height": 3 * cellHeight, "tileWidth": 192, "tileHeight": cellHeight,
       "tiles": [tile(number // 4, number % 4, frame) for number, frame in enumerate(self.middles)], "shotsFollowing": 0,
       "nextFirstFrame": None})
-    self.assertEqual([found["shot"] for found in result["tiles"]], [1, 9, 1, 2, 3, 4, 5, 6, 7, 8])
+    self.assertEqual([found["shots"] for found in result["tiles"]], [[shot] for shot in (1, 9, 1, 2, 3, 4, 5, 6, 7, 8)])
     self.assertEqual(self.shown(result), [expected[frame] for frame in self.middles])
     picture = readPicture(result["file"])
     self.assertEqual((picture[0], picture[1]), (4 * 192, 3 * cellHeight))
@@ -198,8 +198,8 @@ class ContactSheetTests(PictureTestCase):
 
   def testASheetOfAStretchShowsTheMiddleOfWhatIsSeenOfEachShotThere(self):
     result = self.sheet(first=20, end=60)
-    self.assertEqual(([(found["frame"], found["shot"]) for found in result["tiles"]], self.shown(result),
-      os.path.basename(result["file"])), ([(32, 2), (50, 3), (58, 4)], [expected[32], expected[50], expected[58]],
+    self.assertEqual(([(found["frame"], found["shots"]) for found in result["tiles"]], self.shown(result),
+      os.path.basename(result["file"])), ([(32, [2]), (50, [3]), (58, [4])], [expected[32], expected[50], expected[58]],
       "sheet000020-000059-4x3w192.png"))
 
   def testASheetNeedsATileAShotToShowAndAStretchOfTheCut(self):
@@ -222,14 +222,14 @@ class ContactSheetTests(PictureTestCase):
     createTimeline(project, "hundred", Fraction(30), frameWidth, frameHeight, 0)
     changeTimeline(project, "hundred", hundred)
     result = cutReview.cutContactSheet(context(), "hundred", 10, 10, None, None, 96)
-    self.assertEqual(([(found["frame"], found["shot"]) for found in result["tiles"]], result["width"], result["height"]),
-      ([(2 * number, number + 1) for number in range(100)], 960, 10 * (54 + 2 * lineHeight)))
+    self.assertEqual(([(found["frame"], found["shots"]) for found in result["tiles"]], result["width"], result["height"]),
+      ([(2 * number, [number + 1]) for number in range(100)], 960, 10 * (54 + 2 * lineHeight)))
     self.assertEqual(self.shown(result), [(1, number % 60) for number in range(100)])
 
 
 class CutPointTests(PictureTestCase):
-  cuts = [(5, 1, 9), (11, 9, 1), (15, 1, 2), (45, 2, 3), (57, 3, 4), (67, 4, 5), (79, 5, None), (84, None, 6), (94, 6, 7),
-    (106, 7, 8)]
+  cuts = [(5, [1], [9]), (11, [9], [1]), (15, [1], [2]), (45, [2], [3]), (57, [3], [4]), (67, [4], [5]), (79, [5], []),
+    (84, [], [6]), (94, [6], [7]), (106, [7], [8])]
 
   def sheet(self, first=None, end=None, frames=2, rows=4, tileWidth=192):
     return cutReview.cutPointSheet(context(), "main", first, end, frames, rows, tileWidth)

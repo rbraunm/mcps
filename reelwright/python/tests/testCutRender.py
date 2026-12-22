@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -241,14 +242,16 @@ class OtherSourceTests(unittest.TestCase):
 class ProofTests(CutTestCase):
   def testAPieceThatShowsOtherFramesThanTheRuleNamesIsRefused(self):
     renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
-    piece = [found for found in renderer.stretchPieces(0, 109) if found.shot == 2][0]
-    command, check = renderer.pieceCommand(piece, Profile(None, False, "draft", False))
-    _, report = tools.runFFmpeg(command(os.path.join(self.project, "piece.mp4")))
-    check(report)
-    frameTimes = self.context.verifiedSource("late")[1]
+    piece = [found for found in renderer.stretchPieces(0, 109) if found.shots == [2]][0]
+    profile = Profile(None, False, "draft", False)
+    compiled = renderer.compiled(piece, profile)
+    renderer.makePiece(compiled, profile, os.path.join(self.project, "piece.mp4"))
+    (entry, frameTimes, wanted), = compiled.proofs
     nearest = [24 + (8 * k + 5) // 10 for k in range(30)]
+    self.assertEqual(wanted, [24 + 4 * k // 5 for k in range(30)])
     with self.assertRaises(MediaError) as raised:
-      cutRender.checkShownFrames(report, frameTimes, nearest, piece)
+      renderer.makePiece(dataclasses.replace(compiled, proofs=[(entry, frameTimes, nearest)]), profile,
+        os.path.join(self.project, "other.mp4"))
     self.assertEqual(str(raised.exception), "frame 16 of the cut (shot 2) should show source frame 25, and ffmpeg put "
       "out another picture there")
 
@@ -273,7 +276,7 @@ class ProofTests(CutTestCase):
   def testAJoinWhoseFramesAreNotAllThereIsRefusedAndLeavesNoFile(self):
     renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
     rendered, _, _ = renderer.rendered(renderer.stretchPieces(0, 15), Profile(None, False, "draft", False))
-    longer = [(cutRender.Piece(piece.first, piece.end + 1, piece.entry), pieceFile) for piece, pieceFile in rendered]
+    longer = [(cutRender.Piece(piece.first, piece.end + 1, piece.layers), pieceFile) for piece, pieceFile in rendered]
     folder = os.path.join(self.project, "joined")
     os.makedirs(folder)
     with self.assertRaises(MediaError) as raised:
@@ -364,7 +367,7 @@ class CacheTests(CutTestCase):
     def names(usedTools, compiler=cutRender.compilerVersion, encoding="draft"):
       """The cache names of shot 2's piece and of the black piece, without and with the burn-in."""
       renderer = cutRender.CutRenderer(ProjectContext(usedTools, roots, self.project), timeline)
-      pieces = [piece for piece in renderer.stretchPieces(0, 109) if piece.entry is None or piece.shot == 2]
+      pieces = [piece for piece in renderer.stretchPieces(0, 109) if not piece.layers or piece.shots == [2]]
       before, cutRender.compilerVersion = cutRender.compilerVersion, compiler
       try:
         return [renderer.pieceKey(piece, copy.replace(profile, encoding=encoding)) for piece in pieces

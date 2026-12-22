@@ -8,16 +8,18 @@ from fractions import Fraction
 
 from pydantic import ValidationError
 
+from plainLayers import noTransform, plainShot, plainTrack, unmoved
 from syntheticMedia import projectWith
 from videoEdit import timelineEdits as edits
+from videoEdit.blendModes import blendModes
 from videoEdit.projectFiles import ProjectError, problemsOf
 from videoEdit.timelineModel import (changeTimeline, copyTimeline, createTimeline, loadTimeline, timelineNames,
   timelinePath)
 
 take = {"name": "a", "source": "walk", "synced": False, "sourceIn": "1.5", "rejected": False, "note": ""}
-shot = {"shot": 1, "start": 0, "length": 24, "speed": "1", "takes": [take], "active": "a"}
+shot = {"shot": 1, "start": 0, "length": 24, "speed": "1", "takes": [take], "active": "a", **plainShot}
 valid = {"frameRate": "24", "width": 192, "height": 108, "songStart": 0, "nextShot": 3,
-  "tracks": [{"name": "V1", "entries": [shot, {**shot, "shot": 2, "start": 24}]}]}
+  "tracks": [{"name": "V1", **plainTrack, "entries": [shot, {**shot, "shot": 2, "start": 24}]}]}
 
 
 def changed(content, path, value):
@@ -182,7 +184,27 @@ class ReadTests(TimelineFileTestCase):
         "pixels, got 193 by 108"),
       (changed(valid, ("nextShot",), 0), "value: Value error, nextShot is the number the next new shot gets, 1 or "
         "more, got 0"),
-      ({key: value for key, value in valid.items() if key != "songStart"}, "songStart: Field required"))
+      ({key: value for key, value in valid.items() if key != "songStart"}, "songStart: Field required"),
+      (changed(valid, (*firstShot, "opacity"), unmoved("1.5")), "tracks.0.entries.0: Value error, shot 1's opacity is "
+        "from 0 to 1, got ['1.5']"),
+      (changed(valid, (*firstShot, "opacity"), []), "tracks.0.entries.0.opacity: Value error, a value has at least one "
+        "keyframe"),
+      (changed(valid, (*firstShot, "opacity"), "1"), "tracks.0.entries.0.opacity: Input should be a valid array"),
+      (changed(valid, (*firstShot, "blend"), "dissolve"), "tracks.0.entries.0: Value error, shot 1's blend mode is one "
+        f"of {list(blendModes)}, got 'dissolve'"),
+      (changed(valid, ("tracks", 0, "blend"), None), "tracks.0.blend: Input should be a valid string"),
+      (changed(valid, ("tracks", 0, "opacity"), unmoved("-0.25")), "tracks.0: Value error, track V1's opacity is from "
+        "0 to 1, got ['-0.25']"),
+      (changed(valid, (*firstShot, "transform", "scale"), unmoved("0")), "tracks.0.entries.0.transform: Value error, "
+        "a scale is from 1/64 to 64, got ['0']"),
+      (changed(valid, (*firstShot, "transform", "scale"), unmoved("65")), "tracks.0.entries.0.transform: Value error, "
+        "a scale is from 1/64 to 64, got ['65']"),
+      (changed(valid, (*firstShot, "transform", "cropLeft"), unmoved("-1")), "tracks.0.entries.0.transform: Value "
+        "error, cropLeft is from 0 to 8192 pixels, got ['-1']"),
+      (changed(valid, (*firstShot, "transform"), {key: value for key, value in noTransform.items() if key != "rotation"}),
+        "tracks.0.entries.0.transform.rotation: Field required"),
+      (changed(valid, (*firstShot, "transform", "skew"), unmoved("1")), "tracks.0.entries.0.transform.skew: Extra "
+        "inputs are not permitted"))
     for content, problem in cases:
       self.write(content)
       self.assertEqual(self.refusal(lambda: loadTimeline(self.project, "main")), f"{self.path} is not valid: {problem}")
@@ -202,8 +224,11 @@ class ChangeTests(TimelineFileTestCase):
     before, after = changeTimeline(self.project, "main", lambda cut: edits.trimShot(cut, 2, "start", 6, "trim", "track"))
     self.assertEqual(([entry.start for entry in before.entries], [entry.start for entry in after.entries]),
       ([0, 24], [0, 30]))
-    self.assertEqual(json.loads(self.stored()), changed(changed(changed(valid, ("tracks", 0, "entries", 1, "start"), 30),
-      ("tracks", 0, "entries", 1, "length"), 18), ("tracks", 0, "entries", 1, "takes"), [{**take, "sourceIn": "1.75"}]))
+    # The shot's keyframes count from its first frame, which is six frames later now.
+    earlier = lambda value: [{"frame": -6, "value": value, "interpolation": "linear", "bezier": None}]
+    self.assertEqual(json.loads(self.stored()), changed(valid, ("tracks", 0, "entries", 1), {**shot, "shot": 2,
+      "start": 30, "length": 18, "takes": [{**take, "sourceIn": "1.75"}], "opacity": earlier("1"),
+      "transform": {name: earlier(keys[0]["value"]) for name, keys in noTransform.items()}}))
     self.assertEqual(self.stored()[:28], b'{\n  "frameRate": "24",\n  "wi')
 
   def testAChangeThatIsRefusedLeavesTheFileByteForByteAndNoOtherFile(self):
@@ -231,7 +256,7 @@ class ChangeTests(TimelineFileTestCase):
     self.assertFalse(os.path.exists(self.path))
 
   def testEditsFromSeveralProcessesAtOnceAreAllKept(self):
-    self.write(changed(valid, ("tracks",), [{"name": "V1", "entries": []}]) | {"nextShot": 1})
+    self.write(changed(valid, ("tracks",), [{"name": "V1", **plainTrack, "entries": []}]) | {"nextShot": 1})
     script = textwrap.dedent("""
       import sys
       from fractions import Fraction

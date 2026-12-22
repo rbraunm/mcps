@@ -180,7 +180,7 @@ class RenderTests(ColourTestCase):
     context = self.build("pieces", (320, 240), [(0, "wideUntagged"), (4, "smallFullRange")])
     renderer = cutRender.CutRenderer(context, loadTimeline(project, "pieces"))
     rendered, _, _ = renderer.rendered(renderer.stretchPieces(0, 6), cutRender.Profile(None, False, "final", False))
-    self.assertEqual(([piece.entry is None for piece, _ in rendered],
+    self.assertEqual(([not piece.layers for piece, _ in rendered],
       [self.tagsOf(pieceFile) for _, pieceFile in rendered]), ([False, True, False], [("smpte170m", "tv")] * 3))
 
   def described(self, path):

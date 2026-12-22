@@ -187,9 +187,10 @@ class StallTests(unittest.TestCase):
 
 
 class PixelFormatTests(unittest.TestCase):
-  def testAPixelFormatHasItsDepthAndWhetherItIsRGB(self):
+  def testAPixelFormatHasItsDepthWhetherItIsRGBAndWhetherItHoldsAlpha(self):
     self.assertEqual([tools.pixelFormat(name) for name in ("yuv420p", "yuvj420p", "yuv444p10le", "rgb24", "gbrp", "pal8",
-      "gray")], [(8, False), (8, False), (10, False), (8, True), (8, True), (8, True), (8, False)])
+      "gray", "rgba", "yuva420p", "ya8")], [(8, False, False), (8, False, False), (10, False, False), (8, True, False),
+      (8, True, False), (8, True, True), (8, False, False), (8, True, True), (8, False, True), (8, False, True)])
 
   def testAnUnknownPixelFormatIsRefused(self):
     with self.assertRaises(MediaError) as raised:

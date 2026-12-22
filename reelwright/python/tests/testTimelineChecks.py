@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from fractions import Fraction
 
+from plainLayers import plainShot, plainTrack
 from syntheticMedia import loggedProject, makeClickTrack, makeFaultyClip, roots, standardSources, tools
 from videoEdit import mediaCache, songMap, sourceAnalysis, sourceLibrary, timelineChecks
 from videoEdit.projectContext import ProjectContext
@@ -17,7 +18,8 @@ sources = {"plain": "plain.mp4", "ntsc": "ntsc.mp4", "late": "late.mkv", "jitter
 settings = AnalysisSettings(blackLevel=32, blackShare=Fraction(98), frozenDifference=Fraction("0.1"),
   minimumFrozenFrames=3, spikeRatio=Fraction(4), spikeFloor=Fraction(2), shotChangeScore=Fraction(10))
 nothingFound = {"frames": 0, "seconds": "0", "hasSong": True, "hasBeatMap": True, "firstFrame": None, "lastFrame": None,
-  "gaps": [], "hidden": [], "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [],
+  "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "keyframesOutsideTheirShot": [],
+  "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [],
   "outsideUsableRanges": [], "cuts": [], "reuse": [], "shotLengths": None, "conform": [], "mostCutsChecked": 60,
   "cutsFollowing": 0, "nextFirstFrame": None}
 
@@ -46,9 +48,9 @@ def take(source, sourceIn="0", name="a", synced=False):
     "rejected": False, "note": ""}
 
 
-def shot(number, start, length, source="plain", sourceIn="0", speed="1", takes=None):
+def shot(number, start, length, source="plain", sourceIn="0", speed="1", takes=None, **layer):
   return {"shot": number, "start": start, "length": length, "speed": speed,
-    "takes": [take(source, sourceIn)] if takes is None else takes, "active": "a"}
+    "takes": [take(source, sourceIn)] if takes is None else takes, "active": "a", **plainShot, **layer}
 
 
 class CheckTestCase(unittest.TestCase):
@@ -65,7 +67,8 @@ class CheckTestCase(unittest.TestCase):
     os.makedirs(os.path.join(self.project, "timelines"), exist_ok=True)
     with open(os.path.join(self.project, "timelines", "main.json"), "w", encoding="utf-8") as timelineFile:
       json.dump({"frameRate": frameRate, "width": size[0], "height": size[1], "songStart": songStart, "nextShot": 100,
-        "tracks": [{"name": f"V{number + 1}", "entries": entries} for number, entries in enumerate(tracks)]}, timelineFile)
+        "tracks": [{"name": f"V{number + 1}", **plainTrack, "entries": entries}
+        for number, entries in enumerate(tracks)]}, timelineFile)
     return timelineChecks.checkTimeline(ProjectContext(tools, roots, self.project), loadTimeline(self.project, "main"),
       first, end)
 
@@ -117,7 +120,7 @@ class StretchTests(CheckTestCase):
     found = self.cut(first=35, end=85)
     self.assertEqual((found["frames"], found["firstFrame"], found["lastFrame"]), (100, 35, 84))
     self.assertEqual([(cut["frame"], cut["from"], cut["to"]) for cut in found["cuts"]],
-      [(45, 2, 5), (55, 5, 3), (70, 3, None), (80, None, 4)])
+      [(45, [2], [5]), (55, [5], [3]), (70, [3], []), (80, [], [4])])
     self.assertEqual((found["gaps"], [hidden["shot"] for hidden in found["hidden"]], found["shotLengths"],
       [conform["source"] for conform in found["conform"]], found["sourcesNotAnalysed"]),
       ([{"firstFrame": 70, "lastFrame": 79, "frames": 10}], [2, 3], {"shortest": {"frames": 10, "shots": [5]},
@@ -166,8 +169,8 @@ class SourceProblemTests(CheckTestCase):
       {"shot": 1, "take": "b", "isActive": False, "problem": "take b of shot 1 needs plain from 2.5 to 52/15, and the "
         "clip runs from 0 to 3"},
       {"shot": 1, "take": "c", "isActive": False, "problem": f"no source named ghost is logged in {self.project}"},
-      {"shot": 1, "take": "d", "isActive": False, "problem": "take d of shot 1 uses tone, which is audio, not video"},
-      {"shot": 1, "take": "e", "isActive": False, "problem": "take e of shot 1 uses still, which is still, not video"},
+      {"shot": 1, "take": "d", "isActive": False, "problem": "take d of shot 1 uses tone, which is sound without a "
+        "picture"},
       {"shot": 1, "take": "f", "isActive": False, "problem": "take f of shot 1 is synced, and its source plain has no "
         "sync offset; measure it with measureSourceSync"},
       {"shot": 2, "take": "a", "isActive": True, "problem": "take a of shot 2 needs late from 3 to 119/30, and the clip "
@@ -291,23 +294,23 @@ class CutTests(CheckTestCase):
   def testEachCutIsMeasuredAgainstTheNearestBeatAndBarStart(self):
     found = self.check([shot(1, 0, 45), shot(2, 45, 12), shot(3, 57, 3), shot(4, 75, 15)])
     self.assertEqual(found["cuts"], [
-      {"frame": 45, "time": "1.5", "from": 1, "to": 2, "songTime": "1.5",
+      {"frame": 45, "time": "1.5", "from": [1], "to": [2], "songTime": "1.5",
         "nearestBeat": {"time": "1.5", "secondsAfter": "0", "framesAfter": "0", "isNearestFrame": True},
         "nearestBar": {"time": "1.5", "secondsAfter": "0", "framesAfter": "0", "isNearestFrame": True}},
-      {"frame": 57, "time": "1.9", "from": 2, "to": 3, "songTime": "1.9",
+      {"frame": 57, "time": "1.9", "from": [2], "to": [3], "songTime": "1.9",
         "nearestBeat": {"time": "2", "secondsAfter": "-0.1", "framesAfter": "-3", "isNearestFrame": False},
         "nearestBar": {"time": "1.5", "secondsAfter": "0.4", "framesAfter": "12", "isNearestFrame": False}},
-      {"frame": 60, "time": "2", "from": 3, "to": None, "songTime": "2",
+      {"frame": 60, "time": "2", "from": [3], "to": [], "songTime": "2",
         "nearestBeat": {"time": "2", "secondsAfter": "0", "framesAfter": "0", "isNearestFrame": True},
         "nearestBar": {"time": "1.5", "secondsAfter": "0.5", "framesAfter": "15", "isNearestFrame": False}},
       # Two and a half seconds is as far from the bar at 1.5 as from the bar at 3.5: the earlier one is named.
-      {"frame": 75, "time": "2.5", "from": None, "to": 4, "songTime": "2.5",
+      {"frame": 75, "time": "2.5", "from": [], "to": [4], "songTime": "2.5",
         "nearestBeat": {"time": "2.5", "secondsAfter": "0", "framesAfter": "0", "isNearestFrame": True},
         "nearestBar": {"time": "1.5", "secondsAfter": "1", "framesAfter": "30", "isNearestFrame": False}}])
 
   def testTheSongsStartMovesEveryCutAgainstTheSong(self):
     found = self.check([shot(1, 0, 45), shot(2, 45, 12)], songStart=7)
-    self.assertEqual(found["cuts"], [{"frame": 45, "time": "1.5", "from": 1, "to": 2, "songTime": "19/15",
+    self.assertEqual(found["cuts"], [{"frame": 45, "time": "1.5", "from": [1], "to": [2], "songTime": "19/15",
       "nearestBeat": {"time": "1.5", "secondsAfter": "-7/30", "framesAfter": "-7", "isNearestFrame": False},
       "nearestBar": {"time": "1.5", "secondsAfter": "-7/30", "framesAfter": "-7", "isNearestFrame": False}}])
 
@@ -331,17 +334,17 @@ class CutTests(CheckTestCase):
     found = lambda: self.check([shot(1, 0, 45), shot(2, 45, 12)])
     told = lambda result: (result["hasSong"], result["hasBeatMap"], result["cuts"])
     songMap.changeBeatMap(self.project, bars=[])
-    self.assertEqual(told(found()), (True, True, [{"frame": 45, "time": "1.5", "from": 1, "to": 2, "songTime": "1.5",
+    self.assertEqual(told(found()), (True, True, [{"frame": 45, "time": "1.5", "from": [1], "to": [2], "songTime": "1.5",
       "nearestBeat": {"time": "1.5", "secondsAfter": "0", "framesAfter": "0", "isNearestFrame": True}}]))
     # A song without a beat map still gives every cut its time in the song.
     songMap.changeSong(self.project, beatMap=None)
-    self.assertEqual(told(found()), (True, False, [{"frame": 45, "time": "1.5", "from": 1, "to": 2, "songTime": "1.5"}]))
+    self.assertEqual(told(found()), (True, False, [{"frame": 45, "time": "1.5", "from": [1], "to": [2], "songTime": "1.5"}]))
     os.remove(os.path.join(self.project, "song.json"))
-    self.assertEqual(told(found()), (False, False, [{"frame": 45, "time": "1.5", "from": 1, "to": 2}]))
+    self.assertEqual(told(found()), (False, False, [{"frame": 45, "time": "1.5", "from": [1], "to": [2]}]))
 
   def testACutIsWhereWhatShowsChangesNotWhereAHiddenShotStarts(self):
     found = self.check([shot(1, 0, 30), shot(2, 30, 30, sourceIn="1")], [shot(3, 20, 20, "late")])
-    self.assertEqual([(cut["frame"], cut["from"], cut["to"]) for cut in found["cuts"]], [(20, 1, 3), (40, 3, 2)])
+    self.assertEqual([(cut["frame"], cut["from"], cut["to"]) for cut in found["cuts"]], [(20, [1], [3]), (40, [3], [2])])
 
   def testTheNearestOfTwoEquallyNearTimesIsTheEarlier(self):
     times = [Fraction(1, 2), Fraction(1), Fraction(3, 2)]

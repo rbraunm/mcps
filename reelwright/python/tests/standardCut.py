@@ -17,9 +17,9 @@ expected = ([(1, 10 + k) for k in range(5)] + [(2, frame) for frame in (0, 0, 1,
   + [(3, 24 + 4 * k // 5) for k in range(30)] + [(4, frame) for frame in (9, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19)]
   + [(1, 60 + k) for k in range(10)] + [(3, 72 + 8 * k // 5) for k in range(12)] + [black] * 5
   + [(1, 80 + k) for k in range(10)] + [(3, 84 + 2 * k // 5) for k in range(12)] + [(1, 89)] * 3)
-# The shot that shows on each frame, None where none does.
-shotOnFrame = ([1] * 5 + [9] * 6 + [1] * 4 + [2] * 30 + [3] * 12 + [4] * 10 + [5] * 12 + [None] * 5 + [6] * 10 + [7] * 12
-  + [8] * 3)
+# The shots that show on each frame, from the bottom layer up: one, or none.
+shotOnFrame = ([[1]] * 5 + [[9]] * 6 + [[1]] * 4 + [[2]] * 30 + [[3]] * 12 + [[4]] * 10 + [[5]] * 12 + [[]] * 5 + [[6]] * 10
+  + [[7]] * 12 + [[8]] * 3)
 
 
 def build(project, placed=shots, frameRate="30", songStart=0, name="main", size=(frameWidth, frameHeight)):

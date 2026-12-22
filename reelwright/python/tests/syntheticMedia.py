@@ -398,3 +398,64 @@ def makeSoundVideo(path, clipNumber, frameCount, frameRate, samples, sampleRate=
     *([] if soundDelay is None else ["-itsoffset", soundDelay]), "-i", wavePath, *h264, "-c:a", "pcm_s16le", path], frames)
   os.remove(wavePath)
   return path
+
+
+def makeStill(path, width, height, pixel):
+  """A PNG whose pixel (x, y) is pixel(x, y): three levels, or four with alpha."""
+  values = [pixel(x, y) for y in range(height) for x in range(width)]
+  runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24" if len(values[0]) == 3 else "rgba", "-s", f"{width}x{height}", "-i",
+    "-", "-frames:v", "1", path], bytes(level for value in values for level in value))
+  return path
+
+
+layerSide = 64
+layerFolder = None
+
+
+def layerSources():
+  """A folder of sources for the layer tests, made once per test run. across.png and down.png, 256 by 256, hold
+  every level across and down, so one laid on the other holds every pair of levels. The others are 64 by 64 unless
+  said: ramp.png holds its own coordinates, red 4 * x and green 4 * y, without blue, so the place a pixel was taken
+  from can be read off its colour; blue.png is pure blue, so that under a layer without blue the result's blue is
+  255 less the layer's alpha; white.png; window.png is the ramp with alpha 255 in its left half and 4 * y in its
+  right; narrow.png is orange, 32 by 64; alpha.mov is 192 by 108, 30 identified frames a second whose upper half
+  is opaque and whose lower half is transparent."""
+  global layerFolder
+  if layerFolder is None:
+    holder = tempfile.TemporaryDirectory()
+    atexit.register(holder.cleanup)
+    folder = holder.name
+    makeStill(os.path.join(folder, "across.png"), 256, 256, lambda x, y: (x, x, x))
+    makeStill(os.path.join(folder, "down.png"), 256, 256, lambda x, y: (y, y, y))
+    makeStill(os.path.join(folder, "ramp.png"), layerSide, layerSide, lambda x, y: (4 * x, 4 * y, 0))
+    makeStill(os.path.join(folder, "blue.png"), layerSide, layerSide, lambda x, y: (0, 0, 255))
+    makeStill(os.path.join(folder, "white.png"), layerSide, layerSide, lambda x, y: (255, 255, 255))
+    makeStill(os.path.join(folder, "window.png"), layerSide, layerSide,
+      lambda x, y: (4 * x, 4 * y, 0, 255 if x < layerSide // 2 else 4 * y))
+    makeStill(os.path.join(folder, "narrow.png"), layerSide // 2, layerSide, lambda x, y: (255, 128, 0))
+    runFFmpeg(["-i", os.path.join(folder, "ramp.png"), "-q:v", "2", os.path.join(folder, "ramp.jpg")])
+    frames = b"".join(bytes(level for row in range(frameHeight) for offset in range(0, frameWidth * 3, 3)
+      for level in (*picture[offset:offset + 3], 255 if row < frameHeight // 2 else 0))
+      for picture in (frameBytes(18, frameNumber, frameWidth, 1) for frameNumber in range(30)))
+    runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{frameWidth}x{frameHeight}", "-r", "30", "-i", "-", "-c:v",
+      "png", os.path.join(folder, "alpha.mov")], frames)
+    layerFolder = folder
+  return layerFolder
+
+
+def layerProject(roots, **sources):
+  """loggedProject for sources of layerSources() and standardSources() alike."""
+  wanted = ("layers", *sorted(sources.items()))
+  if wanted not in loggedTemplates:
+    template = tempfile.TemporaryDirectory()
+    atexit.register(template.cleanup)
+    projectFiles.createProject(template.name)
+    os.makedirs(os.path.join(template.name, "media"))
+    for name, fileName in sources.items():
+      found = [folder for folder in (layerSources(), standardSources()) if os.path.exists(os.path.join(folder, fileName))]
+      path = shutil.copyfile(os.path.join(found[0], fileName), os.path.join(template.name, "media", fileName))
+      sourceLibrary.logSource(tools, roots, template.name, path, name, False)
+    loggedTemplates[wanted] = template
+  holder = tempfile.TemporaryDirectory()
+  shutil.copytree(loggedTemplates[wanted].name, holder.name, dirs_exist_ok=True)
+  return holder, ProjectContext(tools, roots, holder.name)
