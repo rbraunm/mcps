@@ -254,12 +254,19 @@ class BurnInTests(CutTestCase):
     return self.glyphs(target)
 
   def differing(self, seen, reference):
-    """How many pixels differ, counting only those the reference shows away from a glyph's edge, where the
-    preview's lossy encoding cannot flip them."""
+    """How many pixels differ between the first and last bright pixel of each row of the reference, which is inside
+    the burn-in's black box, counting only pixels the reference shows away from a glyph's edge, where the preview's
+    lossy encoding cannot flip them."""
     width = self.area[0]
     inside = lambda index: all(0 <= other < len(reference) and reference[other] == reference[index]
       for other in (index - 1, index + 1, index - width, index + width))
-    return sum(seen[index] != reference[index] for index in range(len(reference)) if inside(index))
+    count = 0
+    for row in range(len(reference) // width):
+      bright = [column for column in range(width) if reference[row * width + column]]
+      if bright:
+        count += sum(seen[index] != reference[index] for index in range(row * width + bright[0],
+          row * width + bright[-1] + 1) if inside(index))
+    return count
 
   def testEachFrameCarriesItsShotNumberItsFrameNumberAndItsTime(self):
     build(self.project, shots, name="big", size=self.big)
