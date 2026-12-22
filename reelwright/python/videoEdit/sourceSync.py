@@ -135,8 +135,10 @@ def measureSourceSync(tools, roots, projectFolder, name, minimumStrength, minimu
       f"{formatTime(minimumStrength)} asked for")
   otherStrength = runnerUp[1] if runnerUp else 0.0
   if best[1] - otherStrength < minimumLead:
-    raise ProjectError(f"the sound of {name} matches two stretches of the song nearly alike, so its place cannot be "
-      f"told from sound: {told}, a lead under the {formatTime(minimumLead)} asked for; {stateIt}")
+    why = ("matches two stretches of the song nearly alike" if runnerUp is None or runnerUp[2] else "is as much "
+      "like the song at a place where less than half of either lies on the other, which cannot be measured as its place")
+    raise ProjectError(f"the sound of {name} {why}, so its place cannot be told from sound: {told}, a lead under the "
+      f"{formatTime(minimumLead)} asked for; {stateIt}")
   sync = Sync(song=song.sound[0], songStream=song.sound[1], songOffset=offsetOf(best), measured=SyncMeasure(
     strength=Fraction(str(round(best[1], 4))), runnerUp=Fraction(str(round(otherStrength, 4)))))
   return changeSource(projectFolder, name, measuredFrom=entry.measured.identity, sync=sync.model_dump(mode="json"))

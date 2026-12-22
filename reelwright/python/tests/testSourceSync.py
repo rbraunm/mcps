@@ -209,11 +209,12 @@ class UnclearPlaceTests(unittest.TestCase):
     # Room noise before the sound is sound: at the true place, four seconds before the song, less than half of the
     # take lies on the song, so the place where all of it does is the only answer, and it agrees less than the true
     # place does.
-    self.assertRegex(self.refusal("afterRoom"), r"\Athe sound of afterRoom matches two stretches of the song nearly "
-      r"alike, so its place cannot be told from sound: the best place, with the clip's first frame at 5 of the song, "
-      r"agrees 0\.6[0-9]{2} \(1 is the same sound\) and the best other place, with the clip's first frame at -4 of the "
-      r"song, agrees 1\.000, a lead under the 0\.05 asked for; setSourceSync records the offset when a look or a "
-      r"listen tells which place it is\Z")
+    self.assertRegex(self.refusal("afterRoom"), r"\Athe sound of afterRoom is as much like the song at a place where "
+      r"less than half of either lies on the other, which cannot be measured as its place, so its place cannot be "
+      r"told from sound: the best place, with the clip's first frame at 5 of the song, agrees 0\.6[0-9]{2} \(1 is the "
+      r"same sound\) and the best other place, with the clip's first frame at -4 of the song, agrees 1\.000, a lead "
+      r"under the 0\.05 asked for; setSourceSync records the offset when a look or a listen tells which place it "
+      r"is\Z")
     song = songMap.loadSong(self.project)
     stated = sourceSync.setSourceSync(self.project, "afterRoom", Fraction(-4)).sync
     self.assertEqual(stated.model_dump(mode="json"), {"song": song.measured.identity.sha256, "songStream": 0,

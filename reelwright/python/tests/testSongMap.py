@@ -6,10 +6,11 @@ import tempfile
 import unittest
 from fractions import Fraction
 
+import numpy
 from pydantic import ValidationError
 
-from syntheticMedia import (frameBytes, h264, makeClickTrack, newRoots, pixelAt, readPicture, runFFmpeg,
-  standardSources, tools, watchedTools)
+from syntheticMedia import (frameBytes, h264, makeClickTrack, newRoots, pixelAt, readPicture, runFFmpeg, soundOf,
+  standardSources, tools, watchedTools, writeWave)
 from videoEdit import mediaCache, songMap, songPictures
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError, problemsOf
@@ -86,6 +87,15 @@ class MapSongTests(SongTestCase):
     edges = makeClickTrack(os.path.join(media.name, "edges.wav"), 48000, 20.05, edgeBeats, set(range(0, 41, 4)))
     song, _, _ = self.mapped(edges, 4, tempo="120")
     self.assertEqual((song.beatMap.beats[0], song.beatMap.beats[-1], song.beatMap.beats), (Fraction(0), Fraction(20), edgeBeats))
+
+  def testClicksOverSteadyNoiseAreBeatsThoughTheSoundStartsOutOfSilenceWithAnOnsetFarAboveTheirs(self):
+    # Clicks every half second over noise a tenth of full scale that starts on the song's first sample: that start
+    # is an onset many times as strong as a click's, and must not be the measure of which beats stand. It is on
+    # the clicks' own pulse, and is the song's first beat.
+    clicks = numpy.array(soundOf(steady), dtype=numpy.float64) / 32768
+    noisy = clicks + numpy.random.default_rng(5).uniform(-0.1, 0.1, len(clicks))
+    song, _, _ = self.mapped(writeWave(os.path.join(media.name, "noisy.wav"), 48000, noisy.tolist()), 4, tempo="120")
+    self.assertEqual(song.beatMap.beats, [Fraction(0), *steadyBeats])
 
   def testTheClicksOwnTempoIsTheStrongestCandidate(self):
     _, candidates, _ = self.mapped(steady, 4)
