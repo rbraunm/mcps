@@ -1,6 +1,7 @@
 """The reelwright MCP server: a video editor for Claude. The edit lives as files in the video project's folder."""
 import logging
 import os
+from fractions import Fraction
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -45,15 +46,21 @@ instructions = (
   "as \"12.5\" or \"1001/30000\"; a source's time 0 is its first frame, and a frame is on screen from its own time "
   "until the next frame's. The cut is a timeline (timelines/<name>.json, \"main\" unless named): tracks of shots, "
   "each a slot of whole frames filled from one of its takes, counted in frames of the timeline's rate from frame 0. "
-  "Shots keep their number for life. createTimeline, addTrack and placeShot build it; trimShot, slipShot, slideShot, "
-  "moveShot, splitShot, removeShot and shiftShotsAfter edit it, each returning what changed by shot number; addTake, "
-  "setActiveTake and markTake keep alternates on a shot, and a synced take follows the song by the offset "
-  "measureSourceSync measured. listShots reads the cut, checkTimeline measures it (gaps, hidden shots, source "
-  "ranges, flagged frames, each cut against the nearest beat and bar, reuse, conform). grabCutFrame, cutFrameStrip, "
-  "cutPointStrip and cutContactSheet are pictures of the cut; previewCut renders a small draft with shot numbers "
-  "and timecode burned in for the owner to give notes against, and renderCut the final picture. Renders are cached "
-  "per shot under a hash of everything that decides the pixels, so after an edit only the shots it touched are "
-  "rendered again.")
+  "Shots keep their number for life. The source time shown on frame k of a shot is its take's sourceIn + k * speed "
+  "/ frameRate, and the source frame shown is the one on screen then. createTimeline, addTrack and placeShot build "
+  "the cut; trimShot, slipShot, slideShot, moveShot, splitShot, removeShot, shiftShotsAfter and setShotSpeed edit "
+  "it, each returning what changed by shot number, and an edit that would leave a shot without source frames to "
+  "show is refused with the reason and changes nothing. addTake, setActiveTake, markTake and removeTake keep "
+  "alternates on a shot: the slot belongs to the shot, so every take fills the same frames and swapping moves "
+  "nothing. A synced take follows the song by the offset measureSourceSync measured from the clip's own sound. "
+  "listTimelines and listShots read the cut, checkTimeline measures it (gaps, hidden shots, source ranges, flagged "
+  "frames, each cut against the nearest beat and bar, reuse, shot lengths, conform). grabCutFrame, cutFrameStrip, "
+  "cutPointStrip, cutPointSheet and cutContactSheet are pictures of the cut; previewCut renders a small draft with "
+  "shot numbers and timecode burned in for the owner to give notes against, and renderCut the final picture, both "
+  "with the song from the timeline's songStart. Where tracks overlap the later track shows; frames no shot covers "
+  "are black. Renders are cached per shot under a hash of everything that decides the pixels, so after an edit "
+  "only the shots it touched are rendered again, and every rendered frame is checked to be the source frame the "
+  "timeline names.")
 
 
 def optionalTime(text):
@@ -333,42 +340,79 @@ def buildServer(environment):
   def context(folder):
     return ProjectContext(tools, roots, folder)
 
-  def edited(toolName, projectFolder, timeline, operation):
-    """Applies an editing operation to a timeline file and returns what it changed, by shot number. Every shot the
-    edit added or changed must have source frames for all of its frames, or nothing is written."""
+  def edited(toolName, projectFolder, timeline, operation, named=None):
+    """Applies an editing operation to a timeline file and returns what it changed, by shot number.
+    named(timeline before the edit) gives what else the result states."""
     def inFolder(folder):
-      project = context(folder)
-
-      def change(before):
-        after = timelineModel.Timeline.model_validate(operation(before.model_copy(deep=True)).model_dump(mode="json"))
-        difference = timelineEdits.changesBetween(before, after)
-        for touched in difference["added"] + difference["changed"]:
-          _, entry = after.located(touched["shot"])
-          project.requireFits(after, entry, entry.activeTake)
-        return after
-      before, after = timelineModel.changeTimeline(folder, timeline, change)
-      return {"timeline": timeline, "frames": after.length, **timelineEdits.changesBetween(before, after)}
+      before, after = context(folder).editTimeline(timeline, operation)
+      return {"timeline": timeline, "frames": after.length, **({} if named is None else named(before)),
+        **timelineEdits.changesBetween(before, after)}
     return inProject(toolName, projectFolder, inFolder)
 
   def startFrame(cut, start, atSongTime):
-    """A frame given as a number, or as the frame nearest a time of the song."""
+    """A frame given as a number, or as the frame that starts nearest a time of the song, the later of two equally
+    near."""
     if (start is None) == (atSongTime is None):
       raise ProjectError("give exactly one of start and atSongTime")
-    return start if start is not None else cut.songStart + round(parseTime(atSongTime) * cut.frameRate)
+    if start is not None:
+      return start
+    place = parseTime(atSongTime) * cut.frameRate + Fraction(1, 2)
+    return cut.songStart + place.numerator // place.denominator
 
   def takeFrom(name, source, sourceIn, synced):
     return timelineEdits.newTake(name, source, optionalTime(sourceIn), synced)
+
+  def placedSpeed(cut, length, sourceIn, speed, sourceOut):
+    """A new shot's speed: as given, 1 when nothing is given, or the speed that shows the source from sourceIn up
+    to sourceOut over the shot's frames."""
+    if sourceOut is None:
+      return parseTime("1" if speed is None else speed)
+    if speed is not None or sourceIn is None:
+      raise ProjectError("sourceOut stands in for speed and goes with a sourceIn; a synced take plays at speed 1")
+    return timelineEdits.fittedSpeed(cut, length, parseTime(sourceIn), parseTime(sourceOut))
+
+  def shown(project, cut, entry):
+    """What a shot's active take shows: the source time on its first frame and its first and last source frame, or
+    why it cannot show."""
+    take = entry.activeTake
+    try:
+      sourceIn = project.requireFits(cut, entry, take)
+      return {"sourceIn": formatTime(sourceIn), "sourceFrames": [project.frameShown(cut, entry, take, sourceIn, frame)
+        for frame in (entry.start, entry.end - 1)]}
+    except (ProjectError, MediaError) as error:
+      return {"problem": str(error)}
 
   @server.tool()
   def createTimeline(projectFolder: str, frameRate: str, width: int, height: int, songStart: int = 0,
       timeline: str = "main") -> dict:
     """Creates an empty timeline, timelines/<timeline>.json. frameRate: frames per second, exact, such as "24" or
-    "30000/1001". width, height: the frame, in even pixels. songStart: the timeline frame on which the song's time 0
-    plays (negative when the cut starts inside the song)."""
+    "30000/1001", from 1 to 240. width, height: the frame, in even pixels from 64 to 8192 and no larger than 8192
+    by 4320 either way up. songStart: the timeline frame on which the song's first sample plays (negative when the
+    cut starts inside the song)."""
     def created(folder):
       timelineModel.createTimeline(folder, timeline, parseTime(frameRate), width, height, songStart)
       return {"timeline": timeline, "file": timelineModel.timelinePath(folder, timeline)}
     return inProject("createTimeline", projectFolder, created)
+
+  @server.tool()
+  def copyTimeline(projectFolder: str, timeline: str, copy: str) -> dict:
+    """Writes a timeline again under another name, with its shots and their numbers, for trying another cut beside
+    it. Renders of shots the two share come from the same cache."""
+    def copied(folder):
+      timelineModel.copyTimeline(folder, timeline, copy)
+      return {"timeline": copy, "file": timelineModel.timelinePath(folder, copy)}
+    return inProject("copyTimeline", projectFolder, copied)
+
+  @server.tool()
+  def listTimelines(projectFolder: str) -> list[dict]:
+    """The project's timelines: each name with its frame rate, frame size, songStart, tracks, number of shots and
+    length."""
+    def listed(folder):
+      cuts = [(name, timelineModel.loadTimeline(folder, name)) for name in timelineModel.timelineNames(folder)]
+      return [{"timeline": name, "frameRate": formatTime(cut.frameRate), "width": cut.width, "height": cut.height,
+        "songStart": cut.songStart, "tracks": [track.name for track in cut.tracks], "shots": len(cut.entries),
+        "frames": cut.length, "seconds": formatTime(cut.timeOf(cut.length))} for name, cut in cuts]
+    return inProject("listTimelines", projectFolder, listed)
 
   @server.tool()
   def setSongStart(projectFolder: str, frame: int, timeline: str = "main") -> dict:
@@ -388,19 +432,23 @@ def buildServer(environment):
 
   @server.tool()
   def placeShot(projectFolder: str, track: str, length: int, source: str, start: int | None = None,
-      atSongTime: str | None = None, sourceIn: str | None = None, synced: bool = False, speed: str = "1",
-      mode: str = "place", ripple: str = "track", take: str = "a", timeline: str = "main") -> dict:
-    """Puts a new shot on a track and returns its number. start: its first frame, or atSongTime: a time of the
-    song, the frame nearest which it starts (give exactly one). length: frames. source: a logged clip. sourceIn: the
-    source time shown on the shot's first frame; or synced: true for a take that follows the song by the clip's
-    measured sync offset (give exactly one). speed: source seconds per timeline second, such as "0.5" or "4/3".
-    mode: place (the frames must be free), overwrite (what is there gives way: covered shots go, shots across an
-    edge are trimmed, a shot across the whole range is split around it), or insert (everything from start on moves
-    later by length; a shot across start is split there). ripple: track or all, which tracks an insert moves. take:
-    the name of the shot's first take."""
+      atSongTime: str | None = None, sourceIn: str | None = None, synced: bool = False, speed: str | None = None,
+      sourceOut: str | None = None, mode: str = "place", ripple: str = "track", take: str = "a",
+      timeline: str = "main") -> dict:
+    """Puts a new shot on a track and returns its number as shot. start: its first frame, or atSongTime: a time of
+    the song, the frame starting nearest which is its first (give exactly one). length: frames. source: a logged
+    clip with video. sourceIn: the source time shown on the shot's first frame; or synced: true for a take that
+    follows the song by the clip's measured sync offset (give exactly one). speed: source seconds per timeline
+    second, such as "0.5" or "8/5", 1 when left out; or sourceOut: the source time the shot stops short of, which
+    sets the speed that fits sourceIn to sourceOut into the shot's frames. Frame k of the shot shows the source
+    frame on screen at sourceIn + k * speed / frameRate. mode: place (the frames must be free), overwrite (what is
+    there gives way: covered shots go, shots across an edge are trimmed, a shot across the whole range is split
+    around it), or insert (everything from start on moves later by length; a shot across start is split there).
+    ripple: track or all, which tracks an insert moves. take: the name of the shot's first take. A source that is
+    not video, or that has no frame for one of the shot's frames, is refused."""
     return edited("placeShot", projectFolder, timeline, lambda cut: timelineEdits.placeShot(cut, track,
-      startFrame(cut, start, atSongTime), length, takeFrom(take, source, sourceIn, synced), parseTime(speed), mode,
-      ripple))
+      startFrame(cut, start, atSongTime), length, takeFrom(take, source, sourceIn, synced),
+      placedSpeed(cut, length, sourceIn, speed, sourceOut), mode, ripple), lambda before: {"shot": before.nextShot})
 
   @server.tool()
   def removeShot(projectFolder: str, shot: int, closeGap: bool = False, ripple: str = "track",
@@ -443,8 +491,20 @@ def buildServer(environment):
   @server.tool()
   def splitShot(projectFolder: str, shot: int, frame: int, timeline: str = "main") -> dict:
     """Cuts a shot in two at a timeline frame inside it. The earlier half keeps the shot's number; the later half,
-    which starts on that frame, is a new shot with the same takes."""
-    return edited("splitShot", projectFolder, timeline, lambda cut: timelineEdits.splitShot(cut, shot, frame))
+    which starts on that frame, is a new shot with the same takes, its number returned as newShot. Every frame
+    shows what it showed before."""
+    return edited("splitShot", projectFolder, timeline, lambda cut: timelineEdits.splitShot(cut, shot, frame),
+      lambda before: {"newShot": before.nextShot})
+
+  @server.tool()
+  def setShotSpeed(projectFolder: str, shot: int, speed: str | None = None, sourceOut: str | None = None,
+      timeline: str = "main") -> dict:
+    """Plays a shot's source faster or slower in the same frames; what each take shows on the shot's first frame
+    stays. speed: source seconds per timeline second; or sourceOut: the source time the shot stops short of, which
+    sets the speed that fits the active take from its sourceIn to there into the shot's frames (give exactly one).
+    A shot with a synced take plays at speed 1."""
+    return edited("setShotSpeed", projectFolder, timeline, lambda cut: timelineEdits.setShotSpeed(cut, shot,
+      optionalTime(speed), optionalTime(sourceOut)))
 
   @server.tool()
   def shiftShotsAfter(projectFolder: str, frame: int, frames: int, track: str | None = None,
@@ -458,8 +518,8 @@ def buildServer(environment):
   def addTake(projectFolder: str, shot: int, take: str, source: str, sourceIn: str | None = None, synced: bool = False,
       timeline: str = "main") -> dict:
     """Adds an alternate take to a shot without making it active. Each take has its own place in its own source
-    (sourceIn, or synced); the shot's slot on the timeline belongs to the shot, so every take fills the same
-    frames."""
+    (sourceIn, or synced); the shot's slot on the timeline and its speed belong to the shot, so every take fills
+    the same frames, and a take whose source cannot fill them is refused."""
     return edited("addTake", projectFolder, timeline,
       lambda cut: timelineEdits.addTake(cut, shot, takeFrom(take, source, sourceIn, synced)))
 
@@ -476,42 +536,59 @@ def buildServer(environment):
       lambda cut: timelineEdits.markTake(cut, shot, take, rejected, note))
 
   @server.tool()
-  def measureSourceSync(projectFolder: str, source: str, minimumStrength: str = "0.2") -> dict:
-    """Measures where a take sits against the project's song from the take's own sound, and records it in the
-    take's library entry: songOffset, the song time at which the source's time 0 plays, to the sample at 48 kHz.
-    strength is how alike the take's sound and that stretch of the song are (1 is identical) and runnerUp the same
-    for the best other place; a strength under minimumStrength is refused. Synced takes of this source then follow
-    the song."""
+  def removeTake(projectFolder: str, shot: int, take: str, timeline: str = "main") -> dict:
+    """Takes an alternate off a shot. The active take cannot be removed; make another active first."""
+    return edited("removeTake", projectFolder, timeline, lambda cut: timelineEdits.removeTake(cut, shot, take))
+
+  @server.tool()
+  def measureSourceSync(projectFolder: str, source: str, minimumStrength: str = "0.2", minimumLead: str = "0.05") -> dict:
+    """Measures where a clip sits against the project's song from the clip's own sound, and records it in the
+    clip's library entry: songOffset, the song time at which the clip's first frame plays, to the sample at 48 kHz.
+    strength is how alike the clip's sound and that stretch of the song are (1 is the same sound at any loudness, 0
+    unrelated sound) and runnerUp the same for the best other place, at least 50 ms away. A strength under
+    minimumStrength, or one that leads runnerUp by less than minimumLead (a stretch the song repeats), is refused
+    with both places and numbers, and nothing is recorded. Synced takes of this source then follow the song: frame
+    f of the timeline shows the clip's frame on screen at (f - songStart) / frameRate - songOffset."""
     def measured(folder):
-      entry = sourceSync.measureSourceSync(tools, roots, folder, source, parseTime(minimumStrength))
+      entry = sourceSync.measureSourceSync(tools, roots, folder, source, parseTime(minimumStrength),
+        parseTime(minimumLead))
       return {"name": source, **entry.model_dump(mode="json")["sync"]}
     return inProject("measureSourceSync", projectFolder, measured)
 
   @server.tool()
   def listShots(projectFolder: str, timeline: str = "main") -> dict:
     """The timeline as it stands: its settings and, track by track from the bottom, every shot with its number,
-    first and last frame, length, its time on the timeline and in the song, speed, and its takes with the active one
-    named."""
+    first and last frame, length, its time on the timeline and in the song, speed, its takes with the active one
+    named, and under shows what the active take shows: the source time on the shot's first frame and its first and
+    last source frame, or the problem that keeps it from showing."""
     def listed(folder):
       cut = timelineModel.loadTimeline(folder, timeline)
+      project = context(folder)
       return {"timeline": timeline, "frameRate": formatTime(cut.frameRate), "width": cut.width, "height": cut.height,
         "songStart": cut.songStart, "frames": cut.length, "seconds": formatTime(cut.timeOf(cut.length)),
         "tracks": [{"name": track.name, "shots": [{"shot": entry.shot, "firstFrame": entry.start,
           "lastFrame": entry.end - 1, "frames": entry.length, "time": formatTime(cut.timeOf(entry.start)),
           "songTime": formatTime(cut.songTimeOf(entry.start)), **{key: value for key, value in
-          timelineEdits.described(track, entry).items() if key in ("speed", "active", "source", "takes")}}
-          for entry in track.entries]} for track in cut.tracks]}
+          timelineEdits.described(track, entry).items() if key in ("speed", "active", "source", "takes")},
+          "shows": shown(project, cut, entry)} for entry in track.entries]} for track in cut.tracks]}
     return inProject("listShots", projectFolder, listed)
 
   @server.tool()
   def checkTimeline(projectFolder: str, timeline: str = "main") -> dict:
-    """Measures the cut and returns facts, not judgements. gaps: frames where nothing shows. hidden: shots, or
-    parts of them, under a shot on a later track. sourceProblems: takes whose source is missing, is not video, or
-    has no frames for part of the shot. flaggedFrames: source frames the active take shows that the clip's analysis
-    marked (black, frozen, spike, shotChange); sourcesNotAnalysed lists clips with no analysis. cuts: every change of
-    shot, with its distance from the nearest beat and the nearest bar start of the song map (after it when
-    positive), in seconds and in frames. reuse: sources shown by more than one shot, and which pairs show the same
-    frames. shotLengths, and conform: how each used source differs from the timeline's rate, size and shape."""
+    """Measures the cut and returns facts, not judgements. shots: every shot with its frames and the source frames
+    its active take shows. gaps: frames where nothing shows (black in a render). hidden: shots, or parts of them,
+    under a shot of a later track, with the frames and the shot on top. sourceProblems: takes, active or not, whose
+    source is not logged, is not video, or has no frame for part of the shot. mediaProblems: sources whose file is
+    missing on this machine or holds other content than was logged. flaggedFrames: what the clip's analysis marked
+    (black, frozen, spike, shotChange) among the source frames an active take shows, with those sourceFrames and
+    the cutFrames of the timeline that show them; sourcesNotAnalysed lists used clips with no analysis.
+    outsideUsableRanges: shots showing source time outside every usable range annotated on their clip. cuts: every
+    change of what shows, with its time in the song and, from the song map, its distance from the nearest beat and
+    the nearest bar start (after it when positive) in seconds and in frames; isNearestFrame is true when no frame
+    starts nearer that beat or bar. reuse: sources shown by more than one shot, and which pairs show the same
+    frames. shotLengths: the shortest and the longest with their shots, and the median. conform: how each used
+    source differs from the timeline's rate, size and shape, which the render makes up for by showing the source
+    frame on screen at each moment and by fitting the picture inside the frame."""
     return inProject("checkTimeline", projectFolder, lambda folder: timelineChecks.checkTimeline(context(folder),
       timelineModel.loadTimeline(folder, timeline)))
 
@@ -528,7 +605,7 @@ def buildServer(environment):
   def cutFrameStrip(projectFolder: str, time: str | None = None, frame: int | None = None, before: int = 4,
       after: int = 4, tileWidth: int = 320, timeline: str = "main") -> dict:
     """Writes consecutive frames of the cut around a frame or time as one row, each labelled with its shot number,
-    frame number and time."""
+    frame number and time. Near either end of the cut the strip shows the frames there are."""
     return inProject("cutFrameStrip", projectFolder, lambda folder: cutReview.cutFrameStrip(context(folder), timeline,
       optionalTime(time), frame, before, after, tileWidth))
 
@@ -541,21 +618,35 @@ def buildServer(environment):
       shot, frames, tileWidth))
 
   @server.tool()
-  def cutContactSheet(projectFolder: str, columns: int = 6, firstFrame: int | None = None,
+  def cutPointSheet(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, frames: int = 2,
+      rows: int = 6, tileWidth: int = 320, timeline: str = "main") -> dict:
+    """Writes every cut between firstFrame and lastFrame (the whole cut when left out) as a row of a sheet: frames
+    frames before the cut on the left and frames from it on on the right, so the cuts run down the middle; each
+    tile is labelled with its shot number, frame number and time. Returns the cuts by row with the shots either
+    side. A stretch with more cuts than rows is shown up to the last row: cutsFollowing counts the rest and
+    nextFirstFrame is the firstFrame that continues the sheet."""
+    return inProject("cutPointSheet", projectFolder, lambda folder: cutReview.cutPointSheet(context(folder), timeline,
+      firstFrame, None if lastFrame is None else lastFrame + 1, frames, rows, tileWidth))
+
+  @server.tool()
+  def cutContactSheet(projectFolder: str, columns: int = 6, rows: int = 5, firstFrame: int | None = None,
       lastFrame: int | None = None, tileWidth: int = 320, timeline: str = "main") -> dict:
-    """Writes a contact sheet of the cut: one tile per shot showing between firstFrame and lastFrame (the whole cut
-    when left out), in cut order, each the middle frame of what is seen of the shot, labelled with its shot number,
-    frame number and time."""
+    """Writes a contact sheet of the cut: one tile per stretch of a shot that shows between firstFrame and lastFrame
+    (the whole cut when left out), in cut order, each the middle frame of what is seen of the shot there, labelled
+    with its shot number, frame number and time. A sheet holds columns times rows tiles, at most 100. A stretch
+    with more is shown up to the last tile: shotsFollowing counts the rest and nextFirstFrame is the firstFrame
+    that continues the sheet."""
     return inProject("cutContactSheet", projectFolder, lambda folder: cutReview.cutContactSheet(context(folder),
-      timeline, columns, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth))
+      timeline, columns, rows, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth))
 
   @server.tool()
   def previewCut(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, width: int = 640,
       timeline: str = "main") -> dict:
     """Renders a draft of the cut, or of firstFrame to lastFrame of it, for the owner to watch and give notes
-    against: small, with the song, and on every frame the shot's number large and under it the timeline frame and
-    time. A note such as "47 runs long" then names one shot. Returns the file, in the project's renders folder, and
-    how many shots were rendered now and how many came from the cache."""
+    against: width pixels wide, with the song, and on every frame the shot's number large and under it the timeline
+    frame and the time as minutes, seconds and milliseconds; a frame no shot covers is black and carries a dash. A
+    note such as "47 runs long" then names one shot. Returns the file, in the project's renders folder, how many
+    pieces were rendered now and how many came from the cache, and framesWithoutAShot."""
     return inProject("previewCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline,
       firstFrame, None if lastFrame is None else lastFrame + 1, width))
 
@@ -563,9 +654,10 @@ def buildServer(environment):
   def renderCut(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None,
       timeline: str = "main") -> dict:
     """Renders the cut, or firstFrame to lastFrame of it, at the timeline's size and final quality with the song,
-    into the project's renders folder. Every source used is first checked by its whole content against its library
-    entry. Shots already rendered and unchanged come from the cache, so after an edit only what it touched is
-    rendered again before the join."""
+    into the project's renders folder. Every source used is first read whole and checked against the SHA-256 in
+    its library entry, once per render. Shots already rendered that way and unchanged come from the cache, so after
+    an edit only what it touched is rendered again before the join. framesWithoutAShot counts the frames no shot
+    covers, which are black."""
     return inProject("renderCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline,
       firstFrame, None if lastFrame is None else lastFrame + 1, None))
 

@@ -1,45 +1,68 @@
 """Measured checks of a timeline against the library and the song map. Nothing here judges the cut; each finding is
 a fact with its numbers."""
+import bisect
 import statistics
 from fractions import Fraction
 
 from videoEdit.cutRender import visiblePieces
 from videoEdit.exactTime import formatTime
+from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceFrames import displaySize
+from videoEdit.sourceLibrary import loggedNames
+
+halfAFrame = Fraction(1, 2)
 
 
 def nearest(times, time):
-  return min(times, key=lambda candidate: (abs(candidate - time), candidate))
+  """The time of a rising list nearest a time, the earlier of two equally near."""
+  place = bisect.bisect_left(times, time)
+  return min(times[max(place - 1, 0):place + 1], key=lambda candidate: abs(candidate - time))
 
 
 def offsetTo(timeline, cutTime, markTime):
-  """How far a cut is from a mark of the song: positive when the cut comes after it."""
+  """How far a cut is from a mark of the song, positive when the cut comes after it, and whether no frame of the
+  timeline starts nearer the mark than the cut's does."""
   offset = cutTime - markTime
-  return {"time": formatTime(markTime), "secondsAfter": formatTime(offset), "framesAfter": formatTime(offset * timeline.frameRate)}
+  frames = offset * timeline.frameRate
+  return {"time": formatTime(markTime), "secondsAfter": formatTime(offset), "framesAfter": formatTime(frames),
+    "isNearestFrame": abs(frames) <= halfAFrame}
 
 
-def usedFrames(context, timeline, entry, take):
-  """(first, last) source frame the take shows over the entry, by the timeline's rule."""
-  source = context.source(take.source)
-  video = source.measured.video
-  start = context.requireFits(timeline, entry, take)
-  last = start + (entry.length - 1) * entry.speed / timeline.frameRate
-  if video.constantFrameRate:
-    return tuple(time.numerator * video.frameRate.numerator // (time.denominator * video.frameRate.denominator)
-      for time in (start, last))
-  _, frameTimes = context.verifiedSource(take.source)
-  return frameTimes.indexAt(start), frameTimes.indexAt(last)
+def firstFrameShowing(context, timeline, entry, take, start, sourceFrame):
+  """The first frame of an entry on which a take shows a source frame or a later one; the entry's end when it
+  shows none."""
+  low, high = entry.start, entry.end
+  while low < high:
+    middle = (low + high) // 2
+    if context.frameShown(timeline, entry, take, start, middle) >= sourceFrame:
+      high = middle
+    else:
+      low = middle + 1
+  return low
 
 
-def flaggedInside(analysis, first, last):
-  found = [{"kind": kind, "firstFrame": max(run.first, first), "lastFrame": min(run.last, last)}
-    for kind, runs in (("black", analysis.blackRuns), ("frozen", analysis.frozenRuns))
-    for run in runs if run.first <= last and run.last >= first]
-  found += [{"kind": kind, "firstFrame": mark.frame, "lastFrame": mark.frame}
-    for kind, marks in (("spike", analysis.spikes), ("shotChange", analysis.shotChanges))
-    for mark in marks if first < mark.frame <= last]
-  return found
+def flaggedInside(context, timeline, entry, take, start, first, last):
+  """What the analysis of a take's source marked among the source frames first to last, each with the frames of
+  the timeline that show it. A black or frozen run, or a spike that is one odd frame, no frame of which is shown
+  (as at a speed that steps over it) is left out; a shot change, or a spike after which the picture stays changed,
+  is seen on the first frame that shows its frame or a later one."""
+  analysis = context.source(take.source).analysis
+  showing = lambda sourceFrame: firstFrameShowing(context, timeline, entry, take, start, sourceFrame)
+  runs = [(kind, run.first, run.last) for kind, found in (("black", analysis.blackRuns), ("frozen", analysis.frozenRuns))
+    for run in found] + [("spike", spike.frame, spike.frame) for spike in analysis.spikes if spike.returns]
+  changes = [("spike", spike.frame) for spike in analysis.spikes if not spike.returns] + [
+    ("shotChange", change.frame) for change in analysis.shotChanges]
+  found = []
+  for kind, runFirst, runLast in runs:
+    if runFirst <= last and runLast >= first:
+      shownFrom, shownUntil = showing(runFirst), showing(runLast + 1)
+      if shownFrom < shownUntil:
+        found.append({"kind": kind, "sourceFrames": [max(runFirst, first), min(runLast, last)],
+          "cutFrames": [shownFrom, shownUntil - 1]})
+  found += [{"kind": kind, "sourceFrames": [frame, frame], "cutFrames": [showing(frame)] * 2}
+    for kind, frame in changes if first < frame <= last]
+  return sorted(found, key=lambda flag: (flag["cutFrames"], flag["kind"]))
 
 
 def conformOf(timeline, source):
@@ -55,39 +78,31 @@ def conformOf(timeline, source):
     differences.append(f"its picture is {width}x{height} and the frame {timeline.width}x{timeline.height}")
   if Fraction(width, height) != Fraction(timeline.width, timeline.height):
     differences.append("its shape differs from the frame's, so it is shown with bars")
-  if (video.sampleAspectRatio, video.rotation) != (1, 0):
-    differences.append(f"its pixels are {formatTime(video.sampleAspectRatio)} wide and it is turned {video.rotation} degrees")
+  if video.sampleAspectRatio != 1:
+    differences.append(f"its pixels are {formatTime(video.sampleAspectRatio)} times as wide as they are high")
+  if video.rotation:
+    differences.append(f"it is turned {video.rotation} degrees")
   return differences
 
 
-def checkTimeline(context, timeline):
-  song = context.song()
-  shots, problems, flagged, notAnalysed, uses = [], [], [], set(), {}
-  for track in timeline.tracks:
-    for entry in track.entries:
-      shots.append({"shot": entry.shot, "track": track.name, "firstFrame": entry.start, "lastFrame": entry.end - 1,
-        "frames": entry.length, "seconds": formatTime(timeline.timeOf(entry.length)), "source": entry.activeTake.source,
-        "take": entry.active})
-      for take in entry.takes:
-        try:
-          first, last = usedFrames(context, timeline, entry, take)
-        except ProjectError as error:
-          problems.append({"shot": entry.shot, "take": take.name, "active": take.name == entry.active,
-            "problem": str(error)})
-          continue
-        if take.name != entry.active:
-          continue
-        uses.setdefault(take.source, []).append((entry.shot, first, last))
-        analysis = context.source(take.source).analysis
-        if analysis is None:
-          notAnalysed.add(take.source)
-        else:
-          flagged += [{"shot": entry.shot, "source": take.source, **found} for found in flaggedInside(analysis, first, last)]
-  pieces = visiblePieces(timeline, 0, timeline.length) if timeline.length else []
-  seen = {}
-  for piece in pieces:
-    if piece.entry is not None:
-      seen[piece.entry.shot] = seen.get(piece.entry.shot, 0) + piece.frames
+def hiddenParts(timeline, pieces):
+  """Per shot that is not seen whole, the stretches of it under shots of later tracks."""
+  firsts = [piece.first for piece in pieces]
+  hidden = []
+  for entry in timeline.entries:
+    under = [piece for piece in pieces[bisect.bisect_right(firsts, entry.start) - 1:bisect.bisect_left(firsts, entry.end)]
+      if piece.entry is not entry]
+    if under:
+      covered = [(max(piece.first, entry.start), min(piece.end, entry.end), piece.entry.shot) for piece in under]
+      hidden.append({"shot": entry.shot, "frames": entry.length,
+        "framesHidden": sum(end - first for first, end, _ in covered),
+        "under": [{"firstFrame": first, "lastFrame": end - 1, "shot": shot} for first, end, shot in covered]})
+  return sorted(hidden, key=lambda found: found["shot"])
+
+
+def cutsOf(timeline, pieces, song):
+  """Every change of what shows, with its place in the song and its distance from the nearest beat and bar start."""
+  downbeats = song.downbeats if song is not None else []
   cuts = []
   for earlier, later in zip(pieces, pieces[1:]):
     cut = {"frame": later.first, "time": formatTime(timeline.timeOf(later.first)),
@@ -96,25 +111,71 @@ def checkTimeline(context, timeline):
       songTime = timeline.songTimeOf(later.first)
       cut["songTime"] = formatTime(songTime)
       cut["nearestBeat"] = offsetTo(timeline, songTime, nearest(song.beats, songTime))
-      if song.downbeats:
-        cut["nearestBar"] = offsetTo(timeline, songTime, nearest(song.downbeats, songTime))
+      if downbeats:
+        cut["nearestBar"] = offsetTo(timeline, songTime, nearest(downbeats, songTime))
     cuts.append(cut)
+  return cuts
+
+
+def mediaProblems(context, timeline):
+  """Per logged source any take uses whose clip this machine cannot read as it was logged, the reason."""
+  problems = []
+  for name in sorted({take.source for entry in timeline.entries for take in entry.takes} & set(loggedNames(context.folder))):
+    try:
+      context.verifiedSource(name)
+    except (ProjectError, MediaError) as error:
+      problems.append({"source": name, "problem": str(error)})
+  return problems
+
+
+def checkTimeline(context, timeline):
+  shots, problems, flagged, outsideUsable, notAnalysed, uses = [], [], [], [], set(), {}
+  for track in timeline.tracks:
+    for entry in track.entries:
+      shot = {"shot": entry.shot, "track": track.name, "firstFrame": entry.start, "lastFrame": entry.end - 1,
+        "frames": entry.length, "seconds": formatTime(timeline.timeOf(entry.length)), "take": entry.active,
+        "source": entry.activeTake.source}
+      shots.append(shot)
+      for take in entry.takes:
+        try:
+          start = context.requireFits(timeline, entry, take)
+          first, last = (context.frameShown(timeline, entry, take, start, frame) for frame in (entry.start, entry.end - 1))
+        except (ProjectError, MediaError) as error:
+          problems.append({"shot": entry.shot, "take": take.name, "isActive": take.name == entry.active,
+            "problem": str(error)})
+          continue
+        if take.name != entry.active:
+          continue
+        shot["sourceFrames"] = [first, last]
+        uses.setdefault(take.source, []).append((entry.shot, first, last))
+        source = context.source(take.source)
+        if source.analysis is None:
+          notAnalysed.add(take.source)
+        else:
+          flagged += [{"shot": entry.shot, "source": take.source, **found}
+            for found in flaggedInside(context, timeline, entry, take, start, first, last)]
+        end = start + (entry.length - 1) * entry.speed / timeline.frameRate
+        if source.usableRanges and not any(usable.start <= start and end < usable.end for usable in source.usableRanges):
+          outsideUsable.append({"shot": entry.shot, "source": take.source, "shows": [formatTime(start), formatTime(end)],
+            "usableRanges": [[formatTime(usable.start), formatTime(usable.end)] for usable in source.usableRanges]})
+  pieces = visiblePieces(timeline, 0, timeline.length) if timeline.length else []
   reuse = []
   for source, used in sorted(uses.items()):
     if len(used) > 1:
       overlapping = [[first[0], second[0]] for index, first in enumerate(used) for second in used[index + 1:]
         if first[1] <= second[2] and second[1] <= first[2]]
       reuse.append({"source": source, "shots": [shot for shot, _, _ in used], "showingTheSameFrames": overlapping})
-  lengths = sorted(entry.length for entry in timeline.entries)
+  lengths = sorted((entry.length, entry.shot) for entry in timeline.entries)
+  ofLength = lambda frames: {"frames": frames, "shots": [shot for length, shot in lengths if length == frames]}
+  conform = [(source, conformOf(timeline, context.source(source))) for source in sorted(uses)]
   return {"frames": timeline.length, "seconds": formatTime(timeline.timeOf(timeline.length)),
-    "shots": sorted(shots, key=lambda shot: (shot["firstFrame"], shot["track"])),
+    "shots": sorted(shots, key=lambda shot: (shot["firstFrame"], shot["shot"])),
     "gaps": [{"firstFrame": piece.first, "lastFrame": piece.end - 1, "frames": piece.frames} for piece in pieces
       if piece.entry is None],
-    "hidden": [{"shot": entry.shot, "framesHidden": entry.length - seen.get(entry.shot, 0), "frames": entry.length}
-      for entry in timeline.entries if seen.get(entry.shot, 0) < entry.length],
-    "sourceProblems": problems, "flaggedFrames": flagged, "sourcesNotAnalysed": sorted(notAnalysed), "cuts": cuts,
-    "reuse": reuse,
-    "shotLengths": {"shortest": lengths[0], "longest": lengths[-1], "median": formatTime(Fraction(statistics.median(lengths)))}
-      if lengths else None,
-    "conform": [{"source": source, "differences": conformOf(timeline, context.source(source))} for source in sorted(uses)
-      if conformOf(timeline, context.source(source))]}
+    "hidden": hiddenParts(timeline, pieces), "sourceProblems": problems,
+    "mediaProblems": mediaProblems(context, timeline), "flaggedFrames": flagged,
+    "sourcesNotAnalysed": sorted(notAnalysed), "outsideUsableRanges": outsideUsable,
+    "cuts": cutsOf(timeline, pieces, context.song()), "reuse": reuse,
+    "shotLengths": {"shortest": ofLength(lengths[0][0]), "longest": ofLength(lengths[-1][0]),
+      "median": formatTime(Fraction(statistics.median(length for length, _ in lengths)))} if lengths else None,
+    "conform": [{"source": source, "differences": differences} for source, differences in conform if differences]}

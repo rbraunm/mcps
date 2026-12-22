@@ -340,10 +340,42 @@ def writeWave(path, sampleRate, samples):
   return path
 
 
+loggedTemplates = {}
+
+
 def loggedProject(roots, **sources):
   """A new project whose library holds the named standard sources, logged under the given names; returns
-  (the project's temporary folder, its ProjectContext)."""
-  holder = projectWith(*set(sources.values()))
-  for name, fileName in sources.items():
-    sourceLibrary.logSource(tools, roots, holder.name, os.path.join(holder.name, "media", fileName), name, False)
+  (the project's temporary folder, its ProjectContext). The sources are measured once per test run and the project
+  that holds them copied for each call: a project names its own media by path under itself, so a copy is whole."""
+  wanted = tuple(sorted(sources.items()))
+  if wanted not in loggedTemplates:
+    template = projectWith(*set(sources.values()))
+    atexit.register(template.cleanup)
+    for name, fileName in sources.items():
+      sourceLibrary.logSource(tools, roots, template.name, os.path.join(template.name, "media", fileName), name, False)
+    loggedTemplates[wanted] = template
+  holder = tempfile.TemporaryDirectory()
+  shutil.copytree(loggedTemplates[wanted].name, holder.name, dirs_exist_ok=True)
   return holder, ProjectContext(tools, roots, holder.name)
+
+
+def noise(seed, sampleCount):
+  """Samples from -0.5 to 0.5 that repeat nowhere, the same for a seed on every run: a sound whose every stretch
+  is like no other stretch of it."""
+  state, samples = seed, []
+  for _ in range(sampleCount):
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+    samples.append(state / 0x7fffffff - 0.5)
+  return samples
+
+
+def makeSoundVideo(path, clipNumber, frameCount, frameRate, samples, sampleRate=48000, soundDelay=None):
+  """Identified frames with a mono sound of the given samples, kept as they are (16-bit PCM in Matroska); with
+  soundDelay the sound starts that many seconds after the first frame."""
+  wavePath = path + ".wav"
+  writeWave(wavePath, sampleRate, samples)
+  frames = b"".join(frameBytes(clipNumber, frameNumber) for frameNumber in range(frameCount))
+  runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{frameWidth}x{frameHeight}", "-r", frameRate, "-i", "-",
+    *([] if soundDelay is None else ["-itsoffset", soundDelay]), "-i", wavePath, *h264, "-c:a", "pcm_s16le", path], frames)
+  os.remove(wavePath)
+  return path

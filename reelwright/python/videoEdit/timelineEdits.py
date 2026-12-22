@@ -97,9 +97,11 @@ def removeTrack(timeline, name):
 
 def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
   """Puts a new shot on a track. place: the frames must be free. overwrite: what is there gives way. insert:
-  everything from start on moves later by length, an entry across start being split there."""
+  everything from start on moves later by length, an entry across start being split there. The new shot takes the
+  timeline's next number, before any shot the edit splits off."""
   requireScope(ripple)
   track = timeline.track(trackName)
+  shot = newShot(timeline)
   if mode == "overwrite":
     clearRange(timeline, track, start, start + length)
   elif mode == "insert":
@@ -110,8 +112,7 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
     shiftFrom(rippled(timeline, track, ripple), start, length)
   elif mode != "place":
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
-  track.entries.append(Entry(shot=newShot(timeline), start=start, length=length, speed=speed, takes=[take],
-    active=take.name))
+  track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, takes=[take], active=take.name))
   sortTrack(track)
   return timeline
 
@@ -211,9 +212,41 @@ def shiftAfter(timeline, frame, frames, trackName):
   return timeline
 
 
+def fittedSpeed(timeline, length, sourceIn, sourceOut):
+  """The speed at which a slot of length frames shows a source from sourceIn up to, not including, sourceOut."""
+  if sourceOut <= sourceIn:
+    raise ProjectError(f"sourceOut is after sourceIn, got {formatTime(sourceIn)} to {formatTime(sourceOut)}")
+  return (sourceOut - sourceIn) * timeline.frameRate / length
+
+
+def setShotSpeed(timeline, shot, speed, sourceOut):
+  """Plays a shot's source faster or slower in the same slot, at a speed or at the speed that fits the active take
+  from its sourceIn up to sourceOut; what each take shows on the shot's first frame stays."""
+  _, entry = timeline.located(shot)
+  if (speed is None) == (sourceOut is None):
+    raise ProjectError("give exactly one of speed and sourceOut")
+  if sourceOut is not None:
+    if entry.activeTake.synced:
+      raise ProjectError(f"the active take of shot {shot} is synced, which plays at speed 1; it has no sourceIn to "
+        "fit from")
+    speed = fittedSpeed(timeline, entry.length, entry.activeTake.sourceIn, sourceOut)
+  entry.speed = speed
+  return timeline
+
+
 def addTake(timeline, shot, take):
   _, entry = timeline.located(shot)
   entry.takes.append(take)
+  return timeline
+
+
+def removeTake(timeline, shot, takeName):
+  _, entry = timeline.located(shot)
+  take = entry.take(takeName)
+  if take.name == entry.active:
+    raise ProjectError(f"take {take.name} is the active take of shot {shot}; make another take active before removing "
+      "it")
+  entry.takes.remove(take)
   return timeline
 
 
@@ -243,8 +276,19 @@ def described(track, entry):
     "rejected": other.rejected, "note": other.note} for other in entry.takes]}
 
 
+def touchedShots(before, after):
+  """The shots of after whose pictures an edit may have changed: those it added or changed, and when the song moved
+  against the timeline, every shot with a synced take."""
+  difference = changesBetween(before, after)
+  touched = {found["shot"] for found in difference["added"] + difference["changed"]}
+  if before.songStart != after.songStart:
+    touched |= {entry.shot for entry in after.entries if any(take.synced for take in entry.takes)}
+  return sorted(touched)
+
+
 def changesBetween(before, after):
-  """What an edit did, by shot number: shots added, removed, and changed with only the fields that differ."""
+  """What an edit did, by shot number: shots added, removed, and changed with only the fields that differ; and the
+  tracks and the song's start when the edit changed them."""
   earlier = {entry.shot: described(track, entry) for track in before.tracks for entry in track.entries}
   later = {entry.shot: described(track, entry) for track in after.tracks for entry in track.entries}
   changed = []
@@ -253,8 +297,12 @@ def changesBetween(before, after):
       if earlier[shot][field] != later[shot][field]}
     if fields:
       changed.append({"shot": shot, **fields})
+  settings = {name: {"before": was, "after": now} for name, was, now in (
+    ("tracks", [track.name for track in before.tracks], [track.name for track in after.tracks]),
+    ("songStart", before.songStart, after.songStart)) if was != now}
   return {"added": [{"shot": shot, **later[shot]} for shot in sorted(set(later) - set(earlier))],
-    "removed": [{"shot": shot, **earlier[shot]} for shot in sorted(set(earlier) - set(later))], "changed": changed}
+    "removed": [{"shot": shot, **earlier[shot]} for shot in sorted(set(earlier) - set(later))], "changed": changed,
+    **settings}
 
 
 def newTake(name, source, sourceIn, synced):

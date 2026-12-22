@@ -18,6 +18,13 @@ from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plain
 from videoEdit.strictModel import StrictModel
 
 timelinesFolderName = "timelines"
+frameSides = (64, 8192)
+frameRates = (1, 240)
+# An MP4 counts time in whole ticks of a 32-bit time scale, and a render's time scale is a multiple of the rate's
+# numerator.
+largestRateNumerator = 2 ** 31 - 1
+# The most 16 by 16 blocks a frame of the highest H.264 level (6.2) holds: 8192 by 4320 fits, either way up.
+largestFrameBlocks = 139264
 
 
 class Take(StrictModel):
@@ -126,8 +133,18 @@ class Timeline(StrictModel):
 
   @model_validator(mode="after")
   def tracksAndShotsAreConsistent(self) -> Self:
-    if self.frameRate <= 0 or self.width < 2 or self.height < 2 or self.width % 2 or self.height % 2:
-      raise ValueError("a timeline has a frame rate above 0 and an even width and height of at least 2")
+    if not frameRates[0] <= self.frameRate <= frameRates[1] or self.frameRate.numerator > largestRateNumerator:
+      raise ValueError(f"a timeline's frame rate is {frameRates[0]} to {frameRates[1]} frames a second, as a fraction "
+        f"with a numerator of at most {largestRateNumerator}, got {formatTime(self.frameRate)}")
+    if any(not frameSides[0] <= side <= frameSides[1] or side % 2 for side in (self.width, self.height)):
+      raise ValueError(f"a timeline's width and height are even, from {frameSides[0]} to {frameSides[1]} pixels, got "
+        f"{self.width} by {self.height}")
+    blocks = -(-self.width // 16) * -(-self.height // 16)
+    if blocks > largestFrameBlocks:
+      raise ValueError(f"a timeline's frame holds at most {largestFrameBlocks} blocks of 16 by 16 pixels, the most "
+        f"H.264 has a level for, as 8192 by 4320 does; {self.width} by {self.height} holds {blocks}")
+    if self.nextShot < 1:
+      raise ValueError(f"nextShot is the number the next new shot gets, 1 or more, got {self.nextShot}")
     names = [track.name for track in self.tracks]
     if len(set(names)) != len(names) or not all(isPlainName(name) for name in names):
       raise ValueError(f"a track's name is {plainNameRule}, and each is used once, got {names}")
@@ -147,29 +164,55 @@ def timelinePath(projectFolder, name):
   return os.path.join(projectFolder, timelinesFolderName, f"{name}.json")
 
 
-def loadTimeline(projectFolder, name):
+def timelineNames(projectFolder):
+  folder = os.path.join(projectFolder, timelinesFolderName)
+  if not os.path.isdir(folder):
+    return []
+  return sorted(fileName[:-len(".json")] for fileName in os.listdir(folder) if fileName.endswith(".json"))
+
+
+def requireTimeline(projectFolder, name):
+  """Stops unless a timeline of exactly this name exists: Windows would open main.json for Main."""
   path = timelinePath(projectFolder, name)
-  if not os.path.exists(path):
-    raise ProjectError(f"the project has no timeline named {name} ({path})")
-  return readModel(path, Timeline)
+  if name not in timelineNames(projectFolder):
+    raise ProjectError(f"the project has no timeline named {name}; it has {timelineNames(projectFolder)}")
+  return path
+
+
+def loadTimeline(projectFolder, name):
+  return readModel(requireTimeline(projectFolder, name), Timeline)
+
+
+def newTimeline(projectFolder, name, content):
+  """Writes a timeline under a name no timeline has yet, in any letter case."""
+  path = timelinePath(projectFolder, name)
+
+  def created(existing):
+    taken = [other for other in timelineNames(projectFolder) if other.lower() == name.lower()]
+    if existing is not None or taken:
+      raise ProjectError(f"the project already has a timeline named {taken[0] if taken else name}")
+    return content
+  return changeModel(projectFolder, path, Timeline, created)[1]
 
 
 def createTimeline(projectFolder, name, frameRate, width, height, songStart):
-  def created(existing):
-    if existing is not None:
-      raise ProjectError(f"the project already has a timeline named {name}")
-    return Timeline(frameRate=frameRate, width=width, height=height, songStart=songStart, nextShot=1, tracks=[])
-  return changeModel(projectFolder, timelinePath(projectFolder, name), Timeline, created)[1]
+  return newTimeline(projectFolder, name,
+    Timeline(frameRate=frameRate, width=width, height=height, songStart=songStart, nextShot=1, tracks=[]))
+
+
+def copyTimeline(projectFolder, name, copyName):
+  """Writes a timeline again under another name, shot numbers and all, for trying another cut beside it."""
+  return newTimeline(projectFolder, copyName, loadTimeline(projectFolder, name))
 
 
 def changeTimeline(projectFolder, name, change):
   """Applies change(timeline) -> timeline under the file's lock, so two servers editing one project take turns and
   neither writes over an edit it has not read; returns (before, after). A change that raises leaves the file as it
   was."""
-  path = timelinePath(projectFolder, name)
+  path = requireTimeline(projectFolder, name)
 
   def changed(timeline):
     if timeline is None:
-      raise ProjectError(f"the project has no timeline named {name} ({path})")
+      raise ProjectError(f"the timeline {name} was removed while it was being changed")
     return change(timeline)
   return changeModel(projectFolder, path, Timeline, changed)

@@ -20,7 +20,7 @@ def entry(shot, start, length, source="walk", sourceIn="0", speed="1"):
 
 def timeline(*tracks, nextShot=10, frameRate="24"):
   return Timeline.model_validate({"frameRate": frameRate, "width": 192, "height": 108, "songStart": 0,
-    "nextShot": nextShot, "tracks": [{"name": name, "entries": entries} for name, entries in tracks]})
+    "nextShot": nextShot, "tracks": [{"name": name, "entries": list(entries)} for name, entries in tracks]})
 
 
 def checked(changed):
@@ -68,21 +68,43 @@ class PlaceTests(unittest.TestCase):
   def testOverwritingInsideOneShotSplitsItAroundTheNewOne(self):
     cut = checked(edits.placeShot(three(), "V1", 30, 6, edits.newTake("a", "e", Fraction(0), False), Fraction(1),
       "overwrite", "track"))
-    self.assertEqual(laid(cut), [(1, 0, 24, Fraction(1)), (2, 24, 6, Fraction(5)), (11, 30, 6, Fraction(0)),
-      (10, 36, 12, Fraction(11, 2)), (3, 48, 24, Fraction(9))])
+    self.assertEqual(laid(cut), [(1, 0, 24, Fraction(1)), (2, 24, 6, Fraction(5)), (10, 30, 6, Fraction(0)),
+      (11, 36, 12, Fraction(11, 2)), (3, 48, 24, Fraction(9))])
 
   def testInsertingMovesEverythingAfterItAndSplitsAShotItLandsIn(self):
     cut = checked(edits.placeShot(three(), "V1", 30, 10, edits.newTake("a", "e", Fraction(0), False), Fraction(1),
       "insert", "track"))
-    self.assertEqual(laid(cut), [(1, 0, 24, Fraction(1)), (2, 24, 6, Fraction(5)), (11, 30, 10, Fraction(0)),
-      (10, 40, 18, Fraction(21, 4)), (3, 58, 24, Fraction(9))])
+    self.assertEqual(laid(cut), [(1, 0, 24, Fraction(1)), (2, 24, 6, Fraction(5)), (10, 30, 10, Fraction(0)),
+      (11, 40, 18, Fraction(21, 4)), (3, 58, 24, Fraction(9))])
     self.assertEqual(laid(cut, "V2"), [(4, 36, 24, Fraction(2))])
 
   def testInsertingOnAllTracksMovesAndSplitsTheOtherTracksToo(self):
     cut = checked(edits.placeShot(three(), "V1", 40, 10, edits.newTake("a", "e", Fraction(0), False), Fraction(1),
       "insert", "all"))
-    self.assertEqual(laid(cut, "V2"), [(4, 36, 4, Fraction(2)), (11, 50, 20, Fraction(13, 6))])
-    self.assertEqual(laid(cut)[1:4], [(2, 24, 16, Fraction(5)), (12, 40, 10, Fraction(0)), (10, 50, 8, Fraction(17, 3))])
+    self.assertEqual(laid(cut, "V2"), [(4, 36, 4, Fraction(2)), (12, 50, 20, Fraction(13, 6))])
+    self.assertEqual(laid(cut)[1:4], [(2, 24, 16, Fraction(5)), (10, 40, 10, Fraction(0)), (11, 50, 8, Fraction(17, 3))])
+
+  def testTheNewShotTakesTheNextNumberBeforeAnyShotTheEditSplitsOff(self):
+    for mode in ("place", "overwrite", "insert"):
+      cut = checked(edits.placeShot(three(), "V2", 80 if mode == "place" else 40, 6,
+        edits.newTake("a", "e", Fraction(0), False), Fraction(1), mode, "all"))
+      placed = [found for found in cut.entries if found.activeTake.source == "e"]
+      self.assertEqual([found.shot for found in placed], [10], mode)
+
+  def testAnUnknownModeTrackOrRippleScopeIsRefused(self):
+    place = lambda track, mode, ripple: edits.placeShot(three(), track, 80, 6, edits.newTake("a", "e", Fraction(0), False),
+      Fraction(1), mode, ripple)
+    self.assertEqual(refusal(lambda: place("V1", "replace", "track")),
+      "mode is one of ['place', 'overwrite', 'insert'], got 'replace'")
+    self.assertEqual(refusal(lambda: place("V9", "place", "track")), "the timeline has no track named V9; it has ['V1', 'V2']")
+    self.assertEqual(refusal(lambda: place("V1", "place", "every")), "ripple is one of ['track', 'all'], got 'every'")
+
+  def testAShotOfNoFramesOrBeforeFrameZeroIsRefused(self):
+    place = lambda start, length: edits.placeShot(three(), "V1", start, length,
+      edits.newTake("a", "e", Fraction(0), False), Fraction(1), "place", "track")
+    for start, length in ((80, 0), (-3, 2)):
+      self.assertEqual(refusal(lambda: place(start, length)), "value: Value error, shot 10 must start at frame 0 or "
+        "later and last at least one frame")
 
 
 class TrimTests(unittest.TestCase):
@@ -233,6 +255,72 @@ class TakeTests(unittest.TestCase):
     self.assertEqual(refusal(lambda: edits.setActiveTake(three(), 99, "a")), "the timeline has no shot 99")
 
 
+class SpeedTests(unittest.TestCase):
+  def testASpeedFittedToASourceRangeShowsThatRangeOverTheShotsFrames(self):
+    # 96 source frames at 24 a second into 60 frames: frame k shows source time 1/2 + k * 8/5 / 24.
+    cut = timeline(("V1", []))
+    self.assertEqual(edits.fittedSpeed(cut, 60, Fraction(1, 2), Fraction(9, 2)), Fraction(8, 5))
+    self.assertEqual(edits.fittedSpeed(timeline(("V1", []), frameRate="30000/1001"), 30, Fraction(0), Fraction(1001, 2000)),
+      Fraction(1, 2))
+
+  def testASourceRangeThatDoesNotRunForwardIsRefused(self):
+    for sourceOut in ("3", "2"):
+      self.assertEqual(refusal(lambda: edits.fittedSpeed(three(), 24, Fraction(3), Fraction(sourceOut))),
+        f"sourceOut is after sourceIn, got 3 to {sourceOut}")
+
+  def testSettingASpeedKeepsTheSlotAndEachTakesFirstPicture(self):
+    cut = edits.addTake(three(), 2, edits.newTake("b", "b2", Fraction(7, 4), False))
+    _, found = checked(edits.setShotSpeed(cut, 2, Fraction(3, 2), None)).located(2)
+    self.assertEqual((found.start, found.length, found.speed, [each.sourceIn for each in found.takes]),
+      (24, 24, Fraction(3, 2), [Fraction(5), Fraction(7, 4)]))
+
+  def testASpeedCanBeSetByTheSourceTimeTheShotStopsShortOf(self):
+    _, found = checked(edits.setShotSpeed(three(), 2, None, Fraction(7))).located(2)
+    self.assertEqual(found.speed, Fraction(2))
+
+  def testASpeedIsGivenOnceAndIsAboveZero(self):
+    self.assertEqual(refusal(lambda: edits.setShotSpeed(three(), 2, None, None)), "give exactly one of speed and sourceOut")
+    self.assertEqual(refusal(lambda: edits.setShotSpeed(three(), 2, Fraction(2), Fraction(7))),
+      "give exactly one of speed and sourceOut")
+    for speed in ("0", "-1"):
+      self.assertEqual(refusal(lambda: edits.setShotSpeed(three(), 2, Fraction(speed), None)),
+        f"tracks.0.entries.1: Value error, shot 2 has speed {speed}; a speed is above 0")
+
+  def testAShotWithASyncedTakeKeepsSpeedOne(self):
+    synced = edits.addTake(three(), 2, edits.newTake("c", "b3", None, True))
+    self.assertEqual(refusal(lambda: edits.setShotSpeed(synced, 2, Fraction(2), None)),
+      "tracks.0.entries.1: Value error, shot 2 has a synced take, which plays at speed 1, and speed 2")
+    active = edits.setActiveTake(edits.addTake(three(), 2, edits.newTake("c", "b3", None, True)), 2, "c")
+    self.assertEqual(refusal(lambda: edits.setShotSpeed(active, 2, None, Fraction(7))),
+      "the active take of shot 2 is synced, which plays at speed 1; it has no sourceIn to fit from")
+
+
+class RemoveTakeTests(unittest.TestCase):
+  def testAnAlternateIsTakenOffItsShot(self):
+    cut = edits.addTake(three(), 2, edits.newTake("b", "b2", Fraction(7, 4), False))
+    _, found = checked(edits.removeTake(cut, 2, "b")).located(2)
+    self.assertEqual(([each.name for each in found.takes], found.active), (["a"], "a"))
+
+  def testTheActiveTakeAndAnUnknownTakeAreRefused(self):
+    self.assertEqual(refusal(lambda: edits.removeTake(three(), 2, "a")),
+      "take a is the active take of shot 2; make another take active before removing it")
+    self.assertEqual(refusal(lambda: edits.removeTake(three(), 2, "b")), "shot 2 has no take named b; it has ['a']")
+
+
+class TrackTests(unittest.TestCase):
+  def testATrackIsAddedAboveTheOthers(self):
+    self.assertEqual([track.name for track in checked(edits.addTrack(three(), "titles")).tracks], ["V1", "V2", "titles"])
+
+  def testATrackNameIsUsedOnce(self):
+    self.assertEqual(refusal(lambda: edits.addTrack(three(), "V2")), "value: Value error, a track's name is "
+      f"{NameTests.rule}, and each is used once, got ['V1', 'V2', 'V2']")
+
+  def testOnlyAnEmptyTrackIsRemoved(self):
+    self.assertEqual(refusal(lambda: edits.removeTrack(three(), "V2")), "track V2 still holds shots [4]")
+    emptied = edits.removeShot(three(), 4, False, "track")
+    self.assertEqual([track.name for track in checked(edits.removeTrack(emptied, "V2")).tracks], ["V1"])
+
+
 class NameTests(unittest.TestCase):
   rule = ("letters, digits, dots, hyphens and underscores, starting with a letter or digit, not ending with a dot, and "
     "not a device name of Windows such as NUL")
@@ -267,6 +355,37 @@ class ChangeReportTests(unittest.TestCase):
     report = edits.changesBetween(three(), checked(edits.splitShot(three(), 2, 30)))
     self.assertEqual(([added["shot"] for added in report["added"]], report["removed"],
       [changed["shot"] for changed in report["changed"]]), ([10], [], [2]))
+
+  def testARemovedShotIsReportedAsItWas(self):
+    self.assertEqual(edits.changesBetween(three(), checked(edits.removeShot(three(), 4, False, "track"))), {"added": [],
+      "removed": [{"shot": 4, "track": "V2", "start": 36, "length": 24, "speed": "1", "active": "a", "source": "d",
+      "takes": [{"name": "a", "source": "d", "synced": False, "sourceIn": "2", "rejected": False, "note": ""}]}],
+      "changed": []})
+
+  def testAChangeOfTracksOrOfTheSongsStartIsReported(self):
+    self.assertEqual(edits.changesBetween(three(), checked(edits.addTrack(three(), "V3"))), {"added": [], "removed": [],
+      "changed": [], "tracks": {"before": ["V1", "V2"], "after": ["V1", "V2", "V3"]}})
+    self.assertEqual(edits.changesBetween(three(), checked(edits.setSongStart(three(), -48))), {"added": [], "removed": [],
+      "changed": [], "songStart": {"before": 0, "after": -48}})
+
+  def testAMoveToAnotherTrackIsReportedAsAChangeOfTrackAndStart(self):
+    self.assertEqual(edits.changesBetween(three(), checked(edits.moveShot(three(), 3, 0, "V2")))["changed"],
+      [{"shot": 3, "track": {"before": "V1", "after": "V2"}, "start": {"before": 48, "after": 0}}])
+
+
+class TouchedShotTests(unittest.TestCase):
+  def withSyncedTakes(self):
+    cut = edits.addTake(three(), 2, edits.newTake("c", "b3", None, True))
+    return checked(edits.placeShot(cut, "V2", 80, 12, edits.newTake("a", "e", None, True), Fraction(1), "place", "track"))
+
+  def testTheShotsAnEditAddedOrChangedAreTouched(self):
+    self.assertEqual(edits.touchedShots(three(), checked(edits.trimShot(three(), 2, "end", 5, "roll", "track"))), [2, 3])
+    self.assertEqual(edits.touchedShots(three(), checked(edits.splitShot(three(), 2, 30))), [2, 10])
+    self.assertEqual(edits.touchedShots(three(), checked(edits.removeShot(three(), 2, False, "track"))), [])
+
+  def testMovingTheSongTouchesEveryShotWithASyncedTakeAndNoOther(self):
+    before = self.withSyncedTakes()
+    self.assertEqual(edits.touchedShots(before, checked(edits.setSongStart(self.withSyncedTakes(), 12))), [2, 10])
 
 
 if __name__ == "__main__":

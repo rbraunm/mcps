@@ -5,6 +5,8 @@ import os
 from videoEdit import songMap, sourceLibrary
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
+from videoEdit.timelineEdits import touchedShots
+from videoEdit.timelineModel import Timeline, changeTimeline
 
 
 class ProjectContext:
@@ -55,7 +57,8 @@ class ProjectContext:
     return timeline.songTimeOf(entry.start) - sync.songOffset
 
   def requireFits(self, timeline, entry, take):
-    """Stops unless every frame of the entry has a frame of the take's source to show."""
+    """The source time a take shows on its entry's first frame; stops unless every frame of the entry has a frame
+    of the take's source to show."""
     source = self.source(take.source)
     if source.kind != "video":
       raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is {source.kind}, not video")
@@ -65,3 +68,32 @@ class ProjectContext:
       raise ProjectError(f"take {take.name} of shot {entry.shot} needs {take.source} from {formatTime(first)} to "
         f"{formatTime(last)}, and the clip runs from 0 to {formatTime(source.duration)}")
     return first
+
+  def requireShotsFit(self, timeline, shots):
+    """Stops unless every take of the given shots, active or not, can fill its shot's frames."""
+    for shot in shots:
+      _, entry = timeline.located(shot)
+      for take in entry.takes:
+        self.requireFits(timeline, entry, take)
+
+  def editTimeline(self, name, operation):
+    """Applies an editing operation (timeline -> timeline) to a timeline file under its lock and returns the
+    timeline (before, after). Every take of every shot the edit touched must have source frames for all of the
+    shot's frames; an edit that leaves one without is refused with the reason, and the file stays as it was."""
+    def change(before):
+      after = Timeline.model_validate(operation(before.model_copy(deep=True)).model_dump(mode="json"))
+      self.requireShotsFit(after, touchedShots(before, after))
+      return after
+    return changeTimeline(self.folder, name, change)
+
+  def frameAt(self, name, time):
+    """The frame of a source's video on screen at a time of the source."""
+    video = self.source(name).measured.video
+    if video.constantFrameRate:
+      return time.numerator * video.frameRate.numerator // (time.denominator * video.frameRate.denominator)
+    return self.verifiedSource(name)[1].indexAt(time)
+
+  def frameShown(self, timeline, entry, take, start, frame):
+    """The source frame a take shows on a frame of the timeline inside its entry, start being the source time on
+    the entry's first frame: the frame on screen at start + k * speed / frameRate."""
+    return self.frameAt(take.source, start + (frame - entry.start) * entry.speed / timeline.frameRate)

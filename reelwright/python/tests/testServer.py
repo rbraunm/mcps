@@ -48,7 +48,7 @@ class SettingTests(unittest.TestCase):
         "media cache cannot be found")
 
 
-class ServerProcessTests(unittest.TestCase):
+class ServerTestCase(unittest.TestCase):
   """The server as Claude Code runs it: its own process, with this machine's settings pointed at a temporary folder
   so that neither its log nor its roots file touches the real ones."""
 
@@ -76,6 +76,8 @@ class ServerProcessTests(unittest.TestCase):
           return await work(session)
     return anyio.run(run)
 
+
+class ServerProcessTests(ServerTestCase):
   def startupFailure(self):
     result = subprocess.run([sys.executable, "-m", "reelwrightMcp"], env=self.environment, stdin=subprocess.DEVNULL,
       capture_output=True, text=True)
@@ -115,10 +117,11 @@ class ServerProcessTests(unittest.TestCase):
         return names, found, everything, grabbed, refused
       names, found, everything, grabbed, refused = self.withServer(work)
       self.assertEqual(names, ["addTake", "addTrack", "analyseSource", "annotateSource", "checkTimeline",
-        "compareSourceFrames", "createProject", "createTimeline", "cutContactSheet", "cutFrameStrip", "cutPointStrip", "grabCutFrame",
-        "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "logSource", "mapSong", "markTake",
-        "measureSourceSync", "moveShot", "placeShot", "previewCut", "removeShot", "removeTrack", "renderCut",
-        "setActiveTake", "setMediaRoot", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
+        "compareSourceFrames", "copyTimeline", "createProject", "createTimeline", "cutContactSheet", "cutFrameStrip",
+        "cutPointSheet", "cutPointStrip", "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots",
+        "listSources", "listTimelines", "logSource", "mapSong", "markTake", "measureSourceSync", "moveShot",
+        "placeShot", "previewCut", "removeShot", "removeTake", "removeTrack", "renderCut", "setActiveTake",
+        "setMediaRoot", "setShotSpeed", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
         "shiftShotsAfter", "slideShot", "slipShot", "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot",
         "trackSongRange", "trimShot"])
       self.assertEqual(found.structured_content, {"result": [{"name": "run", "kind": "video",

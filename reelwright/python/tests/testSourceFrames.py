@@ -181,7 +181,7 @@ class FrameProofTests(FrameTestCase):
     clip = sourceFrames.clipOf(tools, roots, self.project, "plain")
     asked = sourceFrames.Tile(clip, 12, (192, 108), ())
     picture = os.path.join(self.project, "review", "proof.png")
-    sourceFrames.writePicture(tools, [asked], 1, picture)
+    sourceFrames.writePicture(tools, [asked], [(0, 0)], picture)
     _, report = tools.runFFmpeg(["-copyts", "-i", clip.path, "-vf",
       f"select='eq(pts,{clip.frameTimes.timestamps[13]})',showinfo", "-frames:v", "1", "-f", "null", "-"],
       withReport=True)
@@ -196,7 +196,7 @@ class FrameProofTests(FrameTestCase):
     folder = os.path.join(self.project, "review", "damaged")
     os.makedirs(folder)
     with self.assertRaises(MediaError) as raised:
-      sourceFrames.writePicture(tools, [sourceFrames.Tile(damaged, 59, (192, 108), ())], 1,
+      sourceFrames.writePicture(tools, [sourceFrames.Tile(damaged, 59, (192, 108), ())], [(0, 0)],
         os.path.join(folder, "frame.png"))
     self.assertRegex(str(raised.exception), r"\Affmpeg\.exe reported [0-9]+ errors, so what it read cannot be trusted")
     self.assertEqual(os.listdir(folder), [])
@@ -207,7 +207,7 @@ class FrameProofTests(FrameTestCase):
     folder = os.path.join(self.project, "review", "unproven")
     os.makedirs(folder)
     with self.assertRaises(MediaError) as raised:
-      sourceFrames.writePicture(tools, [sourceFrames.Tile(other, 1, (192, 108), ())], 1, os.path.join(folder, "frame.png"))
+      sourceFrames.writePicture(tools, [sourceFrames.Tile(other, 1, (192, 108), ())], [(0, 0)], os.path.join(folder, "frame.png"))
     self.assertEqual((str(raised.exception), os.listdir(folder)), ("ffmpeg returned 0 frames where 1 were asked for", []))
 
   def testFewerFramesThanAskedForStopsThePicture(self):
@@ -288,6 +288,19 @@ class ContactSheetTests(FrameTestCase):
         for row in range(lineHeight))
       self.assertEqual(drawn, expected, text)
     self.assertNotEqual(expected, bytes(len(expected)))
+
+  def testASheetOfAHundredTilesIsOnePictureWithEveryTileTheFrameItNames(self):
+    # A hundred tiles: a filter graph longer than Windows allows a command line, and a hundred frames to pick, more
+    # than ffmpeg takes as one sum written in a row.
+    with projectWith() as project:
+      clip = makeVideo(os.path.join(project, "media", "hundred.mp4"), 13, 100, "25", h264)
+      sourceLibrary.logSource(tools, roots, project, clip, "hundred", False)
+      result = sourceFrames.sourceContactSheet(tools, roots, project, "hundred", 10, 10, None, None, 96)
+      pixels = runFFmpeg(["-i", result["file"], "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+      self.assertEqual((result["width"], result["height"], len(pixels)), (960, 10 * (54 + lineHeight),
+        960 * 10 * (54 + lineHeight) * 3))
+      self.assertEqual([identityIn((960, result["height"], pixels), tile["column"] * 96, tile["row"] * (54 + lineHeight),
+        96, 54) for tile in result["tiles"]], [(13, frame) for frame in range(100)])
 
   def testARangeOutsideTheClipIsRefused(self):
     for start, end in (("2", "1"), ("0", "3.01"), ("1", "1")):

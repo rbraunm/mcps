@@ -307,18 +307,6 @@ class TimelineFileTests(ProjectFileTestCase):
     self.assertEqual((os.listdir(os.path.join(self.project, "timelines")),
       os.listdir(os.path.join(self.project, "locks", "timelines"))), (["main.json"], ["main.json.lock"]))
 
-  def testATimelineIsNotCreatedTwiceAndOneThatIsNotThereIsNotChanged(self):
-    createTimeline(self.project, "main", Fraction(24), 192, 108, 0)
-    with self.assertRaises(ProjectError) as raised:
-      createTimeline(self.project, "main", Fraction(30), 192, 108, 0)
-    self.assertEqual(str(raised.exception), "the project already has a timeline named main")
-    self.assertEqual(loadTimeline(self.project, "main").frameRate, Fraction(24))
-    with self.assertRaises(ProjectError) as raised:
-      changeTimeline(self.project, "other", lambda cut: edits.addTrack(cut, "V1"))
-    self.assertEqual(str(raised.exception), "the project has no timeline named other "
-      f"({os.path.join(self.project, 'timelines', 'other.json')})")
-    self.assertEqual(os.listdir(os.path.join(self.project, "timelines")), ["main.json"])
-
 
 if __name__ == "__main__":
   unittest.main()

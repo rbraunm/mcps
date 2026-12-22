@@ -2,15 +2,17 @@
 
 A stretch of the cut is rendered as pieces: each piece is the frames over which one shot (or nothing) is what shows,
 made by one ffmpeg command and kept in the project's cache under a key that is the hash of everything that decides
-its pixels: the source's content hash, where in the source it starts, speed, frame count, rate, size, colour,
-encoding, anything burned in, this compiler's version and ffmpeg's version. A piece whose key is in the cache is
-not rendered again; an edit changes the keys of the pieces it touches and no others. The cut is the pieces joined
-without re-encoding, with the song laid under them.
+its pixels: the source's content hash and whether the source was read whole for it, where in the source it starts,
+speed, frame count, rate, size, colour, encoding, anything burned in and the font it is drawn with, this compiler's
+version and ffmpeg's version. A piece whose key is in the cache is not rendered again; an edit changes the keys of
+the pieces it touches and no others. The cut is the pieces joined without re-encoding, with the song laid under
+them.
 
 Which source frame shows on each frame of a piece is checked on every render: ffmpeg reports a checksum of every
 frame it decodes and of every frame it puts out, and each frame put out must carry the checksum of the source frame
 the timeline's rule names (the frame on screen at in + k * speed / frameRate)."""
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -26,7 +28,7 @@ from videoEdit.projectFiles import ProjectError, derivedFolder, unfinished
 from videoEdit.sourceFrames import displaySize
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 
-compilerVersion = 2
+compilerVersion = 3
 parallelRenders = 4
 finalEncoding = ("-c:v", "libx264", "-preset", "medium", "-crf", "16")
 draftEncoding = ("-c:v", "libx264", "-preset", "veryfast", "-crf", "24")
@@ -60,13 +62,17 @@ def visiblePieces(timeline, first, end):
   """The stretch cut into pieces. Where tracks overlap, the entry on the later track of the list shows."""
   edges = sorted({first, end} | {edge for entry in timeline.entries for edge in (entry.start, entry.end)
     if first < edge < end})
+  # Per track from the top, its entries and how many of them end at or before the edge the walk has reached.
+  layers = [[track.entries, 0] for track in reversed(timeline.tracks)]
   pieces = []
   for start, stop in zip(edges, edges[1:]):
     showing = None
-    for track in reversed(timeline.tracks):
-      covering = [entry for entry in track.entries if entry.start <= start < entry.end]
-      if covering:
-        showing = covering[0]
+    for layer in layers:
+      entries = layer[0]
+      while layer[1] < len(entries) and entries[layer[1]].end <= start:
+        layer[1] += 1
+      if layer[1] < len(entries) and entries[layer[1]].start <= start:
+        showing = entries[layer[1]]
         break
     if pieces and pieces[-1].entry is showing:
       pieces[-1] = Piece(pieces[-1].first, stop, showing)
@@ -148,6 +154,16 @@ def outputArguments(timeline, profile, frames, target):
     str(max(1, round(2 * rate))), "-video_track_timescale", str(timescale(rate)), "-y", target]
 
 
+def listedPiece(path, frames, frameRate):
+  """The lines of a concat list for one piece: its file and its length. The length is stated because ffmpeg would
+  otherwise take it from the file's header, which may hold it rounded to the millisecond, and every later frame
+  would sit that much off its time. For a quote in the name the quoting is closed, the quote escaped, and the
+  quoting opened again."""
+  microseconds = round(frames * 1000000 / frameRate)
+  return ("file '" + path.replace("\\", "/").replace("'", "'\\''") + "'\n"
+    + f"duration {microseconds // 1000000}.{microseconds % 1000000:06d}\n")
+
+
 class CutRenderer:
   def __init__(self, context, timeline):
     self.context = context
@@ -155,6 +171,10 @@ class CutRenderer:
     self.tools = context.tools
     self.cache = derivedFolder(context.folder, "cache", "pieces")
     self.checkedSources = {}
+
+  @functools.cached_property
+  def labelFontContent(self):
+    return self.tools.cache.contentOf(self.tools.labelFont)[0]
 
   def sourceOf(self, piece, fullHash):
     """(library entry, path, frame times, source time on the piece's first frame) of a piece's active take. The
@@ -185,7 +205,8 @@ class CutRenderer:
     colour = sourceColour.outputColour(*size)
     described = {"frames": piece.frames, "rate": formatTime(timeline.frameRate), "size": size, "colour": colour,
       "encoding": profile.encoding,
-      "burnIn": {"shot": piece.entry.shot if piece.entry else None, "firstFrame": piece.first} if profile.burnIn else None}
+      "burnIn": {"shot": piece.entry.shot if piece.entry else None, "firstFrame": piece.first,
+        "font": self.labelFontContent} if profile.burnIn else None}
     burnIn = burnInFilters(self.tools, timeline, size, piece.entry.shot if piece.entry else None, piece.first) \
       if profile.burnIn else []
     if piece.entry is None:
@@ -196,7 +217,9 @@ class CutRenderer:
     else:
       source, path, frameTimes, start = self.sourceOf(piece, fullHash)
       video, speed = source.measured.video, piece.entry.speed
-      described.update(kind="shot", source=source.measured.identity.sha256, stream=video.stream,
+      # A piece made while its source was read whole is kept apart from one made on this machine's memory of the
+      # file, so a final render never takes a piece from a look that trusted a size and a modified time.
+      described.update(kind="shot", source=source.measured.identity.sha256, readWhole=fullHash, stream=video.stream,
         start=formatTime(start), speed=formatTime(speed))
       wanted = [frameTimes.indexAt(start + k * speed / timeline.frameRate) for k in range(piece.frames)]
       seek = frameTimes.seekPoint(wanted[0])
@@ -225,8 +248,8 @@ class CutRenderer:
     return visiblePieces(self.timeline, first, end)
 
   def rendered(self, pieces, profile, fullHash=False):
-    """([(piece, file)], how many pieces had to be rendered): the pieces' files, those the cache lacks made now,
-    several at a time."""
+    """([(piece, file)], how many of the pieces the cache lacked): the pieces' files, those the cache lacks made
+    now, several at a time. Pieces with the same pixels are one file, made once."""
     planned = [self.pieceFile(piece, profile, fullHash) for piece in pieces]
     missing = {target: (command, check) for target, command, check in planned if command is not None}
 
@@ -239,49 +262,61 @@ class CutRenderer:
 
     with ThreadPoolExecutor(max_workers=parallelRenders) as pool:
       list(pool.map(make, missing))
-    return [(piece, target) for piece, (target, _, _) in zip(pieces, planned)], len(missing)
+    return ([(piece, target) for piece, (target, _, _) in zip(pieces, planned)],
+      sum(command is not None for _, command, _ in planned))
 
-  def soundFilter(self, first, end, song, sampleRate):
-    """An audio filter chain giving exactly the song's sound for the stretch, silent where the song does not reach."""
-    frameRate = self.timeline.frameRate
-    wanted = int((end - first) * sampleRate / frameRate)
-    start = int(self.timeline.songTimeOf(first) * sampleRate)
-    songSamples = int(song.duration * sampleRate)
-    taken = (max(start, 0), min(start + wanted, songSamples))
+  def songSample(self, frame, sampleRate):
+    """The sample of the song, counted from its first, that plays as a frame of the timeline starts."""
+    samples = self.timeline.songTimeOf(frame) * sampleRate
+    return samples.numerator // samples.denominator
+
+  def soundFilter(self, first, end, song):
+    """An audio filter chain giving the song's sound for the stretch, silent where the song does not reach. Each
+    frame starts on a whole sample of the song, rounded down, so a stretch rendered alone carries the samples the
+    whole cut carries there."""
+    sampleRate = song.measured.audio.sampleRate
+    start, stop = (self.songSample(frame, sampleRate) for frame in (first, end))
+    taken = (max(start, 0), min(stop, int(song.duration * sampleRate)))
     if taken[0] >= taken[1]:
-      return None, wanted
+      # Nothing of the song plays here; one sample of it, silenced, gives the silence the song's rate and channels.
+      return f"asetpts=N/SR/TB,atrim=end_sample=1,volume=0,apad=whole_len={stop - start}"
     # Samples are numbered from the first one decoded, which is the song's time 0 whatever its start in the file.
     return (f"asetpts=N/SR/TB,atrim=start_sample={taken[0]}:end_sample={taken[1]},asetpts=N/SR/TB,"
-      f"adelay=delays={max(-start, 0)}S:all=1,apad=whole_len={wanted},atrim=end_sample={wanted}"), wanted
+      f"adelay=delays={max(-start, 0)}S:all=1,apad=whole_len={stop - start}")
 
   def joined(self, rendered, output, withSound):
-    """Joins rendered pieces into one file without re-encoding them, the song under them when asked."""
-    first, end = rendered[0][0].first, rendered[-1][0].end
+    """Joins rendered pieces into one file without re-encoding them, the song under them when asked, and returns
+    the file's frame times: as many frames as the pieces hold, each at its own time of the timeline's rate."""
+    frames = sum(piece.frames for piece, _ in rendered)
     with tempfile.TemporaryDirectory() as listFolder, unfinished(output) as partial:
       listing = os.path.join(listFolder, "pieces.txt")
       with open(listing, "w", encoding="utf-8", newline="\n") as listFile:
-        for _, pieceFile in rendered:
-          listFile.write(f"file '{pieceFile.replace(chr(92), '/')}'\n")
-      arguments = ["-f", "concat", "-safe", "0", "-i", listing]
+        for piece, pieceFile in rendered:
+          listFile.write(listedPiece(pieceFile, piece.frames, self.timeline.frameRate))
+      # The list gives each piece its place to the microsecond; setts then puts every frame on its exact tick.
+      ticks = timescale(self.timeline.frameRate) / self.timeline.frameRate
+      arguments = ["-f", "concat", "-safe", "0", "-i", listing, "-bsf:v",
+        f"setts=pts=round(PTS/{ticks})*{ticks}:dts=round(DTS/{ticks})*{ticks}"]
       song = self.context.song() if withSound else None
       if song is None:
         arguments += ["-c", "copy"]
       else:
         songPath = self.context.roots.resolve(self.context.folder, song.file)
         requireAsLogged(self.tools, songPath, song.measured.identity, "the song", songMap.putBack)
-        sampleRate = song.measured.audio.sampleRate
-        chain, wanted = self.soundFilter(first, end, song, sampleRate)
-        if chain is None:
-          arguments += ["-f", "lavfi", "-i", f"anullsrc=sample_rate={sampleRate}:channel_layout=stereo",
-            "-filter_complex", f"[1:a]atrim=end_sample={wanted}[a]"]
-        else:
-          arguments += ["-i", songPath, "-filter_complex", f"[1:{song.measured.audio.stream}]{chain}[a]"]
-        arguments += ["-map", "0:v", "-map", "[a]", "-c:v", "copy", *soundEncoding]
+        chain = self.soundFilter(rendered[0][0].first, rendered[-1][0].end, song)
+        arguments += ["-i", songPath, "-filter_complex", f"[1:{song.measured.audio.stream}]{chain}[a]", "-map", "0:v",
+          "-map", "[a]", "-c:v", "copy", *soundEncoding]
       self.tools.runFFmpeg([*arguments, "-y", partial])
-      frames = sourceProbe.frameTimesOf(self.tools, partial, 0).count
-      if frames != end - first:
-        raise MediaError(f"the joined cut has {frames} frames where {end - first} were rendered")
-    return output
+      frameTimes = sourceProbe.renderedFrameTimes(self.tools, partial)
+      if frameTimes.count != frames:
+        raise MediaError(f"the joined pieces hold {frameTimes.count} frames where {frames} were rendered")
+      for number, timestamp in enumerate(frameTimes.timestamps):
+        time = (timestamp - frameTimes.timestamps[0]) * frameTimes.timeBase
+        if time != number / self.timeline.frameRate:
+          raise MediaError(f"frame {number} of the joined pieces is at {formatTime(time)} seconds where "
+            f"{formatTime(number / self.timeline.frameRate)} is its time at {formatTime(self.timeline.frameRate)} frames "
+            "a second")
+    return frameTimes
 
 
 def checkShownFrames(report, frameTimes, wanted, piece):

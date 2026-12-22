@@ -119,9 +119,14 @@ def songStrip(tools, roots, projectFolder, start, end, width, rows):
       f"[row{number}in]" for number in range(rows))
     stack = "".join(f"[row{number}]" for number in range(rows)) + (
       f"vstack=inputs={rows}[picture]" if rows > 1 else "null[picture]")
+    # A strip with many beats has a graph longer than the 32,767 characters Windows allows a command line, so
+    # ffmpeg reads it from a file.
+    graph = os.path.join(textFolder, "graph.txt")
+    with open(graph, "w", encoding="utf-8", newline="\n") as graphFile:
+      graphFile.write(";\n".join([split, *chains, stack]))
     with unfinished(picture) as partial:
-      _, report = tools.runFFmpeg(["-i", path, "-filter_complex", ";".join([split, *chains, stack]), "-map",
-        "[picture]", "-frames:v", "1", "-y", partial], withReport=True)
+      _, report = tools.runFFmpeg(["-i", path, "-/filter_complex", graph, "-map", "[picture]", "-frames:v", "1", "-y",
+        partial], withReport=True)
       checkShownSamples(report, sampleRanges)
   rowHeight = labelLaneHeight + waveformHeight + markerLaneHeight
   return {"file": picture, "width": width, "height": rows * rowHeight, "rowHeight": rowHeight,

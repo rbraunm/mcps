@@ -5,6 +5,7 @@ import dataclasses
 import hashlib
 import os
 import re
+import tempfile
 from fractions import Fraction
 
 from videoEdit import sourceColour
@@ -93,10 +94,23 @@ def checkShownFrames(errors, tiles):
         f"where frame {tile.index} at {formatTime(wanted)} was asked for")
 
 
-def writePicture(tools, tiles, columns, picture):
-  """Writes the tiles as one picture, reading left to right then down, and returns (cell width, cell height).
-  Each clip is one input decoded once from its earliest tile on; select hands each wanted frame, found by its
-  timestamp, to that tile's own chain. The picture appears under its name only once its frames are proven."""
+def summed(terms):
+  """An expression adding the terms up, bracketed into halves: ffmpeg reads a sum written in a row one level deeper
+  for each term, and refuses an expression about a hundred levels deep."""
+  if len(terms) <= 8:
+    return "+".join(terms)
+  return f"({summed(terms[:len(terms) // 2])})+({summed(terms[len(terms) // 2:])})"
+
+
+def inRows(count, columns):
+  """The (column, row) cells of tiles that read left to right, then down."""
+  return [(number % columns, number // columns) for number in range(count)]
+
+
+def writePicture(tools, tiles, cells, picture):
+  """Writes the tiles as one picture, each in its (column, row) cell, and returns (cell width, cell height). Each
+  clip is one input decoded once from its earliest tile on; select hands each wanted frame, found by its timestamp,
+  to that tile's own chain. The picture appears under its name only once its frames are proven."""
   clips = list(dict.fromkeys(tile.clip for tile in tiles))
   cellWidth = max(tile.size[0] for tile in tiles)
   cellHeight = max(tile.size[1] + len(tile.labels) * labelLineHeight for tile in tiles)
@@ -106,8 +120,8 @@ def writePicture(tools, tiles, columns, picture):
     wanted = [(number, tile) for number, tile in enumerate(tiles) if tile.clip is clip]
     seek = clip.frameTimes.seekPoint(min(tile.index for _, tile in wanted))
     arguments += ([] if seek is None else ["-ss", f"{float(seek):.6f}"]) + ["-i", clip.path]
-    choice = "+".join(f"{place + 1}*eq(pts,{clip.frameTimes.timestamps[tile.index]})"
-      for place, (_, tile) in enumerate(wanted))
+    choice = summed([f"{place + 1}*eq(pts,{clip.frameTimes.timestamps[tile.index]})"
+      for place, (_, tile) in enumerate(wanted)])
     chains.append(f"[{inputNumber}:{clip.stream}]select=n={len(wanted)}:e='{choice}'"
       + "".join(f"[frame{number}]" for number, _ in wanted))
   for number, tile in enumerate(tiles):
@@ -116,26 +130,29 @@ def writePicture(tools, tiles, columns, picture):
       "format=rgb24", f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.size, tile.labels)]
     chains.append(f"[frame{number}]{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
   if len(tiles) > 1:
-    layout = "|".join(f"{number % columns * cellWidth}_{number // columns * cellHeight}" for number in range(len(tiles)))
+    layout = "|".join(f"{column * cellWidth}_{row * cellHeight}" for column, row in cells)
     chains.append("".join(f"[tile{number}]" for number in range(len(tiles)))
       + f"xstack=inputs={len(tiles)}:layout={layout}:fill=black[picture]")
-  with unfinished(picture) as partial:
-    _, report = tools.runFFmpeg([*arguments, "-filter_complex", ";".join(chains), "-map", "[picture]", "-frames:v",
-      "1", "-y", partial], withReport=True)
+  with tempfile.TemporaryDirectory() as graphFolder, unfinished(picture) as partial:
+    # The graph of a sheet of many tiles is longer than the 32,767 characters Windows allows a command line, so
+    # ffmpeg reads it from a file.
+    graph = os.path.join(graphFolder, "graph.txt")
+    with open(graph, "w", encoding="utf-8", newline="\n") as graphFile:
+      graphFile.write(";\n".join(chains))
+    _, report = tools.runFFmpeg([*arguments, "-/filter_complex", graph, "-map", "[picture]", "-frames:v", "1", "-y",
+      partial], withReport=True)
     checkShownFrames(report, tiles)
   return cellWidth, cellHeight
 
 
-def describedTiles(tiles, columns):
-  return [{"row": number // columns, "column": number % columns, "source": tile.clip.name, "frame": tile.index,
-    "time": formatTime(tile.clip.frameTimes.timeOf(tile.index))} for number, tile in enumerate(tiles)]
-
-
-def sheetResult(picture, tiles, columns, cell):
-  usedColumns = min(columns, len(tiles))
-  usedRows = -(-len(tiles) // columns)
-  return {"file": picture, "width": usedColumns * cell[0], "height": usedRows * cell[1], "tileWidth": cell[0],
-    "tileHeight": cell[1], "tiles": describedTiles(tiles, columns)}
+def writeSheet(tools, tiles, columns, picture):
+  """Writes tiles reading left to right, then down, and returns what the picture holds."""
+  cells = inRows(len(tiles), columns)
+  cellWidth, cellHeight = writePicture(tools, tiles, cells, picture)
+  return {"file": picture, "width": min(columns, len(tiles)) * cellWidth, "height": (cells[-1][1] + 1) * cellHeight,
+    "tileWidth": cellWidth, "tileHeight": cellHeight, "tiles": [{"row": row, "column": column,
+    "source": tile.clip.name, "frame": tile.index, "time": formatTime(tile.clip.frameTimes.timeOf(tile.index))}
+    for (column, row), tile in zip(cells, tiles)]}
 
 
 def frameAt(clip, time, frame):
@@ -163,7 +180,7 @@ def grabSourceFrame(tools, roots, projectFolder, name, time, frame, width):
   size = fittedSize(clip.video, width)
   suffix = "" if width is None else f"w{width}"
   picture = os.path.join(reviewFolder(projectFolder, "sources", name), f"frame{index:06d}{suffix}.png")
-  writePicture(tools, [Tile(clip, index, size, ())], 1, picture)
+  writePicture(tools, [Tile(clip, index, size, ())], [(0, 0)], picture)
   return {"file": picture, "frame": index, "time": formatTime(clip.frameTimes.timeOf(index)), "width": size[0],
     "height": size[1]}
 
@@ -203,7 +220,7 @@ def sourceContactSheet(tools, roots, projectFolder, name, columns, rows, start, 
   tiles = [labelledTile(clip, index, tileWidth, False) for index in spreadFrames(first, last, columns * rows)]
   picture = os.path.join(reviewFolder(projectFolder, "sources", name),
     f"sheet{first:06d}-{last:06d}-{columns}x{rows}w{tileWidth}.png")
-  return sheetResult(picture, tiles, columns, writePicture(tools, tiles, columns, picture))
+  return writeSheet(tools, tiles, columns, picture)
 
 
 def sourceFrameStrip(tools, roots, projectFolder, name, time, frame, before, after, tileWidth):
@@ -217,7 +234,7 @@ def sourceFrameStrip(tools, roots, projectFolder, name, time, frame, before, aft
   tiles = [labelledTile(clip, index, tileWidth, False) for index in indexes]
   picture = os.path.join(reviewFolder(projectFolder, "sources", name),
     f"strip{indexes[0]:06d}-{indexes[-1]:06d}w{tileWidth}.png")
-  return sheetResult(picture, tiles, len(tiles), writePicture(tools, tiles, len(tiles), picture))
+  return writeSheet(tools, tiles, len(tiles), picture)
 
 
 def compareSourceFrames(tools, roots, projectFolder, names, time, frame, columns, tileWidth):
@@ -231,4 +248,4 @@ def compareSourceFrames(tools, roots, projectFolder, names, time, frame, columns
   moment = f"f{frame}" if time is None else f"t{formatTime(time).replace('/', 'over')}"
   digest = hashlib.sha256("+".join(names).encode("ascii")).hexdigest()[:12]
   picture = os.path.join(reviewFolder(projectFolder, "compare"), f"{len(names)}clips-{digest}-{moment}w{tileWidth}.png")
-  return sheetResult(picture, tiles, columns, writePicture(tools, tiles, columns, picture))
+  return writeSheet(tools, tiles, columns, picture)

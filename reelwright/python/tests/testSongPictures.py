@@ -52,6 +52,17 @@ class SongStripTests(unittest.TestCase):
   def column(self, picture, x, top, bottom):
     return [pixelAt(picture, x, y) for y in range(top, bottom)]
 
+  def testAStripOfMoreBeatsThanFitACommandLineIsDrawn(self):
+    # A beat every 10 ms: 1950 ticks, whose filter graph is several times the 32,767 characters of a command line.
+    songMap.changeSong(self.project, beats=[f"{beat}/100" for beat in range(50, 2000)], bars=[], sections=[])
+    result = self.strip(width=4000)
+    markers = result["rows"][0]["markers"]
+    self.assertEqual((len(markers), markers[0], markers[-1]), (1950, {"kind": "beat", "time": "0.5", "x": 100},
+      {"kind": "beat", "time": "19.99", "x": 3998}))
+    picture = readPicture(result["file"])
+    self.assertEqual([pixelAt(picture, x, rowHeight - 2) for x in (98, 99, 100, 101, 102, 3998)],
+      [background, background, beatGrey, background, beatGrey, beatGrey])
+
   def testEveryBeatAndBarInTheStretchIsMarkedAtItsOwnColumn(self):
     result = self.strip("0", "10")
     self.assertEqual(result["rows"][0]["markers"][:5], [
