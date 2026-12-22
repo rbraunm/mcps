@@ -184,16 +184,12 @@ def renderCut(context, name, first, end, previewWidth):
     cutRender.requireBurnInFits(timeline, profile, pieces)
   output = renderFile(context.folder, name, isPreview, None if (first, end) == (0, timeline.length) else (first, end))
   with makingDerived(context.folder):
-    song = renderer.checkedSong(profile.readWhole)
-    rendered, madeNow, failed = renderer.rendered(pieces, profile)
-    renderer.joined(rendered, output, None if song is None else renderer.soundFile(first, end, song,
-      profile.readWhole))
+    done = renderer.cut(pieces, profile, output)
   return {"file": output, "firstFrame": first, "lastFrame": end - 1, "frames": end - first,
-    "seconds": formatTime(timeline.timeOf(end - first)), "width": size[0], "height": size[1], "pieces": len(rendered),
-    "piecesRendered": madeNow, "piecesFromCache": len(rendered) - madeNow, "piecesThatFailedTheirProof": failed,
-    "hasSound": song is not None,
-    "shots": list(dict.fromkeys(piece.shot for piece, _ in rendered if piece.entry is not None)),
-    "framesWithoutAShot": sum(piece.frames for piece, _ in rendered if piece.entry is None)}
+    "seconds": formatTime(timeline.timeOf(end - first)), "width": size[0], "height": size[1], "pieces": len(pieces),
+    "piecesFromCache": len(pieces) - done["piecesRendered"], **done,
+    "shots": list(dict.fromkeys(piece.shot for piece in pieces if piece.entry is not None)),
+    "framesWithoutAShot": sum(piece.frames for piece in pieces if piece.entry is None)}
 
 
 def pruneCache(context):

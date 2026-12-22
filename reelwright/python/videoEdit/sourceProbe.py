@@ -13,7 +13,7 @@ from fractions import Fraction
 from videoEdit import sourceColour
 from videoEdit.exactTime import ExactRatio, ExactTime
 from videoEdit.mediaCache import hashOf, stampOf
-from videoEdit.mediaTools import MediaError
+from videoEdit.mediaTools import MediaError, ownRender
 from videoEdit.strictModel import StrictModel
 
 
@@ -187,8 +187,9 @@ def frameTimesFrom(path, report, decoded, checksums):
     raise MediaError(f"the video stream of {path} has no keyframe a decode could start from")
   ticksPerFrame = 1 / (nominalRate * timeBase)
   # Matroska rounds timestamps to its time base, so a constant rate shows as timestamps within one tick of the grid.
-  isConstant = all(abs(timestamp - timestamps[0] - index * ticksPerFrame) < 1
-    for index, timestamp in enumerate(timestamps))
+  # The comparison is made in whole numbers, both sides times the denominator: a long clip has many frames.
+  isConstant = all(abs((timestamp - timestamps[0]) * ticksPerFrame.denominator - index * ticksPerFrame.numerator)
+    < ticksPerFrame.denominator for index, timestamp in enumerate(timestamps))
   if isConstant:
     duration = len(timestamps) / nominalRate
   else:
@@ -232,7 +233,8 @@ def renderedFrameTimes(tools, path):
   they lie in the file), from its packets alone: every packet of such a file becomes a frame, so nothing needs
   decoding, and nothing of it is kept in the media cache."""
   output, _ = tools.runFFprobe(["-select_streams", "v:0", "-show_entries",
-    "stream=time_base,r_frame_rate:format=start_time:packet=pts,dts,duration,flags", "-of", "json", path])
+    "stream=time_base,r_frame_rate:format=start_time:packet=pts,dts,duration,flags", "-of", "json", path],
+    reads=ownRender)
   report = json.loads(output)
   packets = [(packet["pts"], packet["dts"]) for packet in report["packets"]]
   return frameTimesFrom(path, report, sorted(shown for shown, _ in packets), None), packets

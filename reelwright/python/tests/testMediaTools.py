@@ -5,7 +5,8 @@ import unittest
 from multiprocessing.connection import Listener
 
 from syntheticMedia import newTools, standardSources, tools
-from videoEdit.mediaTools import MediaError, SettingError, decoderComplaints, judgedErrors, provenVersion
+from videoEdit.mediaTools import (MediaError, SettingError, decoderComplaints, judgedErrors, ownRender, provenFrames,
+  provenVersion, sourceFile)
 
 
 class ReportedErrorTests(unittest.TestCase):
@@ -35,7 +36,7 @@ class ReportedErrorTests(unittest.TestCase):
     intact = os.path.join(standardSources(), "plain.mp4")
     output, report = tools.runFFmpeg(["-i", intact, "-map", "0:0", "-vf", "showinfo", "-f", "null", "-"])
     self.assertEqual(sum(" [info] n:" in line for line in report.splitlines()), 90)
-    self.assertEqual((output, judgedErrors(report, False), [line for line in report.splitlines()
+    self.assertEqual((output, judgedErrors(report, ownRender), [line for line in report.splitlines()
       if "[info] " not in line]), (b"", ([], []), []))
 
   def testWarningsAreNotErrors(self):
@@ -69,8 +70,10 @@ class ReportedErrorTests(unittest.TestCase):
     # takes at them to find out what the stream is, and none from the decode.
     clip = os.path.join(standardSources(), "midGroup.ts")
     _, report = tools.runFFmpeg(["-i", clip, "-map", "0:0", "-vf", "showinfo", "-f", "null", "-"])
-    failures, allowed = judgedErrors(report, False)
+    failures, allowed = judgedErrors(report, sourceFile)
     self.assertEqual((failures, len(allowed), sum(" [info] n:" in line for line in report.splitlines())), ([], 60, 30))
+    # Read as a file this server rendered, where no decode would answer for those packets, each is a failure.
+    self.assertEqual(judgedErrors(report, ownRender), (allowed, []))
     self.assertLess(max(report.index(line) for line in allowed), report.index("[info] Stream mapping:"))
     self.assertRegex(allowed[0], r"\A\[h264 @ [0-9a-f]+\] \[error\] non-existing PPS 0 referenced\Z")
 
@@ -79,7 +82,7 @@ class ReportedErrorTests(unittest.TestCase):
     arguments = ["-copyts", "-ss", "3", "-i", clip, "-map", "0:0", "-frames:v", "1", "-f", "null", "-"]
     self.assertRegex(self.refusal(lambda: tools.runFFmpeg(arguments)), r"\Affmpeg\.exe reported 1 errors, so what it "
       r"read cannot be trusted; the first: \[h264 @ [0-9a-f]+\] \[error\] mmco: unref short failure\Z")
-    _, report = tools.runFFmpeg(arguments, framesProven=True)
+    _, report = tools.runFFmpeg(arguments, reads=provenFrames)
     self.assertEqual(decoderComplaints(report), "; the decoder reported: mmco: unref short failure")
 
 
@@ -93,18 +96,22 @@ class JudgedErrorTests(unittest.TestCase):
   mapping = ["[info] Stream mapping:", "[info]   Stream #0:0 -> #0:0 (h264 (native) -> h264 (libx264))"]
   complaint = "[h264 @ 000001eb581899c0] [error] non-existing PPS 0 referenced"
 
-  def judged(self, lines, framesProven):
-    return judgedErrors("\n".join(lines), framesProven)
+  def judged(self, lines, reads):
+    return judgedErrors("\n".join(lines), reads)
 
-  def testWhatADecoderSaysWhileAnInputIsOpenedIsNoFailure(self):
+  def testWhatADecoderSaysWhileASourceFileIsOpenedIsNoFailure(self):
     # The complaints of the look at a file's first packets come before the file is described.
     lines = [self.complaint, *self.opened, *self.mapping]
-    self.assertEqual([self.judged(lines, proven) for proven in (False, True)], [([], [self.complaint])] * 2)
+    self.assertEqual([self.judged(lines, reads) for reads in (sourceFile, provenFrames)], [([], [self.complaint])] * 2)
 
   def testWhatADecoderSaysDuringTheDecodeIsAFailureUnlessTheFramesAreProven(self):
     lines = [*self.opened, *self.mapping, self.complaint, "[mp2 @ 00000000deadbeef] [fatal] Header missing"]
-    self.assertEqual(self.judged(lines, False), (lines[-2:], []))
-    self.assertEqual(self.judged(lines, True), ([], lines[-2:]))
+    self.assertEqual(self.judged(lines, sourceFile), (lines[-2:], []))
+    self.assertEqual(self.judged(lines, provenFrames), ([], lines[-2:]))
+
+  def testWhatADecoderSaysOfAFileThisServerRenderedIsAFailureWhereverItStands(self):
+    lines = [self.complaint, *self.opened, *self.mapping, self.complaint]
+    self.assertEqual(self.judged(lines, ownRender), ([self.complaint] * 2, []))
 
   def testWhatAnyOtherPartSaysIsAFailureWhereverItStands(self):
     others = ["[mpegts @ 000001eb58189000] [error] Packet corrupt (stream = 0, dts = 153000).",
@@ -112,28 +119,28 @@ class JudgedErrorTests(unittest.TestCase):
       "[vist#0:0/h264 @ 000001eb58189000] [error] Error submitting packet to decoder: Invalid data found",
       "[libx264 @ 000001eb58189000] [error] malloc of size 1048576 failed", "[error] Conversion failed!",
       "[out#0/mp4 @ 000001eb58189000] [fatal] Error writing trailer: No space left on device"]
-    self.assertEqual(self.judged([*others, *self.opened, *self.mapping, *others], True), (others * 2, []))
+    self.assertEqual(self.judged([*others, *self.opened, *self.mapping, *others], provenFrames), (others * 2, []))
 
   def testAnEncoderNamedAsAStreamOfTheOutputGetsNoAllowance(self):
     # The output's sound is AAC; the input has none, so an [aac] line is the encoder's.
     line = "[aac @ 000001eb58189000] [error] Input contains (near) NaN/+-Inf"
-    self.assertEqual(self.judged([*self.opened, *self.written, *self.mapping, line], True), ([line], []))
+    self.assertEqual(self.judged([*self.opened, *self.written, *self.mapping, line], provenFrames), ([line], []))
 
   def testAStreamReadByADemuxerNamedAsItsDecoderGetsNoAllowance(self):
     lines = [self.complaint, "[info] Input #0, h264, from 'clip.h264':",
       "[info]   Stream #0:0: Video: h264 (High), yuv420p(progressive), 192x108, 30 fps", *self.mapping]
-    self.assertEqual(self.judged(lines, True), ([self.complaint], []))
+    self.assertEqual(self.judged(lines, provenFrames), ([self.complaint], []))
 
   def testAFormatOfSeveralNamesIsKnownByEach(self):
     lines = ["[mov @ 000001eb58189000] [error] moov atom not found", "[info] Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'c.mov':",
       "[info]   Stream #0:0[0x1](und): Video: mov (avc1 / 0x31637661), yuv420p, 192x108", *self.mapping]
-    self.assertEqual(self.judged(lines, True), (lines[:1], []))
+    self.assertEqual(self.judged(lines, provenFrames), (lines[:1], []))
 
   def testASeekThatFailedAndATimeThatDoesNotRiseAreFailuresThoughTheFramesAreProven(self):
     warnings = ["[in#0/flv @ 000001eb58189000] [warning] could not seek to position 0.033",
       "[vost#0:0/copy @ 000001eb58189000] [warning] Non-monotonic DTS; previous: 3000, current: 2000; changing to 3001."]
     self.assertEqual(self.judged([*self.opened, *self.mapping, *warnings,
-      "[h264 @ 000001eb58189000] [warning] Increasing reorder buffer"], True), (warnings, []))
+      "[h264 @ 000001eb58189000] [warning] Increasing reorder buffer"], provenFrames), (warnings, []))
 
   def testTheComplaintsOfAProvenRunAreNamedOnceEach(self):
     report = "\n".join([*self.opened, *self.mapping, self.complaint, self.complaint,

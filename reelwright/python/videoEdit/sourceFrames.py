@@ -11,7 +11,7 @@ from fractions import Fraction
 
 from videoEdit import sourceColour
 from videoEdit.exactTime import formatMilliseconds, formatTime
-from videoEdit.mediaTools import MediaError, decoderComplaints
+from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, provenFrames
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
 from videoEdit.sourceLibrary import verifiedSource
 from videoEdit.sourceProbe import shownFrames
@@ -160,8 +160,9 @@ def writePicture(tools, tiles, cells, picture):
       graphFile.write(";\n".join(chains))
     # What a decoder says on the way to frames that are each proven by their logged checksum is no failure; the
     # frames of a file this server rendered have none, and there every error line is one.
+    logged = all(clip.frameTimes.checksums is not None for clip in clips)
     _, report = tools.runFFmpeg([*arguments, "-/filter_complex", graph, "-map", "[picture]", "-frames:v", "1", "-y",
-      partial], framesProven=all(clip.frameTimes.checksums is not None for clip in clips))
+      partial], reads=provenFrames if logged else ownRender)
     checkShownFrames(report, tiles)
   return cellWidth, cellHeight
 

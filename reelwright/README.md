@@ -84,7 +84,7 @@ project's own folder, never a pile of trimmed clips:
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot` and its tracks of shots |
 | `review/` | Pictures made for review |
 | `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch |
-| `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, encoded sound in `sound/` |
+| `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/` |
 | `locks/` | The lock file of each project file that has been changed, and `derived.lock`, which every maker of pictures and renders holds |
 
 `review/`, `renders/`, `cache/` and `locks/` are derived, so each holds a `.gitignore` that keeps it out of git; all
@@ -569,8 +569,9 @@ a song renders without sound, and the result says `hasSound: false`.
 | Sources | read whole and hashed | checked by size and modified time, and every frame by its checksum |
 
 Both take `firstFrame` and `lastFrame` for a stretch, which goes to `cut.<first>-<last>.mp4` or
-`preview.<first>-<last>.mp4`. The result names the file, the pieces rendered now and those from the cache,
-`piecesThatFailedTheirProof`, the shots shown, `hasSound` and `framesWithoutAShot`.
+`preview.<first>-<last>.mp4`. The result names the file, the pieces rendered now and those from the cache, the
+`groups` the cut was joined through and how many of them were joined now (`groupsJoined`),
+`cacheFilesThatFailedTheirProof`, the shots shown, `hasSound` and `framesWithoutAShot`.
 
 The shot number is drawn in a font a sixth of the frame's height, the frame and time line in one a fourteenth, never
 under 16 and 10 pixels. **A preview too small to carry them is refused, with the smallest width that does**: the
@@ -585,23 +586,41 @@ minutes on a timeline of 1920 by 1080 previews from 96 wide.
 | `cache/pieces/seen-full-plain-final/` | Pieces at the timeline's size for pictures of the cut |
 | `cache/pieces/seen-<width>-burned-draft/` | The pieces of previews of that width |
 | `cache/pieces/seen-<width>-plain-draft/` | Drafts of that width for pictures of the cut |
+| `cache/groups/<as for pieces>/` | Pieces of a long cut joined into groups, from which the cut is joined |
 | `cache/sound/whole/`, `cache/sound/seen/` | The encoded sound of final renders, and of previews |
 
 **A file of the cache carries its own proof in its name**: its key, its size in bytes and the first 16 digits of
-its SHA-256. Previews and pictures take a piece when it has the size its name states; a final render reads every
-piece whole and takes it when it has the content. A file that fails (cut short by something else, or changed) is
-thrown away and made again in the same render, and the render's result counts it in `piecesThatFailedTheirProof`.
-Two renders that make the same piece at once each finish their own file, and both files are right.
+its SHA-256. Previews and pictures take a file when it has the size its name states; a final render reads every
+file it takes whole and takes it when it has the content. A file that fails (cut short by something else, or
+changed) is thrown away and made again in the same render, and the render's result counts it in
+`cacheFilesThatFailedTheirProof`. Two renders that make the same piece at once each finish their own file, and
+both files are right.
+
+**A cut of 32 pieces or more is joined through groups.** To join files without re-encoding, ffmpeg opens each one
+and looks into it, and for H.264 that look decodes a frame: 39 ms a piece at 1920 by 1080 on the machine this was
+measured on, whatever the piece's length. Joined straight from its pieces, a ten-minute cut of 300 pieces takes
+12.6 s to join, of which 0.7 s is moving its bytes. So the pieces are first joined into groups of sixteen on
+average, kept in the cache under the hash of their pieces' keys, and the cut is joined from the groups: 4.7 s for
+that cut. Where a group ends is decided by its pieces' own keys (one key in sixteen ends a group, and 64 pieces do
+at the latest), not by their place in the cut, so an edit joins the one or two groups it touched again and leaves
+the others, also when it moves every later shot. Each group is proven as a join is, every frame on its own time.
+An unchanged final render of that cut, every file of the cache read whole for its proof, takes 11 to 12.5 s in
+all, and a preview 640 wide 3.4 s. The first render of a cut pays for the groups with one join each, about a second
+at that size.
 
 A render stopped halfway (a killed process, a closed session) leaves the files it was making under the names they
 were being made under, and none under a name that looks finished. The next call that makes pictures or renders
 alone removes them; see "Changing a project's files".
 
-The cache grows with every state of the cut that was rendered: nothing is removed from it by rendering.
-`pruneCache` removes every piece and every
-encoded sound that no render of a *whole* timeline of the project, as the timelines stand, is joined from, in every
-kind the cache holds: pieces of earlier states of the cut, of shots no timeline holds any more, of stretches
-rendered alone, of other compiler or ffmpeg versions. What a copy of a timeline still uses stays. It also removes
+The cache grows with every state of the cut that was rendered: nothing is removed from it by rendering. Measured
+on a moving test pattern at 1920 by 1080, 30 frames a second: a piece of two seconds is 2.8 MB at final quality
+(1.4 MB for each second of cut, 830 MB for ten minutes of pieces that are all different) and 80 kB as a preview 640
+wide (24 MB for ten minutes); the groups hold their pieces' bytes a second time; ten minutes of sound are 19 MB,
+once for final renders and once for previews. Footage is not a test pattern, and its sizes follow its content.
+
+`pruneCache` removes every piece, every group and every encoded sound that no render of a *whole* timeline of the
+project, as the timelines stand, is joined from, in every kind the cache holds: pieces of earlier states of the
+cut, of shots no timeline holds any more, of stretches rendered alone, of other compiler or ffmpeg versions. What a copy of a timeline still uses stays. It also removes
 what a stopped process left half made. It is refused while any call is making pictures or renders, which holds
 `locks/derived.lock`, so nothing a running render is about to join is ever removed. The whole `cache/` folder can
 also be deleted while no call is running; everything is rendered again when asked for.

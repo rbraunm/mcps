@@ -708,9 +708,10 @@ def buildServer(environment):
     frame and the time as minutes, seconds and milliseconds; a frame no shot covers is black and carries a dash. A
     note such as "47 runs long" then names one shot. A width too small to carry the shot number and the clock is
     refused with the smallest that does. Returns the file, renders/<timeline>/preview.mp4 (preview.<first>-<last>.mp4
-    for a stretch), how many pieces were rendered now and how many came from the cache,
-    piecesThatFailedTheirProof (pieces of the cache that no longer had the size they were kept with, thrown away
-    and rendered again), whether the cut has sound (hasSound: the project has a song), and framesWithoutAShot."""
+    for a stretch), how many pieces were rendered now and how many came from the cache, the groups a long cut was
+    joined through and how many of them were joined now, cacheFilesThatFailedTheirProof (files of the cache that
+    no longer had the size they were kept with, thrown away and made again), whether the cut has sound (hasSound:
+    the project has a song), and framesWithoutAShot."""
     return inProject("previewCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline,
       firstFrame, None if lastFrame is None else lastFrame + 1, width))
 
@@ -721,15 +722,16 @@ def buildServer(environment):
     as renders/<timeline>/cut.mp4 (cut.<first>-<last>.mp4 for a stretch). Every source used, and the song, is
     first read whole and checked against the SHA-256 it was logged with, once per render, before any piece is
     made. Shots already rendered that way and unchanged come from the cache, so after an edit only what it touched
-    is rendered again before the join; a piece of the cache whose content is no longer what it was kept with is
-    thrown away and rendered again, and counted in piecesThatFailedTheirProof. framesWithoutAShot counts the
-    frames no shot covers, which are black."""
+    is rendered again before the join; a file of the cache whose content is no longer what it was kept with is
+    thrown away and made again, and counted in cacheFilesThatFailedTheirProof. A cut of 32 pieces or more is
+    joined through groups of its pieces, kept in the cache too: groups counts them and groupsJoined those joined
+    now. framesWithoutAShot counts the frames no shot covers, which are black."""
     return inProject("renderCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline,
       firstFrame, None if lastFrame is None else lastFrame + 1, None))
 
   @server.tool()
   def pruneCache(projectFolder: str) -> dict:
-    """Removes from the project's render cache (cache/) every piece and every encoded sound that no render of a
+    """Removes from the project's render cache (cache/) every piece, group and encoded sound that no render of a
     whole timeline of the project, as the timelines stand now, is joined from, and what a stopped process left half
     made in the review, renders and cache folders. Pieces of earlier states of the cut and of stretches rendered
     alone go; they are rendered again when asked for. Refused while another call is making pictures or renders.

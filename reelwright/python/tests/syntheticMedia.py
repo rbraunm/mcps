@@ -42,9 +42,9 @@ def watchedTools(seen, after=None, reports=None):
   given, what each run reported; after(program, arguments) is called when a run has ended, standing in for what
   another program does to a file meanwhile."""
   class Watched(MediaTools):
-    def run(self, program, arguments, framesProven):
+    def run(self, program, arguments, reads):
       seen.append((os.path.basename(program), arguments))
-      result = super().run(program, arguments, framesProven)
+      result = super().run(program, arguments, reads)
       if reports is not None:
         reports.append(result[1])
       if after is not None:

@@ -8,7 +8,7 @@ from syntheticMedia import (frameHeight, frameWidth, h264, identityIn, identityO
   makeVideo, pixelAt, projectWith, readPicture, roots, runFFmpeg, standardSources, tools, watchedTools)
 from videoEdit import mediaCache, sourceFrames, sourceLibrary
 from videoEdit.mediaTools import MediaError, decoderComplaints
-from videoEdit.projectFiles import ProjectError
+from videoEdit.projectFiles import ProjectError, reviewFolder
 
 clips = {"plain": ("plain.mp4", 1, 90), "ntsc": ("ntsc.mp4", 2, 90), "late": ("late.mkv", 3, 90),
   "jitter": ("jitter.mp4", 4, 60), "wide": ("wide.mp4", 6, 30), "still": ("still.png", 7, 1),
@@ -199,7 +199,7 @@ class FrameProofTests(FrameTestCase):
   def testAFrameOtherThanTheOneAskedForStopsThePicture(self):
     clip = sourceFrames.clipOf(tools, roots, self.project, "plain")
     asked = sourceFrames.Tile(clip, 12, (192, 108), ())
-    picture = os.path.join(self.project, "review", "proof.png")
+    picture = os.path.join(reviewFolder(self.project), "proof.png")
     sourceFrames.writePicture(tools, [asked], [(0, 0)], picture)
     _, report = tools.runFFmpeg(["-copyts", "-i", clip.path, "-vf",
       f"select='eq(pts,{clip.frameTimes.timestamps[13]})',showinfo", "-frames:v", "1", "-f", "null", "-"])
@@ -248,7 +248,7 @@ class FrameProofTests(FrameTestCase):
   def testOneFrameStandsInEveryTileThatAsksForIt(self):
     clip = sourceFrames.clipOf(tools, roots, self.project, "plain")
     tiles = [sourceFrames.labelledTile(clip, frame, 192, False) for frame in (40, 41, 40, 7, 41, 40)]
-    picture = os.path.join(self.project, "review", "repeated.png")
+    picture = os.path.join(reviewFolder(self.project), "repeated.png")
     sourceFrames.writePicture(tools, tiles, sourceFrames.inRows(6, 3), picture)
     image = readPicture(picture)
     self.assertEqual([identityIn(image, column * 192, row * (108 + lineHeight), 192, 108)

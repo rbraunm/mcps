@@ -11,7 +11,7 @@ from fractions import Fraction
 
 import numpy
 
-from standardCut import black, build, expected, shots, sources
+from standardCut import black, build, expected, sources
 from syntheticMedia import (frameHeight, frameWidth, h264, identitiesOfVideo, identityIn, loggedProject, makeClickTrack,
   makeVideo, noise, pixelAt, readPicture, roots, runFFmpeg, soundOf, standardSources, tools, watchedTools, writeWave)
 from videoEdit import cutRender, cutReview, mediaCache, projectFiles, songMap, sourceLibrary, sourceProbe
@@ -72,7 +72,8 @@ class FrameRuleTests(CutTestCase):
     self.assertEqual(identitiesOfVideo(result["file"]), expected)
     self.assertEqual(result, {"file": os.path.join(self.project, "renders", "main", "cut.mp4"), "firstFrame": 0,
       "lastFrame": 108, "frames": 109, "seconds": "109/30", "width": 192, "height": 108, "pieces": 11,
-      "piecesRendered": 11, "piecesFromCache": 0, "piecesThatFailedTheirProof": 0, "hasSound": False,
+      "piecesRendered": 11, "piecesFromCache": 0, "groups": 0, "groupsJoined": 0,
+      "cacheFilesThatFailedTheirProof": 0, "hasSound": False,
       "shots": [1, 9, 2, 3, 4, 5, 6, 7, 8], "framesWithoutAShot": 5})
 
   def testAStretchOfTheCutIsThoseFramesOnly(self):
@@ -395,17 +396,17 @@ class CacheTests(CutTestCase):
       "whole-full-plain-lossless")], [None] * 4)
 
   def testAPieceOfTheCacheThatIsNoLongerWhatItWasKeptAsIsThrownAwayAndMadeAgain(self):
-    self.assertEqual(self.render(previewWidth=96)["piecesThatFailedTheirProof"], 0)
+    self.assertEqual(self.render(previewWidth=96)["cacheFilesThatFailedTheirProof"], 0)
     folder = os.path.join(self.project, "cache", "pieces", "seen-96-burned-draft")
     # Something else cuts a piece short: it no longer has the size its name states.
     short = os.path.join(folder, cached(self.project)["seen-96-burned-draft"][3])
     with open(short, "r+b") as piece:
       piece.truncate(os.path.getsize(short) // 2)
     again = self.render(previewWidth=96)
-    self.assertEqual((again["piecesRendered"], again["piecesFromCache"], again["piecesThatFailedTheirProof"],
+    self.assertEqual((again["piecesRendered"], again["piecesFromCache"], again["cacheFilesThatFailedTheirProof"],
       os.path.exists(short) and os.path.getsize(short) == int(os.path.basename(short).split("-")[1]),
       identitiesOfVideo(again["file"], scaled=True)), (1, 10, 1, True, expected))
-    self.assertEqual(self.render(previewWidth=96)["piecesThatFailedTheirProof"], 0)
+    self.assertEqual(self.render(previewWidth=96)["cacheFilesThatFailedTheirProof"], 0)
 
   def testTheFinalRenderReadsEveryPieceWholeAndADraftTrustsItsSize(self):
     self.render()
@@ -419,7 +420,7 @@ class CacheTests(CutTestCase):
         piece.seek(os.path.getsize(path) - 9)
         piece.write(bytes([byte ^ 255]))
     final, draft = self.render(), self.render(previewWidth=96)
-    self.assertEqual([(found["piecesRendered"], found["piecesThatFailedTheirProof"]) for found in (final, draft)],
+    self.assertEqual([(found["piecesRendered"], found["cacheFilesThatFailedTheirProof"]) for found in (final, draft)],
       [(1, 1), (0, 0)])
     self.assertEqual(identitiesOfVideo(final["file"]), expected)
 
@@ -437,6 +438,83 @@ class CacheTests(CutTestCase):
       shutil.copytree(self.project, project)
       result = cutReview.renderCut(ProjectContext(tools, roots, project), "main", 0, 30, 192)
       self.assertEqual(identitiesOfVideo(result["file"]), expected[:30])
+
+
+class GroupedJoinTests(CutTestCase):
+  """A cut of forty shots of three frames: more pieces than are joined straight, so they are joined through
+  groups."""
+
+  def setUp(self):
+    super().setUp()
+    build(self.project, [("V1", 3 * number, 3, "plain", f"{number}/30", "1") for number in range(40)], name="long")
+
+  def groupKeys(self):
+    """The key of each group the long cut is joined through as it stands, in order."""
+    renderer = cutRender.CutRenderer(self.fresh(), loadTimeline(self.project, "long"))
+    return renderer.groupKeys(renderer.stretchPieces(0, renderer.timeline.length), Profile(None, False, "final", True))[1]
+
+  def kept(self):
+    return [name.split("-")[0] for name in cached(self.project, "groups").get("whole-full-plain-final", [])]
+
+  def testWhereAGroupEndsIsDecidedByItsPiecesKeysAndAtTheLatestAfterSixtyFourPieces(self):
+    key = lambda number: f"{number:08x}" + "0" * 32
+    self.assertEqual(cutRender.groupsOf([key(number) for number in (5, 16, 3, 7, 4096, 1)]), [[0, 1], [2, 3, 4], [5]])
+    self.assertEqual(cutRender.groupsOf([key(1)] * 70), [list(range(64)), list(range(64, 70))])
+    # A piece taken out of the first group leaves the others' pieces, and so their keys, as they were.
+    before = [key(number) for number in (5, 9, 16, 3, 7, 32, 1, 2)]
+    grouped = lambda keys: [[keys[place] for place in group] for group in cutRender.groupsOf(keys)]
+    self.assertEqual((grouped(before)[1:], grouped(before[1:])[1:]), ([before[3:6], before[6:]],) * 2)
+
+  def testACutOfManyPiecesIsJoinedThroughGroupsWithEveryFrameOnItsTime(self):
+    keys = self.groupKeys()
+    result = self.render(name="long")
+    self.assertEqual((result["pieces"], result["piecesRendered"], result["groups"], result["groupsJoined"],
+      sorted(self.kept())), (40, 40, len(keys), len(keys), sorted(keys)))
+    self.assertEqual(identitiesOfVideo(result["file"]), [(1, number + k) for number in range(40) for k in range(3)])
+    times = sourceProbe.frameTimesOf(tools, result["file"], 0)
+    self.assertEqual([(timestamp - times.timestamps[0]) * times.timeBase for timestamp in times.timestamps],
+      [Fraction(frame, 30) for frame in range(120)])
+    again = self.render(name="long")
+    self.assertEqual((again["piecesRendered"], again["piecesFromCache"], again["groups"], again["groupsJoined"]),
+      (0, 40, len(keys), 0))
+
+  def testAnEditJoinsTheGroupsItTouchedAgainAndNoOther(self):
+    before = self.groupKeys()
+    self.render(name="long")
+    # Half a frame on, shot 21 shows the frames it showed, from another place in its clip: a piece of its own.
+    edit(self.project, lambda cut: edits.slipShot(cut, 21, None, Fraction(1, 60)), "long")
+    slipped = self.groupKeys()
+    result = self.render(name="long")
+    self.assertEqual((sum(was != now for was, now in zip(before, slipped)), len(slipped), result["piecesRendered"],
+      result["groupsJoined"]), (1, len(before), 1, 1))
+    self.assertEqual(identitiesOfVideo(result["file"]), [(1, number + k) for number in range(40) for k in range(3)])
+    # A shot taken out, the later ones closing the gap: no picture changes, so no piece is made, and only the
+    # groups whose pieces changed are joined.
+    edit(self.project, lambda cut: edits.removeShot(cut, 6, True, "track"), "long")
+    closed = self.groupKeys()
+    result = self.render(name="long")
+    self.assertEqual((result["piecesRendered"], result["groupsJoined"], result["frames"]),
+      (0, len(set(closed) - set(slipped)), 117))
+    self.assertLess(len(set(closed) - set(slipped)), 3)
+
+  def testAGroupOfTheCacheCutShortIsJoinedAgainFromItsPieces(self):
+    self.render(name="long")
+    folder = os.path.join(self.project, "cache", "groups", "whole-full-plain-final")
+    short = os.path.join(folder, cached(self.project, "groups")["whole-full-plain-final"][0])
+    with open(short, "r+b") as group:
+      group.truncate(os.path.getsize(short) // 2)
+    again = self.render(name="long")
+    self.assertEqual((again["piecesRendered"], again["groupsJoined"], again["cacheFilesThatFailedTheirProof"],
+      identitiesOfVideo(again["file"])), (0, 1, 1, [(1, number + k) for number in range(40) for k in range(3)]))
+
+  def testPruningKeepsTheGroupsTheCutIsJoinedThroughAsItStands(self):
+    self.render(name="long")
+    edit(self.project, lambda cut: edits.slipShot(cut, 21, None, Fraction(1, 60)), "long")
+    self.render(name="long")
+    now = self.groupKeys()
+    self.assertEqual(len(self.kept()), len(now) + 1)
+    cutReview.pruneCache(self.fresh())
+    self.assertEqual((sorted(self.kept()), self.render(name="long")["groupsJoined"]), (sorted(now), 0))
 
 
 class RenderFileTests(CutTestCase):
@@ -496,7 +574,7 @@ class KilledRenderTests(CutTestCase):
       "big")) if ".partial." not in name]), (True, True, []))
     result = self.render(name="big")
     self.assertEqual((halfMade(self.project), result["pieces"], result["piecesFromCache"],
-      result["piecesThatFailedTheirProof"]), ([], self.shotCount, len([name for name in finished
+      result["cacheFilesThatFailedTheirProof"]), ([], self.shotCount, len([name for name in finished
       if ".partial." not in name]), 0))
     self.assertEqual(identitiesOfVideo(result["file"], scaled=True), self.wanted)
 
@@ -693,7 +771,9 @@ class SoundCacheTests(unittest.TestCase):
     kept = os.path.join(self.project, "cache", "sound", "seen", cached(self.project, "sound")["seen"][0])
     with open(kept, "r+b") as sound:
       sound.truncate(os.path.getsize(kept) // 2)
-    self.assertEqual((soundOf(self.render()["file"]), self.sounds()), (first, {"seen": 1}))
+    again = self.render()
+    self.assertEqual((soundOf(again["file"]), self.sounds(), again["cacheFilesThatFailedTheirProof"],
+      self.render()["cacheFilesThatFailedTheirProof"]), (first, {"seen": 1}, 1, 0))
 
 
 class SoundPlacementTests(unittest.TestCase):

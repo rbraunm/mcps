@@ -2,12 +2,14 @@
 media cache. A run fails when the program exits with an error, when it reports anything at error level (ffmpeg
 exits 0 after decoding a damaged file), and when it stops making progress.
 
-Two kinds of error line are not failures, and both are a decoder's only. What a decoder says while an input is
-being opened is about the look ffmpeg takes at a file's first packets to find out what its streams are: a stream
-that starts between two keyframes makes it complain there, and the decode proper reads every packet again and
-answers for itself. And what a decoder says during a decode whose caller proves every frame it uses against the
-checksum the frame had when its clip was logged: a seek that lands on a keyframe whose first pictures lean on
-the group before it makes the decoder complain about pictures nobody asked for."""
+Two kinds of error line are not failures, and both are a decoder's only. What a decoder says while a source
+file is being opened is about the look ffmpeg takes at a file's first packets to find out what its streams are: a
+stream that starts between two keyframes makes it complain there, and the decode proper reads every packet again
+and answers for itself. And what a decoder says during a decode whose caller proves every frame it uses against
+the checksum the frame had when its clip was logged: a seek that lands on a keyframe whose first pictures lean on
+the group before it makes the decoder complain about pictures nobody asked for. A run that reads a file this
+server rendered gets neither: nothing in such a file may make a decoder complain, and where its packets are
+joined or counted no decode follows that would answer for them."""
 import ctypes
 import functools
 import json
@@ -38,6 +40,8 @@ describedOutput = re.compile(r"^\[info\] Output #[0-9]+, ")
 describedStream = re.compile(r"^\[info\] +Stream #[0-9]+:[0-9]+[^:\n]*: (?:Video|Audio): ([A-Za-z0-9_]+)")
 decodingStarts = "[info] Stream mapping:"
 writtenBy = re.compile(r"\A\[([A-Za-z0-9_]+) @ [0-9a-fA-F]+\] \Z")
+# What a run reads, which decides what its decoders may say without failing it.
+ownRender, sourceFile, provenFrames = "ownRender", "sourceFile", "provenFrames"
 shownErrorLines = 6
 stallSeconds = 120
 queryLimitedInformation = 0x1000
@@ -122,23 +126,24 @@ class MediaTools:
           f"{program} does not exist")
     if not os.path.isfile(self.labelFont):
       raise SettingError(f"the label font {self.labelFont} does not exist")
-    banner, _ = self.run(self.ffmpeg, ["-version"], False)
+    banner, _ = self.run(self.ffmpeg, ["-version"], ownRender)
     self.version = provenVersion(banner.decode("utf-8", errors="replace"), self.ffmpeg)
 
-  def runFFmpeg(self, arguments, framesProven=False):
+  def runFFmpeg(self, arguments, reads=sourceFile):
     """Returns (what ffmpeg wrote to its standard output, its report: the lines it wrote at information level and
-    above, those of showinfo and ashowinfo among them). framesProven: the caller proves every frame it uses by its
-    checksum, so what a decoder says during the decode is not a failure."""
-    return self.run(self.ffmpeg, ["-nostdin", "-nostats", *arguments], framesProven)
+    above, those of showinfo and ashowinfo among them). reads: sourceFile, where what a decoder says while the
+    file is opened is not a failure; provenFrames, where the caller proves every frame it uses by its logged
+    checksum, so nothing a decoder says is; ownRender for a file this server made, where everything is."""
+    return self.run(self.ffmpeg, ["-nostdin", "-nostats", *arguments], reads)
 
-  def runFFprobe(self, arguments):
-    return self.run(self.ffprobe, arguments, False)
+  def runFFprobe(self, arguments, reads=sourceFile):
+    return self.run(self.ffprobe, arguments, reads)
 
   def started(self, program, arguments, errorPipe):
     return subprocess.Popen([program, "-hide_banner", "-loglevel", "level+info", *arguments],
       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errorPipe, creationflags=subprocess.CREATE_NO_WINDOW)
 
-  def requireSound(self, program, process, watch, report, framesProven):
+  def requireSound(self, program, process, watch, report, reads):
     """Raises unless the run made progress to its end, exited 0 and reported no failure."""
     name = os.path.basename(program)
     if watch.stalled:
@@ -147,18 +152,18 @@ class MediaTools:
     if process.returncode != 0:
       lastLines = [line for line in report.strip().splitlines() if "[info] " not in line][-shownErrorLines:]
       raise MediaError(f"{name} exited with {process.returncode}: " + "\n".join(lastLines))
-    failures, _ = judgedErrors(report, framesProven)
+    failures, _ = judgedErrors(report, reads)
     if failures:
       raise MediaError(f"{name} reported {len(failures)} errors, so what it read cannot be trusted; the first: "
         + "\n".join(failures[:shownErrorLines]))
 
-  def run(self, program, arguments, framesProven):
+  def run(self, program, arguments, reads):
     """Returns (stdout bytes, stderr text)."""
     process = self.started(program, arguments, subprocess.PIPE)
     with StallWatch(process, self.stallLimit) as watch:
       output, errorBytes = process.communicate()
     report = errorBytes.decode("utf-8", errors="replace").replace("\r", "")
-    self.requireSound(program, process, watch, report, framesProven)
+    self.requireSound(program, process, watch, report, reads)
     return output, report
 
   def countFFmpegOutput(self, arguments):
@@ -173,7 +178,7 @@ class MediaTools:
         process.wait()
       errorFile.seek(0)
       self.requireSound(self.ffmpeg, process, watch,
-        errorFile.read().decode("utf-8", errors="replace").replace("\r", ""), False)
+        errorFile.read().decode("utf-8", errors="replace").replace("\r", ""), sourceFile)
     return byteCount
 
   @functools.cached_property
@@ -193,11 +198,12 @@ class MediaTools:
     return self.pixelFormats[name]
 
 
-def judgedErrors(report, framesProven):
-  """(the error lines of a report that are failures, those of a decoder that are not). A decoder's lines are told
-  from a demuxer's by name: the codec of a stream of an input, as the program describes the input, where no input's
-  format has that name (a bare H.264 stream is read by a demuxer named as its decoder is, and gets no allowance).
-  ffprobe never reaches the line after which decoding starts: nothing here has it decode."""
+def judgedErrors(report, reads):
+  """(the error lines of a report that are failures, those of a decoder that are not, by what the run reads). A
+  decoder's lines are told from a demuxer's by name: the codec of a stream of an input, as the program describes
+  the input, where no input's format has that name (a bare H.264 stream is read by a demuxer named as its decoder
+  is, and gets no allowance). ffprobe never reaches the line after which decoding starts: nothing here has it
+  decode."""
   lines = report.splitlines()
   formats, codecs, inInput = set(), set(), False
   for line in lines:
@@ -215,7 +221,8 @@ def judgedErrors(report, framesProven):
       decoding = True
     elif found := reportedError.match(line):
       writer = writtenBy.match(found.group(1))
-      if writer and writer.group(1) in decoders and found.group(2) and (framesProven or not decoding):
+      if writer and writer.group(1) in decoders and found.group(2) and (reads == provenFrames
+          or reads == sourceFile and not decoding):
         allowed.append(line)
       else:
         failures.append(line)
@@ -224,7 +231,7 @@ def judgedErrors(report, framesProven):
 
 def decoderComplaints(report):
   """What decoders said in the report of a run whose frames the caller proves, for the reason of a failed proof."""
-  _, allowed = judgedErrors(report, True)
+  _, allowed = judgedErrors(report, provenFrames)
   return ("; the decoder reported: " + "; ".join(dict.fromkeys(line.split("] ", 2)[-1] for line in allowed))) \
     if allowed else ""
 

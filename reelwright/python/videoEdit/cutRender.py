@@ -12,7 +12,11 @@ frame it puts out, before anything is done to its pixels, and each must be the c
 timeline's rule names (the frame on screen at in + k * speed / frameRate) had when its clip was logged.
 
 A file of the cache carries its own proof in its name: its key, its size and the start of its SHA-256. A file that
-no longer has the size its name states, or for a final render the content, is thrown away and made again."""
+no longer has the size its name states, or for a final render the content, is thrown away and made again.
+
+Joining costs ffmpeg a look into every file it joins, which for a piece at full size is the decoding of a frame. So
+a cut of many pieces is joined in two steps: its pieces into groups of about sixteen, kept in the cache like the
+pieces, and the groups into the cut. An edit then joins the group it touched again and no other."""
 import contextlib
 import dataclasses
 import functools
@@ -28,7 +32,7 @@ from fractions import Fraction
 
 from videoEdit import mediaCache, songMap, sourceColour, sourceProbe
 from videoEdit.exactTime import formatTime
-from videoEdit.mediaTools import MediaError, decoderComplaints
+from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, provenFrames
 from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder, partialMark, unfinished, whileHeldOpen
 from videoEdit.sourceFrames import displaySize
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
@@ -49,6 +53,12 @@ burnInLeft, burnInTop, burnInBorder = 8, 8, 4
 burnInAdvance = Fraction(1126, 2048)
 burnInGlyphHeight = Fraction(3, 4)
 proofDigits = 16
+proofsAtOnce = 8
+# A cut of fewer pieces is joined straight from them. In a longer one a group ends after a piece whose key is one
+# of every sixteenth, and at the latest after sixty-four pieces.
+smallestGroupedCut = 32
+groupEvery = 16
+largestGroup = 64
 keptFile = re.compile(r"\A([0-9a-f]{40})-([0-9]+)-([0-9a-f]{16})\.[a-z0-9]+\Z")
 profileFolder = re.compile(r"\A(whole|seen)-(full|[0-9]+)-(burned|plain)-(final|draft)\Z")
 
@@ -253,6 +263,18 @@ def listedPiece(path, frames, frameRate):
     + f"duration {microseconds // 1000000}.{microseconds % 1000000:06d}\n")
 
 
+def groupsOf(keys):
+  """The pieces of a cut in groups, each a list of places in the cut. Where a group ends is decided by the pieces'
+  own keys, not by their places, so a piece that comes, goes or changes moves the bounds of its own group and of
+  no other."""
+  groups = [[]]
+  for place, key in enumerate(keys):
+    groups[-1].append(place)
+    if int(key[:8], 16) % groupEvery == 0 or len(groups[-1]) == largestGroup:
+      groups.append([])
+  return [group for group in groups if group]
+
+
 def keyOf(described, tools):
   return hashlib.sha256(json.dumps({"compiler": compilerVersion, "ffmpeg": tools.version, **described},
     sort_keys=True).encode("ascii")).hexdigest()[:40]
@@ -293,18 +315,22 @@ def keep(folder, key, extension, make):
 
 def kept(folder, wanted, readWhole, make):
   """({key: path} of the wanted files of a folder of the cache, the keys made now, the keys whose kept file failed
-  its proof and was thrown away). make(keys) -> {key: path} makes the files the cache lacks."""
-  found, held, failed = keptIn(folder), {}, set()
-  for key in wanted:
-    for path in found.get(key, ()):
-      if holdsItsProof(path, readWhole):
-        held[key] = path
-        break
+  its proof and was thrown away). make(keys) -> {key: path} makes the files the cache lacks. The files are proven
+  several at a time: reading a whole cut's worth of them is what an unchanged final render mostly waits for."""
+  found = keptIn(folder)
+  candidates = [(key, path) for key in wanted for path in found.get(key, ())]
+  with ThreadPoolExecutor(max_workers=proofsAtOnce) as pool:
+    proven = list(pool.map(lambda candidate: holdsItsProof(candidate[1], readWhole), candidates))
+  held, failed = {}, set()
+  for (key, path), holds in zip(candidates, proven):
+    if holds:
+      held.setdefault(key, path)
+    else:
       with contextlib.suppress(FileNotFoundError):
         os.remove(path)
       failed.add(key)
   made = make([key for key in wanted if key not in held])
-  return {**held, **made}, set(made), failed
+  return {**held, **made}, set(made), failed - set(held)
 
 
 class CutRenderer:
@@ -312,7 +338,7 @@ class CutRenderer:
     self.context = context
     self.timeline = timeline
     self.tools = context.tools
-    self.readWhole = set()
+    self.pathsReadWhole = set()
 
   @functools.cached_property
   def labelFontContent(self):
@@ -345,7 +371,7 @@ class CutRenderer:
   def requireWhole(self, path, identity, what, remedy):
     """Reads a file whole, once per render, and stops unless it holds the content that was logged, whatever this
     machine remembers of the file."""
-    if path in self.readWhole:
+    if path in self.pathsReadWhole:
       return
     stamp = mediaCache.stampOf(path)
     sha256 = mediaCache.hashOf(path)
@@ -354,11 +380,20 @@ class CutRenderer:
         f"the file read whole for this render has {sha256}; {remedy}")
     if mediaCache.stampOf(path) != stamp:
       raise MediaError(f"{path} changed while it was being read")
-    self.readWhole.add(path)
+    self.pathsReadWhole.add(path)
+
+  def checkedSource(self, piece, profile):
+    """(library entry, path, frame times) of the clip a piece shows, checked against its log entry once per
+    render; for a profile that reads whole, by its whole content."""
+    name = piece.entry.activeTake.source
+    source = self.context.source(name)
+    path, frameTimes = self.context.verifiedSource(name)
+    if profile.readWhole:
+      self.requireWhole(path, source.measured.identity, name, logAgain)
+    return source, path, frameTimes
 
   def pieceCommand(self, piece, profile):
-    """(the ffmpeg arguments that make a piece in a given file, the check of that run's report). The piece's clip
-    is checked here against its log entry, once per render; for a profile that reads whole, by its whole content."""
+    """(the ffmpeg arguments that make a piece in a given file, the check of that run's report)."""
     timeline, size = self.timeline, renderSize(self.timeline, profile)
     colour = sourceColour.outputColour(*size)
     burnIn = burnInFilters(self.tools, timeline, size, piece.shot, piece.first) if profile.burnIn else []
@@ -368,11 +403,8 @@ class CutRenderer:
       graph = "[0:v]" + ",".join(ending) + "[v]"
       check = lambda report: None
     else:
-      take, speed, start = piece.entry.activeTake, piece.entry.speed, self.start(piece)
-      source = self.context.source(take.source)
-      path, frameTimes = self.context.verifiedSource(take.source)
-      if profile.readWhole:
-        self.requireWhole(path, source.measured.identity, take.source, logAgain)
+      speed, start = piece.entry.speed, self.start(piece)
+      source, path, frameTimes = self.checkedSource(piece, profile)
       video = source.measured.video
       wanted = [frameTimes.indexAt(start + k * speed / timeline.frameRate) for k in range(piece.frames)]
       seek = frameTimes.seekPoint(wanted[0])
@@ -406,7 +438,7 @@ class CutRenderer:
 
       def run(partial):
         # What a decoder says on the way to frames that are each proven by their logged checksum is no failure.
-        _, report = self.tools.runFFmpeg(command(partial), framesProven=True)
+        _, report = self.tools.runFFmpeg(command(partial), reads=provenFrames)
         check(report)
       return keep(folder, key, ".mp4", run)
 
@@ -416,6 +448,48 @@ class CutRenderer:
     files, made, failed = kept(folder, list(dict.fromkeys(keys)), profile.readWhole, make)
     return ([(piece, files[key]) for piece, key in zip(pieces, keys)], sum(key in made for key in keys),
       sum(key in failed for key in keys))
+
+  def groupKeys(self, pieces, profile):
+    """(the groups a cut of these pieces is joined through, each a list of places among the pieces, the key each
+    group's file is kept under): a group is its pieces' keys and lengths in order."""
+    keys = [self.pieceKey(piece, profile) for piece in pieces]
+    groups = groupsOf(keys)
+    return groups, [keyOf({"group": [(keys[place], pieces[place].frames) for place in group],
+      "rate": formatTime(self.timeline.frameRate)}, self.tools) for group in groups]
+
+  def cut(self, pieces, profile, output):
+    """Renders a stretch of the cut into a file: its pieces made or taken from the cache, joined, and laid over
+    the song where the project has one. Returns what was done: how many pieces were made now, how many groups the
+    cut was joined through and how many of those were joined now, how many files of the cache failed their proof
+    and were made again, and whether the cut has sound. The song's file and every source are checked before
+    anything is made."""
+    song = self.checkedSong(profile.readWhole)
+    for piece in pieces:
+      if piece.entry is not None:
+        self.checkedSource(piece, profile)
+    sound, soundFailed = (None, False) if song is None else self.soundFile(pieces[0].first, pieces[-1].end, song,
+      profile.readWhole)
+    done = lambda made, groups, joinedNow, failed: {"piecesRendered": made, "groups": groups, "groupsJoined": joinedNow,
+      "cacheFilesThatFailedTheirProof": failed + soundFailed, "hasSound": song is not None}
+    if len(pieces) < smallestGroupedCut:
+      rendered, made, failed = self.rendered(pieces, profile)
+      self.joined(rendered, output, sound)
+      return done(made, 0, 0, failed)
+    groups, groupKeys = self.groupKeys(pieces, profile)
+    folder = derivedFolder(self.context.folder, cacheFolderName, "groups", profile.folderName)
+    madeOfPieces = [0, 0]
+
+    def make(missing):
+      members = {key: group for group, key in zip(groups, groupKeys) if key in missing}
+      places = [place for group in members.values() for place in group]
+      rendered, madeOfPieces[0], madeOfPieces[1] = self.rendered([pieces[place] for place in places], profile)
+      fileAt = dict(zip(places, (pieceFile for _, pieceFile in rendered)))
+      return {key: keep(folder, key, ".mp4", lambda partial, group=group: self.joinInto(
+        [(pieces[place], fileAt[place]) for place in group], partial, None)) for key, group in members.items()}
+    files, joinedNow, failed = kept(folder, list(dict.fromkeys(groupKeys)), profile.readWhole, make)
+    self.joined([(Piece(pieces[group[0]].first, pieces[group[-1]].end, None), files[key])
+      for group, key in zip(groups, groupKeys)], output, sound)
+    return done(madeOfPieces[0], len(groups), sum(key in joinedNow for key in groupKeys), madeOfPieces[1] + len(failed))
 
   def songSample(self, frame, sampleRate):
     """The sample of the song, counted from its first, that plays as a frame of the timeline starts."""
@@ -453,25 +527,30 @@ class CutRenderer:
       "chain": self.soundFilter(first, end, song), "encoding": soundEncoding}}, self.tools)
 
   def soundFile(self, first, end, checkedSong, readWhole):
-    """The song's sound for a stretch as a file of the cache, encoded once: its name is the hash of everything that
-    decides its samples. Encoding the sound of a whole song takes longer than joining the picture, and no edit of
-    the shots changes it."""
+    """(the song's sound for a stretch as a file of the cache, whether the file the cache held failed its proof and
+    was made again). The sound is encoded once: its name is the hash of everything that decides its samples.
+    Encoding the sound of a whole song takes longer than joining the picture, and no edit of the shots changes
+    it."""
     song, songPath = checkedSong
     stream, chain = song.measured.audio.stream, self.soundFilter(first, end, song)
     key = self.soundKey(first, end, song)
     folder = derivedFolder(self.context.folder, cacheFolderName, "sound", "whole" if readWhole else "seen")
     encode = lambda partial: self.tools.runFFmpeg(["-i", songPath, "-filter_complex", f"[0:{stream}]{chain}[a]",
       "-map", "[a]", *soundEncoding, "-y", partial])
-    files, _, _ = kept(folder, [key], readWhole, lambda missing: {key: keep(folder, key, ".m4a", encode)
+    files, _, failed = kept(folder, [key], readWhole, lambda missing: {key: keep(folder, key, ".m4a", encode)
       for key in missing})
-    return files[key]
+    return files[key], key in failed
 
   def joined(self, rendered, output, sound):
-    """Joins rendered pieces into one file without re-encoding them, over a file of sound when one is given, and
-    returns the file's frame times: as many frames as the pieces hold, each at its own time of the timeline's
-    rate."""
+    """Joins rendered pieces, or groups of them, into one file without re-encoding them, over a file of sound when
+    one is given, and returns the file's frame times: as many frames as the pieces hold, each at its own time of
+    the timeline's rate. The file appears under its name only once that is proven."""
+    with unfinished(output) as partial:
+      return self.joinInto(rendered, partial, sound)
+
+  def joinInto(self, rendered, partial, sound):
     frames = sum(piece.frames for piece, _ in rendered)
-    with tempfile.TemporaryDirectory() as listFolder, unfinished(output) as partial:
+    with tempfile.TemporaryDirectory() as listFolder:
       listing = os.path.join(listFolder, "pieces.txt")
       with open(listing, "w", encoding="utf-8", newline="\n") as listFile:
         for piece, pieceFile in rendered:
@@ -485,19 +564,24 @@ class CutRenderer:
       if sound is not None:
         arguments += ["-i", sound, "-map", "0:v", "-map", "1:a"]
       self.tools.runFFmpeg([*arguments, "-c", "copy", "-bsf:v",
-        f"setts=pts=round(PTS/{ticks})*{ticks}:dts=(N-{reorderedFrames})*{ticks}", "-y", partial])
+        f"setts=pts=round(PTS/{ticks})*{ticks}:dts=(N-{reorderedFrames})*{ticks}", "-y", partial], reads=ownRender)
       frameTimes, packets = sourceProbe.renderedFrameTimes(self.tools, partial)
       if frameTimes.count != frames:
         raise MediaError(f"the joined pieces hold {frameTimes.count} frames where {frames} were rendered")
       frameTime = 1 / (self.timeline.frameRate * frameTimes.timeBase)
+      if frameTime.denominator != 1:
+        raise MediaError(f"the joined pieces count time in ticks of {formatTime(frameTimes.timeBase)} seconds, which a "
+          f"frame at {formatTime(self.timeline.frameRate)} a second is no whole number of")
+      # In whole ticks from here: a cut of ten minutes holds tens of thousands of packets.
+      ticksAFrame, firstDecoded, firstShown = frameTime.numerator, packets[0][1], frameTimes.timestamps[0]
       for number, (shown, decoded) in enumerate(packets):
-        if decoded != packets[0][1] + number * frameTime or decoded > shown:
+        if decoded != firstDecoded + number * ticksAFrame or decoded > shown:
           raise MediaError(f"packet {number} of the joined pieces is to be decoded at tick {decoded} and shown at "
-            f"{shown}, where decoding times rise by {frameTime} from {packets[0][1]} and none is after its frame's time")
+            f"{shown}, where decoding times rise by {ticksAFrame} from {firstDecoded} and none is after its frame's time")
       for number, timestamp in enumerate(frameTimes.timestamps):
-        time = (timestamp - frameTimes.timestamps[0]) * frameTimes.timeBase
-        if time != number / self.timeline.frameRate:
-          raise MediaError(f"frame {number} of the joined pieces is at {formatTime(time)} seconds where "
+        if timestamp != firstShown + number * ticksAFrame:
+          raise MediaError(f"frame {number} of the joined pieces is at "
+            f"{formatTime((timestamp - firstShown) * frameTimes.timeBase)} seconds where "
             f"{formatTime(number / self.timeline.frameRate)} is its time at {formatTime(self.timeline.frameRate)} frames "
             "a second")
     return frameTimes
@@ -518,25 +602,30 @@ def checkShownFrames(report, frameTimes, wanted, piece):
 def usedByTimelines(context):
   """{folder of the cache: the keys of its files that a render of a whole timeline of the project, as the
   timelines stand, is joined from}, for every folder the cache has; a folder's name says how its files were
-  made. A shot that cannot be rendered as it stands has no piece."""
-  pieces, sound = (derivedFolder(context.folder, cacheFolderName, kind) for kind in ("pieces", "sound"))
-  pieceFolders = [(os.path.join(pieces, name), Profile.ofFolder(name)) for name in sorted(os.listdir(pieces))]
-  soundFolders = [os.path.join(sound, name) for name in sorted(os.listdir(sound))]
-  used = {folder: set() for folder in [folder for folder, _ in pieceFolders] + soundFolders}
+  made. A shot that cannot be rendered as it stands has no piece, and a cut that holds one no groups."""
+  folders = {}
+  for kind in ("pieces", "groups", "sound"):
+    holder = derivedFolder(context.folder, cacheFolderName, kind)
+    folders[kind] = [(os.path.join(holder, name), Profile.ofFolder(name)) for name in sorted(os.listdir(holder))]
+  used = {folder: set() for found in folders.values() for folder, _ in found}
+  song = context.song()
   for name in timelineNames(context.folder):
     timeline = loadTimeline(context.folder, name)
     if timeline.length == 0:
       continue
     renderer = CutRenderer(context, timeline)
-    for piece in renderer.stretchPieces(0, timeline.length):
-      for folder, profile in pieceFolders:
-        if profile is not None and (profile.width is None or isRenderWidth(timeline, profile.width)):
-          with contextlib.suppress(ProjectError):
-            used[folder].add(renderer.pieceKey(piece, profile))
-    song = context.song()
-    if song is not None:
-      for folder in soundFolders:
-        used[folder].add(renderer.soundKey(0, timeline.length, song))
+    pieces = renderer.stretchPieces(0, timeline.length)
+    fits = lambda profile: profile is not None and (profile.width is None or isRenderWidth(timeline, profile.width))
+    for folder, profile in folders["pieces"]:
+      for piece in pieces if fits(profile) else ():
+        with contextlib.suppress(ProjectError):
+          used[folder].add(renderer.pieceKey(piece, profile))
+    for folder, profile in folders["groups"]:
+      if fits(profile) and len(pieces) >= smallestGroupedCut:
+        with contextlib.suppress(ProjectError):
+          used[folder].update(renderer.groupKeys(pieces, profile)[1])
+    for folder, _ in folders["sound"] if song is not None else ():
+      used[folder].add(renderer.soundKey(0, timeline.length, song))
   return used
 
 

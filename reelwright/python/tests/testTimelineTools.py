@@ -203,7 +203,8 @@ class EveryToolTests(TimelineToolTestCase):
       looks["cutContactSheet"]["shotsFollowing"]), (36, [{"row": 0, "frame": 10, "from": 1, "to": None},
       {"row": 1, "frame": 15, "from": None, "to": 6}, {"row": 2, "frame": 20, "from": 6, "to": 4}], 4, 30, 0))
     rendered = {"firstFrame": 0, "lastFrame": 79, "frames": 80, "seconds": "8/3", "pieces": 8, "piecesRendered": 8,
-      "piecesFromCache": 0, "piecesThatFailedTheirProof": 0, "hasSound": True, "shots": [1, 6, 4, 2, 3],
+      "piecesFromCache": 0, "groups": 0, "groupsJoined": 0, "cacheFilesThatFailedTheirProof": 0, "hasSound": True,
+      "shots": [1, 6, 4, 2, 3],
       "framesWithoutAShot": 16}
     renders = os.path.join(self.project, "renders", "main")
     self.assertEqual((looks["previewCut"], looks["renderCut"]), (

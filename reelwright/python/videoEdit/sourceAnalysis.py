@@ -15,7 +15,7 @@ from fractions import Fraction
 
 from videoEdit import sourceColour
 from videoEdit.exactTime import formatTime
-from videoEdit.mediaTools import MediaError, decoderComplaints
+from videoEdit.mediaTools import MediaError, decoderComplaints, provenFrames
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import Analysis, FrameRun, ShotChange, Spike, changeSource, verifiedSource
 from videoEdit.sourceProbe import shownFrames
@@ -58,7 +58,7 @@ def measuredSeries(tools, path, video, frameTimes, blackLevel):
       f"[even]select='not(mod(n,2))',scdet=threshold=0,metadata=mode=print:file='{targets[1]}'[evenOut]",
       f"[odd]select='mod(n,2)',scdet=threshold=0,metadata=mode=print:file='{targets[2]}'[oddOut]"])
     _, report = tools.runFFmpeg(["-copyts", "-i", path, "-filter_complex", graph, "-map", "[everyOut]", "-f", "null",
-      "-", "-map", "[evenOut]", "-f", "null", "-", "-map", "[oddOut]", "-f", "null", "-"], framesProven=True)
+      "-", "-map", "[evenOut]", "-f", "null", "-", "-map", "[oddOut]", "-f", "null", "-"], reads=provenFrames)
     every, even, odd = (printedMetadata(file) for file in files)
   timestamps = frameTimes.timestamps
   if [(timestamp, checksum) for _, _, timestamp, checksum in shownFrames(report)] != list(zip(timestamps,
