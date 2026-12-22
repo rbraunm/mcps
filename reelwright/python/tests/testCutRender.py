@@ -42,6 +42,17 @@ def halfMade(project):
     for folder, _, fileNames in os.walk(os.path.join(project, name)) for fileName in fileNames if ".partial." in fileName)
 
 
+def stopRendersIn(project):
+  """Stops every ffmpeg that is working in a project's folder. taskkill finds the processes under the one it is
+  given at one moment and stops those; an ffmpeg the render started in its last moment is not always among them,
+  and would go on to write its piece after the test has moved on."""
+  listed = ("Get-CimInstance Win32_Process -Filter \"Name='ffmpeg.exe'\" | Where-Object { $_.CommandLine -like '*"
+    + os.path.basename(project) + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }")
+  while subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", listed], capture_output=True,
+      text=True).stdout.strip():
+    time.sleep(0.2)
+
+
 class CutTestCase(unittest.TestCase):
   def setUp(self):
     self.holder, self.context = loggedProject(roots, **sources)
@@ -571,6 +582,7 @@ class KilledRenderTests(CutTestCase):
       subprocess.run(["taskkill", "/F", "/T", "/PID", str(child.pid)], capture_output=True)
       child.wait()
       child.stdout.close()
+      stopRendersIn(self.project)
     left = halfMade(self.project)
     finished = cached(self.project)["whole-full-plain-final"]
     self.assertEqual((stillRendering, len(left) > 0, [name for name in os.listdir(os.path.join(self.project, "renders",
