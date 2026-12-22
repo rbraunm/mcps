@@ -214,12 +214,14 @@ def knownFrameTimes(tools, path, sha256, stream):
 
 
 def renderedFrameTimes(tools, path):
-  """The frame times of a file this server rendered, from its packets alone: every packet of such a file becomes a
-  frame, so nothing needs decoding, and nothing of it is kept in the media cache."""
+  """(the frame times of a file this server rendered, the (presentation, decoding) time of each of its packets as
+  they lie in the file), from its packets alone: every packet of such a file becomes a frame, so nothing needs
+  decoding, and nothing of it is kept in the media cache."""
   output, _ = tools.runFFprobe(["-select_streams", "v:0", "-show_entries",
     "stream=time_base,r_frame_rate:format=start_time:packet=pts,dts,duration,flags", "-of", "json", path])
   report = json.loads(output)
-  return frameTimesFrom(path, report, sorted(packet["pts"] for packet in report["packets"]))
+  packets = [(packet["pts"], packet["dts"]) for packet in report["packets"]]
+  return frameTimesFrom(path, report, sorted(shown for shown, _ in packets)), packets
 
 
 def measureVideo(tools, path, stream, sha256):

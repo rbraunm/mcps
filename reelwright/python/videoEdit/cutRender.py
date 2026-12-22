@@ -29,10 +29,15 @@ from videoEdit.sourceFrames import displaySize
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 
 compilerVersion = 3
+# Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
+# does not.
 parallelRenders = 4
+parallelDraftRenders = 8
 finalEncoding = ("-c:v", "libx264", "-preset", "medium", "-crf", "16")
 draftEncoding = ("-c:v", "libx264", "-preset", "veryfast", "-crf", "24")
 soundEncoding = ("-c:a", "aac", "-b:a", "256k")
+# How many frames later than on screen x264, as set here, may put a frame into the file.
+reorderedFrames = 2
 shownFrame = re.compile(
   r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] n:\s*([0-9]+) pts:\s*(-?[0-9]+) .*? checksum:([0-9A-F]+) ")
 
@@ -170,7 +175,7 @@ class CutRenderer:
     self.timeline = timeline
     self.tools = context.tools
     self.cache = derivedFolder(context.folder, "cache", "pieces")
-    self.checkedSources = {}
+    self.readWhole = set()
 
   @functools.cached_property
   def labelFontContent(self):
@@ -185,16 +190,23 @@ class CutRenderer:
     source = self.context.source(take.source)
     start = self.context.requireFits(self.timeline, entry, take)
     path, frameTimes = self.context.verifiedSource(take.source)
-    if fullHash and take.source not in self.checkedSources:
-      stamp = mediaCache.stampOf(path)
-      sha256 = mediaCache.hashOf(path)
-      if sha256 != source.measured.identity.sha256:
-        raise ProjectError(f"{path} does not hold what was logged as {take.source}: that had the SHA-256 "
-          f"{source.measured.identity.sha256}, and the file read whole for this render has {sha256}; {logAgain}")
-      if mediaCache.stampOf(path) != stamp:
-        raise MediaError(f"{path} changed while it was being read")
-      self.checkedSources[take.source] = True
+    if fullHash:
+      self.requireWhole(path, source.measured.identity, take.source, logAgain)
     return source, path, frameTimes, start + (piece.first - entry.start) * entry.speed / self.timeline.frameRate
+
+  def requireWhole(self, path, identity, what, remedy):
+    """Reads a file whole, once per render, and stops unless it holds the content that was logged, whatever this
+    machine remembers of the file."""
+    if path in self.readWhole:
+      return
+    stamp = mediaCache.stampOf(path)
+    sha256 = mediaCache.hashOf(path)
+    if sha256 != identity.sha256:
+      raise ProjectError(f"{path} does not hold what was logged as {what}: that had the SHA-256 {identity.sha256}, and "
+        f"the file read whole for this render has {sha256}; {remedy}")
+    if mediaCache.stampOf(path) != stamp:
+      raise MediaError(f"{path} changed while it was being read")
+    self.readWhole.add(path)
 
   def pieceFile(self, piece, profile, fullHash):
     """(cache file, the command that makes it in a given file or None when it is there, check of the command's
@@ -260,7 +272,8 @@ class CutRenderer:
         if check is not None:
           check(report)
 
-    with ThreadPoolExecutor(max_workers=parallelRenders) as pool:
+    workers = parallelDraftRenders if profile.encoding == draftEncoding else parallelRenders
+    with ThreadPoolExecutor(max_workers=workers) as pool:
       list(pool.map(make, missing))
     return ([(piece, target) for piece, (target, _, _) in zip(pieces, planned)],
       sum(command is not None for _, command, _ in planned))
@@ -284,7 +297,26 @@ class CutRenderer:
     return (f"asetpts=N/SR/TB,atrim=start_sample={taken[0]}:end_sample={taken[1]},asetpts=N/SR/TB,"
       f"adelay=delays={max(-start, 0)}S:all=1,apad=whole_len={stop - start}")
 
-  def joined(self, rendered, output, withSound):
+  def soundFile(self, first, end, song, fullHash):
+    """The song's sound for a stretch as a file of the cache, encoded once: its name is the hash of everything that
+    decides its samples. Encoding the sound of a whole song takes longer than joining the picture, and no edit of
+    the shots changes it."""
+    songPath = self.context.roots.resolve(self.context.folder, song.file)
+    requireAsLogged(self.tools, songPath, song.measured.identity, "the song", songMap.putBack)
+    if fullHash:
+      self.requireWhole(songPath, song.measured.identity, "the song", songMap.putBack)
+    stream, chain = song.measured.audio.stream, self.soundFilter(first, end, song)
+    key = hashlib.sha256(json.dumps({"compiler": compilerVersion, "ffmpeg": self.tools.version, "sound": {
+      "song": song.measured.identity.sha256, "readWhole": fullHash, "stream": stream, "chain": chain,
+      "encoding": soundEncoding}}, sort_keys=True).encode("ascii")).hexdigest()[:40]
+    target = os.path.join(derivedFolder(self.context.folder, "cache", "sound"), f"{key}.m4a")
+    if not os.path.exists(target):
+      with unfinished(target) as partial:
+        self.tools.runFFmpeg(["-i", songPath, "-filter_complex", f"[0:{stream}]{chain}[a]", "-map", "[a]",
+          *soundEncoding, "-y", partial])
+    return target
+
+  def joined(self, rendered, output, withSound, fullHash=False):
     """Joins rendered pieces into one file without re-encoding them, the song under them when asked, and returns
     the file's frame times: as many frames as the pieces hold, each at its own time of the timeline's rate."""
     frames = sum(piece.frames for piece, _ in rendered)
@@ -293,23 +325,26 @@ class CutRenderer:
       with open(listing, "w", encoding="utf-8", newline="\n") as listFile:
         for piece, pieceFile in rendered:
           listFile.write(listedPiece(pieceFile, piece.frames, self.timeline.frameRate))
-      # The list gives each piece its place to the microsecond; setts then puts every frame on its exact tick.
+      # The list gives each piece its place to the microsecond; setts then puts every frame on its exact tick. Each
+      # piece counts its decoding times from its own start, and a piece too short for reordered frames starts them
+      # later than one that has them, so across a join they would not rise; they are counted anew through the
+      # whole cut, as an encoder of the whole cut would.
       ticks = timescale(self.timeline.frameRate) / self.timeline.frameRate
-      arguments = ["-f", "concat", "-safe", "0", "-i", listing, "-bsf:v",
-        f"setts=pts=round(PTS/{ticks})*{ticks}:dts=round(DTS/{ticks})*{ticks}"]
+      arguments = ["-f", "concat", "-safe", "0", "-i", listing]
       song = self.context.song() if withSound else None
-      if song is None:
-        arguments += ["-c", "copy"]
-      else:
-        songPath = self.context.roots.resolve(self.context.folder, song.file)
-        requireAsLogged(self.tools, songPath, song.measured.identity, "the song", songMap.putBack)
-        chain = self.soundFilter(rendered[0][0].first, rendered[-1][0].end, song)
-        arguments += ["-i", songPath, "-filter_complex", f"[1:{song.measured.audio.stream}]{chain}[a]", "-map", "0:v",
-          "-map", "[a]", "-c:v", "copy", *soundEncoding]
-      self.tools.runFFmpeg([*arguments, "-y", partial])
-      frameTimes = sourceProbe.renderedFrameTimes(self.tools, partial)
+      if song is not None:
+        arguments += ["-i", self.soundFile(rendered[0][0].first, rendered[-1][0].end, song, fullHash), "-map", "0:v",
+          "-map", "1:a"]
+      self.tools.runFFmpeg([*arguments, "-c", "copy", "-bsf:v",
+        f"setts=pts=round(PTS/{ticks})*{ticks}:dts=(N-{reorderedFrames})*{ticks}", "-y", partial])
+      frameTimes, packets = sourceProbe.renderedFrameTimes(self.tools, partial)
       if frameTimes.count != frames:
         raise MediaError(f"the joined pieces hold {frameTimes.count} frames where {frames} were rendered")
+      frameTime = 1 / (self.timeline.frameRate * frameTimes.timeBase)
+      for number, (shown, decoded) in enumerate(packets):
+        if decoded != packets[0][1] + number * frameTime or decoded > shown:
+          raise MediaError(f"packet {number} of the joined pieces is to be decoded at tick {decoded} and shown at "
+            f"{shown}, where decoding times rise by {frameTime} from {packets[0][1]} and none is after its frame's time")
       for number, timestamp in enumerate(frameTimes.timestamps):
         time = (timestamp - frameTimes.timestamps[0]) * frameTimes.timeBase
         if time != number / self.timeline.frameRate:

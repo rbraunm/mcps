@@ -32,11 +32,7 @@ def cutFrame(timeline, time, frame):
 def stretch(timeline, first, end):
   """(first, end) of a stretch of the cut, the whole cut where neither is given."""
   requireShots(timeline)
-  first, end = 0 if first is None else first, timeline.length if end is None else end
-  if not 0 <= first < end <= timeline.length:
-    raise ProjectError(f"frames {first} to {end - 1} are not a stretch of the cut, which has frames 0 to "
-      f"{timeline.length - 1}")
-  return first, end
+  return timeline.stretch(first, end)
 
 
 def shotLabel(shot):
@@ -176,7 +172,7 @@ def renderCut(context, name, first, end, previewWidth):
   whole = (first, end) == (0, timeline.length)
   fileName = name + (".preview" if isPreview else "") + ("" if whole else f".{first}-{end - 1}") + ".mp4"
   output = os.path.join(derivedFolder(context.folder, "renders"), fileName)
-  renderer.joined(rendered, output, True)
+  renderer.joined(rendered, output, True, fullHash=not isPreview)
   size = renderSize(timeline, profile)
   return {"file": output, "firstFrame": first, "lastFrame": end - 1, "frames": end - first,
     "seconds": formatTime(timeline.timeOf(end - first)), "width": size[0], "height": size[1], "pieces": len(rendered),

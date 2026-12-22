@@ -110,20 +110,26 @@ def inRows(count, columns):
 def writePicture(tools, tiles, cells, picture):
   """Writes the tiles as one picture, each in its (column, row) cell, and returns (cell width, cell height). Each
   clip is one input decoded once from its earliest tile on; select hands each wanted frame, found by its timestamp,
-  to that tile's own chain. The picture appears under its name only once its frames are proven."""
+  to the chain of each tile that shows it. The picture appears under its name only once its frames are proven."""
   clips = list(dict.fromkeys(tile.clip for tile in tiles))
   cellWidth = max(tile.size[0] for tile in tiles)
   cellHeight = max(tile.size[1] + len(tile.labels) * labelLineHeight for tile in tiles)
   arguments = ["-copyts"]
   chains = []
   for inputNumber, clip in enumerate(clips):
-    wanted = [(number, tile) for number, tile in enumerate(tiles) if tile.clip is clip]
-    seek = clip.frameTimes.seekPoint(min(tile.index for _, tile in wanted))
+    # The tiles that show each wanted frame of the clip: a frame may stand in several tiles of one picture.
+    wanted = {}
+    for number, tile in enumerate(tiles):
+      if tile.clip is clip:
+        wanted.setdefault(tile.index, []).append(number)
+    seek = clip.frameTimes.seekPoint(min(wanted))
     arguments += ([] if seek is None else ["-ss", f"{float(seek):.6f}"]) + ["-i", clip.path]
-    choice = summed([f"{place + 1}*eq(pts,{clip.frameTimes.timestamps[tile.index]})"
-      for place, (_, tile) in enumerate(wanted)])
-    chains.append(f"[{inputNumber}:{clip.stream}]select=n={len(wanted)}:e='{choice}'"
-      + "".join(f"[frame{number}]" for number, _ in wanted))
+    choice = summed([f"{place + 1}*eq(pts,{clip.frameTimes.timestamps[index]})" for place, index in enumerate(wanted)])
+    picked = {index: f"[frame{numbers[0]}]" if len(numbers) == 1 else f"[clip{inputNumber}frame{index}]"
+      for index, numbers in wanted.items()}
+    chains.append(f"[{inputNumber}:{clip.stream}]select=n={len(wanted)}:e='{choice}'" + "".join(picked.values()))
+    chains += [f"{picked[index]}split={len(numbers)}" + "".join(f"[frame{number}]" for number in numbers)
+      for index, numbers in wanted.items() if len(numbers) > 1]
   for number, tile in enumerate(tiles):
     # setpts puts every picked frame at time zero, where xstack can line them up whatever their place in the clip.
     filters = ["showinfo", "setpts=0", sourceColour.stated(tile.clip.colour), f"scale={tile.size[0]}:{tile.size[1]}",

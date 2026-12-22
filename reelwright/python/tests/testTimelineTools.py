@@ -11,6 +11,9 @@ from syntheticMedia import (identitiesOfVideo, identityOfPicture, loggedProject,
   roots, soundOf, tools, writeWave)
 from testServer import ServerTestCase
 from videoEdit import songMap, sourceLibrary
+from videoEdit import timelineEdits as edits
+from videoEdit.projectContext import ProjectContext
+from videoEdit.timelineModel import createTimeline
 
 sources = {"plain": "plain.mp4", "late": "late.mkv", "ntsc": "ntsc.mp4", "tone": "tone.wav", "still": "still.png"}
 black = (0, 0)
@@ -151,15 +154,17 @@ class EveryToolTests(TimelineToolTestCase):
     self.assertEqual(looks["listTimelines"], [{"timeline": name, **summary, "tracks": ["V1"], "shots": 5}
       for name in ("alternate", "main")])
     listed = lambda number, first, length, time, songTime, source, sourceIn, frames, active="a": {"shot": number,
-      "firstFrame": first, "lastFrame": first + length - 1, "frames": length, "time": time, "songTime": songTime,
-      "speed": "1", "active": active, "source": source, "takes": [take(source, sourceIn, active)],
+      "track": "V1", "firstFrame": first, "lastFrame": first + length - 1, "frames": length, "time": time,
+      "songTime": songTime, "speed": "1", "active": active, "source": source, "takes": [take(source, sourceIn, active)],
       "shows": {"sourceIn": sourceIn, "sourceFrames": frames}}
-    self.assertEqual(looks["listShots"], {"timeline": "main", **summary, "tracks": [{"name": "V1", "shots": [
+    self.assertEqual(looks["listShots"], {"timeline": "main", **summary, "tracks": ["V1"], "shots": [
       listed(1, 0, 10, "0", "0.5", "plain", "0.5", [15, 24]), listed(6, 15, 5, "0.5", "1", "plain", "0.4", [12, 16]),
       listed(4, 20, 10, "2/3", "7/6", "plain", "2", [60, 69]), listed(2, 36, 15, "1.2", "1.7", "plain", "1", [30, 44], "b"),
-      listed(3, 56, 24, "28/15", "71/30", "ntsc", "0.5", [14, 37])]}]})
+      listed(3, 56, 24, "28/15", "71/30", "ntsc", "0.5", [14, 37])], "shotsFollowing": 0, "nextFirstFrame": None})
 
     checked = looks["checkTimeline"]
+    self.assertEqual((checked["firstFrame"], checked["lastFrame"], checked["cutsFollowing"], checked["nextFirstFrame"]),
+      (0, 79, 0, None))
     self.assertEqual((checked["frames"], checked["gaps"], checked["hidden"], checked["sourceProblems"],
       checked["mediaProblems"], checked["reuse"], checked["shotLengths"], checked["conform"]), (80,
       [{"firstFrame": 10, "lastFrame": 14, "frames": 5}, {"firstFrame": 30, "lastFrame": 35, "frames": 6},
@@ -211,7 +216,7 @@ class EveryToolTests(TimelineToolTestCase):
     # Frame 105 plays the song's fourth second, which is the clip's first frame.
     self.assertEqual(placed, {"timeline": "main", "frames": 115, "shot": 8, **nothing, "added": [{"shot": 8, "track": "V1",
       "start": 105, "length": 10, "speed": "1", "active": "a", "source": "sung", "takes": [take("sung", None, synced=True)]}]})
-    self.assertEqual(listed["tracks"][0]["shots"][-1]["shows"], {"sourceIn": "0", "sourceFrames": [0, 7]})
+    self.assertEqual(listed["shots"][-1]["shows"], {"sourceIn": "0", "sourceFrames": [0, 7]})
     self.assertEqual((grabbed["shot"], identityOfPicture(grabbed["file"])), (8, (20, 4)))
 
 
@@ -308,6 +313,40 @@ class RefusalTests(TimelineToolTestCase):
     self.assertEqual((after, os.listdir(os.path.dirname(self.timelineFile))), (before, ["main.json"]))
     self.assertEqual(json.loads(before)["nextShot"], 3)
 
+  def testALongCutIsListedAndCheckedAStretchAtATime(self):
+    # Seventy shots of two frames on V1, and on V2 a shot of four frames from frame 118, where V1's sixtieth starts.
+    def long(cut):
+      for track in ("V1", "V2"):
+        edits.addTrack(cut, track)
+      for number in range(70):
+        edits.placeShot(cut, "V1", 2 * number, 2, edits.newTake("a", "plain", Fraction(number, 30), False), Fraction(1),
+          "place", "track")
+      return edits.placeShot(cut, "V2", 118, 4, edits.newTake("a", "late", Fraction(0), False), Fraction(1), "place", "track")
+    createTimeline(self.project, "main", Fraction(30), 192, 108, 0)
+    ProjectContext(tools, roots, self.project).editTimeline("main", long)
+
+    async def work(session):
+      call = self.caller(session)
+      listed = [await call("listShots")]
+      listed.append(await call("listShots", firstFrame=listed[0]["nextFirstFrame"]))
+      checked = [await call("checkTimeline")]
+      checked.append(await call("checkTimeline", firstFrame=checked[0]["nextFirstFrame"]))
+      return listed, checked, await call("listShots", firstFrame=10, lastFrame=13), await call("checkTimeline",
+        firstFrame=10, lastFrame=13)
+    listed, checked, some, part = self.withServer(work)
+    # Shots that start on one frame stay on one page: the first page stops before the two that start at frame 118.
+    self.assertEqual([([(found["shot"], found["track"], found["firstFrame"]) for found in page["shots"]],
+      page["shotsFollowing"], page["nextFirstFrame"]) for page in listed], [
+      ([(number + 1, "V1", 2 * number) for number in range(59)], 12, 118),
+      ([(60, "V1", 118), (71, "V2", 118)] + [(number + 1, "V1", 2 * number) for number in range(60, 70)], 0, None)])
+    # Under the shot on V2 the cut at frame 120 is not seen: 68 cuts, of which the sixtieth is at frame 122.
+    self.assertEqual([([cut["frame"] for cut in page["cuts"]], page["firstFrame"], page["lastFrame"], page["cutsFollowing"],
+      page["nextFirstFrame"]) for page in checked], [
+      ([2 * number for number in range(1, 60)] + [122], 0, 123, 8, 124),
+      ([2 * number for number in range(62, 70)], 124, 139, 0, None)])
+    self.assertEqual(([found["shot"] for found in some["shots"]], [cut["frame"] for cut in part["cuts"]],
+      part["shotLengths"]["longest"]["shots"]), ([6, 7], [10, 12], [6, 7]))
+
   def testEditsOfOneTimelineSentTogetherAreAllKept(self):
     async def work(session):
       call = self.caller(session)
@@ -324,7 +363,7 @@ class RefusalTests(TimelineToolTestCase):
       return placed, await call("listShots")
     placed, listed = self.withServer(work)
     self.assertEqual(sorted(result["shot"] for result in placed.values()), list(range(1, 13)))
-    shots = listed["tracks"][0]["shots"]
+    shots = listed["shots"]
     self.assertEqual([(found["firstFrame"], found["takes"][0]["sourceIn"]) for found in shots],
       [(6 * number, f"{number / 10:g}") for number in range(12)])
     self.assertEqual({found["firstFrame"]: found["shot"] for found in shots},

@@ -71,6 +71,11 @@ class FrameRuleTests(CutTestCase):
       [Fraction(frame, 24) for frame in range(152)])
     self.assertEqual(identitiesOfVideo(result["file"]), [(1, number % 30 + 5 * k // 4)
       for number, length in enumerate(lengths) for k in range(length)])
+    # A piece of one or two frames has no reordered frames and one of seven has: their own decoding times would not
+    # rise across the join, and are counted anew through the cut, two frames ahead of the first frame's time.
+    _, packets = sourceProbe.renderedFrameTimes(tools, result["file"])
+    self.assertEqual([decoded for _, decoded in packets], [1000 * (number - 2) for number in range(152)])
+    self.assertEqual(sorted(shown for shown, _ in packets), [1000 * number for number in range(152)])
 
   def testAnNTSCTimelineKeepsItsExactRate(self):
     with loggedProject(roots, ntsc="ntsc.mp4", plain="plain.mp4")[0] as project:
@@ -89,6 +94,21 @@ class FrameRuleTests(CutTestCase):
       # The turned clip is 108 by 192; fitted into 192 by 108 it is 60 wide (even numbers) and stands in the middle.
       self.assertEqual(identityIn(image, 66, 0, 60, 108, vertical=True, reverse=True), (1, 17))
       self.assertEqual((pixelAt(image, 30, 54), pixelAt(image, 160, 54)), ((0, 0, 0), (0, 0, 0)))
+
+  def testAClipOfNonSquarePixelsFillsTheFrameAtItsDisplayShape(self):
+    # wide is 96 by 108 with pixels twice as wide as high, at 25 a second: frame k shows its frame 5 + 5k // 6.
+    build(self.project, [("V1", 0, 4, "wide", "0.2", "1")], name="wide")
+    self.assertEqual(identitiesOfVideo(self.render(name="wide")["file"]), [(6, 5), (6, 5), (6, 6), (6, 7)])
+
+  def testAShotShowsThePictureStreamItsSourceWasLoggedWith(self):
+    # twoPictures.mkv holds plain's picture as stream 0 and ntsc's, at 30000/1001 a second, as stream 1: on a timeline
+    # at 30 a second its frame 30 is still on screen one frame later.
+    clip = shutil.copyfile(os.path.join(standardSources(), "twoPictures.mkv"), os.path.join(self.project, "media", "two.mkv"))
+    for name, stream in (("first", 0), ("second", 1)):
+      sourceLibrary.logSource(tools, roots, self.project, clip, name, False, videoStream=stream)
+    build(self.project, [("V1", 0, 3, "first", "1", "1"), ("V1", 3, 3, "second", "1001/1000", "1")], name="streams")
+    self.assertEqual(identitiesOfVideo(self.render(name="streams")["file"]),
+      [(1, 30), (1, 31), (1, 32), (2, 30), (2, 30), (2, 31)])
 
   def testTheSlowestAndTheFastestTimelineRateRender(self):
     # At one frame a second frame k shows the source one second on; at 240 a second each source frame shows eight
@@ -349,6 +369,55 @@ class SoundTests(unittest.TestCase):
   def testACutThatLiesWhollyAfterTheSongIsSilent(self):
     length, clicks, _ = self.clicksIn(-700)
     self.assertEqual((clicks, length), ([], 109 * 1600))
+
+
+class SoundCacheTests(unittest.TestCase):
+  def setUp(self):
+    self.holder, _ = loggedProject(roots, **sources)
+    self.project = self.holder.name
+    self.song = makeClickTrack(os.path.join(self.project, "song.wav"), 48000, 6, [0.5 + 0.5 * beat for beat in range(11)],
+      set())
+    songMap.mapSong(tools, roots, self.project, self.song, 4, None)
+    build(self.project)
+
+  def tearDown(self):
+    self.holder.cleanup()
+
+  def render(self, previewWidth=64):
+    return cutReview.renderCut(ProjectContext(tools, roots, self.project), "main", None, None, previewWidth)
+
+  def sounds(self):
+    return len(os.listdir(os.path.join(self.project, "cache", "sound")))
+
+  def testTheSoundIsEncodedOnceForACutOfOneLengthOnOnePlaceOfTheSong(self):
+    self.render()
+    self.assertEqual(self.sounds(), 1)
+    # A slip changes a shot and nothing of the sound; a trim of the last shot changes the cut's length, and
+    # another start of the song the samples.
+    changeTimeline(self.project, "main", lambda cut: edits.slipShot(cut, 1, None, Fraction(-1, 10)))
+    self.assertEqual((self.render()["piecesRendered"], self.sounds()), (2, 1))
+    changeTimeline(self.project, "main", lambda cut: edits.trimShot(cut, 8, "end", -1, "trim", "track"))
+    self.assertEqual((self.render()["frames"], self.sounds()), (108, 2))
+    changeTimeline(self.project, "main", lambda cut: edits.setSongStart(cut, 4))
+    self.assertEqual((self.render()["piecesRendered"], self.sounds()), (0, 3))
+
+  def testTheFinalRenderReadsTheSongWholeAndKeepsItsOwnSound(self):
+    self.render()
+    self.assertEqual((self.render(None)["hasSound"], self.sounds()), (True, 2))
+    logged = songMap.loadSong(self.project).measured.identity
+    moment = os.stat(self.song).st_mtime_ns
+    with open(self.song, "r+b") as media:
+      media.seek(os.path.getsize(self.song) - 1)
+      lastByte = media.read(1)[0]
+      media.seek(os.path.getsize(self.song) - 1)
+      media.write(bytes([lastByte ^ 255]))
+    os.utime(self.song, ns=(moment, moment))
+    self.assertEqual(self.render()["frames"], 109)
+    with self.assertRaises(ProjectError) as raised:
+      self.render(None)
+    self.assertEqual(str(raised.exception), f"{self.song} does not hold what was logged as the song: that had the "
+      f"SHA-256 {logged.sha256}, and the file read whole for this render has {mediaCache.hashOf(self.song)}; put the "
+      "mapped file back, or remove song.json and map this one")
 
 
 class SoundPlacementTests(unittest.TestCase):

@@ -20,9 +20,10 @@ provenFFmpegVersion = "9.1"
 versionBanner = re.compile(r"\Affmpeg version (\S+)")
 labelFontName = "consola.ttf"
 # With -loglevel level+..., every line carries its level after the name of the part that wrote it. A seek that
-# fails is only a warning to ffmpeg, which then reads on from wherever the file was left.
-reportedError = re.compile(
-  r"^(?:\[[^\]\n]*\] )*(?:\[(?:error|fatal|panic)\] .*|\[warning\] could not seek to position .*)$", re.MULTILINE)
+# fails is only a warning to ffmpeg, which then reads on from wherever the file was left; so is a packet whose
+# decoding time does not follow the one before, which ffmpeg then writes with another time than it was given.
+reportedError = re.compile(r"^(?:\[[^\]\n]*\] )*(?:\[(?:error|fatal|panic)\] .*"
+  r"|\[warning\] could not seek to position .*|\[warning\] Non-monotonic DTS.*)$", re.MULTILINE)
 shownErrorLines = 6
 stallSeconds = 120
 queryLimitedInformation = 0x1000

@@ -21,6 +21,8 @@ from videoEdit.sourceLibrary import AnalysisSettings
 
 serverName = "reelwright"
 cacheFileName = "mediaCache.sqlite3"
+# A result has to stay readable: a cut of hundreds of shots is listed a stretch at a time.
+shotsPerListing = 60
 log = logging.getLogger("reelwrightMcp")
 instructions = (
   "A video editor for Claude. A video project is a folder, usually a git repository, and every tool takes that "
@@ -54,7 +56,8 @@ instructions = (
   "alternates on a shot: the slot belongs to the shot, so every take fills the same frames and swapping moves "
   "nothing. A synced take follows the song by the offset measureSourceSync measured from the clip's own sound. "
   "listTimelines and listShots read the cut, checkTimeline measures it (gaps, hidden shots, source ranges, flagged "
-  "frames, each cut against the nearest beat and bar, reuse, shot lengths, conform). grabCutFrame, cutFrameStrip, "
+  "frames, each cut against the nearest beat and bar, reuse, shot lengths, conform); a long cut is listed, checked "
+  "and shown on sheets a stretch at a time, each result giving the nextFirstFrame to go on from. grabCutFrame, cutFrameStrip, "
   "cutPointStrip, cutPointSheet and cutContactSheet are pictures of the cut; previewCut renders a small draft with "
   "shot numbers and timecode burned in for the owner to give notes against, and renderCut the final picture, both "
   "with the song from the timeline's songStart. Where tracks overlap the later track shows; frames no shot covers "
@@ -371,14 +374,12 @@ def buildServer(environment):
       raise ProjectError("sourceOut stands in for speed and goes with a sourceIn; a synced take plays at speed 1")
     return timelineEdits.fittedSpeed(cut, length, parseTime(sourceIn), parseTime(sourceOut))
 
-  def shown(project, cut, entry):
+  def shownBy(project, cut, entry):
     """What a shot's active take shows: the source time on its first frame and its first and last source frame, or
     why it cannot show."""
-    take = entry.activeTake
     try:
-      sourceIn = project.requireFits(cut, entry, take)
-      return {"sourceIn": formatTime(sourceIn), "sourceFrames": [project.frameShown(cut, entry, take, sourceIn, frame)
-        for frame in (entry.start, entry.end - 1)]}
+      sourceIn, first, last = timelineChecks.shownBy(project, cut, entry, entry.activeTake)
+      return {"sourceIn": formatTime(sourceIn), "sourceFrames": [first, last]}
     except (ProjectError, MediaError) as error:
       return {"problem": str(error)}
 
@@ -556,41 +557,56 @@ def buildServer(environment):
     return inProject("measureSourceSync", projectFolder, measured)
 
   @server.tool()
-  def listShots(projectFolder: str, timeline: str = "main") -> dict:
-    """The timeline as it stands: its settings and, track by track from the bottom, every shot with its number,
-    first and last frame, length, its time on the timeline and in the song, speed, its takes with the active one
-    named, and under shows what the active take shows: the source time on the shot's first frame and its first and
-    last source frame, or the problem that keeps it from showing."""
+  def listShots(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None,
+      timeline: str = "main") -> dict:
+    """The timeline as it stands: its settings and tracks from the bottom, and the shots that start between
+    firstFrame and lastFrame (all of them when left out), in order of their first frame, each with its number,
+    track, first and last frame, length, its time on the timeline and in the song, speed, its takes with the active
+    one named, and under shows what the active take shows: the source time on the shot's first frame and its first
+    and last source frame, or the problem that keeps it from showing. At most 60 shots are listed: shotsFollowing
+    counts the rest and nextFirstFrame is the firstFrame that continues the list."""
     def listed(folder):
       cut = timelineModel.loadTimeline(folder, timeline)
       project = context(folder)
+      starting = sorted(((entry.start, level, track, entry) for level, track in enumerate(cut.tracks)
+        for entry in track.entries if (firstFrame is None or entry.start >= firstFrame)
+        and (lastFrame is None or entry.start <= lastFrame)), key=lambda found: found[:2])
+      shown, following = starting[:shotsPerListing], starting[shotsPerListing:]
+      # Shots of several tracks that start on one frame stay on one page, so that the next page repeats none.
+      while following and shown[-1][0] == following[0][0] and shown[0][0] != following[0][0]:
+        following.insert(0, shown.pop())
       return {"timeline": timeline, "frameRate": formatTime(cut.frameRate), "width": cut.width, "height": cut.height,
         "songStart": cut.songStart, "frames": cut.length, "seconds": formatTime(cut.timeOf(cut.length)),
-        "tracks": [{"name": track.name, "shots": [{"shot": entry.shot, "firstFrame": entry.start,
-          "lastFrame": entry.end - 1, "frames": entry.length, "time": formatTime(cut.timeOf(entry.start)),
-          "songTime": formatTime(cut.songTimeOf(entry.start)), **{key: value for key, value in
-          timelineEdits.described(track, entry).items() if key in ("speed", "active", "source", "takes")},
-          "shows": shown(project, cut, entry)} for entry in track.entries]} for track in cut.tracks]}
+        "tracks": [track.name for track in cut.tracks], "shots": [{"shot": entry.shot, "track": track.name,
+          "firstFrame": entry.start, "lastFrame": entry.end - 1, "frames": entry.length,
+          "time": formatTime(cut.timeOf(entry.start)), "songTime": formatTime(cut.songTimeOf(entry.start)),
+          **{key: value for key, value in timelineEdits.described(track, entry).items()
+          if key in ("speed", "active", "source", "takes")}, "shows": shownBy(project, cut, entry)}
+          for _, _, track, entry in shown], "shotsFollowing": len(following),
+        "nextFirstFrame": following[0][0] if following else None}
     return inProject("listShots", projectFolder, listed)
 
   @server.tool()
-  def checkTimeline(projectFolder: str, timeline: str = "main") -> dict:
-    """Measures the cut and returns facts, not judgements. shots: every shot with its frames and the source frames
-    its active take shows. gaps: frames where nothing shows (black in a render). hidden: shots, or parts of them,
-    under a shot of a later track, with the frames and the shot on top. sourceProblems: takes, active or not, whose
-    source is not logged, is not video, or has no frame for part of the shot. mediaProblems: sources whose file is
-    missing on this machine or holds other content than was logged. flaggedFrames: what the clip's analysis marked
-    (black, frozen, spike, shotChange) among the source frames an active take shows, with those sourceFrames and
-    the cutFrames of the timeline that show them; sourcesNotAnalysed lists used clips with no analysis.
-    outsideUsableRanges: shots showing source time outside every usable range annotated on their clip. cuts: every
-    change of what shows, with its time in the song and, from the song map, its distance from the nearest beat and
-    the nearest bar start (after it when positive) in seconds and in frames; isNearestFrame is true when no frame
-    starts nearer that beat or bar. reuse: sources shown by more than one shot, and which pairs show the same
-    frames. shotLengths: the shortest and the longest with their shots, and the median. conform: how each used
-    source differs from the timeline's rate, size and shape, which the render makes up for by showing the source
-    frame on screen at each moment and by fitting the picture inside the frame."""
+  def checkTimeline(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None,
+      timeline: str = "main") -> dict:
+    """Measures the cut between firstFrame and lastFrame (the whole cut when left out) and returns facts, not
+    judgements, about the shots that have frames there. gaps: frames where nothing shows (black in a render).
+    hidden: shots, or parts of them, under a shot of a later track, with the frames and the shot on top.
+    sourceProblems: takes, active or not, whose source is not logged, is not video, or has no frame for part of the
+    shot. mediaProblems: sources whose file is missing on this machine or holds other content than was logged.
+    flaggedFrames: what the clip's analysis marked (black, frozen, spike, shotChange) among the source frames an
+    active take shows, with those sourceFrames and the cutFrames of the timeline that show them;
+    sourcesNotAnalysed lists used clips with no analysis. outsideUsableRanges: shots showing source time outside
+    every usable range annotated on their clip. cuts: every change of what shows, with its time in the song and,
+    from the song map, its distance from the nearest beat and the nearest bar start (after it when positive) in
+    seconds and in frames; isNearestFrame is true when no frame starts nearer that beat or bar. reuse: sources shown
+    by more than one shot of the whole cut, and which pairs show the same frames. shotLengths: the shortest and the
+    longest with their shots, and the median. conform: how each used source differs from the timeline's rate, size
+    and shape, which the render makes up for by showing the source frame on screen at each moment and by fitting
+    the picture inside the frame. At most 60 cuts are checked at once: the result's lastFrame is then the frame
+    before the next cut, cutsFollowing counts the cuts left, and nextFirstFrame is the firstFrame that goes on."""
     return inProject("checkTimeline", projectFolder, lambda folder: timelineChecks.checkTimeline(context(folder),
-      timelineModel.loadTimeline(folder, timeline)))
+      timelineModel.loadTimeline(folder, timeline), firstFrame, None if lastFrame is None else lastFrame + 1))
 
   @server.tool()
   def grabCutFrame(projectFolder: str, time: str | None = None, frame: int | None = None, width: int | None = None,

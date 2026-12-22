@@ -8,6 +8,7 @@ from fractions import Fraction
 from syntheticMedia import loggedProject, makeClickTrack, makeFaultyClip, roots, standardSources, tools
 from videoEdit import mediaCache, songMap, sourceAnalysis, sourceLibrary, timelineChecks
 from videoEdit.projectContext import ProjectContext
+from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import AnalysisSettings
 from videoEdit.timelineModel import loadTimeline
 
@@ -15,9 +16,9 @@ sources = {"plain": "plain.mp4", "ntsc": "ntsc.mp4", "late": "late.mkv", "jitter
   "turned": "turned.mp4", "still": "still.png", "tone": "tone.wav"}
 settings = AnalysisSettings(blackLevel=32, blackShare=Fraction(98), frozenDifference=Fraction("0.1"),
   minimumFrozenFrames=3, spikeRatio=Fraction(4), spikeFloor=Fraction(2), shotChangeScore=Fraction(10))
-nothingFound = {"frames": 0, "seconds": "0", "shots": [], "gaps": [], "hidden": [], "sourceProblems": [],
-  "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [], "outsideUsableRanges": [], "cuts": [],
-  "reuse": [], "shotLengths": None, "conform": []}
+nothingFound = {"frames": 0, "seconds": "0", "firstFrame": None, "lastFrame": None, "gaps": [], "hidden": [],
+  "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [], "outsideUsableRanges": [],
+  "cuts": [], "reuse": [], "shotLengths": None, "conform": [], "cutsFollowing": 0, "nextFirstFrame": None}
 
 
 def setUpModule():
@@ -57,13 +58,14 @@ class CheckTestCase(unittest.TestCase):
   def tearDown(self):
     self.holder.cleanup()
 
-  def check(self, *tracks, frameRate="30", songStart=0, size=(192, 108)):
+  def check(self, *tracks, frameRate="30", songStart=0, size=(192, 108), first=None, end=None):
     """What checkTimeline finds in a timeline of the given tracks, each a list of shots, written as a file."""
     os.makedirs(os.path.join(self.project, "timelines"), exist_ok=True)
     with open(os.path.join(self.project, "timelines", "main.json"), "w", encoding="utf-8") as timelineFile:
       json.dump({"frameRate": frameRate, "width": size[0], "height": size[1], "songStart": songStart, "nextShot": 100,
         "tracks": [{"name": f"V{number + 1}", "entries": entries} for number, entries in enumerate(tracks)]}, timelineFile)
-    return timelineChecks.checkTimeline(ProjectContext(tools, roots, self.project), loadTimeline(self.project, "main"))
+    return timelineChecks.checkTimeline(ProjectContext(tools, roots, self.project), loadTimeline(self.project, "main"),
+      first, end)
 
 
 class CoverageTests(CheckTestCase):
@@ -71,18 +73,17 @@ class CoverageTests(CheckTestCase):
     self.assertEqual(self.check(), nothingFound)
     self.assertEqual(self.check([]), nothingFound)
 
-  def testEveryShotIsListedWithItsFramesAndTheSourceFramesItShows(self):
-    found = self.check([shot(1, 0, 15, "plain", "1/3"), shot(2, 45, 12, "jitter", "0.3"), shot(3, 67, 12, "late", "3", "2")],
+  def testWhatATakeShowsIsItsFirstSourceTimeAndItsFirstAndLastSourceFrame(self):
+    self.check([shot(1, 0, 15, "plain", "1/3"), shot(2, 45, 12, "jitter", "0.3"), shot(3, 67, 12, "late", "3", "2")],
       [shot(4, 5, 6, "ntsc")])
-    self.assertEqual((found["frames"], found["seconds"], found["shots"]), (79, "79/30", [
-      {"shot": 1, "track": "V1", "firstFrame": 0, "lastFrame": 14, "frames": 15, "seconds": "0.5", "take": "a",
-        "source": "plain", "sourceFrames": [10, 24]},
-      {"shot": 4, "track": "V2", "firstFrame": 5, "lastFrame": 10, "frames": 6, "seconds": "0.2", "take": "a",
-        "source": "ntsc", "sourceFrames": [0, 4]},
-      {"shot": 2, "track": "V1", "firstFrame": 45, "lastFrame": 56, "frames": 12, "seconds": "0.4", "take": "a",
-        "source": "jitter", "sourceFrames": [9, 19]},
-      {"shot": 3, "track": "V1", "firstFrame": 67, "lastFrame": 78, "frames": 12, "seconds": "0.4", "take": "a",
-        "source": "late", "sourceFrames": [72, 89]}]))
+    context, cut = ProjectContext(tools, roots, self.project), loadTimeline(self.project, "main")
+    self.assertEqual([timelineChecks.shownBy(context, cut, entry, entry.activeTake) for entry in cut.entries],
+      [(Fraction(1, 3), 10, 24), (Fraction(3, 10), 9, 19), (Fraction(3), 72, 89), (Fraction(0), 0, 4)])
+
+  def testTheWholeCutIsCheckedUnlessAStretchIsGiven(self):
+    found = self.check([shot(1, 0, 15, "plain", "1/3"), shot(2, 45, 12, "jitter", "0.3"), shot(3, 67, 12, "late", "3", "2")])
+    self.assertEqual((found["frames"], found["seconds"], found["firstFrame"], found["lastFrame"], found["cutsFollowing"],
+      found["nextFirstFrame"]), (79, "79/30", 0, 78, 0, None))
 
   def testGapsAreTheFramesNoShotCovers(self):
     found = self.check([shot(1, 10, 10), shot(2, 30, 15, sourceIn="1")], [shot(3, 18, 4, "late")])
@@ -104,6 +105,52 @@ class CoverageTests(CheckTestCase):
     self.assertEqual(self.check([shot(1, 0, 30), shot(2, 30, 10)], [shot(3, 40, 10, "late")])["hidden"], [])
 
 
+class StretchTests(CheckTestCase):
+  def cut(self, **stretch):
+    # Shots 1 to 4 back to back on V1 from frame 10, shot 5 on V2 over the cut between shots 2 and 3.
+    return self.check([shot(1, 10, 20), shot(2, 30, 20, "late"), shot(3, 50, 20, "ntsc"), shot(4, 80, 20, "faulty", "0.5")],
+      [shot(5, 45, 10, sourceIn="0.5")], **stretch)
+
+  def testAStretchIsCheckedForTheShotsThatHaveFramesInIt(self):
+    found = self.cut(first=35, end=85)
+    self.assertEqual((found["frames"], found["firstFrame"], found["lastFrame"]), (100, 35, 84))
+    self.assertEqual([(cut["frame"], cut["from"], cut["to"]) for cut in found["cuts"]],
+      [(45, 2, 5), (55, 5, 3), (70, 3, None), (80, None, 4)])
+    self.assertEqual((found["gaps"], [hidden["shot"] for hidden in found["hidden"]], found["shotLengths"],
+      [conform["source"] for conform in found["conform"]], found["sourcesNotAnalysed"]),
+      ([{"firstFrame": 70, "lastFrame": 79, "frames": 10}], [2, 3], {"shortest": {"frames": 10, "shots": [5]},
+      "longest": {"frames": 20, "shots": [2, 3, 4]}, "median": "20"}, ["late", "ntsc"], ["late", "ntsc", "plain"]))
+    # Shot 4 has frames in the stretch, so all that is flagged in it is listed; shot 1 has none and is left out of
+    # everything but the reuse of plain, which is counted over the whole cut.
+    self.assertEqual(([flag["cutFrames"] for flag in found["flaggedFrames"]][:2], found["reuse"]),
+      ([[85, 85], [85, 92]], [{"source": "plain", "shots": [1, 5], "showingTheSameFrames": [[1, 5]]}]))
+
+  def testAGapIsCutToTheStretch(self):
+    self.assertEqual((self.cut(first=0, end=15)["gaps"], self.cut(first=75, end=78)["gaps"]),
+      ([{"firstFrame": 0, "lastFrame": 9, "frames": 10}], [{"firstFrame": 75, "lastFrame": 77, "frames": 3}]))
+
+  def testAStretchOutsideTheCutIsRefused(self):
+    for first, end in ((0, 101), (50, 50), (-1, 20)):
+      with self.assertRaises(ProjectError) as raised:
+        self.cut(first=first, end=end)
+      self.assertEqual(str(raised.exception), f"frames {first} to {end - 1} are not a stretch of the cut, which has "
+        "frames 0 to 99")
+    with self.assertRaises(ProjectError) as raised:
+      self.check(first=0, end=10)
+    self.assertEqual(str(raised.exception), "the timeline holds no shots, so its cut has no stretch")
+
+  def testACutOfMoreThanSixtyCutsIsCheckedAStretchAtATime(self):
+    # Seventy shots of two frames: 69 cuts, at frames 2, 4 and so on to 138.
+    shots = [shot(number + 1, 2 * number, 2, sourceIn=f"{number}/30") for number in range(70)]
+    first = self.check(shots)
+    self.assertEqual(([cut["frame"] for cut in first["cuts"]], first["firstFrame"], first["lastFrame"],
+      first["cutsFollowing"], first["nextFirstFrame"], first["shotLengths"]["longest"]["shots"]),
+      ([2 * number for number in range(1, 61)], 0, 121, 9, 122, list(range(1, 62))))
+    second = self.check(shots, first=first["nextFirstFrame"])
+    self.assertEqual(([cut["frame"] for cut in second["cuts"]], second["firstFrame"], second["lastFrame"],
+      second["cutsFollowing"], second["nextFirstFrame"]), ([2 * number for number in range(61, 70)], 122, 139, 0, None))
+
+
 class SourceProblemTests(CheckTestCase):
   def testATakeThatCannotFillItsShotIsReportedWhetherActiveOrNot(self):
     takes = [take("plain"), take("plain", "2.5", "b"), take("ghost", "0", "c"), take("tone", "0", "d"),
@@ -119,7 +166,6 @@ class SourceProblemTests(CheckTestCase):
         "sync offset; measure it with measureSourceSync"},
       {"shot": 2, "take": "a", "isActive": True, "problem": "take a of shot 2 needs late from 3 to 119/30, and the clip "
         "runs from 0 to 3.75"}])
-    self.assertEqual([(row["shot"], row.get("sourceFrames")) for row in found["shots"]], [(1, [0, 29]), (2, None)])
     self.assertEqual(found["mediaProblems"], [])
 
   def testASyncedTakeInAProjectWithoutASongIsAProblem(self):

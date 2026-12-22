@@ -131,6 +131,14 @@ class Timeline(StrictModel):
     """The frame on screen at a time of the timeline."""
     return time.numerator * self.frameRate.numerator // (time.denominator * self.frameRate.denominator)
 
+  def stretch(self, first, end):
+    """(first frame, frame after the last) of a stretch of the cut, each the cut's own where it is None."""
+    first, end = 0 if first is None else first, self.length if end is None else end
+    if not 0 <= first < end <= self.length:
+      raise ProjectError(f"frames {first} to {end - 1} are not a stretch of the cut, which has frames 0 to "
+        f"{self.length - 1}" if self.length else "the timeline holds no shots, so its cut has no stretch")
+    return first, end
+
   @model_validator(mode="after")
   def tracksAndShotsAreConsistent(self) -> Self:
     if not frameRates[0] <= self.frameRate <= frameRates[1] or self.frameRate.numerator > largestRateNumerator:

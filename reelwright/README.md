@@ -62,8 +62,8 @@ project's own folder, never a pile of trimmed clips:
 | `shiftShotsAfter` | Moves every shot from a frame on, on one track or on all |
 | `setShotSpeed` | Plays a shot's source faster or slower in the same frames, by a speed or by the source time to end on |
 | `addTake`, `setActiveTake`, `markTake`, `removeTake` | A shot's alternates: add one, choose which shows, record a verdict, take one off |
-| `listShots` | The timeline as it stands, with what each shot's active take shows |
-| `checkTimeline` | Measures the cut: gaps, hidden shots, source and media problems, flagged frames, cuts against beats and bars, reuse, shot lengths, conform |
+| `listShots` | The timeline as it stands, or the shots starting in a stretch of it, with what each shot's active take shows |
+| `checkTimeline` | Measures the cut or a stretch of it: gaps, hidden shots, source and media problems, flagged frames, cuts against beats and bars, reuse, shot lengths, conform |
 | `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG |
 | `cutFrameStrip` | A frame of the cut with the frames before and after it, in one labelled row |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
@@ -82,7 +82,7 @@ project's own folder, never a pile of trimmed clips:
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot` and its tracks of shots |
 | `review/` | Pictures made for review |
 | `renders/` | Rendered cuts: `<timeline>.mp4`, `<timeline>.preview.mp4`, and `.<first>-<last>` before `.mp4` for a stretch |
-| `cache/pieces/` | The rendered pieces renders and pictures are joined from |
+| `cache/` | What renders and pictures are joined from: the rendered pieces in `pieces/`, the encoded sound in `sound/` |
 | `locks/` | The lock file of each project file that has been changed |
 
 `review/`, `renders/`, `cache/` and `locks/` are derived, so each holds a `.gitignore` that keeps it out of git; all
@@ -319,7 +319,8 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
 - **The frame rule.** Frame k of a shot shows the source frame on screen at `sourceIn + k * speed / frameRate`.
   `speed` is source seconds per timeline second, constant and above 0. The rule is the same for a source of any
   frame rate and of a varying one, so it is also how a clip of another rate is conformed: a 24 a second clip on a
-  30 a second timeline shows every fourth frame twice.
+  30 a second timeline shows every fourth frame twice. `sourceIn` is an exact time, not a frame number: at a speed
+  other than 1 it decides which source frames the shot's frames land on.
 - **Size.** A source of another size or shape is scaled to fit inside the frame, keeping its shape, centred on
   black. A rotated clip and a clip of non-square pixels are shown at display shape.
 
@@ -388,11 +389,11 @@ moves). The new shot of `placeShot` takes the next number before any shot the ed
 ## Checking the cut
 
 `checkTimeline` measures the cut against the library and the song map and returns facts, each with its numbers. It
-judges nothing.
+judges nothing. It checks the whole cut, or the stretch from `firstFrame` to `lastFrame`: the shots that have frames
+there, and the cuts and gaps inside it.
 
 | Finding | Is |
 |---|---|
-| `shots` | Every shot with its track, frames, active take, and the first and last source frame that take shows |
 | `gaps` | Runs of frames no shot covers |
 | `hidden` | Shots, or parts of them, under a shot of a later track: the frames, and the shot on top |
 | `sourceProblems` | Takes, active or not, that cannot fill their shot: the source is not logged, is not video, or lacks frames for part of the shot; a synced take without a measured offset of this song |
@@ -401,11 +402,17 @@ judges nothing.
 | `sourcesNotAnalysed` | Used sources with no analysis, of which nothing can be flagged |
 | `outsideUsableRanges` | Shots showing source time outside every usable range annotated on their clip |
 | `cuts` | Every change of what shows, with its time in the song and its distance from the nearest beat and the nearest bar start of the song map, in seconds and in frames, positive when the cut comes after; `isNearestFrame` is true when no frame starts nearer. Of two equally near beats the earlier is named |
-| `reuse` | Sources shown by more than one shot, and the pairs of shots that show the same frames |
+| `reuse` | Sources shown by more than one shot of the whole cut, and the pairs of shots that show the same frames |
 | `shotLengths` | The shortest and the longest length with their shots, and the median |
 | `conform` | Per used source, how it differs from the timeline: frame rate, a varying rate, picture size, shape, pixel shape, rotation |
 
 Beats and bars are whatever the song map holds.
+
+A long cut is read a stretch at a time, so that no result outgrows what a tool call can hand back. `checkTimeline`
+checks at most 60 cuts at once: its `lastFrame` is then the frame before the next cut, `cutsFollowing` counts the
+cuts left, and `nextFirstFrame` is the `firstFrame` that goes on. `listShots` lists at most 60 shots, those that
+start between `firstFrame` and `lastFrame` in order of their first frame, each with what its active take shows (the
+source time on its first frame and its first and last source frame), and continues the same way.
 
 ## Rendering
 
@@ -415,7 +422,7 @@ decides its pixels: the source's SHA-256 and video stream, the source time it st
 rate, frame size, colour, encoding, what is burned in and the font it is drawn with, the compiler's version and
 ffmpeg's version. A piece that is in the cache is not rendered again. An edit changes the names of the pieces it
 touched and of no others: after a slip, one shot is rendered; after a move of a shot that shows the same pictures,
-none. Up to four pieces are rendered at once. Pieces with the same pixels are one file.
+none. Four pieces at final quality are rendered at once, or eight drafts. Pieces with the same pixels are one file.
 
 Three things are proven at every render, and a render that fails one leaves no file under its name:
 
@@ -425,14 +432,16 @@ Three things are proven at every render, and a render that fails one leaves no f
 - **Every frame of the joined cut is on its own time.** Pieces are joined without re-encoding. Each piece's length
   is stated to the join, because a file's header may hold it rounded to the millisecond; every frame is then put on
   its exact tick and checked there, so a cut of hundreds of pieces does not drift against the song.
-- **The sources are what was logged.** `renderCut` reads every source it uses whole and compares its SHA-256, once
-  per source per render, and its pieces are kept apart from those of previews and pictures, which trust this
-  machine's memory of the file. A final render never takes a piece made on that trust.
+- **The sources are what was logged.** `renderCut` reads every source it uses, and the song, whole and compares
+  its SHA-256, once per file per render, and its pieces and sound are kept apart from those of previews and
+  pictures, which trust this machine's memory of the file. A final render never takes a piece made on that trust.
 
 The sound is the song. The song's sample that plays as frame f starts is `(f - songStart) / frameRate` times the
 song's sample rate, rounded down; a render carries the samples from its first frame's to its last frame's end, with
 silence where the song does not reach. A stretch rendered alone carries exactly the samples the whole cut carries
-there. A project without a song map renders without sound.
+there. The sound of a stretch is encoded once and kept in `cache/sound/` under the hash of what decides its
+samples (the song's SHA-256, its stream, the samples taken, the encoding and the versions), so an edit that leaves
+the cut's length and the song's start alone costs no encoding. A project without a song map renders without sound.
 
 | | `renderCut` | `previewCut` |
 |---|---|---|

@@ -287,6 +287,13 @@ class CutPointTests(PictureTestCase):
     picture = self.pixels(result)
     self.assertEqual((len(picture[2]), pixelAt(picture, 96, 54)), (12 * 192 * cellHeight * 3, (0, 0, 0)))
 
+  def testCutsCloserThanTheFramesShownShareFramesBetweenTheirRows(self):
+    # The cuts at frames 5 and 11 with four frames either side: frames 7 and 8 stand in both rows.
+    result = self.sheet(first=0, end=12, frames=4, rows=2)
+    self.assertEqual([(found["row"], found["column"], found["frame"]) for found in result["tiles"]],
+      [(0, column, 1 + column) for column in range(8)] + [(1, column, 7 + column) for column in range(8)])
+    self.assertEqual(self.shown(result), expected[1:9] + expected[7:15])
+
   def testACutOnTheStretchsFirstFrameBelongsToItAndOneOnItsEndDoesNot(self):
     self.assertEqual([cut["frame"] for cut in self.sheet(first=45, end=57)["cuts"]], [45])
 
