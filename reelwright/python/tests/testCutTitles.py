@@ -243,7 +243,9 @@ class TitleToolTests(ServerTestCase):
     self.assertEqual((own["shot"], first["placedLines"], first["skippedLines"]), (1, [
       {"line": 2, "shot": 2, "firstFrame": 12, "frames": 36}, {"line": 3, "shot": 3, "firstFrame": 48, "frames": 12},
       {"line": 4, "shot": 4, "firstFrame": 84, "frames": 54}], [1]))
-    self.assertEqual((again["placedLines"], [found["shot"] for found in again["removed"]], again["skippedLines"]), ([
+    self.assertEqual(sorted(again), ["brokenTakes", "changed", "frames", "placedLines", "replacedShots", "skippedLines",
+      "timeline"])
+    self.assertEqual((again["placedLines"], again["replacedShots"], again["skippedLines"]), ([
       {"line": 2, "shot": 5, "firstFrame": 10, "frames": 36}, {"line": 3, "shot": 6, "firstFrame": 46, "frames": 8},
       {"line": 4, "shot": 7, "firstFrame": 82, "frames": 50}], [2, 3, 4], [1]))
     titles = {found["shot"]: found["title"] for found in listed["shots"]}

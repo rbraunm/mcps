@@ -209,7 +209,7 @@ def cutPointSheet(context, name, first, end, frames, rows, tileWidth):
     "nextFirstFrame": following[0].frame if following else None}
 
 
-def cutContactSheet(context, name, columns, rows, first, end, tileWidth, grid=None):
+def cutContactSheet(context, name, columns, rows, first, end, tileWidth, grid=None, track=None):
   """One tile per stretch of the cut over which the same layers reach the screen, in cut order: its middle frame.
   A stretch of the cut with more of them than the sheet has tiles is shown up to the last tile, and the result says
   where the next sheet starts."""
@@ -218,14 +218,20 @@ def cutContactSheet(context, name, columns, rows, first, end, tileWidth, grid=No
   if columns < 1 or rows < 1:
     raise ProjectError(f"a contact sheet has at least one column and one row, got {columns} by {rows}")
   requireTileCount(columns * rows, f"{columns} columns by {rows} rows")
-  pieces = [piece for piece in shownStretches(CutRenderer(context, timeline).stretchPieces(first, end)) if piece.layers]
+  if track is None:
+    pieces = [(piece.first, piece.end) for piece in shownStretches(CutRenderer(context, timeline).stretchPieces(first, end))
+      if piece.layers]
+  else:
+    pieces = sorted((max(entry.start, first), min(entry.end, end)) for entry in timeline.track(track).entries
+      if entry.start < end and entry.end > first)
   if not pieces:
-    raise ProjectError(f"no shot shows in frames {first} to {end - 1} of the cut")
+    raise ProjectError(f"no shot {'shows' if track is None else f'of the track {track} lies'} in frames {first} to "
+      f"{end - 1} of the cut")
   shown, following = pieces[:columns * rows], pieces[columns * rows:]
-  result = cutPicture(context, timeline, name, [(piece.first + piece.end - 1) // 2 for piece in shown], tileWidth,
-    inRows(len(shown), columns), f"sheet{first:06d}-{shown[-1].end - 1:06d}-{columns}x{rows}w{tileWidth}"
-    f"{'' if grid is None else f'grid{grid}'}.png", grid=grid)
-  return {**result, "shotsFollowing": len(following), "nextFirstFrame": following[0].first if following else None}
+  result = cutPicture(context, timeline, name, [(start + stop - 1) // 2 for start, stop in shown], tileWidth,
+    inRows(len(shown), columns), f"sheet{first:06d}-{shown[-1][1] - 1:06d}-{columns}x{rows}w{tileWidth}"
+    f"{'' if grid is None else f'grid{grid}'}{'' if track is None else f'of{track}'}.png", grid=grid)
+  return {**result, "shotsFollowing": len(following), "nextFirstFrame": following[0][0] if following else None}
 
 
 outline = (255, 220, 0)

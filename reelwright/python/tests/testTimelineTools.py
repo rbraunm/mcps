@@ -105,14 +105,15 @@ class EveryToolTests(TimelineToolTestCase):
         ("cutPointSheet", {"frames": 1, "rows": 3, "tileWidth": 96}),
         ("cutContactSheet", {"columns": 3, "rows": 2, "tileWidth": 96}),
         ("previewCut", {"width": 96}), ("renderCut", {}))}
+      parts = [await call("checkTimeline", only=["gaps", "hasSong"]), await call("checkTimeline", only=["gap"])]
       synced = [await call("measureSourceSync", source="plain"), await call("measureSourceSync", source="sung", minimumLead="0.02"),
         await call("placeShot", track="V1", start=105, length=10, source="sung", synced=True),
         await call("listShots"), await call("grabCutFrame", frame=110)]
       stated = [await call("setSourceSync", source="sung", songOffset="3.5"), await call("grabCutFrame", frame=111),
         await call("setSourceSync", source="tone", songOffset="0")]
       pruned = [await call("pruneCache"), await call("renderCut")]
-      return steps, looks, synced, stated, pruned
-    steps, looks, synced, stated, pruned = self.withServer(work)
+      return steps, looks, synced, stated, pruned, parts
+    steps, looks, synced, stated, pruned, parts = self.withServer(work)
     nothing = {"added": [], "removed": [], "changed": [], "brokenTakes": []}
     lateTake = lambda sourceIn: [take("late", sourceIn)]
     self.assertEqual(steps, [
@@ -173,6 +174,9 @@ class EveryToolTests(TimelineToolTestCase):
       "nextFirstFrame": None})
 
     checked = looks["checkTimeline"]
+    self.assertEqual((parts[0], parts[1][:86]), ({name: checked[name] for name in ("frames", "hasSong", "firstFrame",
+      "lastFrame", "gaps", "cutsFollowing", "nextFirstFrame")}, "Error executing tool checkTimeline: checkTimeline's "
+      "result has no part named ['gap']; "))
     self.assertEqual((checked["firstFrame"], checked["lastFrame"], checked["mostCutsChecked"], checked["cutsFollowing"],
       checked["nextFirstFrame"], checked["hasSong"], checked["beatMap"]["confirmed"]), (0, 79, 60, 0, None, True, False))
     self.assertEqual((checked["frames"], checked["gaps"], checked["hidden"], checked["sourceProblems"],

@@ -897,7 +897,8 @@ def buildServer(environment):
     size, white with a black outline and a soft shadow, its lines centred, the last line's bottom a tenth of the
     frame's height above the frame's bottom edge. A line that would lie wholly before frame 0, or that leaves no
     frame before the next comes in, is left out and named under skippedLines. The titles are ordinary shots
-    afterwards (setTitle, setKeyframe, moveShot, trimShot, removeShot); each knows the line it was placed for
+    afterwards (setTitle, setKeyframe, moveShot, trimShot, removeShot), told here in short as placedLines (line,
+    shot, firstFrame, frames) with replacedShots, the titles of an earlier call taken away; each knows the line it was placed for
     (lyricLine), which is how the next placeLyrics finds and replaces it. checkTimeline names the titles that
     reach an edge of the frame: a line too long for it, to be broken with a line feed in setSongLyrics or set
     smaller."""
@@ -922,8 +923,12 @@ def buildServer(environment):
       return timelineEdits.placeLyrics(cut, track, lines, lambda text, number: timelineEdits.titleWith(cut, text, font,
         caption, lyricLine=number), lead, hold, fadeIn, fadeOut, skipped)
     result = edited("placeLyrics", projectFolder, timeline, placed)
-    return {**result, "placedLines": [{"line": found["title"]["lyricLine"], "shot": found["shot"],
-      "firstFrame": found["start"], "frames": found["length"]} for found in result["added"]], "skippedLines": skipped}
+    # Each title in full is over a thousand characters: a song's lines are told by number, shot and frames, and
+    # listShots has the rest.
+    return {**{name: value for name, value in result.items() if name not in ("added", "removed")},
+      "placedLines": [{"line": found["title"]["lyricLine"], "shot": found["shot"], "firstFrame": found["start"],
+        "frames": found["length"]} for found in result["added"]],
+      "replacedShots": [found["shot"] for found in result["removed"]], "skippedLines": skipped}
 
   @server.tool()
   def setSound(projectFolder: str, shot: int | None = None, track: str | None = None, on: bool | None = None,
@@ -1449,9 +1454,12 @@ def buildServer(environment):
 
   @server.tool()
   def checkTimeline(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None,
-      timeline: str = "main") -> dict:
+      only: list[str] | None = None, timeline: str = "main") -> dict:
     """Measures the cut between firstFrame and lastFrame (the whole cut when left out) and returns facts, not
-    judgements, about the shots that have frames there. gaps: frames no shot covers (black in a render). hidden:
+    judgements, about the shots that have frames there. only: the names of the parts of the result wanted, such
+    as ["gaps", "cuts"] or ["sound"]: a layered cut's whole result runs to many thousands of characters, most of
+    them its cuts, and a question is usually about one part; what says how far the check went (frames, firstFrame,
+    lastFrame, cutsFollowing, nextFirstFrame) always comes with it. gaps: frames no shot covers (black in a render). hidden:
     shots, or parts of them, under a shot of a later track that hides everything below it (laid on with normal at
     full opacity, every pixel of its source opaque, its picture covering the frame), with the frames and that shot.
     layered: the stretches where more than one layer reaches the screen, with the shots from the bottom and their
@@ -1494,8 +1502,16 @@ def buildServer(environment):
     this timeline's, and its takes that cannot fill their shots, which a render would stop at. At most
     mostCutsChecked cuts (60) are checked at once: the result's lastFrame is then the frame before the next cut,
     cutsFollowing counts the cuts left, and nextFirstFrame is the firstFrame that goes on."""
-    return inProject("checkTimeline", projectFolder, lambda folder: timelineChecks.checkTimeline(context(folder),
-      timelineModel.loadTimeline(folder, timeline), firstFrame, None if lastFrame is None else lastFrame + 1))
+    def checked(folder):
+      found = timelineChecks.checkTimeline(context(folder), timelineModel.loadTimeline(folder, timeline), firstFrame,
+        None if lastFrame is None else lastFrame + 1)
+      if only is None:
+        return found
+      unknown = [name for name in only if name not in found]
+      if unknown:
+        raise ProjectError(f"checkTimeline's result has no part named {unknown}; its parts are {list(found)}")
+      return {name: value for name, value in found.items() if name in (*only, *timelineChecks.extent)}
+    return inProject("checkTimeline", projectFolder, checked)
 
   @server.tool()
   def grabCutFrame(projectFolder: str, time: str | None = None, frame: int | None = None, width: int | None = None,
@@ -1549,16 +1565,19 @@ def buildServer(environment):
 
   @server.tool()
   def cutContactSheet(projectFolder: str, columns: int = 6, rows: int = 5, firstFrame: int | None = None,
-      lastFrame: int | None = None, tileWidth: int = 320, grid: int | None = None, timeline: str = "main") -> dict:
+      lastFrame: int | None = None, tileWidth: int = 320, grid: int | None = None, track: str | None = None,
+      timeline: str = "main") -> dict:
     """Writes a contact sheet of the cut: one tile per stretch of a shot that shows between firstFrame and lastFrame
     (the whole cut when left out), in cut order, each the middle frame of what is seen of the shot there, labelled
     with its shot number, frame number and time. A sheet holds columns times rows tiles, at most 100. A stretch
     with more is shown up to the last tile: shotsFollowing counts the rest and nextFirstFrame is the firstFrame
     that continues the sheet. grid: lines every so many pixels of the timeline's frame on every tile, each
     labelled with its coordinate: the picture from which regions that several shots hold (a sky, a face) are read
-    off for matchColour."""
+    off for matchColour. track: one tile for each shot of that track instead, the frame of the cut in the middle
+    of the shot: on a cut with patches, adjustments, titles and lyric lines, whose every start and end is a new
+    stretch, this is the sheet of the pictures themselves, one tile a shot of the picture track."""
     return inProject("cutContactSheet", projectFolder, lambda folder: cutReview.cutContactSheet(context(folder),
-      timeline, columns, rows, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth, grid))
+      timeline, columns, rows, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth, grid, track))
 
   @server.tool()
   def cutLayerSheet(projectFolder: str, time: str | None = None, frame: int | None = None, tileWidth: int = 320,

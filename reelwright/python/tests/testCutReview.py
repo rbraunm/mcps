@@ -9,7 +9,7 @@ from videoEdit import cutReview, sourceFrames
 from videoEdit import timelineEdits as edits
 from videoEdit.projectContext import ProjectContext
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import changeTimeline, createTimeline
+from videoEdit.timelineModel import changeTimeline, createTimeline, loadTimeline
 
 lineHeight = sourceFrames.labelLineHeight
 cellHeight = frameHeight + 2 * lineHeight
@@ -230,6 +230,16 @@ class ContactSheetTests(PictureTestCase):
 
   def sheet(self, columns=4, rows=3, first=None, end=None, tileWidth=192, grid=None):
     return cutReview.cutContactSheet(context(), "main", columns, rows, first, end, tileWidth, grid)
+
+  def testASheetOfATrackHasOneTileForEachOfItsShotsWhateverLiesOverThem(self):
+    cut = loadTimeline(project, "main")
+    name = cut.tracks[0].name
+    middles = [(entry.start + entry.end - 1) // 2 for entry in sorted(cut.tracks[0].entries, key=lambda entry: entry.start)]
+    result = cutReview.cutContactSheet(context(), "main", 4, 3, None, None, 192, None, name)
+    self.assertEqual((os.path.basename(result["file"]), [found["frame"] for found in result["tiles"]],
+      result["shotsFollowing"]), (f"sheet000000-{cut.tracks[0].entries[-1].end - 1:06d}-4x3w192of{name}.png", middles, 0))
+    self.assertNotEqual(middles, self.middles)
+    self.assertEqual(self.shown(result), [expected[frame] for frame in middles])
 
   def testASheetWithAGridHasItsLinesOnEveryTile(self):
     plain, lined = self.sheet(), self.sheet(grid=64)

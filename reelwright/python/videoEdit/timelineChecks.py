@@ -442,6 +442,10 @@ def outputsOf(timeline, first, end):
   return found
 
 
+# The parts of a check's result that say how far it went.
+extent = ("frames", "firstFrame", "lastFrame", "cutsFollowing", "nextFirstFrame")
+
+
 def checkTimeline(context, timeline, first=None, end=None):
   """What the checks find in a stretch of the cut, from frame first up to, not including, frame end; the whole cut
   where neither is given. A stretch that holds more than cutsPerCheck cuts is checked up to the cut after those,
