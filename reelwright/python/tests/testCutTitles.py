@@ -461,6 +461,28 @@ class TitleToolTests(ServerTestCase):
       "setOutput makes one"))
 
 
+  def testOneCallTakesTheLyricLinesOffATrackAndLeavesItsOtherTitles(self):
+    async def work(session):
+      async def call(tool, **arguments):
+        result = await session.call_tool(tool, {"projectFolder": self.project, **arguments})
+        if result.is_error:
+          return result.content[0].text
+        return result.structured_content["result"] if result.structured_content else json.loads(result.content[0].text)
+      await call("createTimeline", frameRate="24", width=192, height=108)
+      await call("addTrack", name="words")
+      await call("setSongLyrics", lyrics=[{"start": "1", "end": "2", "text": "one"}, {"start": "2", "end": "3", "text": "two"}])
+      await call("setTitle", track="words", start=0, length=6, text="A TITLE")
+      await call("placeLyrics", track="words")
+      removed = await call("placeLyrics", track="words", remove=True)
+      listed = await call("listShots")
+      return removed, listed, await call("placeLyrics", track="words", remove=True), await call("placeLyrics",
+        track="words", remove=True, firstLine=1)
+    removed, listed, again, mixed = self.withServer(work)
+    self.assertEqual((removed["replacedShots"], removed["placedLines"], [shot["shot"] for shot in listed["shots"]], again,
+      mixed), ([2, 3], [], [1], "Error executing tool placeLyrics: track words holds no titles that placeLyrics placed "
+      "for lyric lines, so there are none to take away", "Error executing tool placeLyrics: remove takes the track's "
+      "lyric lines away and goes with the track alone"))
+
   def testOneCallSetsTheStyleThatTitlesAndLyricLinesShare(self):
     async def work(session):
       async def call(tool, **arguments):

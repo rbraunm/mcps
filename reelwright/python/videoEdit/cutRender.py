@@ -705,6 +705,8 @@ class CutRenderer:
         lattice=shotColour.latticeSide)
     if facts.isAdjustment:
       described.update(adjustment=True)
+    elif facts.fill is not None:
+      described.update(fill=facts.fill)
     elif facts.title is not None:
       described.update(title=self.titleKey(entry, first, end))
     elif facts.inner is not None:
@@ -713,7 +715,7 @@ class CutRenderer:
         described.update(timeline=[self.inner(entry).pictureKey(piece, size) for piece in pieces])
     else:
       described.update(source=facts.source.measured.identity.sha256, stream=facts.source.measured.video.stream)
-    if not facts.isStill and not facts.isAdjustment and facts.title is None:
+    if not facts.isStill and not facts.isAdjustment and facts.title is None and facts.fill is None:
       described.update(time=self.timeKey(entry, first, end))
     if entry.inBetweens != "none":
       described.update(inBetweens=[generators[entry.inBetweens], generatorMargin, generatorSteps])
@@ -909,7 +911,7 @@ class CutRenderer:
     every wipe in it."""
     for entry in self.layers.drawnWith(piece.entries, piece.first, piece.end):
       self.colourStages(entry, piece.first, piece.end, readWhole)
-      if self.layers.shown(entry).isAdjustment:
+      if self.layers.shown(entry).isAdjustment or self.layers.shown(entry).fill is not None:
         continue
       if self.layers.shown(entry).title is not None:
         self.titleFace(entry, readWhole)
@@ -1022,6 +1024,11 @@ class CutRenderer:
     before they are scaled, so nothing is left to do; a still's one picture is scaled once and then held, and
     what is done to it in between is done once."""
     rate, facts = self.timeline.frameRate, self.layers.shown(entry)
+    if facts.fill is not None:
+      # The colour's own levels, handed over as they are: no filter's idea of a colour's name comes between.
+      levels = numpy.full((1, part[3], part[2], 3), shotTitles.levelsOf(facts.fill), dtype=numpy.uint8)
+      return (f"[{graph.planeInput(levels, rate)}:0]tpad=stop=-1:stop_mode=clone,fps={rate}:start_time=0,format=gbrap,"
+        "setsar=1"), []
     if facts.title is not None:
       return self.titleChain(graph, entry, first, end, tuple(scaled), readWhole, part), []
     if facts.inner is not None:

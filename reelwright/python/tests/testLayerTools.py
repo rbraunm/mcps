@@ -5,7 +5,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import build, composite, keyed, timelineOf
+from layerCut import build, composite, composites, keyed, timelineOf
 from plainLayers import describedTrack, transformNames
 from syntheticMedia import (frameHeight, frameWidth, identitiesOfVideo, identityIn, layerProject, roots, runFFmpeg, tools)
 from testTimelineTools import TimelineToolTestCase
@@ -518,6 +518,43 @@ class ServerLayerTests(TimelineToolTestCase):
     self.holder.cleanup()
     self.holder, _ = layerProject(roots, ramp="ramp.png", blue="blue.png", narrow="narrow.png")
     self.project = self.holder.name
+
+  def testAShotOfOneColourFillsTheFrameFromOneSongTimeUntilAnother(self):
+    async def work(session):
+      call = self.caller(session)
+      for tool, arguments in (("createTimeline", {"frameRate": "30", "width": 64, "height": 64}), ("addTrack", {"name": "V1"}),
+          ("addTrack", {"name": "V2"}), ("placeShot", {"track": "V1", "start": 0, "length": 9, "source": "blue"})):
+        await call(tool, **arguments)
+      # At 30 frames a second 0.1 s is frame 3 and 0.2 s frame 6: the shot is frames 3 to 5.
+      placed = await call("placeShot", track="V2", colour="#FF8000", atSongTime="0.1", untilSongTime="0.2")
+      faded = await call("placeShot", track="V2", colour="#FF8000", start=6, length=3)
+      await call("setKeyframe", shot=3, value="opacity", level="0.5")
+      listed = await call("listShots")
+      refusals = [await call("placeShot", track="V2", start=20, **arguments) for arguments in (
+        {"colour": "#FF8000", "source": "blue", "length": 2}, {"colour": "orange", "length": 2}, {"colour": "#FF8000"},
+        {"colour": "#FF8000", "untilSongTime": "0.5"}, {"colour": "#FF8000", "untilSongTime": "1", "length": 4})]
+      return placed, faded, listed, refusals
+    placed, faded, listed, refusals = self.withServer(work)
+    self.assertEqual(([(found["shot"], found["start"], found["length"], found["colour"], found["source"])
+      for result in (placed, faded) for found in result["added"]], [shot["shows"] for shot in listed["shots"][1:]]),
+      ([(2, 3, 3, "#FF8000", None), (3, 6, 3, "#FF8000", None)], [{"colour": "#FF8000"}] * 2))
+    context = ProjectContext(tools, roots, self.project)
+    pieces, levels = composites(context, "main")
+    # The colour is every pixel of its frames and hides the still below it; at the opacity level 128 of 255 it is
+    # laid on the still, which is blue alone: round((below * 127 + colour * 128) / 255) in each channel.
+    self.assertEqual(([(piece.first, piece.end, piece.shots) for piece in pieces],
+      [numpy.unique(levels[1][:, channel]).tolist() for channel in range(3)],
+      [numpy.unique(levels[2][:, channel]).tolist() for channel in range(3)]),
+      ([(0, 3, [1]), (3, 6, [2]), (6, 9, [1, 3])], [[255], [128], [0]], [[128], [64], [127]]))
+    start = "Error executing tool placeShot: "
+    self.assertEqual(refusals, [start + "an adjustment has no picture of its own and a colour none but itself: each goes "
+      "without source, nestedTimeline, sourceIn and synced, and without the other",
+      start + "value: Value error, take a's colour is #RRGGBB, got 'orange'",
+      start + "length may be left out for a logged clip or sound, which then runs to its source's end; a shot with a "
+      "sourceOut, a synced take, a timeline, a colour or an adjustment needs its length in frames, or untilSongTime",
+      start + "the frame that starts nearest 0.5 of the song is frame 15, and the shot starts on frame 20: untilSongTime "
+      "lies at least a frame after the shot's start",
+      start + "a shot's end is given by length or by untilSongTime, not both"])
 
   def testTheLayerToolsWorkThroughTheProtocol(self):
     async def work(session):

@@ -23,7 +23,10 @@ of the timeline's frame, x to the right and y down. The anchor is a point of the
 picture's centre. The picture is scaled by scale and turned by rotation degrees clockwise about its anchor, and the
 anchor is put position away from where it lay. crop takes pixels of the fitted picture off its four sides.
 
-A take that names neither a source nor a timeline is an adjustment: its entry has no picture of its own, and its
+A take may show one colour in place of a source (fill): every pixel of the frame, opaque, on every frame of its
+shot, which is then a layer like any other.
+
+A take that shows none of these is an adjustment: its entry has no picture of its own, and its
 colour settings, masks, opacity and blend mode apply to the frame as the layers below it have built it.
 
 An entry and a track each have colour settings (shotColour.py): four keyframed numbers, curves and the table of a
@@ -291,6 +294,7 @@ class Take(StrictModel):
   source: str | None
   timeline: str | None
   title: Title | None
+  fill: str | None
   synced: bool
   sourceIn: ExactTime | None
   rejected: bool
@@ -301,8 +305,18 @@ class Take(StrictModel):
     return self.title is not None
 
   @property
+  def isFill(self):
+    """Whether the take shows one colour, the whole frame of it."""
+    return self.fill is not None
+
+  @property
   def isAdjustment(self):
-    return self.source is None and self.timeline is None and self.title is None
+    return self.source is None and self.timeline is None and self.title is None and self.fill is None
+
+  @property
+  def kind(self):
+    """What a take that shows no source and no timeline is called."""
+    return "a title" if self.isTitle else "a colour" if self.isFill else "an adjustment"
 
   @property
   def showsMedia(self):
@@ -313,13 +327,15 @@ class Take(StrictModel):
   def placeIsStatedOnce(self) -> Self:
     if not isPlainName(self.name):
       raise ValueError(f"a take's name is {plainNameRule}, got {self.name!r}")
-    if sum(shown is not None for shown in (self.source, self.timeline, self.title)) > 1:
-      raise ValueError(f"take {self.name} shows a logged source, another timeline of the project or a title, one of "
-        "them; one that names none is an adjustment, which has no picture of its own")
+    if sum(shown is not None for shown in (self.source, self.timeline, self.title, self.fill)) > 1:
+      raise ValueError(f"take {self.name} shows a logged source, another timeline of the project, a title or a colour, "
+        "one of them; one that names none is an adjustment, which has no picture of its own")
+    if self.fill is not None and not colourText.match(self.fill):
+      raise ValueError(f"take {self.name}'s colour is #RRGGBB, got {self.fill[:20]!r}")
     if not self.showsMedia:
       if self.synced or self.sourceIn != 0:
-        raise ValueError(f"take {self.name} is {'a title' if self.isTitle else 'an adjustment'}, which shows no "
-          "source: its sourceIn is 0 and it is not synced")
+        raise ValueError(f"take {self.name} is {self.kind}, which shows no source: its sourceIn is 0 and it is not "
+          "synced")
       return self
     shown = self.timeline if self.source is None else self.source
     if not isPlainName(shown):
@@ -963,10 +979,11 @@ class Entry(StrictModel):
     named = [reframe.output for reframe in self.reframes]
     if len(set(named)) != len(named):
       raise ValueError(f"shot {self.shot} has one reframe an output, got {[output[:100] for output in named]}")
-    if any(take.isTitle for take in self.takes) and (len(self.takes) > 1 or not self.playsAsItIs
+    if any(take.isTitle or take.isFill for take in self.takes) and (len(self.takes) > 1 or not self.playsAsItIs
         or self.inBetweens != "none"):
-      raise ValueError(f"shot {self.shot} shows a title, which has no time of its own: it has one take, the speed 1 "
-        "and no pictures between frames; what changes over its frames is keyframed")
+      raise ValueError(f"shot {self.shot} shows {self.takes[0].kind if len(self.takes) == 1 else 'a title or a colour'}"
+        ", which has no time of its own: it has one take, the speed 1 and no pictures between frames; what changes "
+        "over its frames is keyframed")
     return self
 
 

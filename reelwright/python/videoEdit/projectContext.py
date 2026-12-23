@@ -48,6 +48,8 @@ class ProjectContext:
 
   def shownSize(self, take):
     """(width, height) at which what a take shows is displayed."""
+    if not take.showsMedia:
+      raise ProjectError(f"take {take.name} is {take.kind}, which shows no source and so has no picture of one's size")
     if take.timeline is not None:
       return self.timeline(take.timeline).width, self.timeline(take.timeline).height
     return displaySize(self.source(take.source).measured.video)
@@ -123,6 +125,9 @@ class ProjectContext:
     if entry.shot in timeline.soundShots:
       return self.requireSoundFits(timeline, entry, take)
     if take.isAdjustment:
+      return take.sourceIn
+    if take.isFill:
+      self.requireScaleFits(entry, take, timeline.width, timeline.height)
       return take.sourceIn
     if take.isTitle:
       shotTitles.requireGlyphs(self.titleFont(self.styledTitle(take.title).font)[0], take.title)
@@ -258,8 +263,7 @@ class ProjectContext:
     """The frame of what a take shows that is on screen at a time of it: of its source's video, or of the
     timeline it shows."""
     if not take.showsMedia:
-      raise ProjectError(f"take {take.name} is {'a title' if take.isTitle else 'an adjustment'}, which shows no "
-        "source and so no frames of one")
+      raise ProjectError(f"take {take.name} is {take.kind}, which shows no source and so no frames of one")
     return self.timeline(take.timeline).frameAt(time) if take.timeline is not None else self.frameAt(take.source, time)
 
   def frameAt(self, name, time):

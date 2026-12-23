@@ -16,7 +16,7 @@ from videoEdit.projectFiles import ProjectError, problemsOf
 from videoEdit.timelineModel import (changeTimeline, copyTimeline, createTimeline, loadTimeline, timelineNames,
   timelinePath)
 
-take = {"name": "a", "source": "walk", "timeline": None, "title": None, "synced": False, "sourceIn": "1.5", "rejected": False, "note": ""}
+take = {"name": "a", "source": "walk", "timeline": None, "title": None, "fill": None, "synced": False, "sourceIn": "1.5", "rejected": False, "note": ""}
 shot = {"shot": 1, "start": 0, "length": 24, "speed": "1", "takes": [take], "active": "a", **plainShot}
 valid = {"frameRate": "24", "width": 192, "height": 108, "songStart": 0, "nextShot": 3,
   "tracks": [{"name": "V1", **plainTrack, "entries": [shot, {**shot, "shot": 2, "start": 24}]}], **plainMix}

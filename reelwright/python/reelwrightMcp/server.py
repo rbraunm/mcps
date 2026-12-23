@@ -477,15 +477,15 @@ def buildServer(environment):
     place = parseTime(atSongTime) * cut.frameRate + Fraction(1, 2)
     return cut.songStart + place.numerator // place.denominator
 
-  def takeFrom(name, source, sourceIn, synced, nestedTimeline, adjustment=False):
-    if adjustment:
-      if source is not None or nestedTimeline is not None or sourceIn is not None or synced:
-        raise ProjectError("an adjustment has no picture of its own: it goes without source, nestedTimeline, sourceIn "
-          "and synced")
-      return timelineEdits.newTake(name, None, Fraction(0), False, None)
+  def takeFrom(name, source, sourceIn, synced, nestedTimeline, adjustment=False, colour=None):
+    if adjustment or colour is not None:
+      if source is not None or nestedTimeline is not None or sourceIn is not None or synced or (adjustment and colour):
+        raise ProjectError("an adjustment has no picture of its own and a colour none but itself: each goes without "
+          "source, nestedTimeline, sourceIn and synced, and without the other")
+      return timelineEdits.newTake(name, None, Fraction(0), False, None, colour)
     if source is None and nestedTimeline is None:
-      raise ProjectError("a shot shows a logged source (source), another timeline (nestedTimeline), or is an "
-        "adjustment: give one")
+      raise ProjectError("a shot shows a logged source (source), another timeline (nestedTimeline) or a colour "
+        "(colour), or is an adjustment: give one")
     return timelineEdits.newTake(name, source, optionalTime(sourceIn), synced, nestedTimeline)
 
   def placedSpeed(cut, length, sourceIn, speed, sourceOut):
@@ -531,6 +531,8 @@ def buildServer(environment):
         return {"sound": True, "problem": str(error)}
     if entry.isAdjustment:
       return {"adjustment": True}
+    if entry.activeTake.isFill:
+      return {"colour": entry.activeTake.fill}
     if entry.title is not None:
       try:
         project.requireFits(cut, entry, entry.activeTake)
@@ -996,7 +998,7 @@ def buildServer(environment):
   @server.tool()
   def placeLyrics(projectFolder: str, track: str, style: dict | None = None, firstLine: int | None = None,
       lastLine: int | None = None, lead: int = 0, hold: int = 0, fadeIn: int = 3, fadeOut: int = 3,
-      outputs: dict | None = None, textStyle: str = "project", timeline: str = "main") -> dict:
+      outputs: dict | None = None, textStyle: str = "project", remove: bool = False, timeline: str = "main") -> dict:
     """Places the song's lyric lines (setSongLyrics) as titles on a track, each over its line's time, in one style,
     in place of every title an earlier placeLyrics put on that track; titles placed any other way stay. A line's
     first frame is the frame that starts nearest its start in the song (through the timeline's songStart), and it
@@ -1017,13 +1019,20 @@ def buildServer(environment):
     frame before the next comes in, is left out and named under skippedLines. The titles are ordinary shots
     afterwards (setTitle, setKeyframe, moveShot, trimShot, removeShot), told here in short as placedLines (line,
     shot, firstFrame, frames) with replacedShots, the titles of an earlier call taken away; each knows the line it was placed for
-    (lyricLine), which is how the next placeLyrics finds and replaces it. checkTimeline names the titles that
+    (lyricLine), which is how the next placeLyrics finds and replaces it. remove: true takes every title that
+    placeLyrics placed on the track away again and places none (replacedShots names them); it goes with the track
+    alone. checkTimeline names the titles that
     reach an edge of the frame: a line too long for it, to be broken with a line feed in setSongLyrics or set
     smaller."""
     skipped = []
 
     def placed(cut):
       folder = checkedProjectFolder(projectFolder)
+      if remove:
+        if style or outputs or firstLine is not None or lastLine is not None:
+          raise ProjectError("remove takes the track's lyric lines away and goes with the track alone")
+        skipped.clear()
+        return timelineEdits.placeLyrics(cut, track, [], None, 0, 0, 0, 0, skipped)
       song = songMap.loadSong(folder)
       first, last = 1 if firstLine is None else firstLine, len(song.lyrics) if lastLine is None else lastLine
       if not 1 <= first <= last <= len(song.lyrics):
@@ -1305,9 +1314,13 @@ def buildServer(environment):
   def placeShot(projectFolder: str, track: str, length: int | None = None, source: str | None = None, start: int | None = None,
       atSongTime: str | None = None, sourceIn: str | None = None, synced: bool = False, speed: str | None = None,
       sourceOut: str | None = None, mode: str = "place", ripple: str = "track", take: str = "a",
-      nestedTimeline: str | None = None, adjustment: bool = False, timeline: str = "main") -> dict:
+      nestedTimeline: str | None = None, adjustment: bool = False, colour: str | None = None,
+      untilSongTime: str | None = None, timeline: str = "main") -> dict:
     """Puts a new shot on a track and returns its number as shot. start: its first frame, or atSongTime: a time of
-    the song, the frame starting nearest which is its first (give exactly one). length: frames; left out for a
+    the song, the frame starting nearest which is its first (give exactly one). length: frames; or, in its place,
+    untilSongTime: a time of the song, the frame starting nearest which is the first frame after the shot, so a
+    shot placed from a plan's in and out times needs no frame arithmetic and meets the next one placed from that
+    time; with both left out for a
     logged clip or sound, the shot runs to its source's end, from sourceIn or, with that left out too, from the
     source's start: the whole clip or the whole sound. On a sound track (addTrack with
     kind sound) the shot plays the sound of source, a logged sound file or clip, and shows nothing. source: a logged
@@ -1319,7 +1332,10 @@ def buildServer(environment):
     clips, so a change of that timeline shows here at the next render; a timeline that shows itself, directly or
     through others, is refused. Or adjustment: true, in place of both: a shot with no picture of its own, whose
     colour settings (setColour) are applied to the frame as the layers below it have built it, where its masks
-    leave it, at its opacity and by its blend mode; it goes without sourceIn, speed and transform. sourceIn: the
+    leave it, at its opacity and by its blend mode; it goes without sourceIn, speed and transform. Or colour:
+    #RRGGBB, in place of all three: a shot of that one colour, every pixel of the frame, opaque (white to end on,
+    black, a flash), a layer like any other that fades by its opacity, takes masks, a blend mode and a transform
+    and comes in by a transition; it needs its length. sourceIn: the
     source time shown on the shot's first frame, the source's start (0) when left out; or synced: true for a
     take that follows the song by the clip's measured sync offset (not both). speed: source seconds per
     timeline second, such as "0.5" or "8/5", 1 when left out, 0 for a held picture, below 0 for backwards; or
@@ -1331,15 +1347,25 @@ def buildServer(environment):
     the name of the shot's first take. The shot starts with opacity 1, its track's blend mode and no transform. A
     source without a picture, or one that has no frame for one of the shot's frames, is refused."""
     def placed(cut):
-      if length is None and (sourceOut is not None or synced or nestedTimeline is not None or adjustment):
+      first, own = startFrame(cut, start, atSongTime), adjustment or colour is not None
+      if untilSongTime is not None:
+        if length is not None:
+          raise ProjectError("a shot's end is given by length or by untilSongTime, not both")
+        frames = startFrame(cut, None, untilSongTime) - first
+        if frames < 1:
+          raise ProjectError(f"the frame that starts nearest {untilSongTime} of the song is frame {first + frames}, and "
+            f"the shot starts on frame {first}: untilSongTime lies at least a frame after the shot's start")
+      elif length is None and (sourceOut is not None or synced or nestedTimeline is not None or own):
         raise ProjectError("length may be left out for a logged clip or sound, which then runs to its source's end; "
-          "a shot with a sourceOut, a synced take, a timeline or an adjustment needs its length in frames")
+          "a shot with a sourceOut, a synced take, a timeline, a colour or an adjustment needs its length in frames, "
+          "or untilSongTime")
       # A shot given no place in its source starts at the source's start.
-      startsAt = "0" if sourceIn is None and not synced and not adjustment else sourceIn
-      frames = length if length is not None else wholeLength(checkedProjectFolder(projectFolder), cut, track, source,
-        startsAt, speed)
-      return timelineEdits.placeShot(cut, track, startFrame(cut, start, atSongTime), frames, takeFrom(take, source,
-        startsAt, synced, nestedTimeline, adjustment), placedSpeed(cut, frames, startsAt, speed, sourceOut), mode, ripple)
+      startsAt = "0" if sourceIn is None and not synced and not own else sourceIn
+      if untilSongTime is None:
+        frames = length if length is not None else wholeLength(checkedProjectFolder(projectFolder), cut, track, source,
+          startsAt, speed)
+      return timelineEdits.placeShot(cut, track, first, frames, takeFrom(take, source,
+        startsAt, synced, nestedTimeline, adjustment, colour), placedSpeed(cut, frames, startsAt, speed, sourceOut), mode, ripple)
     return edited("placeShot", projectFolder, timeline, placed, lambda before: {"shot": before.nextShot})
 
   @server.tool()

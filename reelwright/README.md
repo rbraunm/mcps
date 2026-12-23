@@ -59,7 +59,7 @@ project's own folder, never a pile of trimmed clips:
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
 | `setTextStyle` | Sets a text style of the project, the look its titles and lyric lines share: font, colours, outline, shadow and box, the lengths as shares of the text's size; `project` is the one every text takes unless it names another |
 | `setTitle` | Places a title, a shot whose picture is text, or changes one: text, its text style, size, place, alignment, the width its lines break at, fades, and whatever of the look it states itself over its style; or gives it a layout of its own in one output |
-| `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed, with a layout of their own per output where wanted, and tells them in short |
+| `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed, with a layout of their own per output where wanted, and tells them in short; or takes the track's lyric lines away |
 | `setSound` | A shot's sound: turns a picture shot's own sound on or off, sets a gain in decibels and fades; or a track's gain |
 | `setMix` | What the mix does with the song and its own level: the song's gain, the song ducking under the shots of chosen tracks, a loudness target |
 | `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, warmth, curves and a `.cube` table |
@@ -70,7 +70,7 @@ project's own folder, never a pile of trimmed clips:
 | `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
 | `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
 | `setSongStart` | Sets the timeline frame on which the song's first sample plays |
-| `placeShot` | Puts a new shot on a track: on free frames, over what is there, or inserted with everything after it moved. The shot shows a logged source, or another timeline of the project, or is an adjustment over the layers below it |
+| `placeShot` | Puts a new shot on a track: on free frames, over what is there, or inserted with everything after it moved; its end by a length in frames or by a time of the song. The shot shows a logged source, another timeline of the project or one colour that fills the frame, or is an adjustment over the layers below it |
 | `trimShot` | Moves one edge of a shot: alone, rippling what follows, or rolling the cut against its neighbour |
 | `slipShot` | Shows another stretch of the source in the same frames |
 | `slideShot` | Moves a shot between its neighbours, which give and take the frames |
@@ -113,7 +113,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Path | Holds |
 |---|---|
-| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 5}` |
+| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 6}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
 | `textStyles.json` | The project's text styles by name, once one was set: each a font, colours, and outline, shadow and box as shares of a text's size |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats`, `bars`, `note` and `confirmed`, or null while the beats are not mapped), `sections` and `lyrics` |
@@ -145,7 +145,7 @@ would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### The format of a project's files
 
-**A project has one format number**, in its marker: `{"format": 5}`. It speaks for every file of the project. A
+**A project has one format number**, in its marker: `{"format": 6}`. It speaks for every file of the project. A
 project's files are read together (a render reads the timeline, the sources it names and the song) and by one
 version of this code, so they change shape together; one number is checked at the door of every tool, and git
 shows the marker change in the same commit as the files it speaks for. A number in each file would allow a
@@ -508,7 +508,7 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
     "look": {"blur": "0", "sharpen": "0", "glow": null, "grain": null, "vignette": null, "key": null},
     "entries": [
     {"shot": 3, "start": 122, "length": 60, "speed": "1.6", "inBetweens": "none",
-      "takes": [{"name": "a", "source": "sc", "timeline": null, "title": null, "synced": false, "sourceIn": "7/240",
+      "takes": [{"name": "a", "source": "sc", "timeline": null, "title": null, "fill": null, "synced": false, "sourceIn": "7/240",
         "rejected": false, "note": ""}],
       "active": "a",
       "opacity": [{"frame": 0, "value": "0", "interpolation": "easeOut", "bezier": null},
@@ -1064,6 +1064,15 @@ track put there (`patch1`, `patch2`). It is an ordinary shot: its mask is `mask1
 `removeShot` takes it away. A patch does not follow a transition of the shot it lies on: over a transition's
 frames it shows at its own opacity.
 
+### A shot of one colour
+
+**A take may show one colour in place of a source** (`fill`, `#RRGGBB`; `placeShot` with `colour`): every pixel of
+the frame, opaque, on every frame of the shot. White to end on, black under a title, a flash: the shot is a layer
+like any other, so it fades by its opacity, takes masks, a blend mode, a transform and a look, hides what is below
+it where it is opaque, and comes in from the shot before it by a transition. The colour's levels reach the
+composite as they are written. Such a shot has one take, the speed 1 and no sound, and `listShots` says `colour`
+for what it shows.
+
 ### Titles
 
 **A title is a shot whose picture is text.** Its take names no source: it holds a `title`, and the shot is a layer
@@ -1239,7 +1248,8 @@ named, the titles' own), and `outputs` a layout of their own per output for all 
 caption is an eighteenth of the frame's height in size, centred, its lines broken at nine tenths of the frame's
 width, its last line's bottom a tenth of the frame's height above the bottom edge. Each title records its
 line as `lyricLine`, which is how the next `placeLyrics` on that track finds the titles to replace; titles placed
-any other way stay, and the placed ones are ordinary shots to move, trim, restyle or remove. A line that would lie
+any other way stay, and the placed ones are ordinary shots to move, trim, restyle or remove; `remove` takes all
+of a track's lyric lines away in one call and leaves its other titles. A line that would lie
 wholly before frame 0 is left out and named. The result tells the titles in short, as `placedLines` (line, shot,
 first frame, frames) and `replacedShots`: each in full is over a thousand characters, and `listShots` has that.
 
@@ -1659,7 +1669,7 @@ as `newShot`.
 
 | Tool | Operation |
 |---|---|
-| `placeShot` | `place`: the frames must be free. `overwrite`: what is there gives way: covered shots go, shots across an edge are trimmed, a shot across the whole range is split around it. `insert`: everything from the start frame on moves later by the shot's length, a shot across that frame being split there. The first frame is given as `start` or as `atSongTime`, the frame that starts nearest a time of the song. The speed is given as `speed`, or as `sourceOut`, the source time the shot stops short of, which sets the speed that fits `sourceIn` to `sourceOut` into the shot's frames |
+| `placeShot` | `place`: the frames must be free. `overwrite`: what is there gives way: covered shots go, shots across an edge are trimmed, a shot across the whole range is split around it. `insert`: everything from the start frame on moves later by the shot's length, a shot across that frame being split there. The first frame is given as `start` or as `atSongTime`, the frame that starts nearest a time of the song, and the shot's end as `length` or as `untilSongTime`, the frame starting nearest which is the first after the shot, so shots placed from a plan's times meet without frame arithmetic. The speed is given as `speed`, or as `sourceOut`, the source time the shot stops short of, which sets the speed that fits `sourceIn` to `sourceOut` into the shot's frames |
 | `trimShot` | Moves the `start` or `end` of a shot by frames. `trim`: nothing else moves, so lengthening needs free frames. `ripple`: the shot changes length and everything after it moves to match; its own first frame stays. `roll`: the shot touching that edge gives or takes the frames, so only the cut moves. Every frame the shot keeps shows what it showed |
 | `slipShot` | Moves a take's `sourceIn` by a source time: another stretch of the source in the same frames |
 | `slideShot` | Moves a shot by frames without changing what it shows; a shot touching it gives or takes the frames at that edge, and a gap gives them where there is one |

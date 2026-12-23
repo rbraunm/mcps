@@ -260,6 +260,7 @@ class LayerFacts:
   hasAlpha: bool
   problem: str | None
   title: object = None
+  fill: str | None = None
 
   @property
   def isStill(self):
@@ -268,7 +269,7 @@ class LayerFacts:
   @property
   def isAdjustment(self):
     """Whether the shot has no picture of its own and works on the frame below it."""
-    return self.source is None and self.inner is None and self.title is None and self.problem is None
+    return self.source is None and self.inner is None and self.title is None and self.fill is None and self.problem is None
 
   @property
   def pixels(self):
@@ -415,6 +416,8 @@ class Layers:
         box = fittedBox(self.context.shownSize(take), whole) if take.showsMedia else (*whole, 0, 0)
         if take.isAdjustment:
           self.known[entry.shot] = LayerFacts(None, None, start, box, False, None)
+        elif take.isFill:
+          self.known[entry.shot] = LayerFacts(None, None, start, box, False, None, fill=take.fill)
         elif take.isTitle:
           # A title's picture is the timeline's frame, transparent wherever nothing is drawn.
           self.known[entry.shot] = LayerFacts(None, None, start, box, True, None,

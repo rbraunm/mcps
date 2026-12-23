@@ -48,7 +48,7 @@ def tearDownModule():
 
 
 def take(source, sourceIn="0", name="a", synced=False):
-  return {"name": name, "source": source, "timeline": None, "title": None, "synced": synced, "sourceIn": None if synced else sourceIn,
+  return {"name": name, "source": source, "timeline": None, "title": None, "fill": None, "synced": synced, "sourceIn": None if synced else sourceIn,
     "rejected": False, "note": ""}
 
 

@@ -945,7 +945,7 @@ def setTitleLayout(timeline, shot, output, given):
 
 def placeTitle(timeline, trackName, start, length, title, fadeIn, fadeOut):
   """Puts a new shot that shows a title on free frames of a track; it comes in and goes out by its opacity."""
-  placeShot(timeline, trackName, start, length, Take(name="a", source=None, timeline=None, title=title, synced=False,
+  placeShot(timeline, trackName, start, length, Take(name="a", source=None, timeline=None, title=title, fill=None, synced=False,
     sourceIn=Fraction(0), rejected=False, note=""), Fraction(1), "place", "track")
   timeline.located(timeline.nextShot - 1)[1].opacity = fadeKeyframes(length, fadeIn, fadeOut)
   return timeline
@@ -974,6 +974,9 @@ def placeLyrics(timeline, trackName, lines, titled, lead, hold, fadeIn, fadeOut,
     raise ProjectError(f"lead, hold, fadeIn and fadeOut are frames, 0 to {keyframes.mostFrames}, got {lead}, {hold}, "
       f"{fadeIn} and {fadeOut}"[:300])
   earlier = {entry.shot for entry in track.entries if entry.title is not None and entry.title.lyricLine is not None}
+  if not lines and not earlier:
+    raise ProjectError(f"track {trackName} holds no titles that placeLyrics placed for lyric lines, so there are none "
+      "to take away")
   track.entries = [entry for entry in track.entries if entry.shot not in earlier]
   for entry in track.entries:
     if entry.transition is not None and entry.transition.fromShot in earlier:
@@ -1098,7 +1101,9 @@ def describedTrack(track):
 
 
 def nested(take):
-  """What a description of a take says more when it shows a timeline, or is an adjustment."""
+  """What a description of a take says more when it shows a timeline or a colour, or is an adjustment."""
+  if take.isFill:
+    return {"colour": take.fill}
   return {"adjustment": True} if take.isAdjustment else {} if take.timeline is None else {"timeline": take.timeline}
 
 
@@ -1161,6 +1166,6 @@ def changesBetween(before, after):
     **settings}
 
 
-def newTake(name, source, sourceIn, synced, timeline=None):
-  return Take(name=name, source=source, timeline=timeline, title=None, synced=synced, sourceIn=sourceIn, rejected=False,
-    note="")
+def newTake(name, source, sourceIn, synced, timeline=None, fill=None):
+  return Take(name=name, source=source, timeline=timeline, title=None, fill=fill, synced=synced, sourceIn=sourceIn,
+    rejected=False, note="")

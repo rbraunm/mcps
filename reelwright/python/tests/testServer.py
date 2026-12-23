@@ -296,7 +296,7 @@ class ServerProcessTests(ServerTestCase):
       self.assertEqual((json.loads(created.content[0].text), listed.structured_content),
         ({"projectFolder": folder, "marker": "reelwright.json"}, {"result": []}))
       with open(os.path.join(folder, "reelwright.json"), encoding="utf-8") as marker:
-        self.assertEqual(json.load(marker), {"format": 5})
+        self.assertEqual(json.load(marker), {"format": 6})
       self.assertEqual((again.is_error, again.content[0].text), (True, "Error executing tool createProject: "
         f"{folder} is already a reelwright project"))
 

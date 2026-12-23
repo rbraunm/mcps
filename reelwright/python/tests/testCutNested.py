@@ -193,7 +193,7 @@ class NestedRefusalTests(NestedTestCase):
     self.assertIn("take a shows the timeline scene, which has no place against the song of its own", str(raised.exception))
     with self.assertRaises(ValueError) as both:
       edits.newTake("a", "plain", Fraction(0), False, "scene")
-    self.assertIn("take a shows a logged source, another timeline of the project or a title, one of them", str(both.exception))
+    self.assertIn("take a shows a logged source, another timeline of the project, a title or a colour, one of them", str(both.exception))
 
   def testAShownTimelineThatGrowsShorterOrCannotBeRenderedIsNamedAndStopsTheRender(self):
     build(self.project, shownShots, name=self.name("scene"))

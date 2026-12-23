@@ -98,6 +98,8 @@ def setUpModule():
     {"size": Fraction(16)}), 2, 2))
   edit(project, lambda cut: edits.placeShot(cut, "A1", 0, 20, edits.newTake("a", "sung", Fraction(0), False), Fraction(1),
     "place", "track"))
+  edit(project, lambda cut: edits.placeLyrics(cut, "T1", [(1, 30, 60, "a line")], lambda text, number: edits.titleWith(
+    cut, text, None, {"size": Fraction(8)}, lyricLine=number), 0, 0, 0, 0, []))
 
 
 def tearDownModule():
@@ -173,7 +175,8 @@ def calls(project, spare):
       {"shot": 6, "output": "square", "x": "54", "y": "54", "width": "100", "scale": "0.8"},
       {"shot": 6, "follow": ["colour", "outline"]}],
     "placeLyrics": [{"track": "T1", "style": {"font": "Consolas", "size": "10"}, "firstLine": 1, "lastLine": 1, "lead": 1,
-      "hold": 1, "fadeIn": 1, "fadeOut": 1, "outputs": {"square": {"y": "90", "scale": "0.9"}}, "textStyle": "spare", "timeline": "main"}],
+      "hold": 1, "fadeIn": 1, "fadeOut": 1, "outputs": {"square": {"y": "90", "scale": "0.9"}}, "textStyle": "spare", "timeline": "main"},
+      {"track": "T1", "remove": True}],
     "setSound": [{"shot": 4, "on": True, "gain": "-3", "fadeIn": 2, "fadeOut": 2, "timeline": "main"},
       {"track": "A1", "gain": "-6"}],
     "setMix": [{"songGain": "-3", "duckUnder": ["A1"], "duckBy": "9", "duckFall": 2, "duckRise": 3, "loudness": "-16",
@@ -202,7 +205,8 @@ def calls(project, spare):
       "mode": "overwrite", "ripple": "all", "take": "first", "timeline": "main"},
       {"track": "V2", "length": 5, "source": "sung", "atSongTime": "4", "synced": True},
       {"track": "V2", "length": 5, "nestedTimeline": "scene", "start": 30, "sourceIn": "0", "sourceOut": "0.1"},
-      {"track": "V2", "length": 5, "start": 60, "adjustment": True}, {"track": "A1", "source": "sung", "start": 40}],
+      {"track": "V2", "length": 5, "start": 60, "adjustment": True}, {"track": "A1", "source": "sung", "start": 40},
+      {"track": "V2", "colour": "#FF8000", "atSongTime": "2", "untilSongTime": "2.2"}],
     "removeShot": [{"shot": 5, "closeGap": True, "ripple": "all", "timeline": "main"}],
     "trimShot": [{"shot": 1, "edge": "end", "frames": -2, "mode": "ripple", "ripple": "all", "timeline": "main"}],
     "slipShot": [{"shot": 1, "by": "0.1", "take": "b", "timeline": "main"}],
