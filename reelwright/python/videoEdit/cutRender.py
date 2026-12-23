@@ -57,7 +57,7 @@ from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder,
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 8
+compilerVersion = 9
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -246,7 +246,7 @@ def heldOnFrames(frameRate):
 # would depend on where its piece starts), and repeats the nearer frame where the two differ too much to be one
 # scene.
 generators = {"blend": "mi_mode=blend:scd=none",
-  "motion": "mi_mode=mci:mc_mode=obmc:me_mode=bidir:me=hexbs:vsbmc=0:scd=fdiff:scd_threshold=10"}
+  "motion": "mi_mode=mci:mc_mode=obmc:me_mode=bilat:me=hexbs:vsbmc=0:scd=fdiff:scd_threshold=10"}
 # The generator is handed this many source frames before the first and after the last it needs, and two copies of
 # the last one handed to it: it puts a picture out only once it has the frame after next.
 generatorMargin = 2
@@ -502,7 +502,8 @@ class Compiled:
 def checkShownFrames(report, proofs):
   """Raises unless each frame every proven chain put out carries the checksum that the source frame which belongs
   there had when its clip was logged. The chains' showinfo filters stand in the graph in the order of the proofs. A
-  picture generated between two source frames has no checksum to hold; it is only required to be there."""
+  picture generated between two source frames has no checksum to hold; it is only required to be there. Of the
+  frames handed to a generator, those it took are proven."""
   put, stamped = {}, {}
   for number, count, timestamp, checksum in sourceProbe.shownFrames(report):
     put.setdefault(number, {})[count] = checksum
@@ -518,6 +519,10 @@ def checkShownFrames(report, proofs):
         "pattern": f"the wipe into shot {proof.entry.shot} should take its pattern from",
         "nested": f"shot {proof.entry.shot} should pick from the timeline it shows"}[proof.role]
       if k not in shown:
+        # The generator is ended once the piece's last picture is made, and may not have taken the last frames
+        # that were there for it.
+        if proof.role == "handed" and k > 0:
+          break
         raise MediaError(f"{what} a frame, and ffmpeg put out none there" + decoderComplaints(report))
       if proof.role == "nested":
         if stamps[k] != index:
@@ -686,13 +691,18 @@ class CutRenderer:
     if any(later <= earlier for earlier, later in zip(stamps, stamps[1:])):
       raise ProjectError(f"shot {entry.shot} goes through more than {ticks.aSecond} source frames a frame, which is "
         "too fast to generate pictures between them")
+    # The generator makes a picture for every whole second from its first frame on. The frames handed to it before
+    # the one the piece's first picture is made from are there to be looked at, not to be gone through: they are
+    # put a tick apart just before that one, so that no picture is made on the way to it.
+    reached = max((place for place, stamp in enumerate(stamps) if stamp <= 0), default=0)
+    stamps = [stamps[reached] - (reached - place) if place < reached else stamp for place, stamp in enumerate(stamps)]
     # The two copies of the last frame handed over lie after every frame of the piece; they are told from the
     # frames by their count, having no timestamps of their own that could be known here.
     after = max(frames, math.ceil(Fraction(stamps[-1], ticks.aSecond)) + 1) * ticks.aSecond
     stamped = ticks.stamped(handed, stamps)[len("setpts='"):-1]
     filters = [*ticks.picked(handed, speeds[0] < 0), "showinfo", "tpad=stop=2:stop_mode=clone",
       f"setpts='if(lt(N,{len(handed)}),{stamped},{after}+(N-{len(handed)})*{ticks.aSecond})'",
-      f"minterpolate=fps=1:{generators[entry.inBetweens]}", f"select='between(pts,0,{frames - 1})'",
+      f"minterpolate=fps=1:{generators[entry.inBetweens]}", f"trim=end_pts={frames}", "select='gte(pts,0)'",
       f"settb=expr=1/{ticks.aSecond}", f"setpts='round(PTS*{rate.denominator}/{rate.numerator})'", *heldOnFrames(rate)]
     asLogged = lambda time: frameTimes.indexAt(time) if frameTimes.timeOf(frameTimes.indexAt(time)) == time else None
     return filters, inOrder, [asLogged(time) for time in own]

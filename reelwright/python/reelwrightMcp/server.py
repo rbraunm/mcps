@@ -90,8 +90,8 @@ instructions = (
   "the same layers reach the screen) under a hash of everything that decides the pixels, so after an edit only "
   "what it touched is rendered again, and every frame of every layer is checked to be the source frame the "
   "timeline names, by the checksum the frame had when its clip was logged. A shot that is resampled by a "
-  "transform renders slowly at full size, half a second to a second a frame of 1920 by 1080; pictures and previews "
-  "at small widths are quick. pruneCache removes from the cache what no timeline uses any more.")
+  "transform is placed to a 256th of a pixel, so slow moves and push-ins do not step, and costs about as much as "
+  "one more layer. pruneCache removes from the cache what no timeline uses any more.")
 
 
 def optionalTime(text):
@@ -691,9 +691,10 @@ def buildServer(environment):
     and motion a frame whose source time is exactly a source frame's still shows that frame, proven by its
     checksum like every other; the pictures between are generated, not source frames: nothing proves their
     content, motion can tear or smear where things cross or change shape, and they are to be looked at
-    (shotTimeStrip, cutFrameStrip). motion costs about 0.6 s a frame at 1920 by 1080. Needs a speed above 0 on
-    every frame of the shot, or below 0 on every frame, and a clip stored in a planar YUV, grey or planar RGB
-    format without alpha."""
+    (shotTimeStrip, cutFrameStrip). motion costs 0.65 to 1.4 s a frame of the shot for a clip of 1920 by 1080, in
+    previews and pictures too. Needs a speed above 0 on every frame of the shot, or below 0 on every frame, and a
+    clip stored in a planar YUV or grey format; a transition takes such a shot's source as it goes on, not a held
+    frame."""
     return edited("setInBetweens", projectFolder, timeline, lambda cut: timelineEdits.setInBetweens(cut, shot, kind))
 
   @server.tool()

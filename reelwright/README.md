@@ -482,11 +482,11 @@ of a higher rate), `inBetweens` says what shows:
 |---|---|
 | `none` | the source frame on screen at that time: frames repeat |
 | `blend` | the two source frames either side mixed by how far between them the time lies, by ffmpeg's `minterpolate` |
-| `motion` | a picture `minterpolate` makes by following what moves from one frame to the other (`mci`, bidirectional, searched by hexagons); where the two frames differ too much to be one scene (its scene detection at the threshold 10), the nearer frame instead |
+| `motion` | a picture `minterpolate` makes by following what moves from one frame to the other (`mci` with bilateral motion estimation, searched by hexagons); where the two frames differ too much to be one scene (its scene detection at the threshold 10), the nearer frame instead |
 
 **What is proven and what is not.** With `blend` and `motion` a frame whose source time is *exactly* the time a
 source frame starts at still shows that source frame, and it is proven by its checksum like every other frame; so
-are the frames handed to the generator (the frames the shot's time passes, and two more either side). **Every
+are the frames the generator takes (the frames the shot's time passes, and up to two more either side). **Every
 other frame is a generated picture, not a source frame, and nothing proves its content**: no checksum of a
 source frame can. What is held by tests is that the picture is the same in whichever piece it is rendered (the
 motion search used looks at the two frames alone; ffmpeg's default search carries what it found from one pair of
@@ -496,8 +496,10 @@ cross, appear or change shape, and has to be looked at (`shotTimeStrip`, `cutFra
 `checkTimeline` say which frames are source frames and how many are generated. Generating needs a speed above 0 on
 every frame the shot is shown on, or below 0 on every one, and a clip stored in a planar YUV or grey format
 (`yuv420p` and its like, with or without alpha): the generator would convert any other by assumptions of its own
-about colour. **Cost**, measured at 1920 by 1080: `motion` about 0.6 s for every frame put out, `blend` about
-0.06 s.
+about colour. **Cost**, measured on two clips of 1920 by 1080: `motion` 0.65 s for every frame of a shot at half
+speed and 1.4 s for one whose speed falls from 1 to a quarter; it goes with the source frames the shot passes,
+1.3 to 2.5 s each, and is paid at the source's own size whatever the render's, so a preview or a review picture of
+such a shot costs as much as the final render. `blend` costs a few hundredths of a second a frame.
 
 ### Takes
 
@@ -674,8 +676,13 @@ split) moves the shot's keyframes the other way, so every frame keeps its values
 its keyframes along. A track's keyframes stay on their timeline frames whatever moves.
 
 To ffmpeg a keyframed value goes as the numbers it has on the frames of a piece, picked **by each frame's time**,
-never by a count of frames: ffmpeg's filters do not agree on where a count starts (`blend` and `overlay` count
-the first frame as 1, `geq` as 0), and all agree on time.
+not by a count of frames: ffmpeg's filters do not agree on where a count starts (`blend`, `overlay` and
+`perspective` count the first frame as 1, `geq` as 0), and all agree on time. **One filter is driven by its own
+count all the same**: `perspective`, which resamples a transformed shot and knows no time. That is allowed on
+three conditions, each held by a test: where its count starts on this ffmpeg is pinned (1 on the first frame it
+puts out); it stands on a stream that holds exactly the piece's frames, with nothing between that drops or repeats
+one, so its count is the frame's number in the piece; and the rendered place of a picture is measured on every
+frame against the keyframes' own numbers.
 
 ### Transforms
 
@@ -702,18 +709,33 @@ resampled, on all of its frames, by one stated rule:
   than the frame is drawn from the still's own pixels. A picture that would be larger than 16384 pixels a side is
   refused when the scale is set.
 - Every pixel of the frame takes **the bilinear mean of the four pixels of that picture around the point the
-  transform maps the pixel's centre back to**, rounded to the nearest level. On whole pixels that is a copy; half a
-  pixel across, the mean of two neighbours.
-- Beyond an edge of the picture, or of what crop leaves of it, the colour at the edge goes on and **the alpha
-  falls to 0 over one pixel of that picture**: an edge on whole pixels is sharp, one between pixels soft. Colour
-  and alpha are sampled apart (the alpha is not premultiplied), so a source whose transparent pixels hold another
-  colour than their neighbours shows a little of it in its own soft edges.
+  transform maps the pixel's centre back to**, the point kept to a 256th of a pixel, the mean worked out with
+  weights of 256ths and rounded to the nearest level, a half upwards. On whole pixels that is a copy; half a pixel
+  across, the mean of two neighbours.
+- Beyond an edge of the picture the colour at the edge goes on and **the alpha falls to 0 over one pixel of that
+  picture**: an edge on whole pixels is sharp, one between pixels soft. Colour and alpha are sampled apart (the
+  alpha is not premultiplied), so a source whose transparent pixels hold another colour than their neighbours
+  shows a little of it in its own soft edges.
+- **Crop is taken off the picture's alpha before it is resampled**, pixel by pixel of that picture: a pixel whose
+  centre lies inside what crop leaves keeps its alpha, one whose centre lies up to a pixel beyond the crop's line
+  keeps the share of it that is left of that pixel (half a pixel beyond: half, level 128 of 255), and one further
+  out none. So a crop on whole pixels is sharp, one between pixels soft, and at the crop's line the picture's own
+  colour goes on, at the alpha that is left: what crop took off is not replaced by the colour at the line. A crop
+  that leaves nothing shows nothing.
 
-The place is worked out in exact fractions for a picture that is not turned or is turned by whole quarter turns,
-and the tests hold every pixel of every frame of a keyframed move to it. For any other angle the cosine and sine
-are binary fractions, and a level may round the other way: the tests allow one level there. Frames where a shot
-scaled up elsewhere is small are drawn from the larger picture by the same bilinear rule, without a filter for the
+**How exact it is.** The resampling is done by ffmpeg's `perspective` filter in whole numbers, the same on every
+run and for any number of threads. Because a place is kept to a 256th of a pixel, **a level is within 1 of the
+exact bilinear mean**, and equal to it where the place is a whole number of 256ths (whole, half and quarter
+pixels, quarter turns): the tests hold every pixel of every frame of a keyframed move to that. **Motion is smooth
+at steps far below a pixel**: a soft mark moved a tenth of a pixel a frame is found, on every frame, within 0.02
+pixels of where the keyframes have it, and under a push-in from 1 to 1.25 within 0.05 (it is drawn from a picture
+scaled up once), with no step from frame to frame beyond that; the tests measure both. Frames where a shot scaled
+up elsewhere is small are drawn from the larger picture by the same bilinear rule, without a filter for the
 reduction; a shot that goes from 1 to 4 shows that as shimmer at its small end.
+
+**A shot whose transform changes is cut into pieces of at most 96 frames**, counted from its first frame: the
+filter reads the whole table of a piece's frames again on every frame, which costs with the table's length. A
+transform that stays the same over a piece costs nothing of the kind and cuts nothing.
 
 A frame on which a resampled shot's transform happens to be none shows the pixels of a shot without a transform,
 as long as its largest scale is 1.
@@ -731,11 +753,24 @@ from an empty cache: a clip alone renders at 54 ms a frame (60 ms before there w
 upper at half opacity at 93 ms, with the upper screened at 103 ms, three clips at 111 ms; about half of each is the
 encoding. A layer without a transform so costs some 40 ms a frame.
 
-A resampled shot costs far more. ffmpeg has one filter that samples a picture between pixels at a place worked out
-from a frame's time, `geq`, and it works an expression out for every pixel of every channel. A still pushed in,
-which covers the frame, renders at 480 ms a frame, and a picture that moves or turns inside the frame at 0.75 to
-1 s. At a preview's 640 pixels a push-in is 80 ms a frame and a turn 180 ms. `perspective`, which is some twenty
-times as fast, knows no time, only a count of frames, and is not used.
+**A resampled shot costs about as much as one more layer or two.** Measured the same way (48 frames at 1920 by
+1080, final quality, an empty cache; in a run in which the cases above came out a fifth slower than stated there,
+a clip alone at 71 ms a frame): a still of 2560 by 1440 pushed in from 1 to 1.1, which covers the frame, 91 ms a
+frame, of which 54 are decoding and compositing; a clip at half size moved across another clip 130 ms (71), and
+the same turning 119 ms (74). At a preview's 640 pixels the push-in is 48 ms a frame and the turn 71 ms.
+
+Before, the resampling was done by `geq`, which works an expression out for every pixel of every channel: the
+same three cases took 484, 737 and 952 ms a frame (449, 973 and 1037 of them compositing), and the previews 83
+and 178 ms. Measured side by side on this ffmpeg, 48 frames of 1920 by 1080 in planar R'G'B' with alpha and no
+encoding (best of three runs): the push-in 349 ms a frame by `geq` and 32 by `perspective`; a small picture that
+moves and turns 1264 and 34; a picture of 3840 by 2160 panned in the frame 1223 and 74. The other filters ffmpeg
+has for this were measured as well and do not place a picture between pixels: `overlay` with a place per frame,
+`scale` with a size per frame and `zoompan` step by whole pixels (a mark moved a tenth of a pixel a frame was
+found up to 0.8 to 0.9 pixels from where it belonged, against 0.011 for `perspective` and for `geq`), and
+`libplacebo` moved a picture by whole pixels at its own size and turns only by quarters. A resampler written as an
+OpenCL kernel gave the same pixels as `perspective` at about its speed, and would tie the result to a graphics
+card and its driver. What `perspective` costs follows the area of the plane it works on, the larger of the frame
+and the picture at the shot's largest scale: a picture much larger than the frame costs accordingly.
 
 ### A timeline as a clip
 
@@ -969,15 +1004,16 @@ final quality are rendered at once, or eight drafts. Pieces with the same pixels
 A piece ends wherever the layers that reach the screen change: where a shot starts or ends, where a transition's
 frames begin and end, and where a layer begins or ceases to hide what is below it, as on the frame a fade-in
 reaches full opacity. It also ends where a layer's source turns round in time (a speed ramp through 0), so that
-within a piece every layer goes through its source one way; and a layer that goes backwards is cut into pieces of
+within a piece every layer goes through its source one way; a layer that goes backwards is cut into pieces of
 at most as many frames as fit into 512 MB at four bytes a pixel (64 frames of 1920 by 1080), because ffmpeg turns
-the order of frames round by holding them all in memory.
+the order of frames round by holding them all in memory; and a shot whose transform changes is cut every 96
+frames, counted from its first (see "Transforms").
 
 Each layer of a piece is a chain of its own: its source's frames put on the piece's frames by the frame rule
 (the frames the piece shows are picked from the stream by their timestamps, turned round for a layer that goes
-backwards, and each given the time of the frame of the piece it first shows on),
-turned into R'G'B' with alpha at its fitted size, placed (or resampled by its transform) in a frame-sized picture
-that is transparent elsewhere, and given its opacity. The chains are laid onto black from the bottom, each by its
+backwards, and each given the time of the frame of the piece it first shows on), turned into R'G'B' with alpha
+at its fitted size, placed (or resampled by its transform) in a frame-sized picture that is transparent
+elsewhere, and given its opacity. The chains are laid onto black from the bottom, each by its
 blend mode and alpha, and the result is turned once into the render's colours. Every chain is brought to the
 timeline's frame rate and time base before two meet: ffmpeg's filters of several inputs pair frames by time, and
 streams that count time differently would give frames too many or too few.

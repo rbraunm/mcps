@@ -326,6 +326,9 @@ class GeneratedTests(TimeTestCase):
       name = self.generated("plain", "88/30", "1/2", 4, kind, suffix=kind)
       found = self.shown(name)[1]
       self.assertEqual((found[0], found[2:]), ((1, 88), [(1, 89)] * 2), kind)
+      # And backwards from there: the last frame until its own time is reached, then 88.5 and 88.
+      back = self.shown(self.generated("plain", "179/60", "-1/2", 4, kind, suffix=f"{kind}back"))[1]
+      self.assertEqual((back[:2], back[3]), ([(1, 89)] * 2, (1, 88)), kind)
 
   def testGeneratingNeedsOneDirectionAndPixelsTheGeneratorTakesAsTheyAre(self):
     name = self.built([("V1", 0, 12, "plain", "1", "1"), ("V1", 12, 12, "alpha", "0", "1")])
