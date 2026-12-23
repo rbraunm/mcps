@@ -5,7 +5,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import build, composite, keyed
+from layerCut import build, composite, keyed, timelineOf
 from plainLayers import describedTrack, transformNames
 from syntheticMedia import (frameHeight, frameWidth, identitiesOfVideo, identityIn, layerProject, roots, runFFmpeg, tools)
 from testTimelineTools import TimelineToolTestCase
@@ -46,7 +46,7 @@ class ToolTestCase(unittest.TestCase):
     return ProjectContext(tools, roots, self.project)
 
   def built(self, placed, suffix="", **settings):
-    name = f"{type(self).__name__}.{self._testMethodName}{suffix}"
+    name = timelineOf(self, suffix)
     build(self.project, placed, name, **settings)
     return name
 
@@ -532,8 +532,8 @@ class ServerLayerTests(TimelineToolTestCase):
         ("setKeyframe", {"shot": 2, "value": "opacity", "frame": 3, "level": "0.25", "interpolation": "hold"}),
         ("removeKeyframe", {"shot": 2, "value": "opacity", "frame": 3}),
         ("setKeyframe", {"track": "V2", "value": "opacity", "frame": 4, "level": "0.8"}),
-        ("clearKeyframes", {"track": "V2", "value": "opacity", "level": "1"}),
-        ("clearKeyframes", {"shot": 2, "value": "rotation", "level": "0"}),
+        ("setKeyframe", {"track": "V2", "value": "opacity", "level": "1"}),
+        ("setKeyframe", {"shot": 2, "value": "rotation", "level": "0"}),
         ("animateFraming", {"shot": 2, "fromFraming": ["0", "0", "64"], "toFraming": ["16", "16", "32"],
           "interpolation": "easeOut"}),
         ("moveTrack", {"name": "V2", "position": 0}), ("moveTrack", {"name": "V2", "position": 1}))]
@@ -546,16 +546,17 @@ class ServerLayerTests(TimelineToolTestCase):
         ("setKeyframe", {"shot": 2, "value": "opacity", "frame": 0, "level": "2"}),
         ("setKeyframe", {"shot": 2, "value": "opacity", "frame": 0, "level": 1}),
         ("removeKeyframe", {"shot": 2, "value": "anchorX", "frame": 0}),
-        ("clearKeyframes", {"shot": 2, "value": "scale", "level": "0"}),
+        ("setKeyframe", {"shot": 2, "value": "scale", "level": "0"}),
         ("animateFraming", {"shot": 2, "fromFraming": ["0", "0", "0"], "toFraming": ["0", "0", "64"]}),
         ("animateFraming", {"shot": 2, "fromFraming": ["0", "0"], "toFraming": ["0", "0", "64"]}),
         ("animateFraming", {"shot": 2, "fromFraming": ["0", "0", "64"], "toFraming": ["0", "0", "64", "64"]}),
         ("setKeyframe", {"shot": 2, "value": "positionX", "frame": 0, "level": "1" + "0" * 400}),
-        ("clearKeyframes", {"shot": 2, "value": "rotation", "level": "-3600000.5"}),
-        ("moveTrack", {"name": "V2", "position": 2}), ("moveTrack", {"name": "V9", "position": 0}))]
+        ("setKeyframe", {"shot": 2, "value": "rotation", "level": "-3600000.5"}),
+        ("moveTrack", {"name": "V2", "position": 2}), ("moveTrack", {"name": "V9", "position": 0}),
+        ("setKeyframe", {"shot": 2, "value": "opacity", "level": "1", "interpolation": "hold"}))]
       return listed, steps, looks, refusals
     listed, steps, looks, refusals = self.withServer(work)
-    self.assertEqual([tool for tool in ("moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe", "clearKeyframes",
+    self.assertEqual([tool for tool in ("moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
       "animateFraming", "readValueCurve", "cutLayerSheet", "shotMotionStrip") if tool not in listed], [])
     changed = lambda step: (step.get("changed"), step.get("tracks"))
     key = lambda frame, value, interpolation="linear", **more: {"frame": frame, "value": value,
@@ -585,7 +586,7 @@ class ServerLayerTests(TimelineToolTestCase):
     low, high = 0.0, 1.0
     for _ in range(60):
       middle = (low + high) / 2
-      low, high = (middle, high) if 3 * (1 - middle) ** 2 * middle * 0.25 + 3 * (1 - middle) * middle ** 2 * 0.75         + middle ** 3 <= 3 / 7 else (low, middle)
+      low, high = (middle, high) if 3 * (1 - middle) ** 2 * middle * 0.25 + 3 * (1 - middle) * middle ** 2 * 0.75 + middle ** 3 <= 3 / 7 else (low, middle)
     level = int(255 * (0.5 + 0.5 * (3 * (1 - low) * low ** 2 + low ** 3)) + 0.5)
     self.assertEqual((level, looks["cutLayerSheet"]["layers"], looks["cutLayerSheet"]["width"]),
       (179, [{"column": 0, "shot": 1, "track": "V1", "blend": "normal", "opacityLevel": 255, "isTransformed": False},
@@ -610,7 +611,7 @@ class ServerLayerTests(TimelineToolTestCase):
       f"{error} setKeyframe: give exactly one of shot and track",
       f"{error} setKeyframe: tracks.1.entries.0: Value error, shot 2's opacity is from 0 to 1, got ['2', '1']",
       f"{error} removeKeyframe: the anchorX of shot 2 has no keyframe on frame 0; it has them on []",
-      f"{error} clearKeyframes: tracks.1.entries.0.transform: Value error, a scale is from 1/64 to 64, got ['0']",
+      f"{error} setKeyframe: tracks.1.entries.0.transform: Value error, a scale is from 1/64 to 64, got ['0']",
       f"{error} animateFraming: a framing is a rectangle of the frame with a width above 0, got 0",
       f"{error} animateFraming: a framing is the three numbers left, top and width of a rectangle of the frame, got 2 "
       "numbers",
@@ -618,10 +619,12 @@ class ServerLayerTests(TimelineToolTestCase):
       "numbers",
       f"{error} setKeyframe: tracks.1.entries.0.transform: Value error, positionX is from -65536 to 65536 pixels, got "
       f"['1{'0' * 400}', '0']",
-      f"{error} clearKeyframes: tracks.1.entries.0.transform: Value error, a rotation is from -3600000 to 3600000 "
+      f"{error} setKeyframe: tracks.1.entries.0.transform: Value error, a rotation is from -3600000 to 3600000 "
       "degrees, got ['-3600000.5']",
       f"{error} moveTrack: a track's place is 0, the bottom, to 1, the top, got 2",
-      f"{error} moveTrack: the timeline has no track named V9; it has ['V1', 'V2']"])
+      f"{error} moveTrack: the timeline has no track named V9; it has ['V1', 'V2']",
+      f"{error} setKeyframe: an interpolation says how a value leaves a keyframe; without a frame the value is one "
+      "number on every frame and takes none"])
 
 
 if __name__ == "__main__":

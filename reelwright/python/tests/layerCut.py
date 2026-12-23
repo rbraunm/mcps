@@ -1,4 +1,5 @@
 """What the layer tests share: timelines of stills on tracks, and the composite of a piece as exact levels."""
+import hashlib
 import os
 import tempfile
 from fractions import Fraction
@@ -12,6 +13,12 @@ from videoEdit.mediaTools import provenFrames
 from videoEdit.timelineModel import changeTimeline, createTimeline, loadTimeline
 
 plain = Profile(None, False, "final", False)
+
+
+def timelineOf(test, suffix=""):
+  """A timeline's name of a test's own: its class and the start of its name's hash, since a test's whole name is
+  longer than a name may be."""
+  return f"{type(test).__name__}.{hashlib.sha256(test._testMethodName.encode('ascii')).hexdigest()[:12]}{suffix}"
 
 
 def build(project, placed, name="main", size=(layerSide, layerSide), frameRate="30"):

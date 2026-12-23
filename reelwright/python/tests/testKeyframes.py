@@ -143,8 +143,8 @@ class EditTests(unittest.TestCase):
     self.assertEqual(keyframes.withoutKeyframe(curve, 0, "the scale of shot 4"), [key(10, 2)])
     for frame, kept, problem in ((3, curve, "the scale of shot 4 has no keyframe on frame 3; it has them on [0, 10]"),
         (3, Fraction(1), "the scale of shot 4 has no keyframe on frame 3; it has them on []"),
-        (10, [key(10, 2)], "the scale of shot 4 has one keyframe; clearKeyframes makes it a number that never "
-        "changes")):
+        (10, [key(10, 2)], "the scale of shot 4 has one keyframe; setKeyframe without a frame makes it a number "
+        "that never changes")):
       with self.assertRaises(ProjectError) as raised:
         keyframes.withoutKeyframe(kept, frame, "the scale of shot 4")
       self.assertEqual(str(raised.exception), problem)

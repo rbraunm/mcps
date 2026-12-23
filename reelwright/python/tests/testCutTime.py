@@ -6,7 +6,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import composites
+from layerCut import composites, timelineOf
 from standardCut import build
 from syntheticMedia import (frameHeight, frameWidth, h264, identityIn, layerSources, loggedProject, makeFaultyClip, roots,
   runFFmpeg, standardSources, tools)
@@ -63,7 +63,7 @@ class TimeTestCase(unittest.TestCase):
     return ProjectContext(tools, roots, self.project)
 
   def name(self, suffix=""):
-    return f"{type(self).__name__}.{self._testMethodName}{suffix}"
+    return timelineOf(self, suffix)
 
   def built(self, placed, suffix="", frameRate="30", change=None):
     """A timeline of the given shots, (track, first frame, length, source, sourceIn, speed), after a change."""

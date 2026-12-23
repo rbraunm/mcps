@@ -384,7 +384,7 @@ class Timeline(StrictModel):
           raise ValueError(f"shot {later.shot} comes in by a transition from shot {into.fromShot}, which does not end "
             f"on its track where shot {later.shot} starts, at frame {later.start}; a transition lies between two "
             "shots that touch, and an edit that parts them or puts another shot between them is refused: take the "
-            "transition off first (removeTransition)")
+            "transition off first (setTransition with the kind cut)")
       for entry, following in zip(track.entries, [*track.entries[1:], None]):
         taken = [(f"into it from shot {entry.transition.fromShot}", entry.transition.after)] if entry.transition else []
         if following is not None and following.transition is not None:

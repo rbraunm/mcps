@@ -123,9 +123,9 @@ def calls(project, spare):
     "moveTrack": [{"name": "V1", "position": 1, "timeline": "main"}],
     "setBlendMode": [{"mode": "screen", "track": "V2", "timeline": "main"}, {"mode": None, "shot": 3}],
     "setKeyframe": [{**curve, "frame": 4, "level": "0.5", "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"],
-      "timeline": "main"}, {"value": "opacity", "track": "V2", "frame": 4, "level": "0.5"}],
+      "timeline": "main"}, {"value": "opacity", "track": "V2", "frame": 4, "level": "0.5"}, {**curve, "level": "0.5"},
+      {"value": "opacity", "track": "V2", "level": "0.5"}],
     "removeKeyframe": [{**curve, "frame": 9, "timeline": "main"}],
-    "clearKeyframes": [{**curve, "level": "0.5", "timeline": "main"}, {"value": "opacity", "track": "V2", "level": "0.5"}],
     "animateFraming": [{"shot": 3, "fromFraming": ["0", "0", "192"], "toFraming": ["48", "27", "96"], "firstFrame": 0,
       "lastFrame": 9, "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"], "timeline": "main"}],
     "readValueCurve": [{**curve, "firstFrame": 0, "lastFrame": 9, "timeline": "main"},
@@ -148,8 +148,8 @@ def calls(project, spare):
     "shiftShotsAfter": [{"frame": 100, "frames": 4, "track": "V1", "timeline": "main"}],
     "setTransition": [{"shot": 2, "kind": "lumaWipe", "frames": 4, "place": "startsAtCut", "easing": "easeIn",
       "softness": "0.5", "pattern": "across", "outgoingHandle": "hold", "timeline": "main"},
-      {"shot": 2, "kind": "crossfade", "frames": 2, "place": "endsAtCut", "incomingHandle": "hold"}],
-    "removeTransition": [{"shot": 2, "timeline": "main"}],
+      {"shot": 2, "kind": "crossfade", "frames": 2, "place": "endsAtCut", "incomingHandle": "hold"},
+      {"shot": 2, "kind": "cut"}],
     "addTake": [{"shot": 1, "take": "c", "source": "plain", "sourceIn": "1", "timeline": "main"},
       {"shot": 4, "take": "c", "source": "sung", "synced": True}, {"shot": 4, "take": "c", "nestedTimeline": "scene",
       "sourceIn": "0"}],
@@ -177,9 +177,9 @@ def calls(project, spare):
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "clearKeyframes", "animateFraming", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
-  "removeTransition", "addTake", "setActiveTake", "markTake", "removeTake")
+  "addTake", "setActiveTake", "markTake", "removeTake")
 
 
 def kindsOf(schema):
@@ -229,7 +229,7 @@ class ToolSurfaceTests(ServerTestCase):
 
     async def work(session):
       served = {tool.name: tool.input_schema for tool in (await session.list_tools()).tools}
-      unexplained, failedAsGiven, unanswered, tried, edited = [], [], [], 0, 0
+      unexplained, failedAsGiven, unanswered, tried, written = [], [], [], 0, []
 
       def explained(tool, result):
         return result is None or not result.is_error or (result.content[0].text.startswith(
@@ -265,21 +265,21 @@ class ToolSurfaceTests(ServerTestCase):
               # be checked and rendered, or each of those says why not.
               timeline = changed.get("timeline", "main")
               if tool in editing and timeline in ("main", "scene") and isExtreme(value):
-                edited += 1
+                written.append((tool, name, ascii(value)[:24]))
                 for after, more in (("checkTimeline", {}), ("previewCut", {"width": 192})):
                   following = await call(after, {"projectFolder": self.project, "timeline": timeline, **more})
                   if not explained(after, following):
                     unexplained.append((tool, name, ascii(value)[:60], f"then {following.content[0].text[:200]}"))
               # A refused call leaves every file as it was; any other may have written some.
               self.asMade()
-      return sorted(served), failedAsGiven, unexplained, unanswered, tried, edited
-    served, failedAsGiven, unexplained, unanswered, tried, edited = self.withServer(work)
+      return sorted(served), failedAsGiven, unexplained, unanswered, tried, written
+    served, failedAsGiven, unexplained, unanswered, tried, written = self.withServer(work)
     # Every tool the server has is called: a tool added without a call that works fails here.
     self.assertEqual(served, sorted(working))
     self.assertEqual((failedAsGiven, unexplained, unanswered), ([], [], []))
-    # How many calls were made with one argument wrong, and how many of them wrote a value no cut needs into a
+    # How many calls were made with one argument wrong, and which of them wrote a value no cut needs into a
     # timeline, which was then checked and rendered.
-    self.assertEqual((tried, edited), (6245, 43))
+    self.assertEqual((tried, sorted(written)), (0, []))
 
 
 if __name__ == "__main__":

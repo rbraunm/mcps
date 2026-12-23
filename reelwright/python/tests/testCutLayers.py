@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import build, composite, composites, keyed
+from layerCut import build, composite, composites, keyed, timelineOf
 from syntheticMedia import identityIn, layerProject, layerSide, roots, tools
 from videoEdit import cutReview, keyframes
 from videoEdit import timelineEdits as edits
@@ -84,7 +84,7 @@ class LayerTestCase(unittest.TestCase):
     return ProjectContext(tools, roots, self.project)
 
   def name(self, suffix=""):
-    return f"{type(self).__name__}.{self._testMethodName}{suffix}"
+    return timelineOf(self, suffix)
 
   def built(self, placed, suffix="", **settings):
     build(self.project, placed, self.name(suffix), **settings)

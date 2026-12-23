@@ -29,14 +29,16 @@ class TimeToolTests(TimelineToolTestCase):
           "tileWidth": 192}), ("transitionStrip", {"shot": 2, "tileWidth": 96}), ("matchCutPicture", {"shot": 2,
           "tileWidth": 96}), ("nestedStrip", {"shot": 1, "frames": 2, "tileWidth": 96, "timeline": "outer"}),
         ("checkTimeline", {}), ("listShots", {"timeline": "outer"}), ("grabCutFrame", {"frame": 3, "timeline": "outer"}))}
-      undone = await call("removeTransition", shot=2)
+      undone = await call("setTransition", shot=2, kind="cut")
       refusals = [await call(tool, **arguments) for tool, arguments in (
         ("reverseShot", {"shot": 2}), ("freezeFrame", {"shot": 1, "frame": 30, "frames": 2}),
         ("setInBetweens", {"shot": 1, "kind": "smooth"}), ("setTransition", {"shot": 1, "kind": "crossfade", "frames": 4}),
         ("setTransition", {"shot": 2, "kind": "crossfade", "frames": 4, "softness": "0.5"}),
-        ("removeTransition", {"shot": 2}), ("matchCutPicture", {"shot": 1}), ("nestedStrip", {"shot": 1}),
+        ("setTransition", {"shot": 2, "kind": "cut"}), ("matchCutPicture", {"shot": 1}), ("nestedStrip", {"shot": 1}),
         ("placeShot", {"track": "V1", "start": 60, "length": 5, "nestedTimeline": "outer", "sourceIn": "0"}),
-        ("placeShot", {"track": "V1", "start": 60, "length": 5, "sourceIn": "0"}))]
+        ("placeShot", {"track": "V1", "start": 60, "length": 5, "sourceIn": "0"}),
+        ("setTransition", {"shot": 2, "kind": "cut", "frames": 4, "easing": "easeIn"}),
+        ("setTransition", {"shot": 2, "kind": "crossfade"}))]
       return steps, looks, undone, refusals
     steps, looks, undone, refusals = self.withServer(work)
     changed = lambda step: [(found["shot"], sorted(key for key in found if key != "shot")) for found in step["changed"]]
@@ -87,7 +89,7 @@ class TimeToolTests(TimelineToolTestCase):
       "frame 30 for 2",
       f"{error} setTransition: no shot of track V1 ends where shot 1 starts, at frame 0; a transition lies between two "
       "shots that touch",
-      f"{error} removeTransition: shot 2 comes in by a cut; it has no transition to take off",
+      f"{error} setTransition: shot 2 comes in by a cut; it has no transition to take off",
       f"{error} matchCutPicture: no shot of track V1 ends where shot 1 starts, at frame 0; name the shot whose last "
       "frame it is to be laid over as fromShot",
       f"{error} nestedStrip: shot 1 shows the source plain, not a timeline",
@@ -96,6 +98,9 @@ class TimeToolTests(TimelineToolTestCase):
     self.assertIn("shot 1's inBetweens is one of ['none', 'blend', 'motion'], got 'smooth'", refusals[2])
     self.assertIn("a wipe has a softness from 0 to 1 and no other transition has one; this crossfade has 0.5", refusals[4])
     self.assertIn("take a shows a logged source or another timeline of the project: one of the two", refusals[9])
+    self.assertEqual(refusals[10:], [
+      f"{error} setTransition: the kind cut takes a shot's transition off and goes with nothing else, got ['frames', "
+      "'easing']", f"{error} setTransition: a crossfade lasts a number of frames: give frames"])
     self.assertTrue(all(os.path.isfile(looks[tool]["file"]) for tool in ("shotTimeStrip", "transitionStrip",
       "matchCutPicture", "nestedStrip", "grabCutFrame")))
 

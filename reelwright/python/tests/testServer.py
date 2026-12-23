@@ -117,12 +117,12 @@ class ServerProcessTests(ServerTestCase):
         return names, found, everything, grabbed, refused
       names, found, everything, grabbed, refused = self.withServer(work)
       self.assertEqual(names, ["addTake", "addTrack", "analyseSource", "animateFraming", "annotateSource",
-        "checkTimeline", "clearKeyframes", "compareSourceFrames", "copyTimeline", "createProject", "createTimeline",
+        "checkTimeline", "compareSourceFrames", "copyTimeline", "createProject", "createTimeline",
         "cutContactSheet", "cutFrameStrip", "cutLayerSheet", "cutPointSheet", "cutPointStrip", "freezeFrame",
         "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource",
         "mapSong", "markTake", "matchCutPicture", "measureSourceSync", "moveShot", "moveTrack", "nestedStrip", "placeShot",
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
-        "removeTrack", "removeTransition", "renderCut", "reverseShot", "setActiveTake", "setBlendMode", "setInBetweens", "setKeyframe",
+        "removeTrack", "renderCut", "reverseShot", "setActiveTake", "setBlendMode", "setInBetweens", "setKeyframe",
         "setMediaRoot", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
         "setSourceSync", "setTransition", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
         "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "trackSongRange", "transitionStrip",

@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import composite, composites
+from layerCut import composite, composites, timelineOf
 from standardCut import build
 from syntheticMedia import frameHeight, frameWidth, identityIn, loggedProject, roots, runFFmpeg, tools
 from videoEdit import cutRender, cutReview, timelineChecks
@@ -38,7 +38,7 @@ class NestedTestCase(unittest.TestCase):
     return ProjectContext(tools, roots, self.project)
 
   def name(self, suffix=""):
-    return f"{type(self).__name__}.{self._testMethodName}{suffix}"
+    return timelineOf(self, suffix)
 
   def edit(self, name, operation):
     return self.context().editTimeline(name, operation)

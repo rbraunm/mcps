@@ -59,7 +59,8 @@ instructions = (
   "shotTimeStrip show what a shot shows on each frame. setTransition makes a shot come in from the shot before it "
   "on its track by a crossfade, a dip to black or white, a wipe in one of four directions or by a grey pattern, "
   "over a number of frames about the cut, each shot shown beyond its own frames by its source going on or by its "
-  "edge frame held, as stated; transitionStrip shows every frame of one with what it mixes by, and "
+  "edge frame held, as stated, and with the kind cut takes the transition off; transitionStrip shows every frame "
+  "of one with what it mixes by, and "
   "matchCutPicture lays the last frame before a cut over the first after it. A shot may show another timeline of "
   "the project in place of a source (placeShot and addTake with nestedTimeline): a sequence used as a clip, compiled "
   "into the same render from the original clips, opaque and without sound; nestedStrip shows it beside the cut. "
@@ -83,8 +84,9 @@ instructions = (
   "covers the frame hides what is below. A logged still fills a shot of any length. Opacity and a shot's transform "
   "(position, scale, rotation, anchor, crop, in pixels of the timeline's frame about the fitted, centred picture) "
   "are keyframed values: a number, or keyframes with hold, linear, eased or Bezier interpolation, on frames counted "
-  "from the shot's first frame (a track's on timeline frames); setKeyframe, removeKeyframe and clearKeyframes edit "
-  "them, animateFraming writes a push-in or pan, readValueCurve gives a value on every frame as numbers, "
+  "from the shot's first frame (a track's on timeline frames); setKeyframe sets a keyframe, or without a frame "
+  "the number a value has on every frame, removeKeyframe takes one off, animateFraming writes a push-in or pan, "
+  "readValueCurve gives a value on every frame as numbers, "
   "moveTrack reorders the layers. cutLayerSheet shows a frame's layers one by one beside the result, and "
   "shotMotionStrip follows a shot's transform over its frames. Renders are cached per piece (a stretch over which "
   "the same layers reach the screen) under a hash of everything that decides the pixels, so after an edit only "
@@ -508,43 +510,46 @@ def buildServer(environment):
     return edited("setBlendMode", projectFolder, timeline, lambda cut: timelineEdits.setBlend(cut, shot, track, mode))
 
   @server.tool()
-  def setKeyframe(projectFolder: str, value: str, frame: int, level: str, interpolation: str = "linear",
-      bezier: list[str] | None = None, shot: int | None = None, track: str | None = None,
-      timeline: str = "main") -> dict:
-    """Sets a keyframe of a keyframed value of a shot or of a track (give exactly one of shot and track). value: for
-    a shot opacity, positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight,
-    cropBottom or speed (source seconds per timeline second on that frame: keyframes of it are a speed ramp, 0 holds
-    the picture, below 0 runs backwards); for a track opacity. frame: for a shot, counted from the shot's first
-    frame (0); for a track, a frame of the timeline; it may lie outside the shot. level: the value on that frame,
-    exact, such as "0.5" or "1/3". interpolation: how the value goes on to the next keyframe: hold (stays until the
-    next keyframe's frame), linear, easeIn (x * x), easeOut (1 - (1 - x) * (1 - x)), easeInOut (x * x * (3 - 2 *
-    x)), or bezier with bezier: the four numbers x1, y1, x2, y2 of a cubic Bezier curve from (0, 0) to (1, 1), each
-    from 0 to 1. A keyframe on a frame that has one replaces it. A value that was a number becomes this one
-    keyframe: the number is gone, so a change over time needs a keyframe for where it starts as well. Before the
-    first keyframe a value is the first one's, from the last one on the last one's. Opacity is 0 to 1 and multiplies
+  def setKeyframe(projectFolder: str, value: str, level: str, frame: int | None = None,
+      interpolation: str | None = None, bezier: list[str] | None = None, shot: int | None = None,
+      track: str | None = None, timeline: str = "main") -> dict:
+    """Sets a keyframed value of a shot or of a track (give exactly one of shot and track): with frame, one keyframe
+    of it; with frame left out, the number level on every frame, whatever keyframes it had going, which is how a
+    value that does not change is set (an opacity of "0.5", a scale of "1.2"). value: for a shot opacity,
+    positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight, cropBottom or speed
+    (source seconds per timeline second on that frame: keyframes of it are a speed ramp, 0 holds the picture, below
+    0 runs backwards); for a track opacity. frame: for a shot, counted from the shot's first frame (0); for a
+    track, a frame of the timeline; it may lie outside the shot. level: the value on that frame, exact, such as
+    "0.5" or "1/3". interpolation, with a frame: how the value goes on to the next keyframe: hold (stays until the
+    next keyframe's frame), linear (taken when left out), easeIn (x * x), easeOut (1 - (1 - x) * (1 - x)),
+    easeInOut (x * x * (3 - 2 * x)), or bezier with bezier: the four numbers x1, y1, x2, y2 of a cubic Bezier curve
+    from (0, 0) to (1, 1), each from 0 to 1. A keyframe on a frame that has one replaces it. A value that was a
+    number becomes this one keyframe: the number is gone, so a change over time needs a keyframe for where it
+    starts as well. Before the first keyframe a value is the first one's, from the last one on the last one's.
+    Opacity is 0 to 1 and multiplies
     the track's with the shot's; the transform values are pixels of the timeline's frame (x to the right, y down),
     scale a factor from 1/64 to 64, rotation degrees clockwise (positions and anchors from -65536 to 65536, rotation
     from -3600000 to 3600000, speed from -90000 to 90000): the picture, fitted inside the frame and centred, is
     scaled and turned about its anchor (a point counted from the picture's centre) and moved by position; crop takes
     pixels of the fitted picture off a side."""
-    return edited("setKeyframe", projectFolder, timeline, lambda cut: timelineEdits.setKeyframe(cut, shot, track, value,
-      frame, parseTime(level), interpolation, None if bezier is None else [parseTime(number) for number in bezier]))
+    def keyed(cut):
+      if frame is None:
+        if interpolation is not None or bezier is not None:
+          raise ProjectError("an interpolation says how a value leaves a keyframe; without a frame the value is one "
+            "number on every frame and takes none")
+        return timelineEdits.clearKeyframes(cut, shot, track, value, parseTime(level))
+      return timelineEdits.setKeyframe(cut, shot, track, value, frame, parseTime(level),
+        "linear" if interpolation is None else interpolation,
+        None if bezier is None else [parseTime(number) for number in bezier])
+    return edited("setKeyframe", projectFolder, timeline, keyed)
 
   @server.tool()
   def removeKeyframe(projectFolder: str, value: str, frame: int, shot: int | None = None, track: str | None = None,
       timeline: str = "main") -> dict:
     """Removes the keyframe on a frame from a keyframed value of a shot or a track. A value's only keyframe is not
-    removed: clearKeyframes makes the value a number."""
+    removed: setKeyframe without a frame makes the value a number."""
     return edited("removeKeyframe", projectFolder, timeline,
       lambda cut: timelineEdits.removeKeyframe(cut, shot, track, value, frame))
-
-  @server.tool()
-  def clearKeyframes(projectFolder: str, value: str, level: str, shot: int | None = None, track: str | None = None,
-      timeline: str = "main") -> dict:
-    """Makes a keyframed value of a shot or a track the number level on every frame; whatever keyframes it had go.
-    This is also how a value that is not keyframed is set: an opacity of "0.5", a scale of "1.2"."""
-    return edited("clearKeyframes", projectFolder, timeline,
-      lambda cut: timelineEdits.clearKeyframes(cut, shot, track, value, parseTime(level)))
 
   @server.tool()
   def animateFraming(projectFolder: str, shot: int, fromFraming: list[str], toFraming: list[str],
@@ -715,15 +720,17 @@ def buildServer(environment):
       lambda cut: timelineEdits.shiftAfter(cut, frame, frames, track))
 
   @server.tool()
-  def setTransition(projectFolder: str, shot: int, kind: str, frames: int, place: str = "centred",
-      easing: str = "linear", softness: str | None = None, pattern: str | None = None,
+  def setTransition(projectFolder: str, shot: int, kind: str, frames: int | None = None, place: str | None = None,
+      easing: str | None = None, softness: str | None = None, pattern: str | None = None,
       outgoingHandle: str | None = None, incomingHandle: str | None = None, timeline: str = "main") -> dict:
-    """Makes a shot come in by a transition from the shot that ends where it starts on its track, in place of the
-    cut or of the transition it had. frames: how long it lasts. place: centred about the cut (of an odd number of
-    frames the one more lies after it), endsAtCut or startsAtCut. Frame j of its n frames, counted from 0, lies at
-    x = (j + 1) / (n + 1) of the way, so neither end is full: the frame before it is all the outgoing shot and the
-    frame after it all the incoming one. easing: linear, easeIn (x * x), easeOut or easeInOut makes the progress p
-    of x. kind: crossfade (the incoming picture at the level round(255 * p) of 255 over the outgoing one);
+    """Sets how a shot comes in from the shot that ends where it starts on its track: by a transition, in place of
+    the cut or of the transition it had, or with the kind cut by a cut again, which takes its transition off and
+    goes with no other argument. frames: how long a transition lasts. place: centred about the cut (taken when left
+    out; of an odd number of frames the one more lies after it), endsAtCut or startsAtCut. Frame j of its n frames,
+    counted from 0, lies at x = (j + 1) / (n + 1) of the way, so neither end is full: the frame before it is all the
+    outgoing shot and the frame after it all the incoming one. easing: linear (taken when left out), easeIn (x * x),
+    easeOut or easeInOut makes the progress p of x. kind: crossfade (the incoming picture at the level
+    round(255 * p) of 255 over the outgoing one);
     dipToBlack, dipToWhite (to the colour over the first half of the way, at level round(255 * 2p), and from it
     over the second half); wipeRight, wipeLeft, wipeDown, wipeUp (the incoming shot is uncovered by an edge that
     travels that way) and lumaWipe (the pixels switch in the order of the grey levels of pattern, a logged still
@@ -735,14 +742,20 @@ def buildServer(environment):
     incomingHandle say what it shows there, source (its source going on at its own speed, which the clip must
     hold: left out, this is taken) or hold (its edge frame held). The transition's frames must lie inside its two
     shots. It goes where the cut goes (a roll, a slide, a ripple); an edit that would part its two shots or put
-    another between them is refused until removeTransition takes it off; removing either shot takes it off."""
-    return edited("setTransition", projectFolder, timeline, lambda cut: timelineEdits.setTransition(cut, shot, kind,
-      frames, place, easing, optionalTime(softness), pattern, outgoingHandle, incomingHandle))
-
-  @server.tool()
-  def removeTransition(projectFolder: str, shot: int, timeline: str = "main") -> dict:
-    """Takes off the transition a shot comes in by, leaving the cut."""
-    return edited("removeTransition", projectFolder, timeline, lambda cut: timelineEdits.removeTransition(cut, shot))
+    another between them is refused until the kind cut takes it off; removing either shot takes it off."""
+    def changed(cut):
+      if kind == "cut":
+        given = [name for name, said in (("frames", frames), ("place", place), ("easing", easing),
+          ("softness", softness), ("pattern", pattern), ("outgoingHandle", outgoingHandle),
+          ("incomingHandle", incomingHandle)) if said is not None]
+        if given:
+          raise ProjectError(f"the kind cut takes a shot's transition off and goes with nothing else, got {given}")
+        return timelineEdits.removeTransition(cut, shot)
+      if frames is None:
+        raise ProjectError(f"a {kind} lasts a number of frames: give frames")
+      return timelineEdits.setTransition(cut, shot, kind, frames, "centred" if place is None else place,
+        "linear" if easing is None else easing, optionalTime(softness), pattern, outgoingHandle, incomingHandle)
+    return edited("setTransition", projectFolder, timeline, changed)
 
   @server.tool()
   def addTake(projectFolder: str, shot: int, take: str, source: str | None = None, sourceIn: str | None = None,

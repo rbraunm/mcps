@@ -433,7 +433,7 @@ def across(cut, shot=2):
 parted = lambda shot, fromShot, frame: (f"value: Value error, shot {shot} comes in by a transition from shot {fromShot}, "
   f"which does not end on its track where shot {shot} starts, at frame {frame}; a transition lies between two shots "
   "that touch, and an edit that parts them or puts another shot between them is refused: take the transition off first "
-  "(removeTransition)")
+  "(setTransition with the kind cut)")
 
 
 def keys(*placed):
