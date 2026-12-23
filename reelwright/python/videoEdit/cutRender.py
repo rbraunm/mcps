@@ -786,6 +786,7 @@ class CutRenderer:
   def placed(self, graph, entry, first, end, size, readWhole):
     """Adds the chain of a shot's picture as its transform places it in the frame on each of the timeline's frames
     first to end - 1, with its own alpha and before its opacity, and returns its label."""
+    self.layers.shown(entry)
     layout, label = self.layers.layout(entry, size), graph.label("layer")
     if not self.layers.isTransformed(entry):
       width, height, left, top = layout.placed
@@ -887,7 +888,8 @@ class CutRenderer:
     the upper one in its place, and any other gives each channel of a pixel round((lower * (255 - level) + upper *
     level) / 255). Returns the label of the result."""
     mixed, result = graph.label("mixed"), graph.label("stack")
-    graph.chains += [f"[{upper}][{plane}]alphamerge[{mixed}]", f"[{lower}][{mixed}]overlay=format=gbrp:alpha=straight[{result}]"]
+    graph.chains += [f"[{upper}][{plane}]alphamerge[{mixed}]",
+      f"[{lower}][{mixed}]overlay=format=gbrp:alpha=straight[{result}]"]
     return result
 
   def wipePlane(self, graph, change, progress, size, readWhole, first):
@@ -906,9 +908,9 @@ class CutRenderer:
       place = graph.input(["-i", path])
       graph.proofs.append(Proof(change.incoming, frameTimes, [0], first, "pattern"))
       order, steps = "p(X,Y)", opaque
-      plane = (f"[{place}:{video.stream}]" + ",".join(["showinfo", sourceColour.stated(sourceColour.colourOf(self.tools, video)),
-        f"scale={width}:{height}:out_range=pc:{conversion}", "format=gbrp", "extractplanes=g", "setsar=1",
-        *slotFilters(Ticks.of(frameTimes, rate), [0], rate)]), "")
+      plane = (f"[{place}:{video.stream}]" + ",".join(["showinfo",
+        sourceColour.stated(sourceColour.colourOf(self.tools, video)), f"scale={width}:{height}:out_range=pc:{conversion}",
+        "format=gbrp", "extractplanes=g", "setsar=1", *slotFilters(Ticks.of(frameTimes, rate), [0], rate)]), "")
     else:
       across = transition.kind in ("wipeRight", "wipeLeft")
       along, steps = ("X", 2 * width) if across else ("Y", 2 * height)
@@ -937,7 +939,8 @@ class CutRenderer:
       return self.mixedBy(graph, outgoing, incoming, self.levelPlane(graph, weights, size))
     if kind in dipColours:
       colour = graph.label("dip")
-      graph.chains.append(f"color=c={dipColours[kind]}:s={size[0]}x{size[1]}:r={self.timeline.frameRate},format=gbrp[{colour}]")
+      graph.chains.append(f"color=c={dipColours[kind]}:s={size[0]}x{size[1]}:r={self.timeline.frameRate},format=gbrp"
+        f"[{colour}]")
       dipped = self.mixedBy(graph, outgoing, colour, self.levelPlane(graph, [level for level, _ in weights], size))
       return self.mixedBy(graph, dipped, incoming, self.levelPlane(graph, [level for _, level in weights], size))
     return self.mixedBy(graph, outgoing, incoming, self.wipePlane(graph, change, weights, size, readWhole, first))
