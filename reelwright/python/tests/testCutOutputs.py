@@ -121,6 +121,9 @@ class FramingTests(OutputTestCase):
     cut = loadTimeline(self.project, name)
     self.assertEqual([framing[:2] + framing[3:] for framing in cutOutputs.framingOver(cut, cut.output("square"), 0, 3)],
       [(40, 32, 1), (50, 31, 1), (60, 30, 1)])
+    level = edits.setReframe(cut.model_copy(deep=True), 1, "square", [Fraction(40), Fraction(32)], None,
+      [Fraction(60), Fraction(32)]).located(1)[1].reframe("square")
+    self.assertEqual(edits.describedReframe(level)["centreY"], "32")
     checked = timelineChecks.checkTimeline(self.context(), cut)["outputs"]
     self.assertEqual(checked, [{"output": "square", "width": 64, "height": 64, "reframedShots": [1, 2],
       "framesReachingBeyondTheFrame": [[1, 2]], "mostPixelsOfTheOutputPerPixelOfTheFrame": 1.0}])
