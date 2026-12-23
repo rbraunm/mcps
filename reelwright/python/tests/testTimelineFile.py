@@ -170,7 +170,7 @@ class ReadTests(TimelineFileTestCase):
       (changed(valid, (*firstTake, "sourceIn"), "-1/24"), "tracks.0.entries.0.takes.0: Value error, take a has a "
         "sourceIn before its source starts"),
       (changed(valid, (*firstTake, "source"), "../plain"), "tracks.0.entries.0.takes.0: Value error, take a names its "
-        "source as the library does, which is letters, digits, dots, hyphens and underscores, starting with a letter or "
+        "source as the library does, and a timeline by its name, which is letters, digits, dots, hyphens and underscores, starting with a letter or "
         "digit, not ending with a dot, and not a device name of Windows such as NUL, got '../plain'"),
       (changed(changed(valid, (*firstShot, "takes"), [synced]), (*firstShot, "speed"), "2"), "tracks.0.entries.0: "
         "Value error, shot 1 has a synced take, which plays at speed 1, and speed 2"),

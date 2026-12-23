@@ -59,7 +59,7 @@ project's own folder, never a pile of trimmed clips:
 | `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
 | `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
 | `setSongStart` | Sets the timeline frame on which the song's first sample plays |
-| `placeShot` | Puts a new shot on a track: on free frames, over what is there, or inserted with everything after it moved |
+| `placeShot` | Puts a new shot on a track: on free frames, over what is there, or inserted with everything after it moved. The shot shows a logged source, or another timeline of the project |
 | `trimShot` | Moves one edge of a shot: alone, rippling what follows, or rolling the cut against its neighbour |
 | `slipShot` | Shows another stretch of the source in the same frames |
 | `slideShot` | Moves a shot between its neighbours, which give and take the frames |
@@ -84,6 +84,7 @@ project's own folder, never a pile of trimmed clips:
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
 | `shotMotionStrip` | A shot at frames spread over its length, with the frame's outline drawn on its untransformed picture |
 | `shotTimeStrip` | A shot's own source picture at frames spread over its length, each with the source frame, source time and speed there |
+| `nestedStrip` | A shot that shows another timeline, at frames spread over it: the cut's frame over that timeline's own frame |
 | `transitionStrip` | Every frame of a transition, with the frame before and after it, each with what the transition mixes by |
 | `matchCutPicture` | The last frame before a cut and the first after it: side by side, half and half, and their difference |
 | `previewCut` | A small draft of the cut with the song, the shot number and timecode burned into every frame |
@@ -394,7 +395,8 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
   "frameRate": "24", "width": 1920, "height": 1080, "songStart": -744, "nextShot": 8,
   "tracks": [{"name": "V1", "opacity": "1", "blend": "normal", "entries": [
     {"shot": 3, "start": 122, "length": 60, "speed": "1.6", "inBetweens": "none",
-      "takes": [{"name": "a", "source": "sc", "synced": false, "sourceIn": "7/240", "rejected": false, "note": ""}],
+      "takes": [{"name": "a", "source": "sc", "timeline": null, "synced": false, "sourceIn": "7/240", "rejected": false,
+        "note": ""}],
       "active": "a",
       "opacity": [{"frame": 0, "value": "0", "interpolation": "easeOut", "bezier": null},
         {"frame": 12, "value": "1", "interpolation": "linear", "bezier": null}],
@@ -500,7 +502,8 @@ about colour. **Cost**, measured at 1920 by 1080: `motion` about 0.6 s for every
 ### Takes
 
 A shot holds one or more takes: alternates for the same slot. Each take names a logged source with a picture, a
-clip or a still, and its own place in it; the slot, the speed, the opacity, the blend mode and the transform belong
+clip or a still (or, in place of a source, another timeline of the project: see "A timeline as a clip"), and its
+own place in it; the slot, the speed, the opacity, the blend mode and the transform belong
 to the shot. So every take fills the same frames, and making another
 take active moves nothing on the timeline. A take's out-point is not stored: it follows from its in-point, the
 slot's length and the speed. An edit that moves a shot's first frame while its picture stays put (a trim or roll of
@@ -734,6 +737,38 @@ which covers the frame, renders at 480 ms a frame, and a picture that moves or t
 1 s. At a preview's 640 pixels a push-in is 80 ms a frame and a turn 180 ms. `perspective`, which is some twenty
 times as fast, knows no time, only a count of frames, and is not used.
 
+### A timeline as a clip
+
+A take may show **another timeline of the same project** in place of a source: `"source": null, "timeline":
+"scene"`. The shot then shows that timeline as if it were a clip:
+
+- **Its frames are that timeline's frames as a render has them**: its layers, transitions and time composited,
+  black where it has no shot, at its own frame rate and size. The frame rule holds as for any clip: the shot shows
+  the frame of the shown timeline on screen at its source time, frame `floor(time * that timeline's rate)`, and
+  speed, reverse, holds and ramps go through those frames. `sourceIn` is a time of it, from 0 up to its length.
+- **It is opaque and silent**: a rendered timeline stands on black, so the shot has no alpha of its own and hides
+  what is below it where its picture covers the frame, and the sound of a cut is the project's song alone. A shown
+  timeline of another shape is fitted into the frame like any picture, and the shot is a layer like any other: its
+  opacity, blend mode, transform and transitions apply to it.
+- **It is compiled, not rendered first.** The pieces of the shown timeline that hold the frames a piece needs are
+  written into that piece's own filter graph, composited at the size the shot needs (the shown timeline's own
+  size, or less for a smaller picture such as a draft), put end to end, and the frames picked from them. Nothing
+  is encoded in between, so there is no loss of a generation, and every source frame under the shown timeline is
+  proven by its checksum in the same run; the frames picked from the composite are proven by their timestamps.
+- **The cache stays right**: the key of a piece that shows a timeline holds, for the frames it shows, what
+  decides the pixels of that timeline's pieces. A change of the shown timeline on those frames renders the shot's
+  pieces again at the next render; a change elsewhere in it renders nothing.
+- **Not inside itself**: a timeline that shows itself, directly or through the timelines it shows, is refused at
+  the edit. A file that says so all the same holds a take that cannot fill its shot.
+- The shown timeline is read as its file stands at each render. If it has grown shorter than a shot needs, the
+  take cannot fill its shot, as with a clip logged again from a shorter file. If one of its own takes cannot be
+  shown, `checkTimeline` lists that under `nested` and a render stops with the shot and the problem named.
+- Not for it: a synced take (a timeline has no measured place against the song), generated in-betweens, and the
+  checks that read a clip's analysis and usable ranges.
+
+`placeShot` and `addTake` take `nestedTimeline` in place of `source`. `nestedStrip` shows such a shot's frames over
+the shown timeline's own.
+
 ## Transitions
 
 A cut is the default between two shots. **A transition is data on the incoming shot**: `transition` says how the
@@ -892,10 +927,11 @@ there, and the cuts, gaps and flagged frames inside it.
 | `unseen` | Shots on frames where nothing of them can reach a pixel though nothing hides them, by `why`: `opacity` (the level is 0), `crop` (nothing is left of the picture), `outsideFrame` (the transform puts the picture wholly outside the frame, to within a pixel); `wholeShot` says whether that holds for every frame of the shot |
 | `blendedOntoBlack` | Stretches whose lowest layer has another blend mode than `normal`, and so blends with black |
 | `keyframesOutsideTheirShot` | Keyframes on frames before a shot's first or after its last |
-| `sourceProblems` | Takes, active or not, that cannot fill their shot: the source is not logged, has no picture, or lacks frames for part of the shot; a still at another speed than 1 or synced; a picture scaled past 16384 pixels a side; a synced take without an offset that holds for this song |
+| `sourceProblems` | Takes, active or not, that cannot fill their shot: the source is not logged, has no picture, or lacks frames for part of the shot (those a transition's `source` handle needs among them); a wipe's pattern that is not logged or no still; a shown timeline that is not there, is empty, is too short or shows itself; a still at another speed than 1 or synced; a picture scaled past 16384 pixels a side; a synced take without an offset that holds for this song |
 | `mediaProblems` | Sources, and the song, whose file is missing on this machine or holds other content than was logged: what a render would stop at |
 | `flaggedFrames` | What `analyseSource` marked (black, frozen, spike, shotChange) among the source frames an active take shows **on screen**, with those `sourceFrames` and the `cutFrames` of the timeline that show them, the frames a transition shows of a shot beyond its own among them. Frames hidden under a shot of a later track are not looked at, and a wholly hidden shot has nothing flagged. A black or frozen run, or a single odd frame, is named for each run of frames of the cut that show frames of it, with the lowest and the highest source frame shown there, so a run that a shot passes twice is named twice and one that its speed steps over is left out; a change of picture is seen on each frame that shows the other side of it than the frame before, whichever way the shot runs |
 | `retimed` | Shots that do not simply play at speed 1: the speed (a number or its keyframes), the `inBetweens`, the frames that show an earlier source time than the frame before (`backwards`) and the same one (`held`), and for a shot with generated in-betweens how many of its frames are `sourceFrames` and how many `generatedFrames` |
+| `nested` | Shots whose active take shows another timeline: the timeline, the lowest and highest of its `frames` shown, its length as `timelineFrames`, how its rate and frame differ from this timeline's, and under `problems` its takes that cannot fill their shots, which a render would stop at |
 | `transitions` | Per shot that comes in by a transition: its kind, frames, place, easing, softness and pattern, its `cutFrame`, `firstFrame` and `lastFrame`, and per handle its kind, how many frames it shows and the first and last source frame it reaches. What is doubtful: `shorterShots` (its shots that are shorter than the transition), `framesShowingOneSourceFrameOnBothSides` and `sourceFramesOnBothSides` where both shots are of one source (a picture mixed with itself, as at a split; frames that are on screen twice), and `flaggedInHandles`, what the analysis marked among the frames the handles reach |
 | `sourcesNotAnalysed` | Clips on screen with no analysis, of which nothing can be flagged; a still has one frame and nothing to analyse |
 | `outsideUsableRanges` | Shots whose frames, on screen or hidden, show source time outside every usable range annotated on their clip |
@@ -1077,6 +1113,9 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   **difference** (black where they are alike). Each shot is shown as its transform places it, over black and at
   full opacity, whatever its opacity and whatever transition lies on the cut; the shot before is the one that
   touches on the same track, or any shot named as `fromShot`.
+- `nestedStrip`: a shot that shows another timeline, at frames spread evenly over it, in two rows: the cut's frame,
+  and under it the frame of the shown timeline that the shot shows there, from that timeline's own pieces,
+  labelled with that timeline's shots, frame and time.
 - `shotTimeStrip`: a shot's own source picture, over a checkerboard and before its transform and opacity, at
   frames spread evenly over it, each labelled with the cut's frame, the source frame and time (`source f31
   1.033s`, or `made after f31` for a generated picture between frames 31 and 32) and the speed there.
@@ -1157,6 +1196,7 @@ the cache, `testCutReview.py` for pictures of the cut, `testTimelineEdits.py`, `
 `testTimelineTools.py` for the timeline, `testKeyframes.py` for keyframed values, `testCutLayers.py` for layers,
 blend modes, opacity and transforms as pixels, `testCutTime.py` for speed, reverse, holds, ramps and generated
 in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their handles, checks and pictures,
+`testCutNested.py` for a timeline shown in another,
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,
