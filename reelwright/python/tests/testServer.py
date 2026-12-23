@@ -126,7 +126,7 @@ class ServerProcessTests(ServerTestCase):
         "setMediaRoot", "setMix", "setOutput", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
         "setSourceSync", "setTitle", "setTransition", "shakeShot", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
         "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "titleStrip", "trackSongRange", "transitionStrip",
-        "trimShot", "upgradeProject"])
+        "trimShot"])
       self.assertEqual(found.structured_content, {"result": [{"name": "run", "kind": "video",
         "file": {"root": "project", "path": "media/ntsc.mp4"}, "duration": "3.003", "hasAudio": False,
         "isAnalysed": False, "description": "Running by the River", "tags": ["exterior"],

@@ -376,11 +376,13 @@ class ProjectMarkerTests(unittest.TestCase):
   def testAMarkerOfAnotherFormatOrShapeIsRefused(self):
     projectFiles.createProject(self.folder)
     markerPath = os.path.join(self.folder, "reelwright.json")
-    with open(markerPath, "w", encoding="utf-8") as marker:
-      json.dump({"format": 3}, marker)
-    self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{self.folder} is a "
-      "reelwright project of format 3, written by a later reelwright than this server, which works on format 2; it is "
-      "left as it is")
+    for other in (1, 3):
+      with open(markerPath, "w", encoding="utf-8") as marker:
+        json.dump({"format": other}, marker)
+      self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{self.folder} is a "
+        f"reelwright project of format {other}, and this server reads and writes format 2 alone: no other format is "
+        "read or converted; the project is left as it is, to be built again in this format or opened by the "
+        "reelwright that wrote it")
     with open(markerPath, "w", encoding="utf-8") as marker:
       json.dump({"version": 1}, marker)
     self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{markerPath} is not valid: "

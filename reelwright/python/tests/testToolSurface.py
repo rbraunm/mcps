@@ -112,7 +112,6 @@ def calls(project, spare):
     "listMediaRoots": [{}],
     "setMediaRoot": [{"name": "extra", "folder": spare}],
     "createProject": [{"projectFolder": os.path.join(spare, "another")}],
-    "upgradeProject": [{"projectFolder": os.path.join(spare, "former")}],
     "logSource": [{"file": media("plain.mp4"), "name": "again", "replace": False, "videoStream": 0, "audioStream": 1},
       {"file": media("ramp.png"), "name": "ramp", "replace": True}],
     "annotateSource": [{"name": "plain", "description": "a walk", "tags": ["exterior"],
@@ -289,10 +288,7 @@ class ToolSurfaceTests(ServerTestCase):
       else:
         shutil.copyfile(made, kept)
     shutil.rmtree(self.spare, ignore_errors=True)
-    # A project of the format before this one, for the upgrade to work on.
-    os.makedirs(os.path.join(self.spare, "former"))
-    with open(os.path.join(self.spare, "former", "reelwright.json"), "w", encoding="utf-8") as marker:
-      json.dump({"format": 1}, marker)
+    os.makedirs(self.spare)
     with open(self.rootsFile, "w", encoding="utf-8") as rootsFile:
       json.dump({}, rootsFile)
 
@@ -357,7 +353,7 @@ class ToolSurfaceTests(ServerTestCase):
     # the song ducks by among them); a note and a title's text of any length
     # up to the title's 2000 characters; and a shift from a frame beyond every shot, which moves nothing.
     smallest = shortened("0." + "0" * 400 + "1")
-    self.assertEqual((tried, sorted(written)), (14460, sorted([*[("addTake", "sourceIn", smallest)] * 2,
+    self.assertEqual((tried, sorted(written)), (14444, sorted([*[("addTake", "sourceIn", smallest)] * 2,
       *[("markTake", "note", shortened(text)) for text in wrongTexts if isExtreme(text)],
       ("moveShot", "atSongTime", smallest), *[("patchShot", name, smallest) for name in ("feather", "rotation")] * 2,
       *[("placeShot", "sourceIn", smallest)] * 3,

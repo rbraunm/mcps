@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the upgrade of a project's files from an earlier format (`projectUpgrade.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -30,7 +30,6 @@ project's own folder, never a pile of trimmed clips:
 | Tool | Does |
 |---|---|
 | `createProject` | Makes a folder a project by writing its marker file |
-| `upgradeProject` | Brings a project written in an earlier format to this one, adding to its files only what has a neutral meaning, and states what it added to which file |
 | `listMediaRoots` | This machine's media roots: each name and its folder |
 | `setMediaRoot` | Maps a root name to a folder on this machine |
 | `logSource` | Measures a media file into the source library: SHA-256 and size, container, and per stream its number in the file, the codec, frame size, bit depth, colour tags, pixel shape, how the picture is turned and mirrored for display, whether every pixel is opaque, field order, frame rate and whether it is constant, frame count, start and duration |
@@ -134,8 +133,8 @@ it, so a mistyped path stops the tool instead of starting an empty second projec
 folder, or makes the folder when the one that holds it exists.
 
 Every file is checked whole each time it is read: a field of the wrong type, an unknown field, a range outside its
-clip or beats out of order stop the tool with the file and field named. A project written in an earlier format is
-refused until it is upgraded; see "The format of a project's files".
+clip or beats out of order stop the tool with the file and field named. A project of another format than this
+server's is refused; see "The format of a project's files".
 
 Names (of sources, media roots, timelines, tracks and takes) are letters, digits, dots, hyphens and underscores,
 at most 100 of them, starting with a letter or digit. A name may not end with a dot or be a device name of Windows
@@ -151,29 +150,11 @@ shows the marker change in the same commit as the files it speaks for. A number 
 project half in one format and half in another, which no tool could work on.
 
 Reading stays strict: a file must hold every field of the format, of its exact type, and nothing else. **Every
-tool but `upgradeProject` refuses a project of another format than its own**, naming that tool for an earlier
-format, and leaving a later one (written by a later reelwright) as it is.
-
-`upgradeProject` brings a project's files from the format its marker states to this one, a format at a time. A
-step changes the files as JSON data and **adds only what has a neutral meaning**: no masks, no colour settings, no
-look, no outputs, a sound that is off, a cut where a transition could be. What a file lacks and nobody can know
-from the file (a frame rate, a take's place in its source) stops the upgrade, with the file and the field named,
-and nothing is written. After the last step every timeline must read as this format's does; then each file is
-written under its lock, and last the marker. The result states, per file and step, what was added: by the kind of
-part (timeline, track, shot, take) each field with how many parts got it. Source entries and the song are not
-written by an upgrade: what they could lack was measured from the media, and one that does not read as today's is
-named under `leftAsTheyAre` with why and what to do (log the clip again). A format this server knows no step from
-is refused. The upgrade writes in place, so commit the project before it: git is the way back.
-
-| Format | Is |
-|---|---|
-| 1 | Every project written before formats were counted: timelines as they stood before masks, colour settings, titles, sound, looks and outputs, whichever of those fields a file already had. The step from it adds the ones a file lacks, each as "none" |
-| 2 | The first counted format: every field this README describes |
-
-From format 2 on, any change of what a project file holds raises the number (`projectFiles.projectFormat`) and
-adds the step from the format before (`projectUpgrade.steps`); `tests/formerProjects/` holds a timeline of each
-former format as its code wrote it, and the test of each step renders it after the upgrade to the very pixels it
-rendered to before.
+tool refuses a project whose marker states another format than this server's**, with both numbers, and leaves it
+as it is. There is no upgrade tool and no reader of an older shape: nothing here has a consumer whose files must
+be kept readable, so when a file's shape changes the number is raised (`projectFiles.projectFormat`), the old
+shape is deleted from the code, and scratch and example projects are built again in the new format by their
+scripts.
 
 ### Changing a project's files
 
@@ -2026,7 +2007,7 @@ and lyric lines as pixels (in Consolas, whose every character is as wide as ever
 to the pixel), `testCutSound.py` for the mix as samples (sources whose every sample is known, found on their exact
 samples of the mix), `testCutLooks.py` for looks and keys as levels against their stated rules, the seeded
 grain and the shake's keyframes, `testCutOutputs.py` for outputs as pixels and files (windows, reframes, keys of the
-cache, encodings), `testProjectUpgrade.py` for a project of an earlier format,
+cache, encodings),
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,

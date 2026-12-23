@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from videoEdit import (colourReview, cutOutputs, cutReview, lookReview, shotColour, shotTitles, songMap, songPictures,
   sourceAnalysis, sourceFrames, sourceLibrary, sourceSync, timelineChecks, timelineEdits, timelineModel)
-from videoEdit import projectFiles, projectUpgrade
+from videoEdit import projectFiles
 from videoEdit.dailyLog import configureLogging
 from videoEdit.exactTime import TimeError, formatTime, parseTime
 from videoEdit.mediaCache import MediaCache
@@ -28,7 +28,7 @@ instructions = (
   "A video editor for Claude. A video project is a folder, usually a git repository, and every tool takes that "
   "folder as projectFolder; the edit lives in the folder's files, so git is its history and any session can pick it "
   "up. createProject makes a folder a project, and every other tool refuses a folder that is not one, and a "
-  "project written in an earlier format until upgradeProject has brought its files to this one. Source clips "
+  "project whose marker states another format than this server's, which is never read or converted. Source clips "
   "are only ever read. A project names a media file by a root and a path under it, never by a "
   f"folder of this machine: the root \"{projectRoot}\" is the project folder, and other roots are names this machine "
   "maps to folders (listMediaRoots, setMediaRoot). logSource measures a clip into the source library "
@@ -236,22 +236,6 @@ def buildServer(environment):
     folder without the marker, so a mistyped path never starts a second project."""
     return inFolder("createProject", projectFolder, lambda: {"projectFolder": projectFiles.createProject(projectFolder),
       "marker": projectFiles.markerFileName})
-
-  @server.tool()
-  def upgradeProject(projectFolder: str) -> dict:
-    """Brings a project written by an earlier reelwright to the format this server reads and writes. A project has
-    one format number, in its marker file reelwright.json, for all of its files; every other tool refuses a
-    project of another format than its own and names this tool. The upgrade goes a format at a time and adds to
-    each file only what has a neutral meaning (no masks, no colour settings, no look, no outputs, a sound that is
-    off): a file that lacks anything else, which nobody can know from the file (a frame rate, a take's place in
-    its source), stops it with the file and the field named, and nothing is written. Returns fromFormat and
-    toFormat; files: per timeline file what was added, per step, by the kind of part (timeline, track, shot,
-    take) and the field, with how many parts got it; and leftAsTheyAre: source entries and the song that today's
-    reading refuses, each with why and what to do (what they lack was measured from the media and is not guessed).
-    A project already of this format, one of a format this server knows no way from, and one of a later format
-    are refused and left as they are. Commit the project before and after: the upgrade writes its files in
-    place, and git is what goes back."""
-    return inFolder("upgradeProject", projectFolder, lambda: projectUpgrade.upgradeProject(projectFolder))
 
   @server.tool()
   def logSource(projectFolder: str, file: str, name: str, replace: bool = False, videoStream: int | None = None,

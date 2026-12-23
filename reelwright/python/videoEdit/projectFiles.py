@@ -23,8 +23,8 @@ from pydantic import ValidationError
 from videoEdit.strictModel import StrictModel
 
 markerFileName = "reelwright.json"
-# The shape of every file of a project. Whoever changes what a project file holds raises it and gives
-# projectUpgrade.py the step from the format before: a project is only ever read in the format of the code.
+# The shape of every file of a project. Whoever changes what a project file holds raises it: a project of any
+# other format is refused, never read in an older shape or brought up to this one.
 projectFormat = 2
 reviewFolderName = "review"
 rendersFolderName = "renders"
@@ -218,12 +218,10 @@ def checkedProjectFolder(folder):
     raise ProjectError(f"{folder} is not a reelwright project: it holds no {markerFileName}; createProject makes a "
       "folder a project")
   marker = readModel(markerPath, ProjectMarker)
-  if marker.format < projectFormat:
-    raise ProjectError(f"{folder} is a reelwright project of format {marker.format}, written by an earlier reelwright; "
-      f"this server works on format {projectFormat}, and upgradeProject brings the project's files to it")
-  if marker.format > projectFormat:
-    raise ProjectError(f"{folder} is a reelwright project of format {marker.format}, written by a later reelwright "
-      f"than this server, which works on format {projectFormat}; it is left as it is")
+  if marker.format != projectFormat:
+    raise ProjectError(f"{folder} is a reelwright project of format {marker.format}, and this server reads and writes "
+      f"format {projectFormat} alone: no other format is read or converted; the project is left as it is, to be built "
+      "again in this format or opened by the reelwright that wrote it")
   return folder
 
 
