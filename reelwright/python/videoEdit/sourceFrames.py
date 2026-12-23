@@ -28,6 +28,7 @@ checkerLevels = (96, 160)
 gridSpacing = 32
 gridFontSize = 12
 gridColour = "0xFFDC00"
+dimmedLevel = 90
 shownTimeBase = re.compile(r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] config in time_base: ([0-9]+)/([0-9]+)")
 
 
@@ -48,7 +49,9 @@ class Tile:
   """A frame of a clip at a size, with the lines of text under it; grid is None or (step, (width, height)): lines
   every step units across a picture that is width by height of those units, each labelled with its coordinate;
   boxes are rectangles drawn on the picture, each (left, top, width, height, colour) in the tile's own pixels;
-  part is None or the (left, top, width, height) of the picture, in its own pixels, that alone is shown."""
+  part is None or the (left, top, width, height) of the picture, in its own pixels, that alone is shown; kept is
+  None or the (left, top, width, height) of the picture, in its own pixels, outside which it is shown dimmed (to
+  dimmedLevel of 255) and around which a line is drawn: what a window on the picture keeps."""
   clip: Clip
   index: int
   size: tuple
@@ -56,6 +59,7 @@ class Tile:
   grid: tuple | None = None
   boxes: tuple = ()
   part: tuple | None = None
+  kept: tuple | None = None
 
   @property
   def shown(self):
@@ -147,6 +151,18 @@ def gridFilters(tools, size, grid, corner=(0, 0)):
   return filters
 
 
+def keptFilters(size, kept):
+  """Filters that dim a picture of a size outside a rectangle of it and draw the rectangle's line."""
+  if kept is None:
+    return []
+  left, top, width, height = kept
+  bands = [(0, 0, size[0], top), (0, top + height, size[0], size[1] - top - height), (0, top, left, height),
+    (left + width, top, size[0] - left - width, height)]
+  shade = f"black@{1 - dimmedLevel / 255:.6f}"
+  return [*(f"drawbox=x={x}:y={y}:w={across}:h={down}:color={shade}:t=fill" for x, y, across, down in bands
+    if across > 0 and down > 0), f"drawbox=x={left}:y={top}:w={width}:h={height}:color={gridColour}:t=1"]
+
+
 def requireAsLogged(frameTimes, index, checksum, what, report):
   """Stops unless a frame decoded now has the pixels it had when its clip was logged."""
   if checksum != frameTimes.checksums[index]:
@@ -188,12 +204,31 @@ def inRows(count, columns):
 
 
 def writePicture(tools, tiles, cells, picture):
-  """Writes the tiles as one picture, each in its (column, row) cell, and returns (cell width, cell height). Each
+  """Writes the tiles as one picture, each in its (column, row) cell, every cell as large as the largest tile
+  needs, and returns (cell width, cell height)."""
+  cellWidth = max(tile.shown[0] for tile in tiles)
+  cellHeight = max(tile.shown[1] + len(tile.labels) * labelLineHeight for tile in tiles)
+  writeCells(tools, tiles, cells, picture, [cellWidth] * (max(column for column, _ in cells) + 1),
+    [cellHeight] * (max(row for _, row in cells) + 1))
+  return cellWidth, cellHeight
+
+
+def writeSnug(tools, tiles, cells, picture):
+  """Writes the tiles as one picture, each in its (column, row) cell, every column as wide as its widest tile and
+  every row as high as its highest, and returns (the columns' widths, the rows' heights)."""
+  widths = [max(tile.shown[0] for tile, (column, _) in zip(tiles, cells) if column == place)
+    for place in range(max(column for column, _ in cells) + 1)]
+  heights = [max(tile.shown[1] + len(tile.labels) * labelLineHeight for tile, (_, row) in zip(tiles, cells) if row == place)
+    for place in range(max(row for _, row in cells) + 1)]
+  writeCells(tools, tiles, cells, picture, widths, heights)
+  return widths, heights
+
+
+def writeCells(tools, tiles, cells, picture, widths, heights):
+  """Writes the tiles as one picture, each in its (column, row) cell of columns and rows of the given sizes. Each
   clip is one input decoded once from its earliest tile on; select hands each wanted frame, found by its timestamp,
   to the chain of each tile that shows it. The picture appears under its name only once its frames are proven."""
   clips = list(dict.fromkeys(tile.clip for tile in tiles))
-  cellWidth = max(tile.shown[0] for tile in tiles)
-  cellHeight = max(tile.shown[1] + len(tile.labels) * labelLineHeight for tile in tiles)
   arguments = ["-copyts"]
   chains = []
   for inputNumber, clip in enumerate(clips):
@@ -209,7 +244,7 @@ def writePicture(tools, tiles, cells, picture):
     chains.append(f"[{inputNumber}:{clip.stream}]select=n={len(wanted)}:e='{choice}'" + "".join(picked.values()))
     chains += [f"{picked[index]}split={len(numbers)}" + "".join(f"[frame{number}]" for number in numbers)
       for index, numbers in wanted.items() if len(numbers) > 1]
-  for number, tile in enumerate(tiles):
+  for number, (tile, (column, row)) in enumerate(zip(tiles, cells)):
     # setpts puts every picked frame at time zero, where xstack can line them up whatever their place in the clip.
     # A logged source's picture is turned as it was logged once it holds R'G'B'.
     stored, turn = (tile.size, []) if tile.clip.video is None else sourceProbe.upright(tile.clip.video, tile.size)
@@ -224,10 +259,11 @@ def writePicture(tools, tiles, cells, picture):
       for left, top, width, height, colour in tile.boxes]
     cut = [] if tile.part is None else ["crop={2}:{3}:{0}:{1}".format(*tile.part)]
     filters = [upright, *gridFilters(tools, tile.size, tile.grid, (0, 0) if tile.part is None else tile.part[:2]),
-      *drawn, *cut, f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.shown, tile.labels)]
+      *keptFilters(tile.size, tile.kept), *drawn, *cut, f"pad={widths[column]}:{heights[row]}:0:0:black",
+      *labelFilters(tools, tile.shown, tile.labels)]
     chains.append(f"{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
   if len(tiles) > 1:
-    layout = "|".join(f"{column * cellWidth}_{row * cellHeight}" for column, row in cells)
+    layout = "|".join(f"{sum(widths[:column])}_{sum(heights[:row])}" for column, row in cells)
     chains.append("".join(f"[tile{number}]" for number in range(len(tiles)))
       + f"xstack=inputs={len(tiles)}:layout={layout}:fill=black[picture]")
   with tempfile.TemporaryDirectory() as graphFolder, unfinished(picture) as partial:
@@ -242,7 +278,6 @@ def writePicture(tools, tiles, cells, picture):
     _, report = tools.runFFmpeg([*arguments, "-/filter_complex", graph, "-map", "[picture]", "-frames:v", "1", "-y",
       partial], reads=provenFrames if logged else ownRender)
     checkShownFrames(report, tiles)
-  return cellWidth, cellHeight
 
 
 def overCheckerboard(tiles):

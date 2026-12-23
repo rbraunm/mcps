@@ -245,33 +245,51 @@ class RenderTests(OutputTestCase):
 
 
 class PictureTests(OutputTestCase):
-  def testAContactSheetOfAnOutputShowsItsFrameForEachShotOfATrackAndTakesNoGrid(self):
+  def testAContactSheetOfAnOutputShowsForEachShotWhatItsWindowKeepsOfTheFrameBesideTheOutputsFrame(self):
     name = self.built([("V1", 0, 6, "plain"), ("V1", 6, 6, "ramp")], size=(192, 108))
     self.output(name, "tall", width=108, height=192)
-    result = cutReview.cutContactSheet(self.context(), name, 2, 1, None, None, 64, None, "V1", "tall")
-    width, height, _ = readPicture(result["file"])
-    self.assertEqual((os.path.basename(result["file"]), [found["frame"] for found in result["tiles"]], result["tileWidth"],
-      width, height == result["height"], result["tileHeight"] > 114), ("sheet000000-000011-2x1w64ofV1-tall.png", [2, 8], 64,
-      128, True, True))
-    with self.assertRaisesRegex(ProjectError, "a grid and a region are in pixels of the timeline's frame"):
-      cutReview.cutContactSheet(self.context(), name, 2, 1, None, None, 64, 32, "V1", "tall")
+    self.edit(name, lambda cut: edits.setReframe(cut, 2, "tall", [Fraction(120), Fraction(54)], None))
+    result = cutReview.cutContactSheet(self.context(), name, 2, 1, None, None, 64, 64, "V1", "tall")
+    width, height, pixels = readPicture(result["file"])
+    # The output's tile is 64 by 114; the timeline's frame beside it is its own 192 by 108, not enlarged to that
+    # height: two pairs a row.
+    self.assertEqual((os.path.basename(result["file"]), result["timelineTile"], result["tileWidth"], result["tileHeight"],
+      width, result["width"], height == result["height"], result["grid"]["step"]),
+      ("sheet000000-000011-2x1w64grid64ofV1-tall.png", [192, 108], 64, 114, 2 * (192 + 64), 2 * (192 + 64), True, 64))
+    # The window is 60.75 of the frame's 192 columns about the centre: 96, and 120 by the second shot's reframe.
+    self.assertEqual([(found["frame"], found["column"], found["byShot"], found["window"], found["shareOfTheFrameShown"])
+      for found in result["tiles"]], [(2, 0, None, [65.62, 0.0, 60.75, 108.0], 0.3164),
+      (8, 1, 2, [89.62, 0.0, 60.75, 108.0], 0.3164)])
+    # The second pair's frame starts at column 256 of the picture. The ramp fills the frame's columns 42 to 149, and
+    # its green is the same along a row; the window keeps columns 90 to 149 at their own level, with its line on
+    # the first and the last of them, and what it crops away is dimmed to 90 of 255.
+    at = lambda x, y: tuple(pixels[3 * (y * width + 256 + x):][:3])
+    inside, outside = at(120, 50), at(60, 50)
+    self.assertEqual((at(90, 50), at(149, 50), outside[1], inside[1] > 100), ((255, 220, 0), (255, 220, 0),
+      inside[1] * 90 // 255, True))
 
   def testThePictureShowsEachOutputsFrameBesideTheTimelinesWithItsWindowDrawnOnIt(self):
     name = self.built(size=(256, 128))
     self.output(name, "square", width=128, height=128)
     self.output(name, "tall", width=64, height=128, centreX=Fraction(96), centreY=Fraction(64))
     result = cutReview.outputPicture(self.context(), name, None, 2, 128, None, 64)
-    self.assertEqual((result["frame"], result["tileWidth"], result["width"], result["timeline"], result["grid"]),
-      (2, 256, 3 * 256, {"column": 0, "width": 256, "height": 128},
+    self.assertEqual((result["frame"], result["width"], result["timeline"], result["grid"]),
+      (2, 256 + 128 + 64, {"column": 0, "width": 256, "height": 128, "tile": [256, 128]},
       {"step": 64, "of": [256, 128], "unit": "pixels of the timeline's frame"}))
-    self.assertEqual([(found["output"], found["colour"], found["tile"], found["window"], found["shareOfTheFrameShown"])
-      for found in result["outputs"]], [("square", "yellow", [128, 128], [64.0, 0.0, 128.0, 128.0], 0.5),
-      ("tall", "cyan", [64, 128], [64.0, 0.0, 64.0, 128.0], 0.25)])
+    self.assertEqual([(found["output"], found["colour"], found["left"], found["tile"], found["window"],
+      found["shareOfTheFrameShown"]) for found in result["outputs"]], [("square", "yellow", 256, [128, 128],
+      [64.0, 0.0, 128.0, 128.0], 0.5), ("tall", "cyan", 384, [64, 128], [64.0, 0.0, 64.0, 128.0], 0.25)])
     width, _, pixels = readPicture(result["file"])
-    at = lambda tile, x, y: tuple(pixels[3 * ((y * width) + tile * 256 + x):][:3])
+    at = lambda x, y: tuple(pixels[3 * (y * width + x):][:3])
     # The square's window is drawn in yellow from column 64 of the timeline's frame, the tall one's, drawn after
-    # it, in cyan on the same column; its right edge, on column 127, is its own.
-    self.assertEqual([at(0, 64, 60), at(0, 127, 60), at(0, 191, 100)], [(0, 229, 255), (0, 229, 255), (255, 220, 0)])
+    # it, in cyan on the same column; its right edge, on column 127, is its own. With two outputs nothing is dimmed:
+    # the ramp's level outside both windows is its own.
+    self.assertEqual([at(64, 60), at(127, 60), at(191, 100), at(40, 60)[2]], [(0, 229, 255), (0, 229, 255), (255, 220, 0), 0])
+    # One output alone: what its window crops away is dimmed.
+    alone = cutReview.outputPicture(self.context(), name, None, 2, 128, ["tall"])
+    width, _, pixels = readPicture(alone["file"])
+    self.assertEqual((alone["width"], [tuple(pixels[3 * (60 * width + x):][:3]) for x in (100, 160)]),
+      (256 + 64, [(71, 118, 0), (188 * 90 // 255, 118 * 90 // 255, 0)]))
     with self.assertRaisesRegex(ProjectError, "has no outputs to show beside itself"):
       cutReview.outputPicture(self.context(), self.built(suffix="none"), None, 2, 128, None)
 

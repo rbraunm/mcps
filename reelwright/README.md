@@ -91,7 +91,7 @@ project's own folder, never a pile of trimmed clips:
 | `cutFrameStrip` | A frame of the cut with the frames before and after it, consecutive or every so many frames, in one labelled row or several, optionally under coordinate lines and cut to a region of the frame |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
 | `cutPointSheet` | Every cut of a stretch as a row of frames, the cuts running down the middle |
-| `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number; or one per shot of one track; of the timeline's frame, optionally under coordinate lines, or of one of its outputs |
+| `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number; or one per shot of one track; of the timeline's frame, optionally under coordinate lines; or for one of its outputs each frame as a pair: the timeline's frame with what the output's window keeps bright and the rest dimmed, beside the output's frame |
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
 | `colourPicture` | A shot without and with its colour settings between the shots before and after it, each with the mean and spread of its colours; optionally a scope of each |
 | `lookPicture` | A shot's looks on one frame: the frame without them beside the frame with them, labelled with their numbers; for a keyed shot also the key as black and white and the shot over a checkerboard |
@@ -1947,8 +1947,9 @@ timeline is joined from. Renders go to `renders/<timeline>/outputs/<output>/`.
 `outputPicture` is the picture to judge by: one frame of the timeline with every output's window drawn on it,
 each in a colour of its own, and beside it that frame of each output at the same height, labelled with its size,
 its framing and zoom there, the shot whose reframe decides, and the share of the frame it shows. What a vertical
-cut loses lies outside its rectangle; with `grid` the timeline's frame is ruled in its pixels, to read a centre
-off. The titles of the frame stand in each output's tile as that output lays them out. `checkTimeline` lists, per
+cut loses lies outside its rectangle, and where one output alone is shown that part of the timeline's frame is
+dimmed; with `grid` the timeline's frame is ruled in its pixels, to read a centre off. Every column is as wide as
+its own tile. For every shot of a cut at once, see `cutContactSheet` with `output`. The titles of the frame stand in each output's tile as that output lays them out. `checkTimeline` lists, per
 output, the shots whose reframe decides, the frames on which its window reaches beyond the frame, how far it
 enlarges, and what of its titles a render would stop at. Its result gives each window in pixels of the timeline's frame, whether it
 reaches beyond the frame (black in the output), and how many of the output's pixels one of the frame's is: above
@@ -2085,8 +2086,14 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   the same layers reach the screen. Every patch, adjustment, title and lyric line starts and ends a stretch, so
   on a layered cut that is several tiles a shot; with `track` the sheet has one tile for each shot of that track,
   the frame of the cut in the middle of the shot, which for the picture track is the sheet of the cut's pictures.
-  With `grid` every tile carries coordinate lines (to read off regions that several shots hold); with `output`
-  the tiles show that output's frame, the one picture by which a vertical cut's reframing is judged shot by shot.
+  With `grid` every tile carries coordinate lines (to read off regions that several shots hold). With `output`
+  every frame is a pair of tiles at one height: **the timeline's frame, bright where that output's window keeps
+  it and dimmed (to 90 of 255) where the window crops it away**, the window's line drawn in yellow, and beside it
+  that frame of the output with its text laid out. With `track` that is the one picture by which a vertical cut's
+  reframing is judged shot by shot: a face the window cuts through stands half bright and half dimmed, next to
+  the frame that shows half of it. `grid` then rules the timeline's tiles, so the centre that would hold the
+  subject is read off the same picture; each tile of the result has its window, centre and zoom, the shot whose
+  reframe decides and the share of the frame shown.
 - `transitionStrip`: the transition a shot comes in by, in rows: the frame before it, every one of its frames and
   the frame after it, each labelled with its layers (the transition as `3>4`), its frame, and what the transition
   mixes by there: `in 109/255` for a crossfade, `dip 128/255` and then `in 64/255` for a dip, `wipe 0.250` (the

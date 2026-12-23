@@ -1735,10 +1735,15 @@ def buildServer(environment):
     labelled with its coordinate: the picture from which regions that several shots hold (a sky, a face) are read
     off for matchColour. track: one tile for each shot of that track instead, the frame of the cut in the middle
     of the shot: on a cut with patches, adjustments, titles and lyric lines, whose every start and end is a new
-    stretch, this is the sheet of the pictures themselves, one tile a shot of the picture track. output: the tiles show
-    that output's frame instead of the timeline's (tileWidth then being a width of it, 216 for a tile of 216 by
-    384 of a vertical one): with track, the one picture by which an output's reframing is judged shot by shot;
-    it goes without grid."""
+    stretch, this is the sheet of the pictures themselves, one tile a shot of the picture track. output: every frame
+    is shown as a pair of tiles at one height: the timeline's own frame, bright where that output's window keeps it
+    and dimmed where the window crops it away, with the window's line drawn; and beside it that frame of the
+    output, its text laid out in its own frame (tileWidth is then the width of the output's tile, 216 for a tile of
+    216 by 384 of a vertical one, and columns counts pairs). With track this is the one picture by which an
+    output's reframing is judged shot by shot: a face the window cuts through shows half bright and half dimmed.
+    grid then rules the timeline's tile, to read a better centre off for setOutput with shot. Each tile of the
+    result has the window, its centre and zoom there, the shot whose reframe decides (byShot) and
+    shareOfTheFrameShown."""
     return inProject("cutContactSheet", projectFolder, lambda folder: cutReview.cutContactSheet(context(folder),
       timeline, columns, rows, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth, grid, track, output))
 
@@ -1965,7 +1970,8 @@ def buildServer(environment):
     the timeline's own frame with the window of every output drawn on it as a rectangle in a colour of its own
     (yellow, cyan, pink, green, orange, white, in the outputs' order), then that frame of each output as a draft
     of its render, labelled with its size, its framing and zoom there, the shot whose reframe decides, and the share
-    of the timeline's frame it shows. What a crop loses is what lies outside its rectangle. frame or time: the
+    of the timeline's frame it shows. What a crop loses is what lies outside its rectangle; with one output
+    shown that part of the timeline's frame is dimmed. frame or time: the
     frame of the timeline (give exactly one). outputs: the names of those to show, at most six; all when left out.
     grid: draws on the timeline's frame a line every so many of its pixels, labelled with its coordinate, as
     grabCutFrame does, to read a reframing's centre off.

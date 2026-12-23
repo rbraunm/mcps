@@ -21,7 +21,8 @@ from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, m
   rendersFolderName, reviewFolder, unfinished)
 
 outputsFolderName = "outputs"
-from videoEdit.sourceFrames import Clip, Tile, inRows, maximumTiles, requireGrid, requireTileCount, writePicture
+from videoEdit.sourceFrames import (Clip, Tile, inRows, maximumTiles, requireGrid, requireTileCount, writePicture,
+  writeSnug)
 from videoEdit.timelineEdits import describedMask, nested, owner
 from videoEdit.timelineModel import loadTimeline, titleValues
 
@@ -105,20 +106,15 @@ def regionOf(region):
   return {} if region is None else {"region": list(region)}
 
 
-def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName, notes=None, grid=None, region=None,
-    output=None):
-  """Writes frames of the cut, or of one of its outputs, as one labelled picture, each tile in its (column, row)
-  cell, under the lines of a grid in pixels of the timeline's frame where a step is given, and cut to a region of
-  the frame where one is; both are of the timeline's own frame and go with no output."""
+def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName, notes=None, grid=None, region=None):
+  """Writes frames of the cut as one labelled picture, each tile in its (column, row) cell, under the lines of a
+  grid in pixels of the timeline's frame where a step is given, and cut to a region of the frame where one is."""
   requireTileCount(len(frames), f"{len(frames)} frames")
-  if output is not None and (grid is not None or region is not None):
-    raise ProjectError("a grid and a region are in pixels of the timeline's frame: they go with the timeline's own "
-      f"picture, not with that of its output {output}")
   picture = os.path.join(reviewFolder(context.folder, "cut", name), fileName)
   renderWidth, part = (tileWidth, None) if region is None else regionView(timeline, region, tileWidth)
-  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(renderWidth, False, "draft", False, output)))
+  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(renderWidth, False, "draft", False)))
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
-    tiles, shots = cutTiles(CutRenderer(context, timeline), frames, renderWidth, folder, notes, output)
+    tiles, shots = cutTiles(CutRenderer(context, timeline), frames, renderWidth, folder, notes)
     cellWidth, cellHeight = writePicture(context.tools, [dataclasses.replace(tile, grid=lines, part=part)
       for tile in tiles], cells, picture)
   return {**gridOf(timeline, grid), **regionOf(region), "file": picture, "width": (max(column for column, _ in cells) + 1) * cellWidth,
@@ -233,11 +229,58 @@ def cutContactSheet(context, name, columns, rows, first, end, tileWidth, grid=No
     raise ProjectError(f"no shot {'shows' if track is None else f'of the track {track} lies'} in frames {first} to "
       f"{end - 1} of the cut")
   shown, following = pieces[:columns * rows], pieces[columns * rows:]
-  result = cutPicture(context, timeline, name, [(start + stop - 1) // 2 for start, stop in shown], tileWidth,
-    inRows(len(shown), columns), f"sheet{first:06d}-{shown[-1][1] - 1:06d}-{columns}x{rows}w{tileWidth}"
+  frames = [(start + stop - 1) // 2 for start, stop in shown]
+  fileName = (f"sheet{first:06d}-{shown[-1][1] - 1:06d}-{columns}x{rows}w{tileWidth}"
     f"{'' if grid is None else f'grid{grid}'}{'' if track is None else f'of{track}'}"
-    f"{'' if output is None else f'-{output}'}.png", grid=grid, output=output)
+    f"{'' if output is None else f'-{output}'}.png")
+  result = (cutPicture(context, timeline, name, frames, tileWidth, inRows(len(shown), columns), fileName, grid=grid)
+    if output is None else outputSheet(context, timeline, name, frames, tileWidth, columns, fileName, grid,
+    timeline.output(output)))
   return {**result, "shotsFollowing": len(following), "nextFirstFrame": following[0][0] if following else None}
+
+
+def windowOn(timeline, size, window):
+  """(left, top, width, height), in the pixels of a picture of a size that shows the timeline's whole frame, of the
+  part of a window [left, top, width, height] of the frame that lies inside it; at least two pixels each way."""
+  left, top, width, height = window
+  edges = [min(size[0] - 1, max(0, round(left * size[0] / timeline.width))),
+    min(size[1] - 1, max(0, round(top * size[1] / timeline.height))),
+    min(size[0], max(1, round((left + width) * size[0] / timeline.width))),
+    min(size[1], max(1, round((top + height) * size[1] / timeline.height)))]
+  return edges[0], edges[1], max(2, edges[2] - edges[0]), max(2, edges[3] - edges[1])
+
+
+def besideWidth(timeline, height):
+  """The width at which the timeline's frame is rendered to stand about height pixels high beside an output's."""
+  return min(timeline.width, max(cutRender.smallestRenderWidth, 2 * round(Fraction(timeline.width * height, 2 * timeline.height))))
+
+
+def outputSheet(context, timeline, name, frames, tileWidth, columns, fileName, grid, output):
+  """Frames of the cut as one of its outputs shows them, each as a pair of tiles at one height: the timeline's own
+  frame, bright where the output's window on that frame keeps it and dimmed where the window crops it away, with
+  the window's line drawn and, where a step is given, under a grid in the frame's pixels; and beside it that frame
+  of the output, its titles laid out in its own frame. So what a reframing loses stands next to what it shows."""
+  requireTileCount(2 * len(frames), f"{len(frames)} frames, each as the timeline's frame and the output's")
+  size = renderSize(timeline, Profile(tileWidth, False, "draft", False, output.name))
+  own = besideWidth(timeline, size[1])
+  ownSize = renderSize(timeline, Profile(own, False, "draft", False))
+  lines = frameGrid(timeline, grid, ownSize)
+  facts = [cutOutputs.shown(timeline, output, cutOutputs.framingOver(timeline, output, frame, frame + 1)[0])
+    for frame in frames]
+  picture = os.path.join(reviewFolder(context.folder, "cut", name), fileName)
+  with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as inside:
+    renderer = CutRenderer(context, timeline)
+    whole, shots = cutTiles(renderer, frames, own, folder)
+    framed, _ = cutTiles(renderer, frames, tileWidth, inside, None, output.name)
+    kept = [dataclasses.replace(tile, grid=lines, kept=windowOn(timeline, ownSize, fact["window"]),
+      labels=(*tile.labels, f"{output.name} keeps {100 * fact['shareOfTheFrameShown']:.0f} percent"))
+      for tile, fact in zip(whole, facts)]
+    cells = [(2 * column + side, row) for side in (0, 1) for column, row in inRows(len(frames), columns)]
+    widths, heights = writeSnug(context.tools, [*kept, *framed], cells, picture)
+  return {**gridOf(timeline, grid), "file": picture, "output": output.name, "width": sum(widths), "height": sum(heights),
+    "timelineTile": list(ownSize), "tileWidth": size[0], "tileHeight": size[1],
+    "tiles": [{"row": row, "column": column, "frame": frame, "time": formatTime(timeline.timeOf(frame)), "shots": found,
+      **fact} for (column, row), frame, found, fact in zip(inRows(len(frames), columns), frames, shots, facts)]}
 
 
 outline = (255, 220, 0)
@@ -924,18 +967,11 @@ def outputPicture(context, name, time, frame, tileHeight, outputs, grid=None):
   if not 64 <= tileHeight <= 2160 or tileHeight % 2:
     raise ProjectError(f"a tile's height is an even number from 64 to 2160, got {tileHeight}")
   widthAt = lambda size: max(cutRender.smallestRenderWidth, 2 * round(Fraction(size[0] * tileHeight, 2 * size[1])))
-  own = min(timeline.width, widthAt((timeline.width, timeline.height)))
+  own = besideWidth(timeline, tileHeight)
   ownSize = renderSize(timeline, Profile(own, False, "draft", False))
   framings = [cutOutputs.framingOver(timeline, output, found, found + 1)[0] for output in shown]
   facts = [cutOutputs.shown(timeline, output, framing) for output, framing in zip(shown, framings)]
-  boxes = []
-  for colour, fact in zip(outputColours, facts):
-    left, top, width, height = fact["window"]
-    edges = [min(ownSize[0] - 1, max(0, round(left * ownSize[0] / timeline.width))),
-      min(ownSize[1] - 1, max(0, round(top * ownSize[1] / timeline.height))),
-      min(ownSize[0], max(1, round((left + width) * ownSize[0] / timeline.width))),
-      min(ownSize[1], max(1, round((top + height) * ownSize[1] / timeline.height)))]
-    boxes.append((edges[0], edges[1], max(2, edges[2] - edges[0]), max(2, edges[3] - edges[1]), colour))
+  boxes = [(*windowOn(timeline, ownSize, fact["window"]), colour) for colour, fact in zip(outputColours, facts)]
   ruled = frameGrid(timeline, grid, ownSize)
   picture = os.path.join(reviewFolder(context.folder, "cut", name),
     f"outputs{found:06d}h{tileHeight}{'' if grid is None else f'grid{grid}'}-{'-'.join(output.name for output in shown)}"[:150]
@@ -945,7 +981,7 @@ def outputPicture(context, name, time, frame, tileHeight, outputs, grid=None):
     (whole,), (shots,) = cutTiles(renderer, [found], own, folder)
     tiles = [Tile(whole.clip, whole.index, whole.size, (f"the timeline {timeline.width}x{timeline.height}",
       frameLabel(timeline, found), *(f"{colourName} {output.name}" for colourName, output in zip(outputColourNames, shown))),
-      ruled, tuple(boxes))]
+      ruled, tuple(boxes), kept=boxes[0][:4] if len(shown) == 1 else None)]
     widths = []
     for output, colourName, fact, framing in zip(shown, outputColourNames, facts, framings):
       widths.append(min(output.width, widthAt((output.width, output.height))))
@@ -956,13 +992,13 @@ def outputPicture(context, name, time, frame, tileHeight, outputs, grid=None):
         f"{output.framing} zoom {float(framing[2]):.3g}"
         + ("" if fact["byShot"] is None else f" by shot {fact['byShot']}"),
         f"shows {100 * fact['shareOfTheFrameShown']:.0f} percent of the frame")))
-    cells = inRows(len(tiles), len(tiles))
-    cellWidth, cellHeight = writePicture(context.tools, tiles, cells, picture)
+    columns, (height,) = writeSnug(context.tools, tiles, inRows(len(tiles), len(tiles)), picture)
   return {"file": picture, "frame": found, "time": formatTime(timeline.timeOf(found)), "shots": shots,
-    "width": len(tiles) * cellWidth, "height": cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
-    "timeline": {"column": 0, "width": timeline.width, "height": timeline.height}, **gridOf(timeline, grid),
-    "outputs": [{"column": place, "output": output.name, "width": output.width, "height": output.height,
-      "framing": output.framing, "colour": colourName, "tile": [width, tile.size[1]], **fact}
+    "width": sum(columns), "height": height,
+    "timeline": {"column": 0, "width": timeline.width, "height": timeline.height, "tile": list(ownSize)},
+    **gridOf(timeline, grid),
+    "outputs": [{"column": place, "left": sum(columns[:place]), "output": output.name, "width": output.width,
+      "height": output.height, "framing": output.framing, "colour": colourName, "tile": [width, tile.size[1]], **fact}
       for place, (output, colourName, fact, width, tile) in enumerate(zip(shown, outputColourNames, facts, widths, tiles[1:]), 1)]}
 
 
