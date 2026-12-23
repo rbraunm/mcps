@@ -37,6 +37,8 @@ haldSide = haldLevel ** 3
 numbers = ("exposure", "contrast", "saturation", "warmth")
 neutral = {"exposure": 0, "contrast": 1, "saturation": 1, "warmth": 0}
 channels = ("red", "green", "blue")
+# Rec. 709's shares of red, green and blue in brightness.
+brightnessShares = numpy.array([0.2126, 0.7152, 0.0722])
 brightnessWeights = (0.2126, 0.7152, 0.0722)
 largestTable = 129
 # The shares of a picture's pixels at which a quantile match compares the two pictures' levels.
@@ -215,19 +217,26 @@ def matchingCurves(target, reference, method):
   same and is the safe match from a region that holds a narrow range of levels. meanAndSpread: the straight line
   out = referenceMean + (in - targetMean) * referenceSpread / targetSpread (a target without spread is moved by
   the difference of the means). Either is given by the two points where the line leaves the levels 0 to 255. quantiles: the points (target's level, reference's level) at
-  the shares matchShares, with the ends of the line through the outermost two carried to 0 and 255."""
-  if method in ("mean", "meanAndSpread"):
+  the shares matchShares, with the ends of the line through the outermost two carried to 0 and 255. tone: the line of
+  meanAndSpread worked out once, from the brightness of the two pictures, and given to all three channels alike: it
+  brings the target's lightness and contrast to the reference's and leaves its colour balance, for two pictures
+  of different things."""
+  if method == "tone":
+    # One line for the three channels, from the brightness alone: the tonal range follows, the colour balance stays.
+    grey = lambda levels, weights: (numpy.repeat(levels @ brightnessShares, 3).reshape(-1, 3), weights)
+    target, reference = grey(*target), grey(*reference)
+  if method in ("mean", "meanAndSpread", "tone"):
     (targetMeans, targetSpreads), (referenceMeans, referenceSpreads) = statistics(*target), statistics(*reference)
     curves = []
     for channel in range(3):
-      matched = method == "meanAndSpread" and targetSpreads[channel] > 0
+      matched = method != "mean" and targetSpreads[channel] > 0
       slope = min(max(referenceSpreads[channel] / targetSpreads[channel], 1 / 16), 16) if matched else 1.0
       line = lambda into: referenceMeans[channel] + (into - targetMeans[channel]) * slope
       back = lambda out: targetMeans[channel] + (out - referenceMeans[channel]) / slope
       curves.append(tidied([(max(0.0, back(0.0)), max(0.0, line(0.0))), (min(255.0, back(255.0)), min(255.0, line(255.0)))]))
     return curves
   if method != "quantiles":
-    raise ProjectError(f"a match's method is mean, meanAndSpread, quantiles or, to write nothing, measure, got {method!r}")
+    raise ProjectError(f"a match's method is mean, meanAndSpread, quantiles, tone or, to write nothing, measure, got {method!r}")
   ofTarget, ofReference = quantiles(*target, matchShares), quantiles(*reference, matchShares)
   curves = []
   for channel in range(3):

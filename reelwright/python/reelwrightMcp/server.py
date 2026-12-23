@@ -1045,7 +1045,10 @@ def buildServer(environment):
     channel the curve through the levels below which 1, 5, 10, 25, 50, 75, 90, 95 and 99 percent of each shot's
     pixels lie, carried on to 0 and 255: a histogram match, which also follows a different tone curve and fits
     two shots of the same things; shots of different things are better matched by meanAndSpread, or inside a
-    region) or measure (nothing is written: both shots are measured as they render now, the shot with its own
+    region), tone (the line of meanAndSpread from the two pictures' brightness alone, the same for red, green and
+    blue: the shot gets toShot's lightness and contrast and keeps its own colour balance, which is the match
+    for pictures of different places, as where a painted still meets a clip; a per-channel match there tints
+    greys) or measure (nothing is written: both shots are measured as they render now, the shot with its own
     settings, and asItRenders holds the shot's mean, spread and distance from toShot: the look before a match, to
     see by the measured picture that two regions hold the same thing, and the check after one). Returns reference (the mean and spread toShot has), before and after (the shot's mean and spread
     per channel, and distance: how far its colours are from toShot's in levels, the mean distance between the

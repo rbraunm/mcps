@@ -296,6 +296,18 @@ class MatchTests(ColourTestCase):
     self.assertEqual((sorted(report), report["asItRenders"], report["reference"]), (["asItRenders", "frames", "measured",
       "method", "reference", "shot", "toFrames", "toShot"], straight["after"], straight["reference"]))
 
+  def testAMatchByToneGivesTheThreeChannelsOneLineFromTheBrightnessAlone(self):
+    _, report = self.matched("shifted", "tone")
+    reference, target = levels(tones), levels(shifted)
+    shares = numpy.array([0.2126, 0.7152, 0.0722])
+    grey = lambda picture: numpy.tensordot(shares, picture.astype(float), axes=1)
+    slope = grey(reference).std() / grey(target).std()
+    self.assertEqual(report["curves"]["red"], report["curves"]["green"])
+    self.assertEqual(report["curves"]["red"], report["curves"]["blue"])
+    (lowIn, lowOut), (highIn, highOut) = [[float(Fraction(level)) for level in point] for point in report["curves"]["red"]]
+    self.assertAlmostEqual((highOut - lowOut) / (highIn - lowIn), slope, delta=0.01)
+    self.assertAlmostEqual(lowOut + (grey(target).mean() - lowIn) * slope, grey(reference).mean(), delta=0.1)
+
   def testAMatchByQuantilesFollowsABendThatMeanAndSpreadCannot(self):
     _, straight = self.matched("bent", "meanAndSpread")
     name, report = self.matched("bent", "quantiles")
@@ -332,7 +344,7 @@ class MatchTests(ColourTestCase):
   def testAMatchNeedsTwoShotsWithPicturesAndAKnownMethod(self):
     name = self.built([("V1", 0, 4, "tones"), ("V1", 4, 4, "shifted")])
     for arguments, problem in (((2, 2, "meanAndSpread", 2, None, None, None, None), "a shot is matched to another shot"),
-        ((2, 1, "histogram", 2, None, None, None, None), "a match's method is mean, meanAndSpread, quantiles or, to write nothing, measure"),
+        ((2, 1, "histogram", 2, None, None, None, None), "a match's method is mean, meanAndSpread, quantiles, tone or, to write nothing, measure"),
         ((2, 1, "quantiles", 0, None, None, None, None), "measured on 1 to 24 of its frames"),
         ((2, 1, "quantiles", 2, 1, None, None, None), "frame 1 is not one of shot 2's")):
       with self.assertRaisesRegex(ProjectError, problem):
