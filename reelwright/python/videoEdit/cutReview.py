@@ -209,7 +209,7 @@ def cutPointSheet(context, name, first, end, frames, rows, tileWidth):
     "nextFirstFrame": following[0].frame if following else None}
 
 
-def cutContactSheet(context, name, columns, rows, first, end, tileWidth):
+def cutContactSheet(context, name, columns, rows, first, end, tileWidth, grid=None):
   """One tile per stretch of the cut over which the same layers reach the screen, in cut order: its middle frame.
   A stretch of the cut with more of them than the sheet has tiles is shown up to the last tile, and the result says
   where the next sheet starts."""
@@ -223,7 +223,8 @@ def cutContactSheet(context, name, columns, rows, first, end, tileWidth):
     raise ProjectError(f"no shot shows in frames {first} to {end - 1} of the cut")
   shown, following = pieces[:columns * rows], pieces[columns * rows:]
   result = cutPicture(context, timeline, name, [(piece.first + piece.end - 1) // 2 for piece in shown], tileWidth,
-    inRows(len(shown), columns), f"sheet{first:06d}-{shown[-1].end - 1:06d}-{columns}x{rows}w{tileWidth}.png")
+    inRows(len(shown), columns), f"sheet{first:06d}-{shown[-1].end - 1:06d}-{columns}x{rows}w{tileWidth}"
+    f"{'' if grid is None else f'grid{grid}'}.png", grid=grid)
   return {**result, "shotsFollowing": len(following), "nextFirstFrame": following[0].first if following else None}
 
 

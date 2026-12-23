@@ -228,8 +228,16 @@ class StripTests(PictureTestCase):
 class ContactSheetTests(PictureTestCase):
   middles = [(first + end - 1) // 2 for first, end, number in pieces if number is not None]
 
-  def sheet(self, columns=4, rows=3, first=None, end=None, tileWidth=192):
-    return cutReview.cutContactSheet(context(), "main", columns, rows, first, end, tileWidth)
+  def sheet(self, columns=4, rows=3, first=None, end=None, tileWidth=192, grid=None):
+    return cutReview.cutContactSheet(context(), "main", columns, rows, first, end, tileWidth, grid)
+
+  def testASheetWithAGridHasItsLinesOnEveryTile(self):
+    plain, lined = self.sheet(), self.sheet(grid=64)
+    self.assertEqual((os.path.basename(lined["file"]), lined["grid"], lined["tiles"]), ("sheet000000-000108-4x3w192grid64.png",
+      {"step": 64, "of": [192, 108], "unit": "pixels of the timeline's frame"}, plain["tiles"]))
+    bare, drawn = readPicture(plain["file"]), readPicture(lined["file"])
+    self.assertEqual([pixelAt(bare, x, y) == pixelAt(drawn, x, y) for x, y in ((63, 100), (64, 100),
+      (192 + 64, cellHeight + 100), (192 + 65, cellHeight + 100))], [True, False, False, True])
 
   def testASheetShowsTheMiddleFrameOfEachStretchOfAShotInCutOrder(self):
     result = self.sheet()

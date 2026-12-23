@@ -287,6 +287,15 @@ class MatchTests(ColourTestCase):
     (lowIn, lowOut), (highIn, highOut) = [[float(Fraction(level)) for level in point] for point in report["curves"]["red"]]
     self.assertAlmostEqual((highOut - lowOut) / (highIn - lowIn), 1 / 0.8, delta=0.01)
 
+  def testTheMethodMeasureWritesNothingAndTellsHowFarApartTheShotsRender(self):
+    name, straight = self.matched("shifted", "meanAndSpread")
+    before = loadTimeline(self.project, name)
+    arguments = {"frameCount": 2, "frame": None, "toFrame": None, "region": None, "toRegion": None}
+    (unchanged, same), report = colourReview.matchColour(self.context(), name, 2, 1, "measure", **arguments)
+    self.assertEqual((unchanged, same, loadTimeline(self.project, name)), (before, before, before))
+    self.assertEqual((sorted(report), report["asItRenders"], report["reference"]), (["asItRenders", "frames", "measured",
+      "method", "reference", "shot", "toFrames", "toShot"], straight["after"], straight["reference"]))
+
   def testAMatchByQuantilesFollowsABendThatMeanAndSpreadCannot(self):
     _, straight = self.matched("bent", "meanAndSpread")
     name, report = self.matched("bent", "quantiles")
@@ -323,7 +332,7 @@ class MatchTests(ColourTestCase):
   def testAMatchNeedsTwoShotsWithPicturesAndAKnownMethod(self):
     name = self.built([("V1", 0, 4, "tones"), ("V1", 4, 4, "shifted")])
     for arguments, problem in (((2, 2, "meanAndSpread", 2, None, None, None, None), "a shot is matched to another shot"),
-        ((2, 1, "histogram", 2, None, None, None, None), "a match's method is mean, meanAndSpread or quantiles"),
+        ((2, 1, "histogram", 2, None, None, None, None), "a match's method is mean, meanAndSpread, quantiles or, to write nothing, measure"),
         ((2, 1, "quantiles", 0, None, None, None, None), "measured on 1 to 24 of its frames"),
         ((2, 1, "quantiles", 2, 1, None, None, None), "frame 1 is not one of shot 2's")):
       with self.assertRaisesRegex(ProjectError, problem):

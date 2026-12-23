@@ -153,7 +153,8 @@ def requirePicture(entry):
 def matchColour(context, name, shot, toShot, method, frameCount, frame, toFrame, region, toRegion):
   """Measures a shot and the shot it is to look like, and writes the curves that bring the first to the second
   into the first's colour settings, in place of whatever those held. Returns what was measured before and after,
-  and a picture of the first frame measured of each, cut to its region: what the two measures were taken from."""
+  and a picture of the first frame measured of each, cut to its region: what the two measures were taken from.
+  The method measure writes nothing: both shots are measured as they render now, settings and all."""
   timeline = loadTimeline(context.folder, name)
   (_, target), (_, reference) = timeline.located(shot), timeline.located(toShot)
   for entry in (target, reference):
@@ -161,12 +162,17 @@ def matchColour(context, name, shot, toShot, method, frameCount, frame, toFrame,
   if shot == toShot:
     raise ProjectError("a shot is matched to another shot")
   frames, toFrames = framesOf(timeline, target, frame, frameCount), framesOf(timeline, reference, toFrame, frameCount)
+  asItRenders = method == "measure"
   with makingDerived(context.folder):
     renderer = CutRenderer(context, timeline)
-    before = measured(context, renderer, target, frames, region, False)
+    before = measured(context, renderer, target, frames, region, asItRenders)
     wanted = measured(context, renderer, reference, toFrames, toRegion, True)
-    picture = measuredPicture(context, renderer, name, [("as measured", target, frames[0], region, False),
+    picture = measuredPicture(context, renderer, name, [("as measured", target, frames[0], region, asItRenders),
       ("as measured", reference, toFrames[0], toRegion, True)])
+  if asItRenders:
+    return (timeline, timeline), {"shot": shot, "toShot": toShot, "method": method, "frames": frames,
+      "toFrames": toFrames, "measured": picture, "reference": described(wanted),
+      "asItRenders": {**described(before), **apart(before, wanted)}}
   curves = dict(zip(shotColour.channels, shotColour.matchingCurves(before, wanted, method)))
   changed = context.editTimeline(name, lambda cut: timelineEdits.setColour(cut, shot, None, {}, curves, None, True))
   with makingDerived(context.folder):

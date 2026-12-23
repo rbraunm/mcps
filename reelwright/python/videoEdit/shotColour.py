@@ -227,7 +227,7 @@ def matchingCurves(target, reference, method):
       curves.append(tidied([(max(0.0, back(0.0)), max(0.0, line(0.0))), (min(255.0, back(255.0)), min(255.0, line(255.0)))]))
     return curves
   if method != "quantiles":
-    raise ProjectError(f"a match's method is mean, meanAndSpread or quantiles, got {method!r}")
+    raise ProjectError(f"a match's method is mean, meanAndSpread, quantiles or, to write nothing, measure, got {method!r}")
   ofTarget, ofReference = quantiles(*target, matchShares), quantiles(*reference, matchShares)
   curves = []
   for channel in range(3):

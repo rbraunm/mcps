@@ -1045,7 +1045,9 @@ def buildServer(environment):
     channel the curve through the levels below which 1, 5, 10, 25, 50, 75, 90, 95 and 99 percent of each shot's
     pixels lie, carried on to 0 and 255: a histogram match, which also follows a different tone curve and fits
     two shots of the same things; shots of different things are better matched by meanAndSpread, or inside a
-    region). Returns reference (the mean and spread toShot has), before and after (the shot's mean and spread
+    region) or measure (nothing is written: both shots are measured as they render now, the shot with its own
+    settings, and asItRenders holds the shot's mean, spread and distance from toShot: the look before a match, to
+    see by the measured picture that two regions hold the same thing, and the check after one). Returns reference (the mean and spread toShot has), before and after (the shot's mean and spread
     per channel, and distance: how far its colours are from toShot's in levels, the mean distance between the
     levels at which equal shares of the two pictures' pixels lie below, per channel and their mean; after is
     measured from the shot as it then renders), the curves written, and measured: a picture of the first frame
@@ -1544,14 +1546,16 @@ def buildServer(environment):
 
   @server.tool()
   def cutContactSheet(projectFolder: str, columns: int = 6, rows: int = 5, firstFrame: int | None = None,
-      lastFrame: int | None = None, tileWidth: int = 320, timeline: str = "main") -> dict:
+      lastFrame: int | None = None, tileWidth: int = 320, grid: int | None = None, timeline: str = "main") -> dict:
     """Writes a contact sheet of the cut: one tile per stretch of a shot that shows between firstFrame and lastFrame
     (the whole cut when left out), in cut order, each the middle frame of what is seen of the shot there, labelled
     with its shot number, frame number and time. A sheet holds columns times rows tiles, at most 100. A stretch
     with more is shown up to the last tile: shotsFollowing counts the rest and nextFirstFrame is the firstFrame
-    that continues the sheet."""
+    that continues the sheet. grid: lines every so many pixels of the timeline's frame on every tile, each
+    labelled with its coordinate: the picture from which regions that several shots hold (a sky, a face) are read
+    off for matchColour."""
     return inProject("cutContactSheet", projectFolder, lambda folder: cutReview.cutContactSheet(context(folder),
-      timeline, columns, rows, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth))
+      timeline, columns, rows, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth, grid))
 
   @server.tool()
   def cutLayerSheet(projectFolder: str, time: str | None = None, frame: int | None = None, tileWidth: int = 320,
