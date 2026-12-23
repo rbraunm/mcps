@@ -1,9 +1,11 @@
 """Pictures of logged sources for review: one frame, a contact sheet of frames spread over a range, a strip of
 consecutive frames, and the same moment of several clips side by side. Each clip is decoded in one pass, and every
 frame ffmpeg returns is checked against the timestamp of the frame that was asked for and, for a logged clip,
-against the checksum the frame had when the clip was logged."""
+against the checksum the frame had when the clip was logged. A source that holds transparent pixels is shown over
+a grey checkerboard, as a layer of the cut is, and the result says so."""
 import dataclasses
 import hashlib
+import math
 import os
 import re
 import tempfile
@@ -11,15 +13,18 @@ from fractions import Fraction
 
 from videoEdit import sourceColour
 from videoEdit.exactTime import formatMilliseconds, formatTime
-from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, provenFrames
+from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, pictureInput, provenFrames
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
 from videoEdit.sourceLibrary import verifiedSource
+from videoEdit import sourceProbe
 from videoEdit.sourceProbe import shownFrames
 
 labelLineHeight = 24
 labelFontSize = 16
 labelMargin = 4
 maximumTiles = 100
+checkerSquare = 16
+checkerLevels = (96, 160)
 shownTimeBase = re.compile(r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] config in time_base: ([0-9]+)/([0-9]+)")
 
 
@@ -41,6 +46,20 @@ class Tile:
   index: int
   size: tuple
   labels: tuple
+
+  @property
+  def overCheckerboard(self):
+    """Whether the tile's picture is laid over a checkerboard: its source holds transparent pixels."""
+    return self.clip.video is not None and not self.clip.video.opaque
+
+
+def checkerboard(size, frameRate, label):
+  """A chain that draws grey squares, on which what is transparent shows as such."""
+  across, down = (math.ceil(side / checkerSquare) for side in size)
+  squares = f"{checkerLevels[0]}+{checkerLevels[1] - checkerLevels[0]}*mod(X+Y,2)"
+  return (f"color=c=black:s={across}x{down}:r={frameRate},format=gbrp,"
+    f"geq=r='{squares}':g='{squares}':b='{squares}',scale={across * checkerSquare}:{down * checkerSquare}:flags=neighbor,"
+    f"crop={size[0]}:{size[1]}:0:0[{label}]")
 
 
 def displaySize(video):
@@ -135,8 +154,7 @@ def writePicture(tools, tiles, cells, picture):
     for number, tile in enumerate(tiles):
       if tile.clip is clip:
         wanted.setdefault(tile.index, []).append(number)
-    seek = clip.frameTimes.seekPoint(min(wanted))
-    arguments += ([] if seek is None else ["-ss", f"{float(seek):.6f}"]) + ["-i", clip.path]
+    arguments += pictureInput(clip.path, clip.frameTimes.seekPoint(min(wanted)))
     choice = summed([f"{place + 1}*eq(pts,{clip.frameTimes.timestamps[index]})" for place, index in enumerate(wanted)])
     picked = {index: f"[frame{numbers[0]}]" if len(numbers) == 1 else f"[clip{inputNumber}frame{index}]"
       for index, numbers in wanted.items()}
@@ -145,9 +163,17 @@ def writePicture(tools, tiles, cells, picture):
       for index, numbers in wanted.items() if len(numbers) > 1]
   for number, tile in enumerate(tiles):
     # setpts puts every picked frame at time zero, where xstack can line them up whatever their place in the clip.
-    filters = ["showinfo", "setpts=0", sourceColour.stated(tile.clip.colour), f"scale={tile.size[0]}:{tile.size[1]}",
-      "format=rgb24", f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.size, tile.labels)]
-    chains.append(f"[frame{number}]{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
+    # A logged source's picture is turned as it was logged once it holds R'G'B'.
+    stored, turn = (tile.size, []) if tile.clip.video is None else sourceProbe.upright(tile.clip.video, tile.size)
+    scaled = ["showinfo", "setpts=0", sourceColour.stated(tile.clip.colour), f"scale={stored[0]}:{stored[1]}"]
+    if tile.overCheckerboard:
+      chains += [checkerboard(tile.size, 1, f"checker{number}"),
+        f"[frame{number}]{','.join([*scaled, 'format=gbrap', *turn])}[clear{number}]"]
+      upright = f"[checker{number}][clear{number}]overlay=format=gbrp:alpha=straight:shortest=1,format=rgb24"
+    else:
+      upright = f"[frame{number}]" + ",".join([*scaled, "format=rgb24", *turn])
+    filters = [upright, f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.size, tile.labels)]
+    chains.append(f"{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
   if len(tiles) > 1:
     layout = "|".join(f"{column * cellWidth}_{row * cellHeight}" for column, row in cells)
     chains.append("".join(f"[tile{number}]" for number in range(len(tiles)))
@@ -167,14 +193,19 @@ def writePicture(tools, tiles, cells, picture):
   return cellWidth, cellHeight
 
 
+def overCheckerboard(tiles):
+  """The sources among the tiles that are shown over a checkerboard: those that hold transparent pixels."""
+  return sorted({tile.clip.name for tile in tiles if tile.overCheckerboard})
+
+
 def writeSheet(tools, tiles, columns, picture):
   """Writes tiles reading left to right, then down, and returns what the picture holds."""
   cells = inRows(len(tiles), columns)
   cellWidth, cellHeight = writePicture(tools, tiles, cells, picture)
   return {"file": picture, "width": min(columns, len(tiles)) * cellWidth, "height": (cells[-1][1] + 1) * cellHeight,
-    "tileWidth": cellWidth, "tileHeight": cellHeight, "tiles": [{"row": row, "column": column,
-    "source": tile.clip.name, "frame": tile.index, "time": formatTime(tile.clip.frameTimes.timeOf(tile.index))}
-    for (column, row), tile in zip(cells, tiles)]}
+    "tileWidth": cellWidth, "tileHeight": cellHeight, "overCheckerboard": overCheckerboard(tiles),
+    "tiles": [{"row": row, "column": column, "source": tile.clip.name, "frame": tile.index,
+    "time": formatTime(tile.clip.frameTimes.timeOf(tile.index))} for (column, row), tile in zip(cells, tiles)]}
 
 
 def frameAt(clip, time, frame):
@@ -202,10 +233,11 @@ def grabSourceFrame(tools, roots, projectFolder, name, time, frame, width):
   size = fittedSize(clip.video, width)
   suffix = "" if width is None else f"w{width}"
   picture = os.path.join(reviewFolder(projectFolder, "sources", name), f"frame{index:06d}{suffix}.png")
+  tile = Tile(clip, index, size, ())
   with makingDerived(projectFolder):
-    writePicture(tools, [Tile(clip, index, size, ())], [(0, 0)], picture)
+    writePicture(tools, [tile], [(0, 0)], picture)
   return {"file": picture, "frame": index, "time": formatTime(clip.frameTimes.timeOf(index)), "width": size[0],
-    "height": size[1]}
+    "height": size[1], "overCheckerboard": overCheckerboard([tile])}
 
 
 def frameRange(clip, start, end):

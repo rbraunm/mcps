@@ -30,7 +30,7 @@ from pydantic import model_validator
 
 from videoEdit.blendModes import blendModes
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
-from videoEdit.keyframes import Animated, easings, levelsOf
+from videoEdit.keyframes import Animated, easings, levelsOf, mostFrames
 from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plainNameRule, readModel, requirePlainName
 from videoEdit.strictModel import StrictModel
 
@@ -43,6 +43,16 @@ largestRateNumerator = 2 ** 31 - 1
 # The most 16 by 16 blocks a frame of the highest H.264 level (6.2) holds: 8192 by 4320 fits, either way up.
 largestFrameBlocks = 139264
 largestScale = 64
+# How far, in pixels of the frame, a picture's anchor may lie from its centre and the anchor be moved: eight times
+# the largest frame's side, far beyond where any of a picture is still in the frame.
+largestOffset = 8 * frameSides[1]
+# Ten thousand turns either way.
+largestRotation = 3600000
+# Source seconds per second of the timeline: an hour of source in a twenty-fifth of a second.
+largestSpeed = 90000
+# A take's place in its source, in seconds either side of the source's start: as far as the longest timeline runs
+# at one frame a second. A clip holds no time before its start; a still holds its one frame at every time.
+largestSourceTime = mostFrames
 cropSides = ("cropLeft", "cropTop", "cropRight", "cropBottom")
 shotValues = ("opacity", "positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", *cropSides, "speed")
 inBetweenKinds = ("none", "blend", "motion")
@@ -69,16 +79,18 @@ class Take(StrictModel):
       raise ValueError(f"a take's name is {plainNameRule}, got {self.name!r}")
     if (self.source is None) == (self.timeline is None):
       raise ValueError(f"take {self.name} shows a logged source or another timeline of the project: one of the two")
-    if not isPlainName(self.source or self.timeline):
+    shown = self.timeline if self.source is None else self.source
+    if not isPlainName(shown):
       raise ValueError(f"take {self.name} names its source as the library does, and a timeline by its name, which is "
-        f"{plainNameRule}, got {self.source or self.timeline!r}")
+        f"{plainNameRule}, got {shown!r}")
     if self.timeline is not None and self.synced:
       raise ValueError(f"take {self.name} shows the timeline {self.timeline}, which has no place against the song of "
         "its own; a take is synced through its source's measured offset")
     if self.synced == (self.sourceIn is not None):
       raise ValueError(f"take {self.name} must be synced or have a sourceIn, not both and not neither")
-    if self.sourceIn is not None and self.sourceIn < 0:
-      raise ValueError(f"take {self.name} has a sourceIn before its source starts")
+    if self.sourceIn is not None and abs(self.sourceIn) > largestSourceTime:
+      raise ValueError(f"take {self.name} has a sourceIn within {largestSourceTime} seconds of its source's start, "
+        f"got {formatTime(self.sourceIn)}")
     return self
 
 
@@ -114,6 +126,11 @@ class Transform(StrictModel):
       f"from 1/{largestScale} to {largestScale}")
     for side in cropSides:
       requireLevels(f"{side}", getattr(self, side), 0, frameSides[1], f"from 0 to {frameSides[1]} pixels")
+    for name in ("positionX", "positionY", "anchorX", "anchorY"):
+      requireLevels(f"{name}", getattr(self, name), -largestOffset, largestOffset,
+        f"from -{largestOffset} to {largestOffset} pixels")
+    requireLevels("a rotation", self.rotation, -largestRotation, largestRotation,
+      f"from -{largestRotation} to {largestRotation} degrees")
     return self
 
 
@@ -156,8 +173,8 @@ class Transition(StrictModel):
       raise ValueError(f"a transition's kind is one of {list(transitionKinds)}, its place one of "
         f"{list(transitionPlaces)} and its easing one of {list(easings)}, got {self.kind!r}, {self.place!r} and "
         f"{self.easing!r}")
-    if self.frames < 1:
-      raise ValueError(f"a transition lasts at least one frame, got {self.frames}")
+    if not 1 <= self.frames <= mostFrames:
+      raise ValueError(f"a transition lasts at least one frame and at most {mostFrames}, got {self.frames}")
     if (self.softness is not None) != (self.kind in wipeKinds) or (self.softness is not None
         and not 0 <= self.softness <= 1):
       raise ValueError(f"a wipe has a softness from 0 to 1 and no other transition has one; this {self.kind} has "
@@ -226,8 +243,11 @@ class Entry(StrictModel):
 
   @model_validator(mode="after")
   def slotAndTakesAgree(self) -> Self:
-    if self.start < 0 or self.length < 1:
-      raise ValueError(f"shot {self.shot} must start at frame 0 or later and last at least one frame")
+    if self.start < 0 or self.length < 1 or self.end > mostFrames:
+      raise ValueError(f"shot {self.shot} must start at frame 0 or later, last at least one frame and end by frame "
+        f"{mostFrames}, the most a timeline runs for; it starts at {self.start} and lasts {self.length}")
+    requireLevels(f"shot {self.shot}'s speed", self.speed, -largestSpeed, largestSpeed,
+      f"from -{largestSpeed} to {largestSpeed}")
     if self.inBetweens not in inBetweenKinds:
       raise ValueError(f"shot {self.shot}'s inBetweens is one of {list(inBetweenKinds)}, got {self.inBetweens!r}")
     names = [take.name for take in self.takes]
@@ -343,6 +363,8 @@ class Timeline(StrictModel):
     if blocks > largestFrameBlocks:
       raise ValueError(f"a timeline's frame holds at most {largestFrameBlocks} blocks of 16 by 16 pixels, the most "
         f"H.264 has a level for, as 8192 by 4320 does; {self.width} by {self.height} holds {blocks}")
+    if not -mostFrames <= self.songStart <= mostFrames:
+      raise ValueError(f"songStart lies within {mostFrames} frames of the timeline's first, got {self.songStart}")
     if self.nextShot < 1:
       raise ValueError(f"nextShot is the number the next new shot gets, 1 or more, got {self.nextShot}")
     names = [track.name for track in self.tracks]

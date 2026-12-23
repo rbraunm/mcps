@@ -8,7 +8,7 @@ import os
 import tempfile
 from fractions import Fraction
 
-from videoEdit import cutRender, keyframes, sourceColour, sourceProbe
+from videoEdit import cutRender, keyframes, sourceColour, sourceFrames, sourceProbe
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Change, cutsAmong, opaque, transformValues, wipeSteps
 from videoEdit.cutRender import CutRenderer, Graph, Profile, literal, renderSize
@@ -169,19 +169,14 @@ def cutContactSheet(context, name, columns, rows, first, end, tileWidth):
   return {**result, "shotsFollowing": len(following), "nextFirstFrame": following[0].first if following else None}
 
 
-checkerSquare = 16
 outline = (255, 220, 0)
 largestStrip = 12
 largestCurve = 2000
 
 
 def checkerboard(renderer, size, label):
-  """A chain that draws grey squares, on which what is transparent shows as such."""
-  across, down = (math.ceil(side / checkerSquare) for side in size)
-  squares = "96+64*mod(X+Y,2)"
-  return (f"color=c=black:s={across}x{down}:r={renderer.timeline.frameRate},format=gbrp,"
-    f"geq=r='{squares}':g='{squares}':b='{squares}',scale={across * checkerSquare}:{down * checkerSquare}:flags=neighbor,"
-    f"crop={size[0]}:{size[1]}:0:0[{label}]")
+  """The checkerboard a layer is shown over, on the frames of a renderer's timeline."""
+  return sourceFrames.checkerboard(size, renderer.timeline.frameRate, label)
 
 
 def ownPictures(context, graph, labels, folder):
@@ -298,6 +293,7 @@ def shotMotionStrip(context, name, shot, count, tileWidth):
   timeline = loadTimeline(context.folder, name)
   _, entry = timeline.located(shot)
   frames = spreadOver(entry, count)
+  renderSize(timeline, Profile(tileWidth, False, "draft", False))
   renderer = CutRenderer(context, timeline)
   layers = renderer.layers
   facts = layers.shown(entry)

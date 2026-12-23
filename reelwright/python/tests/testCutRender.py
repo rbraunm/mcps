@@ -42,15 +42,21 @@ def halfMade(project):
     for folder, _, fileNames in os.walk(os.path.join(project, name)) for fileName in fileNames if ".partial." in fileName)
 
 
-def stopRendersIn(project):
-  """Stops every ffmpeg that is working in a project's folder. taskkill finds the processes under the one it is
-  given at one moment and stops those; an ffmpeg the render started in its last moment is not always among them,
-  and would go on to write its piece after the test has moved on."""
+def rendersIn(project):
+  """The process numbers of every ffmpeg that is working in a project's folder."""
   listed = ("Get-CimInstance Win32_Process -Filter \"Name='ffmpeg.exe'\" | Where-Object { $_.CommandLine -like '*"
-    + os.path.basename(project) + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force; $_.ProcessId }")
-  while subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", listed], capture_output=True,
-      text=True).stdout.strip():
-    time.sleep(0.2)
+    + os.path.basename(project) + "*' } | ForEach-Object { $_.ProcessId }")
+  return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", listed], capture_output=True,
+    text=True).stdout.split()
+
+
+def isWholeVideo(path):
+  """Whether a file is a video ffprobe can read to its end, as one that ffmpeg finished writing is."""
+  try:
+    tools.runFFprobe(["-show_entries", "format=duration", path])
+  except MediaError:
+    return False
+  return True
 
 
 class CutTestCase(unittest.TestCase):
@@ -227,7 +233,7 @@ class OtherSourceTests(unittest.TestCase):
   def testTheFinerTicksAreAWholeNumberToTheStreamsOwnAndNoLongerThanAFrameOfTheTimeline(self):
     # 25 frames a second counted in twenty-fifths, on 30 a second: fiftieths, two to a tick of the stream. Source
     # frame j, at tick 2j, first shows in slot ceil(6j / 5), which starts at tick 5/3 of a fiftieth times the slot.
-    coarse = FrameTimes(tuple(range(75)), Fraction(1, 25), Fraction(25), True, Fraction(3), Fraction(0), (0,), None)
+    coarse = FrameTimes(tuple(range(75)), Fraction(1, 25), Fraction(25), True, Fraction(3), Fraction(0), (0,), None, None)
     ticks = cutRender.Ticks.of(coarse, Fraction(30))
     self.assertEqual((ticks.aSecond, ticks.timestamps[:4]), (50, (0, 2, 4, 6)))
     # The first six frames of the timeline show source frames 0, 0, 1, 2, 3, 4: the stream ends after frame 4, at
@@ -245,7 +251,7 @@ class OtherSourceTests(unittest.TestCase):
       "select='if(lt(pts,3),if(lt(pts,0),0,1),if(lt(pts,8),0,if(lt(pts,11),1,0)))'")
     # Ticks of 1/15360 s are finer than a frame already and stay.
     fine = FrameTimes(tuple(range(0, 46080, 512)), Fraction(1, 15360), Fraction(30), True, Fraction(3), Fraction(0),
-      (0,), None)
+      (0,), None, None)
     self.assertEqual(cutRender.Ticks.of(fine, Fraction(30)).aSecond, 15360)
 
   def testShotsOfClipsWithOpenGroupsRenderWhereverTheyStart(self):
@@ -577,7 +583,7 @@ class KilledRenderTests(CutTestCase):
     self.wanted = [((1, 2)[number % 2], int((Fraction(number, 40) + Fraction(k, 30))
       * (Fraction(30), Fraction(30000, 1001))[number % 2])) for number in range(self.shotCount) for k in range(45)]
 
-  def testARenderStoppedHalfwayLeavesHalfMadeFilesThatTheNextRenderRemovesAndNoneThatLooksFinished(self):
+  def testARenderStoppedHalfwayTakesItsFFmpegsWithItAndLeavesHalfMadeFilesThatTheNextRenderRemoves(self):
     child = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
       "renderInAnotherProcess.py"), self.project, "big"], stdout=subprocess.PIPE, text=True,
       cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -592,16 +598,23 @@ class KilledRenderTests(CutTestCase):
         time.sleep(0.05)
       # Another render of the project can be made meanwhile, and the first goes on.
       self.assertEqual(identitiesOfVideo(self.render(0, 30, previewWidth=96)["file"], scaled=True), expected[:30])
-      stillRendering = child.poll() is None
+      stillRendering, working = child.poll() is None, len(rendersIn(self.project))
     finally:
-      subprocess.run(["taskkill", "/F", "/T", "/PID", str(child.pid)], capture_output=True)
+      # The rendering process alone is stopped, as a server is whose session closes: nothing here stops the
+      # ffmpegs it started, which belong to its job and end with it.
+      child.kill()
       child.wait()
       child.stdout.close()
-      stopRendersIn(self.project)
+    deadline = time.monotonic() + 30
+    while rendersIn(self.project) and time.monotonic() < deadline:
+      time.sleep(0.1)
     left = halfMade(self.project)
     finished = cached(self.project)["whole-full-plain-final"]
-    self.assertEqual((stillRendering, len(left) > 0, [name for name in os.listdir(os.path.join(self.project, "renders",
-      "big")) if ".partial." not in name]), (True, True, []))
+    self.assertEqual((stillRendering, working > 0, rendersIn(self.project), len(left) > 0, [name for name in os.listdir(
+      os.path.join(self.project, "renders", "big")) if ".partial." not in name]), (True, True, [], True, []))
+    # An ffmpeg that had outlived the render would have written its piece to the end: every piece left half made
+    # is a file cut off in the middle, which nothing can read as a video.
+    self.assertEqual([path for path in left if path.endswith(".mp4") and isWholeVideo(path)], [])
     result = self.render(name="big")
     self.assertEqual((halfMade(self.project), result["pieces"], result["piecesFromCache"],
       result["cacheFilesThatFailedTheirProof"]), ([], self.shotCount, len([name for name in finished

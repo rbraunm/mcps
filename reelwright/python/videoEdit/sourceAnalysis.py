@@ -15,7 +15,7 @@ from fractions import Fraction
 
 from videoEdit import sourceColour
 from videoEdit.exactTime import formatTime
-from videoEdit.mediaTools import MediaError, decoderComplaints, provenFrames
+from videoEdit.mediaTools import MediaError, decoderComplaints, pictureInput, provenFrames
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import Analysis, FrameRun, ShotChange, Spike, changeSource, verifiedSource
 from videoEdit.sourceProbe import shownFrames
@@ -46,19 +46,18 @@ def measuredSeries(tools, path, video, frameTimes, blackLevel):
   between the frames either side of it (None at the clip's two ends). Brightness is measured at limited range in
   the clip's own matrix, whatever the clip is stored in, so that black is 16 for every clip. Every frame measured
   is first proven, by its checksum, to be the frame the clip was logged with."""
-  colour = sourceColour.colourOf(tools, video)
-  brightness = sourceColour.converting(sourceColour.brightnessColour(video, colour))
+  brightness = sourceColour.asBrightness(video, sourceColour.colourOf(tools, video))
   with tempfile.TemporaryDirectory() as folder:
     files = [os.path.join(folder, f"{name}.txt") for name in ("every", "even", "odd")]
     targets = [file.replace("\\", "/").replace(":", "\\:") for file in files]
     graph = ";".join([
-      f"[0:{video.stream}]showinfo,{sourceColour.stated(colour)},scale={brightness},split=3[every][even][odd]",
+      f"[0:{video.stream}]showinfo,{brightness},split=3[every][even][odd]",
       f"[every]blackframe=amount=0:threshold={blackLevel},scdet=threshold=0,metadata=mode=print:file='{targets[0]}'"
       "[everyOut]",
       f"[even]select='not(mod(n,2))',scdet=threshold=0,metadata=mode=print:file='{targets[1]}'[evenOut]",
       f"[odd]select='mod(n,2)',scdet=threshold=0,metadata=mode=print:file='{targets[2]}'[oddOut]"])
-    _, report = tools.runFFmpeg(["-copyts", "-i", path, "-filter_complex", graph, "-map", "[everyOut]", "-f", "null",
-      "-", "-map", "[evenOut]", "-f", "null", "-", "-map", "[oddOut]", "-f", "null", "-"], reads=provenFrames)
+    _, report = tools.runFFmpeg(["-copyts", *pictureInput(path), "-filter_complex", graph, "-map", "[everyOut]", "-f",
+      "null", "-", "-map", "[evenOut]", "-f", "null", "-", "-map", "[oddOut]", "-f", "null", "-"], reads=provenFrames)
     every, even, odd = (printedMetadata(file) for file in files)
   timestamps = frameTimes.timestamps
   if [(timestamp, checksum) for _, _, timestamp, checksum in shownFrames(report)] != list(zip(timestamps,

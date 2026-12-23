@@ -3,6 +3,7 @@ as six colour bands (three bits a band, each channel low or high), which survive
 can read back exactly which frame of which clip a picture shows."""
 import array
 import atexit
+import base64
 import json
 import math
 import os
@@ -447,7 +448,7 @@ def layerSources():
 
 
 def layerProject(roots, **sources):
-  """loggedProject for sources of layerSources() and standardSources() alike."""
+  """loggedProject for sources of layerSources(), standardSources() and sourceKinds() alike."""
   wanted = ("layers", *sorted(sources.items()))
   if wanted not in loggedTemplates:
     template = tempfile.TemporaryDirectory()
@@ -455,10 +456,160 @@ def layerProject(roots, **sources):
     projectFiles.createProject(template.name)
     os.makedirs(os.path.join(template.name, "media"))
     for name, fileName in sources.items():
-      found = [folder for folder in (layerSources(), standardSources()) if os.path.exists(os.path.join(folder, fileName))]
+      found = [folder for folder in (layerSources(), standardSources(), sourceKinds())
+        if os.path.exists(os.path.join(folder, fileName))]
       path = shutil.copyfile(os.path.join(found[0], fileName), os.path.join(template.name, "media", fileName))
       sourceLibrary.logSource(tools, roots, template.name, path, name, False)
     loggedTemplates[wanted] = template
   holder = tempfile.TemporaryDirectory()
   shutil.copytree(loggedTemplates[wanted].name, holder.name, dirs_exist_ok=True)
   return holder, ProjectContext(tools, roots, holder.name)
+
+
+quadrantColours = ((224, 32, 32), (32, 224, 32), (32, 32, 224), (224, 224, 224))
+quadrantSize = (96, 64)
+# For each EXIF orientation, 1 to 8, the quadrant of the stored picture (0 top left, 1 top right, 2 bottom left, 3
+# bottom right) that is shown top left, top right, bottom left and bottom right, as the EXIF standard defines the
+# orientations: 2 mirrors left to right, 3 turns half round, 4 mirrors top to bottom, 5 swaps rows and columns, 6
+# turns a quarter clockwise, 7 swaps them the other way, 8 turns a quarter counter-clockwise.
+shownQuadrants = {1: (0, 1, 2, 3), 2: (1, 0, 3, 2), 3: (3, 2, 1, 0), 4: (2, 3, 0, 1), 5: (0, 2, 1, 3), 6: (2, 0, 3, 1),
+  7: (3, 1, 2, 0), 8: (1, 3, 0, 2)}
+animationTimes = (0, 10, 30, 35, 75, 85)
+# Pictures of 32 by 16 saved by Pillow 13, of kinds ffmpeg does not write: the four quadrant colours as a
+# progressive JPEG (quality 90, no chroma subsampling) and as a CMYK JPEG, and the grey level 8 * x as a grey JPEG
+# (quality 95).
+progressiveJPEG = (
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMU"
+  "FRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU"
+  "FBQUFBQUFBT/wgARCAAQACADAREAAhEBAxEB/8QAFwABAQEBAAAAAAAAAAAAAAAAAAcGCP/EABgBAQEBAQEAAAAAAAAAAAAAAAAI"
+  "BgUH/9oADAMBAAIQAxAAAAHF5SgBSspCgg1reqjuOf8ArD//xAAUEAEAAAAAAAAAAAAAAAAAAAAw/9oACAEBAAEFAg//xAAUEQEA"
+  "AAAAAAAAAAAAAAAAAAAw/9oACAEDAQE/AQ//xAAUEQEAAAAAAAAAAAAAAAAAAAAw/9oACAECAQE/AQ//xAAUEAEAAAAAAAAAAAAA"
+  "AAAAAAAw/9oACAEBAAY/Ag//xAAUEAEAAAAAAAAAAAAAAAAAAAAw/9oACAEBAAE/IQ//2gAMAwEAAgADAAAAEEv7QP/EABQRAQAA"
+  "AAAAAAAAAAAAAAAAADD/2gAIAQMBAT8QD//EABQRAQAAAAAAAAAAAAAAAAAAADD/2gAIAQIBAT8QD//EABQQAQAAAAAAAAAAAAAA"
+  "AAAAADD/2gAIAQEAAT8QD//Z")
+cmykJPEG = (
+  "/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwANCQoLCggNCwoLDg4NDxMgFRMSEhMnHB4XIC4pMTAuKS0sMzpKPjM2RjcsLUBXQUZMTlJT"
+  "UjI+WmFaUGBKUVJP/8AAFAgAEAAgBEMRAE0RAFkRAEsRAP/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIB"
+  "AwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZH"
+  "SElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV"
+  "1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/aAA4EQwBNAFkASwAAPwDu64SuEr06iiiivCa92ooooooorwmvdqKKKKK92r3aiiii"
+  "iiv/2Q==")
+greyJPEG = (
+  "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoK"
+  "CgoKBggLDAsKDAkKCgr/wAALCAAQACABAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUF"
+  "BAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW"
+  "V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi"
+  "4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/APxv/Zt/5d/wr9AP2bf+Xf8ACv0A/Zt/5d/wr9AP2bf+Xf8ACv4//wBm3/l3/Cv0"
+  "A/Zt/wCXf8K/QD9m3/l3/Cv0A/Zt/wCXf8K//9k=")
+
+
+def quadrantOf(x, y, size):
+  return (x >= size[0] // 2) + 2 * (y >= size[1] // 2)
+
+
+def withOrientation(jpeg, orientation):
+  """The bytes of a JPEG with an EXIF segment stating an orientation, 1 to 8, put after its start marker."""
+  exif = (b"Exif\x00\x00II*\x00\x08\x00\x00\x00" + struct.pack("<H", 1)
+    + struct.pack("<HHIHH", 0x0112, 3, 1, orientation, 0) + struct.pack("<I", 0))
+  return jpeg[:2] + b"\xff\xe1" + struct.pack(">H", len(exif) + 2) + exif + jpeg[2:]
+
+
+def writePalettePNG(path, width, height, palette, index, alphas=None):
+  """A PNG of palette colours whose pixel (x, y) has the palette's colour number index(x, y); alphas gives the
+  palette's colours their alpha, in order, and is left out for a palette without any."""
+  rows = b"".join(b"\x00" + bytes(index(x, y) for x in range(width)) for y in range(height))
+  chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+  content = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 3, 0, 0, 0))
+  content += chunk(b"PLTE", bytes(level for colour in palette for level in colour))
+  if alphas is not None:
+    content += chunk(b"tRNS", bytes(alphas))
+  with open(path, "wb") as picture:
+    picture.write(content + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+  return path
+
+
+def writeTIFF(path, width, height, pages, inks=False):
+  """An uncompressed TIFF of one page per pixel function: pixel(x, y) gives three levels, or with inks the four of
+  cyan, magenta, yellow and black."""
+  samples = 4 if inks else 3
+  content = bytearray(b"II*\x00" + bytes(4))
+  link = 4
+  for pixel in pages:
+    strip = len(content)
+    content += bytes(level for y in range(height) for x in range(width) for level in pixel(x, y))
+    bits = len(content)
+    content += struct.pack(f"<{samples}H", *[8] * samples)
+    tags = [(256, 3, 1, width), (257, 3, 1, height), (258, 3, samples, bits), (259, 3, 1, 1), (262, 3, 1, 5 if inks else 2),
+      (273, 4, 1, strip), (277, 3, 1, samples), (278, 3, 1, height), (279, 4, 1, width * height * samples)]
+    struct.pack_into("<I", content, link, len(content))
+    content += struct.pack("<H", len(tags))
+    for tag, kind, count, value in tags:
+      content += struct.pack("<HHI", tag, kind, count) + (struct.pack("<HH", value, 0) if kind == 3 and count == 1
+        else struct.pack("<I", value))
+    link = len(content)
+    content += bytes(4)
+  with open(path, "wb") as picture:
+    picture.write(content)
+  return path
+
+
+kindFolder = None
+
+
+def sourceKinds():
+  """A folder of pictures of many kinds, made once per test run. quadrants.png, 96 by 64, holds one of
+  quadrantColours in each quarter, and exif1.jpg to exif8.jpg are that picture as a JPEG stating each EXIF
+  orientation; mirrored.mp4 is plain.mp4 with a display matrix that mirrors it. grey.png holds the level 4 * x,
+  greyClear.png the same with the alpha 4 * y, and grey.mkv ten frames of the level 30 and ten of the level 4 * x,
+  stored without colour. palette.png holds the quadrant colours as a palette, paletteClear.png the same with the
+  bottom right colour's alpha 0. progressive.jpg, cmyk.jpg and grey.jpg are the embedded pictures of 32 by 16. clear.tif and clear.webp, 64 by 64, hold
+  red 4 * x and green 4 * y with the alpha 4 * x. moving.gif, moving.png and moving.webp hold five identified
+  frames at the times animationTimes, in hundredths of a second, the last of which is where the last frame ends.
+  pages.tif holds three pages and inks.tif one page of printing inks."""
+  global kindFolder
+  if kindFolder is None:
+    holder = tempfile.TemporaryDirectory()
+    atexit.register(holder.cleanup)
+    folder = holder.name
+    made = lambda name: os.path.join(folder, name)
+    quadrant = lambda x, y: quadrantColours[quadrantOf(x, y, quadrantSize)]
+    makeStill(made("quadrants.png"), *quadrantSize, quadrant)
+    runFFmpeg(["-i", made("quadrants.png"), "-pix_fmt", "yuvj444p", "-q:v", "2", made("quadrants.jpg")])
+    with open(made("quadrants.jpg"), "rb") as picture:
+      jpeg = picture.read()
+    for orientation in shownQuadrants:
+      with open(made(f"exif{orientation}.jpg"), "wb") as picture:
+        picture.write(withOrientation(jpeg, orientation))
+    plain = os.path.join(standardSources(), "plain.mp4")
+    runFFmpeg(["-display_hflip", "-i", plain, "-c", "copy", "-an", made("mirrored.mp4")])
+    ramp = bytes(4 * x for y in range(layerSide) for x in range(layerSide))
+    grey = ["-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{layerSide}x{layerSide}"]
+    runFFmpeg([*grey, "-i", "-", "-frames:v", "1", made("grey.png")], ramp)
+    runFFmpeg([*grey, "-r", "10", "-i", "-", "-c:v", "ffv1", made("grey.mkv")],
+      bytes([30]) * (layerSide * layerSide * 10) + ramp * 10)
+    runFFmpeg(["-f", "rawvideo", "-pix_fmt", "ya8", "-s", f"{layerSide}x{layerSide}", "-i", "-", "-frames:v", "1",
+      made("greyClear.png")], bytes(level for y in range(layerSide) for x in range(layerSide) for level in (4 * x, 4 * y)))
+    index = lambda x, y: quadrantOf(x, y, quadrantSize)
+    writePalettePNG(made("palette.png"), *quadrantSize, quadrantColours, index)
+    writePalettePNG(made("paletteClear.png"), *quadrantSize, quadrantColours, index, (255, 255, 255, 0))
+    for name, content in (("progressive.jpg", progressiveJPEG), ("cmyk.jpg", cmykJPEG), ("grey.jpg", greyJPEG)):
+      with open(made(name), "wb") as picture:
+        picture.write(base64.b64decode(content))
+    clear = bytes(level for y in range(layerSide) for x in range(layerSide) for level in (4 * x, 4 * y, 0, 4 * x))
+    rgba = ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{layerSide}x{layerSide}", "-i", "-", "-frames:v", "1"]
+    runFFmpeg([*rgba, made("clear.tif")], clear)
+    runFFmpeg([*rgba, "-c:v", "libwebp", "-lossless", "1", made("clear.webp")], clear)
+    frames = b"".join(frameBytes(19, frameNumber) for frameNumber in range(len(animationTimes) - 1))
+    timed = ("settb=1/100,setpts='" + "+".join(f"{time}*eq(N,{number})" for number, time in enumerate(animationTimes[:-1]))
+      + "'")
+    moving = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{frameWidth}x{frameHeight}", "-r", "100", "-i", "-", "-vf",
+      timed, "-fps_mode", "passthrough"]
+    last = str(animationTimes[-1] - animationTimes[-2])
+    runFFmpeg([*moving, "-final_delay", last, made("moving.gif")], frames)
+    runFFmpeg([*moving, "-f", "apng", "-plays", "1", "-final_delay", f"{last}/100", made("moving.png")], frames)
+    runFFmpeg([*moving, "-c:v", "libwebp_anim", "-lossless", "1", made("moving.webp")], frames)
+    page = lambda number: lambda x, y: quadrantColours[(quadrantOf(x, y, (32, 16)) + number) % 4]
+    writeTIFF(made("pages.tif"), 32, 16, [page(0), page(1), page(2)])
+    writeTIFF(made("inks.tif"), 32, 16, [lambda x, y: (4 * x, 8 * y, 0, 32)], inks=True)
+    kindFolder = folder
+  return kindFolder

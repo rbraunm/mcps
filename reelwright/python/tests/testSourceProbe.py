@@ -30,7 +30,8 @@ class VideoFactsTests(unittest.TestCase):
   def testAConstantRateClipHasItsRateCountAndDuration(self):
     self.assertEqual(videoOf("plain.mp4"), {"stream": 0, "codec": "h264", "width": 192, "height": 108, "pixelFormat": "yuv420p",
       "bitDepth": 8, "colour": {"matrix": "unknown", "range": "unknown", "primaries": "unknown",
-      "transfer": "unknown"}, "sampleAspectRatio": "1", "rotation": 0, "fieldOrder": "progressive", "frameRate": "30",
+      "transfer": "unknown"}, "sampleAspectRatio": "1", "rotation": 0, "mirrored": False, "opaque": True,
+      "fieldOrder": "progressive", "frameRate": "30",
       "constantFrameRate": True, "frameCount": 90, "startTime": "0", "duration": "3"})
 
   def testColourTagsAreReadWhereTheFileCarriesThem(self):
@@ -293,9 +294,9 @@ class LoggedFramesTests(unittest.TestCase):
 
 class FrameTimesTests(unittest.TestCase):
   constant = FrameTimes(tuple(range(0, 9009, 1001)), Fraction(1, 30000), Fraction(30000, 1001), True,
-    Fraction(9009, 30000), Fraction(0), (0,), None)
+    Fraction(9009, 30000), Fraction(0), (0,), None, None)
   variable = FrameTimes((100, 110, 120, 150, 160), Fraction(1, 100), Fraction(50, 7), False, Fraction(7, 10),
-    Fraction(1), (100,), None)
+    Fraction(1), (100,), None, None)
 
   def testAConstantRateFrameIsOnScreenFromItsTimeUntilTheNext(self):
     self.assertEqual(self.constant.timeOf(2), Fraction(2002, 30000))
@@ -317,13 +318,13 @@ class FrameTimesTests(unittest.TestCase):
     # Frames every 0.1 s from 5 s of a container that starts at 2 s; keyframes every second. Frame 30, at 8 s, is
     # decoded from the keyframe at 8 s, so the seek goes to the one at 7 s, which is 5 s into the container.
     times = FrameTimes(tuple(range(500, 1000, 10)), Fraction(1, 100), Fraction(10), True, Fraction(5), Fraction(2),
-      (500, 600, 700, 800, 900), None)
+      (500, 600, 700, 800, 900), None, None)
     self.assertEqual([times.seekPoint(index) for index in (30, 39, 40, 49)],
       [Fraction(5), Fraction(5), Fraction(6), Fraction(6)])
 
   def testAFrameNearTheStartIsDecodedFromTheStartWithoutASeek(self):
     times = FrameTimes(tuple(range(500, 1000, 10)), Fraction(1, 100), Fraction(10), True, Fraction(5), Fraction(2),
-      (500, 550, 600, 700, 800, 900), None)
+      (500, 550, 600, 700, 800, 900), None, None)
     # Frames 0 to 9 have no keyframe before theirs, or only the first; the one before frame 10's lies half a second
     # in, short of the second a seek keeps from the start; the one before frame 20's lies a whole second in.
     self.assertEqual([times.seekPoint(index) for index in (0, 5, 9, 10, 19)], [None] * 5)
@@ -342,19 +343,19 @@ class FrameListTests(unittest.TestCase):
 
   def refusal(self, packets, decoded):
     with self.assertRaises(MediaError) as raised:
-      frameTimesFrom("clip.mp4", self.report(packets), decoded, None)
+      frameTimesFrom("clip.mp4", self.report(packets), decoded, None, None)
     return str(raised.exception)
 
   def testTheFramesAreThoseADecodePutsOutWhateverThePacketsAre(self):
     packets = [self.packet(-8, "KD_"), self.packet(-4, "_D_"), self.packet(0), self.packet(4), self.packet(8, "K__")]
-    times = frameTimesFrom("clip.mp4", self.report(packets), [0, 4, 8], (11, 12, 13))
+    times = frameTimesFrom("clip.mp4", self.report(packets), [0, 4, 8], (11, 12, 13), True)
     self.assertEqual((times.timestamps, times.keyframes, times.isConstant, times.frameRate, times.duration,
       times.checksums), ((0, 4, 8), (-8, 8), True, Fraction(25), Fraction(3, 25), (11, 12, 13)))
 
   def testPacketsWithoutAPresentationTimeGiveKeyframesByTheirDecodingTime(self):
     packets = [{"dts": timestamp, "duration": 4, "flags": "K__" if timestamp % 40 == 0 else "___"}
       for timestamp in range(0, 80, 4)]
-    times = frameTimesFrom("clip.avi", self.report(packets), list(range(0, 80, 4)), None)
+    times = frameTimesFrom("clip.avi", self.report(packets), list(range(0, 80, 4)), None, None)
     self.assertEqual((times.count, times.keyframes), (20, (0, 40)))
 
   def testTwoFramesWithOneTimestampAreRefused(self):

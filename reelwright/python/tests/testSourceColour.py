@@ -65,7 +65,8 @@ def tearDownModule():
 def video(width, height, pixelFormat="yuv420p", matrix="unknown", pixelRange="unknown"):
   return VideoFacts(stream=0, codec="h264", width=width, height=height, pixelFormat=pixelFormat, bitDepth=8,
     colour=Colour(matrix=matrix, range=pixelRange, primaries="unknown", transfer="unknown"),
-    sampleAspectRatio=Fraction(1), rotation=0, fieldOrder="progressive", frameRate=Fraction(25),
+    sampleAspectRatio=Fraction(1), rotation=0, mirrored=False, opaque=True, fieldOrder="progressive",
+    frameRate=Fraction(25),
     constantFrameRate=True, frameCount=3, startTime=Fraction(0), duration=Fraction(3, 25))
 
 

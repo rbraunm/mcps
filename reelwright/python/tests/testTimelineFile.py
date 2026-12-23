@@ -146,9 +146,32 @@ class ReadTests(TimelineFileTestCase):
       (changed(valid, (*firstShot, "length"), 30), "value: Value error, on track V1 shot 2 starts at frame 24, before "
         "shot 1 ends at frame 30; a track's entries are in order and do not overlap"),
       (changed(valid, (*firstShot, "length"), 0), "tracks.0.entries.0: Value error, shot 1 must start at frame 0 or "
-        "later and last at least one frame"),
+        "later, last at least one frame and end by frame 20736000, the most a timeline runs for; it starts at 0 and "
+        "lasts 0"),
       (changed(valid, (*firstShot, "start"), -1), "tracks.0.entries.0: Value error, shot 1 must start at frame 0 or "
-        "later and last at least one frame"),
+        "later, last at least one frame and end by frame 20736000, the most a timeline runs for; it starts at -1 and "
+        "lasts 24"),
+      (changed(valid, ("tracks", 0, "entries", 1, "length"), 10 ** 400), "tracks.0.entries.1: Value error, shot 2 must "
+        "start at frame 0 or later, last at least one frame and end by frame 20736000, the most a timeline runs for; "
+        f"it starts at 24 and lasts {10 ** 400}"),
+      (changed(valid, ("songStart",), -20736001), "value: Value error, songStart lies within 20736000 frames of the "
+        "timeline's first, got -20736001"),
+      (changed(valid, (*firstShot, "speed"), "90000.5"), "tracks.0.entries.0: Value error, shot 1's speed is from "
+        "-90000 to 90000, got ['90000.5']"),
+      (changed(valid, (*firstShot, "speed"), [key(0, "1"), key(9, "-" + "9" * 400)]), "tracks.0.entries.0: Value error, "
+        f"shot 1's speed is from -90000 to 90000, got ['1', '-{'9' * 400}']"),
+      (changed(valid, (*firstShot, "opacity"), [key(20736001, "1")]), "tracks.0.entries.0.opacity.keyframes.0: Value "
+        "error, a keyframe's frame lies within 20736000 frames of its owner's first, got 20736001"),
+      (changed(valid, (*firstShot, "transform", "positionX"), "1" + "0" * 400), "tracks.0.entries.0.transform: Value "
+        f"error, positionX is from -65536 to 65536 pixels, got ['1{'0' * 400}']"),
+      (changed(valid, (*firstShot, "transform", "positionY"), "-65536.5"), "tracks.0.entries.0.transform: Value "
+        "error, positionY is from -65536 to 65536 pixels, got ['-65536.5']"),
+      (changed(valid, (*firstShot, "transform", "anchorX"), [key(0, "0"), key(5, "65537")]),
+        "tracks.0.entries.0.transform: Value error, anchorX is from -65536 to 65536 pixels, got ['0', '65537']"),
+      (changed(valid, (*firstShot, "transform", "anchorY"), "-70000"), "tracks.0.entries.0.transform: Value error, "
+        "anchorY is from -65536 to 65536 pixels, got ['-70000']"),
+      (changed(valid, (*firstShot, "transform", "rotation"), "3600001"), "tracks.0.entries.0.transform: Value error, "
+        "a rotation is from -3600000 to 3600000 degrees, got ['3600001']"),
       (changed(valid, (*firstShot, "shot"), 2), "value: Value error, shot numbers are used once each and lie below "
         "nextShot (3), got [2, 2]"),
       (changed(valid, ("nextShot",), 2), "value: Value error, shot numbers are used once each and lie below nextShot "
@@ -167,8 +190,8 @@ class ReadTests(TimelineFileTestCase):
         "or have a sourceIn, not both and not neither"),
       (changed(valid, (*firstTake, "sourceIn"), None), "tracks.0.entries.0.takes.0: Value error, take a must be synced "
         "or have a sourceIn, not both and not neither"),
-      (changed(valid, (*firstTake, "sourceIn"), "-1/24"), "tracks.0.entries.0.takes.0: Value error, take a has a "
-        "sourceIn before its source starts"),
+      (changed(valid, (*firstTake, "sourceIn"), "20736000.5"), "tracks.0.entries.0.takes.0: Value error, take a has a "
+        "sourceIn within 20736000 seconds of its source's start, got 20736000.5"),
       (changed(valid, (*firstTake, "source"), "../plain"), "tracks.0.entries.0.takes.0: Value error, take a names its "
         "source as the library does, and a timeline by its name, which is letters, digits, dots, hyphens and "
         "underscores, starting with a letter or "

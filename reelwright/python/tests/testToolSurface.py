@@ -1,0 +1,279 @@
+"""Every tool of the server, called through the protocol with arguments that are wrong in every way a caller can
+get them wrong: a call may be refused, and then it says why. A refusal without a reason is what the server gives for
+an error nobody expected; none may be reached from any argument."""
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from fractions import Fraction
+
+import anyio
+import numpy
+
+from layerCut import build, keyed
+from syntheticMedia import (layerSources, makeClickTrack, makeSoundVideo, noise, roots, soundOf, standardSources, tools,
+  writeWave)
+from testServer import ServerTestCase
+from videoEdit import projectFiles, songMap, sourceLibrary, sourceSync
+from videoEdit import timelineEdits as edits
+from videoEdit.timelineModel import changeTimeline
+
+sampleRate = 48000
+answerSeconds = 300
+# What stands in for an argument, by the kind of value its tool takes. Each is wrong for most arguments and right for
+# some; a call it makes valid simply does its work.
+wrongIntegers = (-1, 0, 7, 2 ** 31, 10 ** 400, -10 ** 400, 1.5)
+wrongTexts = ("", "-1", "1/0", "1" + "0" * 400, "0." + "0" * 400 + "1", "-" + "9" * 400, "0:05", "../x", "NUL",
+  "a" * 300, "main", "a\x00b", "two\nlines", "caf\u00e9")
+# Of another kind than any argument takes.
+wrongKinds = ({"a": 1}, [[1]], 2.5, "x", 7)
+wrongLists = ([], ["1"], ["0", "0"], ["0", "0", "64", "64"], ["x", "y", "z"], ["1" + "0" * 400] * 3, [{}],
+  [{"start": "x"}], [{"start": "0", "end": "1", "note": "n", "name": "n", "text": "t", "beatsPerBar": 0}], ["plain"] * 101)
+
+
+def edit(project, operation, name="main"):
+  changeTimeline(project, name, operation)
+
+
+def setUpModule():
+  """A project that every tool has something to work on: a clip with sound that is a stretch of the song, a clip
+  without, two stills, a mapped song, a timeline of two tracks with a transition, keyframes, a transform, a shot
+  with two takes and a shot that shows the second timeline."""
+  global template
+  template = tempfile.TemporaryDirectory()
+  project = template.name
+  projectFiles.createProject(project)
+  media = os.path.join(project, "media")
+  os.makedirs(media)
+  clicks = makeClickTrack(os.path.join(media, "clicks.wav"), sampleRate, 12, [0.5 + 0.5 * beat for beat in range(23)],
+    set(range(0, 23, 4)))
+  song = numpy.array(soundOf(clicks), dtype=numpy.float64) / 32768 * 0.6 + numpy.array(noise(7, 12 * sampleRate)) * 0.03
+  os.remove(clicks)
+  songMap.setSong(tools, roots, project, writeWave(os.path.join(project, "song.wav"), sampleRate, song.tolist()), False)
+  songMap.mapSong(tools, roots, project, 4, Fraction(120))
+  makeSoundVideo(os.path.join(media, "sung.mkv"), 26, 60, "30", song[3 * sampleRate:5 * sampleRate].tolist())
+  for name, folder, fileName in (("plain", standardSources(), "plain.mp4"), ("ramp", layerSources(), "ramp.png"),
+      ("across", layerSources(), "across.png"), ("sung", media, "sung.mkv")):
+    path = os.path.join(media, fileName)
+    if folder != media:
+      shutil.copyfile(os.path.join(folder, fileName), path)
+    sourceLibrary.logSource(tools, roots, project, path, name, False)
+  sourceSync.measureSourceSync(tools, roots, project, "sung", Fraction("0.2"), Fraction("0.05"))
+  build(project, [("V1", 0, 20, "plain")], name="scene", size=(192, 108))
+  edit(project, lambda cut: edits.addTrack(cut, "spare"), "scene")
+  build(project, [("V1", 0, 20, "plain"), ("V1", 20, 20, "plain"), ("V2", 5, 10, "ramp"), ("V1", 100, 10, "sung")],
+    size=(192, 108))
+  edit(project, lambda cut: edits.placeShot(cut, "V1", 40, 10, edits.newTake("a", None, Fraction(0), False, "scene"),
+    Fraction(1), "place", "track"))
+  edit(project, lambda cut: edits.slipShot(cut, 2, None, Fraction(1)))
+  edit(project, lambda cut: edits.setTransition(cut, 2, "crossfade", 4, "centred", "linear", None, None, None, None))
+  edit(project, lambda cut: edits.addTake(cut, 1, edits.newTake("b", "plain", Fraction(1, 2), False)))
+  keyed(project, "main", "opacity", [(0, "0", "linear"), (9, "1", "linear")], shot=3)
+  keyed(project, "main", "scale", [(0, "1", "linear"), (9, "1.5", "linear")], shot=3)
+
+
+def tearDownModule():
+  template.cleanup()
+
+
+def calls(project, spare):
+  """{tool: [arguments of a call that works]}: for each tool, calls that between them give every one of its
+  arguments."""
+  media = lambda name: os.path.join(project, "media", name)
+  curve = {"value": "opacity", "shot": 3}
+  return {
+    "listMediaRoots": [{}],
+    "setMediaRoot": [{"name": "extra", "folder": spare}],
+    "createProject": [{"projectFolder": os.path.join(spare, "another")}],
+    "logSource": [{"file": media("plain.mp4"), "name": "again", "replace": False, "videoStream": 0, "audioStream": 1},
+      {"file": media("ramp.png"), "name": "ramp", "replace": True}],
+    "annotateSource": [{"name": "plain", "description": "a walk", "tags": ["exterior"],
+      "usableRanges": [{"start": "0", "end": "1", "note": "clean"}]}],
+    "listSources": [{"search": "pl"}],
+    "analyseSource": [{"source": "plain", "blackLevel": 32, "blackShare": "98", "frozenDifference": "0.1",
+      "minimumFrozenFrames": 3, "spikeRatio": "4", "spikeFloor": "2", "shotChangeScore": "10"}],
+    "grabSourceFrame": [{"source": "plain", "frame": 3, "width": 96}, {"source": "plain", "time": "0.5"}],
+    "sourceContactSheet": [{"source": "plain", "columns": 2, "rows": 1, "start": "0", "end": "1", "tileWidth": 96}],
+    "sourceFrameStrip": [{"source": "plain", "frame": 3, "before": 1, "after": 1, "tileWidth": 96},
+      {"source": "plain", "time": "0.5", "before": 0, "after": 0, "tileWidth": 96}],
+    "compareSourceFrames": [{"sources": ["plain", "sung"], "frame": 3, "columns": 2, "tileWidth": 96},
+      {"sources": ["plain", "sung"], "time": "0.5", "tileWidth": 96}],
+    "setSong": [{"file": os.path.join(project, "song.wav"), "replace": False, "audioStream": 0}],
+    "mapSong": [{"beatsPerBar": 4, "tempo": "120"}],
+    "trackSongRange": [{"start": "2", "beatsPerBar": 4, "tempo": "120", "end": "8"}],
+    "setSongBars": [{"bars": [{"start": "0.5", "beatsPerBar": 4}]}],
+    "setSongSections": [{"sections": [{"name": "intro", "start": "0", "end": "4"}]}],
+    "setSongLyrics": [{"lyrics": [{"start": "1", "end": "2", "text": "a line"}]}],
+    "songStrip": [{"start": "0", "end": "6", "width": 400, "rows": 2}],
+    "measureSourceSync": [{"source": "sung", "minimumStrength": "0.2", "minimumLead": "0.05"}],
+    "setSourceSync": [{"source": "plain", "songOffset": "1.5"}],
+    "createTimeline": [{"frameRate": "30", "width": 192, "height": 108, "songStart": 0, "timeline": "third"}],
+    "copyTimeline": [{"timeline": "main", "copy": "third"}],
+    "listTimelines": [{}],
+    "setSongStart": [{"frame": 3, "timeline": "main"}],
+    "addTrack": [{"name": "V3", "timeline": "main"}],
+    "removeTrack": [{"name": "spare", "timeline": "scene"}],
+    "moveTrack": [{"name": "V1", "position": 1, "timeline": "main"}],
+    "setBlendMode": [{"mode": "screen", "track": "V2", "timeline": "main"}, {"mode": None, "shot": 3}],
+    "setKeyframe": [{**curve, "frame": 4, "level": "0.5", "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"],
+      "timeline": "main"}, {"value": "opacity", "track": "V2", "frame": 4, "level": "0.5"}],
+    "removeKeyframe": [{**curve, "frame": 9, "timeline": "main"}],
+    "clearKeyframes": [{**curve, "level": "0.5", "timeline": "main"}, {"value": "opacity", "track": "V2", "level": "0.5"}],
+    "animateFraming": [{"shot": 3, "fromFraming": ["0", "0", "192"], "toFraming": ["48", "27", "96"], "firstFrame": 0,
+      "lastFrame": 9, "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"], "timeline": "main"}],
+    "readValueCurve": [{**curve, "firstFrame": 0, "lastFrame": 9, "timeline": "main"},
+      {"value": "opacity", "track": "V2"}],
+    "readShotTime": [{"shot": 1, "firstFrame": 0, "lastFrame": 9, "timeline": "main"}],
+    "placeShot": [{"track": "V2", "length": 5, "source": "plain", "start": 30, "sourceIn": "0.5", "speed": "0.5",
+      "mode": "overwrite", "ripple": "all", "take": "first", "timeline": "main"},
+      {"track": "V2", "length": 5, "source": "sung", "atSongTime": "4", "synced": True},
+      {"track": "V2", "length": 5, "nestedTimeline": "scene", "start": 30, "sourceIn": "0", "sourceOut": "0.1"}],
+    "removeShot": [{"shot": 5, "closeGap": True, "ripple": "all", "timeline": "main"}],
+    "trimShot": [{"shot": 1, "edge": "end", "frames": -2, "mode": "ripple", "ripple": "all", "timeline": "main"}],
+    "slipShot": [{"shot": 1, "by": "0.1", "take": "b", "timeline": "main"}],
+    "slideShot": [{"shot": 5, "frames": 2, "timeline": "main"}],
+    "moveShot": [{"shot": 3, "start": 75, "track": "V1", "timeline": "main"}, {"shot": 3, "atSongTime": "2"}],
+    "splitShot": [{"shot": 3, "frame": 8, "timeline": "main"}],
+    "setShotSpeed": [{"shot": 1, "speed": "0.5", "timeline": "main"}, {"shot": 4, "sourceOut": "1"}],
+    "reverseShot": [{"shot": 4, "timeline": "main"}],
+    "freezeFrame": [{"shot": 4, "frame": 103, "frames": 3, "ripple": "all", "timeline": "main"}],
+    "setInBetweens": [{"shot": 4, "kind": "blend", "timeline": "main"}],
+    "shiftShotsAfter": [{"frame": 100, "frames": 4, "track": "V1", "timeline": "main"}],
+    "setTransition": [{"shot": 2, "kind": "lumaWipe", "frames": 4, "place": "startsAtCut", "easing": "easeIn",
+      "softness": "0.5", "pattern": "across", "outgoingHandle": "hold", "timeline": "main"},
+      {"shot": 2, "kind": "crossfade", "frames": 2, "place": "endsAtCut", "incomingHandle": "hold"}],
+    "removeTransition": [{"shot": 2, "timeline": "main"}],
+    "addTake": [{"shot": 1, "take": "c", "source": "plain", "sourceIn": "1", "timeline": "main"},
+      {"shot": 4, "take": "c", "source": "sung", "synced": True}, {"shot": 4, "take": "c", "nestedTimeline": "scene",
+      "sourceIn": "0"}],
+    "setActiveTake": [{"shot": 1, "take": "b", "timeline": "main"}],
+    "markTake": [{"shot": 1, "take": "b", "rejected": True, "note": "soft", "timeline": "main"}],
+    "removeTake": [{"shot": 1, "take": "b", "timeline": "main"}],
+    "listShots": [{"firstFrame": 0, "lastFrame": 30, "timeline": "main"}],
+    "checkTimeline": [{"firstFrame": 0, "lastFrame": 30, "timeline": "main"}],
+    "grabCutFrame": [{"frame": 8, "width": 96, "timeline": "main"}, {"time": "0.2", "width": 96}],
+    "cutFrameStrip": [{"frame": 8, "before": 1, "after": 1, "tileWidth": 96, "timeline": "main"},
+      {"time": "0.2", "before": 0, "after": 0, "tileWidth": 96}],
+    "cutPointStrip": [{"shot": 2, "frames": 1, "tileWidth": 96, "timeline": "main"}],
+    "cutPointSheet": [{"firstFrame": 0, "lastFrame": 30, "frames": 1, "rows": 2, "tileWidth": 96, "timeline": "main"}],
+    "cutContactSheet": [{"columns": 2, "rows": 1, "firstFrame": 0, "lastFrame": 30, "tileWidth": 96, "timeline": "main"}],
+    "cutLayerSheet": [{"frame": 8, "tileWidth": 96, "timeline": "main"}, {"time": "0.2", "tileWidth": 96}],
+    "shotMotionStrip": [{"shot": 3, "frames": 2, "tileWidth": 96, "timeline": "main"}],
+    "transitionStrip": [{"shot": 2, "columns": 3, "tileWidth": 96, "firstFrame": 18, "timeline": "main"}],
+    "matchCutPicture": [{"shot": 2, "fromShot": 3, "tileWidth": 96, "timeline": "main"}],
+    "nestedStrip": [{"shot": 5, "frames": 2, "tileWidth": 96, "timeline": "main"}],
+    "shotTimeStrip": [{"shot": 1, "frames": 2, "tileWidth": 96, "timeline": "main"}],
+    "previewCut": [{"firstFrame": 0, "lastFrame": 9, "width": 192, "timeline": "main"}],
+    "renderCut": [{"firstFrame": 0, "lastFrame": 9, "timeline": "main"}],
+    "pruneCache": [{}]}
+
+
+# The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
+editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
+  "clearKeyframes", "animateFraming", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
+  "removeTransition", "addTake", "setActiveTake", "markTake", "removeTake")
+
+
+def kindsOf(schema):
+  """The kinds of value an argument's schema takes."""
+  return {option.get("type") for option in schema.get("anyOf", [schema])}
+
+
+def wrongValues(schema):
+  kinds = kindsOf(schema)
+  ofOtherKinds = [value for value in wrongKinds if {str: "string", int: "integer", float: "number", list: "array",
+    dict: "object"}[type(value)] not in kinds]
+  return [*(wrongIntegers if "integer" in kinds else ()), *(wrongTexts if "string" in kinds else ()),
+    *(wrongLists if "array" in kinds else ()), *ofOtherKinds]
+
+
+class ToolSurfaceTests(ServerTestCase):
+  def setUp(self):
+    super().setUp()
+    self.holder = tempfile.TemporaryDirectory()
+    self.project = os.path.join(self.holder.name, "project")
+    self.spare = os.path.join(self.holder.name, "spare")
+    shutil.copytree(template.name, self.project)
+    self.asMade()
+
+  def tearDown(self):
+    self.holder.cleanup()
+    super().tearDown()
+
+  def asMade(self):
+    """Puts the files a tool may have written back as the template has them; the media, which is only read, and
+    what was rendered stay."""
+    for name in ("timelines", "sources", "song.json", "reelwright.json"):
+      made, kept = os.path.join(template.name, name), os.path.join(self.project, name)
+      if os.path.isdir(made):
+        shutil.rmtree(kept, ignore_errors=True)
+        shutil.copytree(made, kept)
+      else:
+        shutil.copyfile(made, kept)
+    shutil.rmtree(self.spare, ignore_errors=True)
+    os.makedirs(self.spare)
+    with open(self.rootsFile, "w", encoding="utf-8") as rootsFile:
+      json.dump({}, rootsFile)
+
+  def testEveryToolSaysWhyItRefusesWhateverItsArgumentsAre(self):
+    self.maxDiff = None
+    working = calls(self.project, self.spare)
+
+    async def work(session):
+      served = {tool.name: tool.input_schema for tool in (await session.list_tools()).tools}
+      unexplained, failedAsGiven, unanswered, tried, edited = [], [], [], 0, 0
+
+      def explained(tool, result):
+        return result is None or not result.is_error or (result.content[0].text.startswith(
+          f"Error executing tool {tool}: ") and len(result.content[0].text) >= len(f"Error executing tool {tool}: ") + 10)
+
+      async def call(tool, arguments):
+        result = None
+        with anyio.move_on_after(answerSeconds):
+          result = await session.call_tool(tool, arguments)
+        if result is None:
+          unanswered.append((tool, ascii(arguments)[:300]))
+        return result
+
+      for tool, schema in served.items():
+        for given in working[tool]:
+          arguments = {**({"projectFolder": self.project} if "projectFolder" in schema["properties"] else {}), **given}
+          result = await call(tool, arguments)
+          self.asMade()
+          if result is None or result.is_error:
+            failedAsGiven.append((tool, given, result and result.content[0].text))
+            continue
+          for name, value in [(name, value) for name in schema["properties"]
+              for value in wrongValues(schema["properties"][name])] + [(name, None) for name in arguments]:
+            changed = {**arguments, name: value}
+            if value is None:
+              del changed[name]
+            result = await call(tool, changed)
+            tried += 1
+            if not explained(tool, result):
+              unexplained.append((tool, name, ascii(value)[:60], result.content[0].text[:200]))
+            if result is None or not result.is_error:
+              # Whatever a tool accepted and wrote into a timeline, the cut can still be checked, rendered and
+              # looked at layer by layer, or each of those says why not.
+              timeline = changed.get("timeline", "main")
+              if tool in editing and timeline in ("main", "scene"):
+                edited += 1
+                for after, more in (("checkTimeline", {}), ("previewCut", {"width": 192}),
+                    ("cutLayerSheet", {"frame": 8, "tileWidth": 96})):
+                  following = await call(after, {"projectFolder": self.project, "timeline": timeline, **more})
+                  if not explained(after, following):
+                    unexplained.append((tool, name, ascii(value)[:60], f"then {following.content[0].text[:200]}"))
+              # A refused call leaves every file as it was; any other may have written some.
+              self.asMade()
+      return sorted(served), failedAsGiven, unexplained, unanswered, tried, edited
+    served, failedAsGiven, unexplained, unanswered, tried, edited = self.withServer(work)
+    # Every tool the server has is called: a tool added without a call that works fails here.
+    self.assertEqual(served, sorted(working))
+    self.assertEqual((failedAsGiven, unexplained, unanswered), ([], [], []))
+    self.assertGreater(min(tried // 10, edited), 300, (tried, edited))
+
+
+if __name__ == "__main__":
+  unittest.main()

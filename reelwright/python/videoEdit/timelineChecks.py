@@ -80,8 +80,9 @@ def conformOf(timeline, source):
     differences.append("its shape differs from the frame's, so it is shown with bars")
   if video.sampleAspectRatio != 1:
     differences.append(f"its pixels are {formatTime(video.sampleAspectRatio)} times as wide as they are high")
-  if video.rotation:
-    differences.append(f"it is turned {video.rotation} degrees")
+  if video.rotation or video.mirrored:
+    differences.append("it is " + " and ".join(change for change in ("mirrored" if video.mirrored else None,
+      f"turned {video.rotation} degrees" if video.rotation else None) if change))
   for what, tagged, rendered in (("primaries are", video.colour.primaries, stated[0]),
       ("transfer curve is", video.colour.transfer, stated[1])):
     if tagged not in (sourceColour.unknown, rendered):
@@ -108,20 +109,24 @@ def hiddenParts(entries, pieces):
 
 def unseenParts(layers, entries):
   """Per shot of the entries, the frames on which nothing of it can reach a pixel though it is there: its opacity
-  level is 0, crop leaves nothing of its picture, or its transform puts the picture outside the frame."""
+  level is 0, crop leaves nothing of its picture, its transform puts the picture outside the frame, or the picture
+  is so small there (scaled to under a pixel, cropped to a sliver) that it falls between the centres of the
+  frame's pixels."""
   unseen = []
   for entry in entries:
     if layers.facts(entry).problem is not None:
       continue
     transparent = [level == 0 for level in layers.levels(entry, entry.start, entry.end)]
     outside = layers.outside(entry, entry.start, entry.end)
+    between = layers.between(entry, entry.start, entry.end)
     cropped = [False] * entry.length
     if layers.isTransformed(entry):
       layout, found = layers.ownLayout(entry), {}
       cropped = [found.setdefault(values, layout.sampling(values)[4] == nowhere)
         for values in layers.placements(entry, entry.start, entry.end)]
     for why, flags in (("opacity", transparent), ("crop", cropped),
-        ("outsideFrame", [out and not gone for out, gone in zip(outside, cropped)])):
+        ("outsideFrame", [out and not gone for out, gone in zip(outside, cropped)]),
+        ("betweenPixels", [small and not out for small, out in zip(between, outside)])):
       if any(flags):
         unseen.append({"shot": entry.shot, "why": why, "frames": stretchesOf(flags, entry.start),
           "wholeShot": all(flags)})

@@ -291,7 +291,7 @@ class RefusalTests(TimelineToolTestCase):
         "earlier"),
       ("trimShot", {"shot": 1, "edge": "end", "frames": -4, "timeline": "other"}, "the project has no timeline named "
         "other; it has ['main']"),
-      ("slipShot", {"shot": 1, "by": "-1"}, "take a of shot 1 starts at 0 of its source; it cannot slip 1 earlier"),
+      ("slipShot", {"shot": 1, "by": "-1"}, "take a of shot 1 needs plain from -1 to -1/30, and the clip runs from 0 to 3"),
       ("slipShot", {"shot": 1, "by": "2.5"}, "take a of shot 1 needs plain from 2.5 to 52/15, and the clip runs from 0 to 3"),
       ("slideShot", {"shot": 2, "frames": -40}, "shot 1 is 30 frames long; its end cannot move 40 frames earlier"),
       ("moveShot", {"shot": 2, "start": 10}, "value: Value error, on track V1 shot 2 starts at frame 10, before shot 1 "

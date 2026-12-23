@@ -9,7 +9,12 @@ and answers for itself. And what a decoder says during a decode whose caller pro
 the checksum the frame had when its clip was logged: a seek that lands on a keyframe whose first pictures lean on
 the group before it makes the decoder complain about pictures nobody asked for. A run that reads a file this
 server rendered gets neither: nothing in such a file may make a decoder complain, and where its packets are
-joined or counted no decode follows that would answer for them."""
+joined or counted no decode follows that would answer for them.
+
+Every program started here ends with the process that started it: the process puts itself into a job of Windows
+that ends its processes when its last handle closes, and a process started from inside a job belongs to it from its
+first moment. A render stopped by ending the server so leaves no ffmpeg behind that would go on writing."""
+import collections
 import ctypes
 import functools
 import json
@@ -47,6 +52,13 @@ ownRender, sourceFile, provenFrames = "ownRender", "sourceFile", "provenFrames"
 shownErrorLines = 6
 stallSeconds = 120
 queryLimitedInformation = 0x1000
+extendedLimitInformation = 9
+killOnJobClose = 0x2000
+
+
+# What a pixel format holds: the bits of its deepest component, whether it holds RGB (as such or through a palette),
+# whether it holds alpha, whether it holds grey levels and no colour, and whether its colours are a palette's.
+PixelFormat = collections.namedtuple("PixelFormat", ("bits", "isRGB", "holdsAlpha", "isGrey", "isPalette"))
 
 
 class SettingError(Exception):
@@ -68,6 +80,43 @@ kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel.GetProcessIoCounters.argtypes = [wintypes.HANDLE, ctypes.POINTER(IOCounters)]
 kernel.GetProcessTimes.argtypes = [wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4]
 kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel.CreateJobObjectW.restype = wintypes.HANDLE
+kernel.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+kernel.GetCurrentProcess.restype = wintypes.HANDLE
+ownJob = []
+ownJobGuard = threading.Lock()
+
+
+class JobLimits(ctypes.Structure):
+  """JOBOBJECT_EXTENDED_LIMIT_INFORMATION, of which only the limit flags are set."""
+  _fields_ = [("perProcessUserTimeLimit", ctypes.c_longlong), ("perJobUserTimeLimit", ctypes.c_longlong),
+    ("limitFlags", wintypes.DWORD), ("minimumWorkingSetSize", ctypes.c_size_t),
+    ("maximumWorkingSetSize", ctypes.c_size_t), ("activeProcessLimit", wintypes.DWORD),
+    ("affinity", ctypes.c_size_t), ("priorityClass", wintypes.DWORD), ("schedulingClass", wintypes.DWORD),
+    ("ioInfo", IOCounters), ("processMemoryLimit", ctypes.c_size_t), ("jobMemoryLimit", ctypes.c_size_t),
+    ("peakProcessMemoryUsed", ctypes.c_size_t), ("peakJobMemoryUsed", ctypes.c_size_t)]
+
+
+def endProgramsWithThisProcess():
+  """Puts this process into a job that ends every process in it when its last handle closes, once. This process
+  holds the only handle and never closes it, so the job ends with the process, however that comes about, and
+  takes with it every program the process has started since: a program belongs to its starter's job from its
+  first moment, so none is alive outside the job even for an instant."""
+  with ownJobGuard:
+    if ownJob:
+      return
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+      raise ctypes.WinError(ctypes.get_last_error())
+    limits = JobLimits(limitFlags=killOnJobClose)
+    if not kernel.SetInformationJobObject(job, extendedLimitInformation, ctypes.byref(limits), ctypes.sizeof(limits))         or not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
+      error = ctypes.WinError(ctypes.get_last_error())
+      kernel.CloseHandle(job)
+      raise SettingError("this process could not be put into a job of Windows that ends the programs it starts "
+        f"with it: {error}")
+    ownJob.append(job)
 
 
 class StallWatch:
@@ -128,6 +177,7 @@ class MediaTools:
           f"{program} does not exist")
     if not os.path.isfile(self.labelFont):
       raise SettingError(f"the label font {self.labelFont} does not exist")
+    endProgramsWithThisProcess()
     banner, _ = self.run(self.ffmpeg, ["-version"], ownRender)
     self.version = provenVersion(banner.decode("utf-8", errors="replace"), self.ffmpeg)
 
@@ -185,20 +235,32 @@ class MediaTools:
 
   @functools.cached_property
   def pixelFormats(self):
-    """{pixel format: (bits of its deepest component, whether it holds RGB, as such or through a palette, whether
-    it holds alpha)}."""
+    """{pixel format: what it holds}."""
     # ffprobe lists its pixel formats only alongside an input, so it is given a generated one.
     output, _ = self.runFFprobe(["-show_pixel_formats", "-of", "json", "-f", "lavfi", "-i",
       "color=size=16x16:duration=0.04"])
-    return {pixelFormat["name"]: (max(component["bit_depth"] for component in pixelFormat["components"]),
-      bool(pixelFormat["flags"]["rgb"] or pixelFormat["flags"]["palette"]), bool(pixelFormat["flags"]["alpha"]))
-      for pixelFormat in json.loads(output)["pixel_formats"]
-      if pixelFormat.get("components")}
+    described = {}
+    for pixelFormat in json.loads(output)["pixel_formats"]:
+      if pixelFormat.get("components"):
+        flags = pixelFormat["flags"]
+        holdsRGB, holdsAlpha = bool(flags["rgb"] or flags["palette"]), bool(flags["alpha"])
+        described[pixelFormat["name"]] = PixelFormat(max(component["bit_depth"] for component in pixelFormat["components"]),
+          holdsRGB, holdsAlpha, not holdsRGB and len(pixelFormat["components"]) == 1 + holdsAlpha, bool(flags["palette"]))
+    return described
 
   def pixelFormat(self, name):
     if name not in self.pixelFormats:
       raise MediaError(f"ffprobe does not know the pixel format {name}")
     return self.pixelFormats[name]
+
+
+def pictureInput(path, seek=None):
+  """The arguments that open a file whose pictures ffmpeg is to hand on as they are stored, from a time of the
+  container on when one is given. A file may say that its picture is to be turned or mirrored for display (a phone's
+  video, a JPEG's EXIF orientation), and ffmpeg would by itself turn the frames of some files and not of others,
+  before any filter sees them; here it turns none, and the turn a source was logged with is made by the filters
+  that scale it (sourceProbe.upright), the same for every picture and every render."""
+  return ["-noautorotate", *([] if seek is None else ["-ss", f"{float(seek):.6f}"]), "-i", path]
 
 
 def judgedErrors(report, reads):

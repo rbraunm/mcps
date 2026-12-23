@@ -52,12 +52,12 @@ from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import (Change, Layers, Piece, coversFrame, dipColours, opaque, rounded, runsOf, softnessSteps,
   wipeSteps)
 from videoEdit.exactTime import formatTime
-from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, provenFrames
+from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, pictureInput, provenFrames
 from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder, partialMark, unfinished, whileHeldOpen
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 9
+compilerVersion = 10
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -752,8 +752,9 @@ class CutRenderer:
       return self.nestedChain(graph, entry, first, end, scaled, readWhole), []
     source, path, frameTimes = self.checkedSource(entry, readWhole)
     video = source.measured.video
+    stored, turn = sourceProbe.upright(video, scaled)
     scaling = [sourceColour.stated(sourceColour.colourOf(self.tools, video)),
-      f"scale={scaled[0]}:{scaled[1]}:out_range=pc:{conversion}", "format=gbrap", "setsar=1"]
+      f"scale={stored[0]}:{stored[1]}:out_range=pc:{conversion}", "format=gbrap", *turn, "setsar=1"]
     if facts.isStill:
       # A still's one frame is proven and scaled once and then held; a clip's frames are each proven where they show.
       decoded, proofs, held = [0], [Proof(entry, frameTimes, [0], first, "shown")], slotFilters(Ticks.of(frameTimes, rate),
@@ -772,7 +773,7 @@ class CutRenderer:
       raise ProjectError(f"shot {entry.shot} would show frames {min(decoded)} to {max(decoded)} of its clip on frames "
         f"{first} to {end - 1} of the cut, and the clip has frames 0 to {frameTimes.count - 1}")
     seek = frameTimes.seekPoint(min(decoded))
-    place = graph.input([*([] if seek is None else ["-ss", f"{float(seek):.6f}"]), "-i", path])
+    place = graph.input(pictureInput(path, seek))
     graph.proofs += proofs
     return f"[{place}:{video.stream}]" + ",".join(filters), held
 
@@ -905,12 +906,14 @@ class CutRenderer:
     if transition.kind == "lumaWipe":
       source, path, frameTimes = self.checkedNamed(transition.pattern, readWhole)
       video = source.measured.video
-      place = graph.input(["-i", path])
+      place = graph.input(pictureInput(path))
       graph.proofs.append(Proof(change.incoming, frameTimes, [0], first, "pattern"))
       order, steps = "p(X,Y)", opaque
+      stored, turn = sourceProbe.upright(video, size)
       plane = (f"[{place}:{video.stream}]" + ",".join(["showinfo",
-        sourceColour.stated(sourceColour.colourOf(self.tools, video)), f"scale={width}:{height}:out_range=pc:{conversion}",
-        "format=gbrp", "extractplanes=g", "setsar=1", *slotFilters(Ticks.of(frameTimes, rate), [0], rate)]), "")
+        sourceColour.stated(sourceColour.colourOf(self.tools, video)),
+        f"scale={stored[0]}:{stored[1]}:out_range=pc:{conversion}", "format=gbrp", *turn, "extractplanes=g", "setsar=1",
+        *slotFilters(Ticks.of(frameTimes, rate), [0], rate)]), "")
     else:
       across = transition.kind in ("wipeRight", "wipeLeft")
       along, steps = ("X", 2 * width) if across else ("Y", 2 * height)

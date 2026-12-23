@@ -4,10 +4,10 @@ from fractions import Fraction
 from pydantic import ValidationError
 
 from plainLayers import describedPlain, describedTrack, plainShot, plainTrack
-from videoEdit import shotTime
+from videoEdit import keyframes, shotTime
 from videoEdit import timelineEdits as edits
 from videoEdit.projectFiles import ProjectError, problemsOf
-from videoEdit.timelineModel import Timeline, timelinePath
+from videoEdit.timelineModel import Timeline, shotValues, timelinePath
 
 
 def take(source, sourceIn="0", name="a", synced=False):
@@ -105,9 +105,10 @@ class PlaceTests(unittest.TestCase):
   def testAShotOfNoFramesOrBeforeFrameZeroIsRefused(self):
     place = lambda start, length: edits.placeShot(three(), "V1", start, length,
       edits.newTake("a", "e", Fraction(0), False), Fraction(1), "place", "track")
-    for start, length in ((80, 0), (-3, 2)):
+    for start, length in ((80, 0), (-3, 2), (20735990, 11)):
       self.assertEqual(refusal(lambda: place(start, length)), "value: Value error, shot 10 must start at frame 0 or "
-        "later and last at least one frame")
+        "later, last at least one frame and end by frame 20736000, the most a timeline runs for; it starts at "
+        f"{start} and lasts {length}")
 
 
 class TrimTests(unittest.TestCase):
@@ -144,9 +145,10 @@ class TrimTests(unittest.TestCase):
     self.assertEqual(refusal(lambda: edits.trimShot(three(), 3, "end", 2, "roll", "track")),
       "shot 3 has no shot touching its end to roll against")
 
-  def testTrimmingBeforeTheSourcesStartIsRefused(self):
-    self.assertEqual(refusal(lambda: edits.trimShot(timeline(("V1", [entry(1, 40, 24, "a", "0.5")])), 1, "start", -24,
-      "trim", "track")), "tracks.0.entries.0.takes.0: Value error, take a has a sourceIn before its source starts")
+  def testAHeadTrimmedEarlierThanItsSourceInAllowsLeavesASourceInBelowZeroForTheProjectsCheckOfTheSource(self):
+    # Whether a source holds a time before 0 is its own to say: a clip holds none, a still its one frame at every time.
+    cut = checked(edits.trimShot(timeline(("V1", [entry(1, 40, 24, "a", "0.5")])), 1, "start", -24, "trim", "track"))
+    self.assertEqual(laid(cut), [(1, 16, 48, Fraction(-1, 2))])
 
   def testATrimAtSpeedMovesTheSourceBySpeedTimesTheFrames(self):
     cut = checked(edits.trimShot(timeline(("V1", [entry(1, 0, 24, "a", "1", speed="2")])), 1, "start", 6, "trim", "track"))
@@ -157,9 +159,8 @@ class SlipSlideMoveTests(unittest.TestCase):
   def testSlipMovesOnlyTheSourceRange(self):
     self.assertEqual(laid(checked(edits.slipShot(three(), 2, None, Fraction(-3, 2))))[1], (2, 24, 24, Fraction(7, 2)))
 
-  def testSlipBeforeTheSourcesStartIsRefused(self):
-    self.assertEqual(refusal(lambda: edits.slipShot(three(), 1, None, Fraction(-2))),
-      "take a of shot 1 starts at 1 of its source; it cannot slip 2 earlier")
+  def testASlipEarlierThanTheSourceInAllowsLeavesASourceInBelowZeroForTheProjectsCheckOfTheSource(self):
+    self.assertEqual(laid(checked(edits.slipShot(three(), 1, None, Fraction(-2))))[0], (1, 0, 24, Fraction(-1)))
 
   def testSlideMovesTheShotAndBothNeighboursEdges(self):
     self.assertEqual(laid(checked(edits.slideShot(three(), 2, 6))), [(1, 0, 30, Fraction(1)), (2, 30, 24, Fraction(5)),
@@ -435,6 +436,131 @@ parted = lambda shot, fromShot, frame: (f"value: Value error, shot {shot} comes 
   "(removeTransition)")
 
 
+def keys(*placed):
+  return [{"frame": frame, "value": value, "interpolation": interpolation, "bezier": bezier}
+    for frame, value, interpolation, bezier in placed]
+
+
+def animated(shot, start, length, source, sourceIn, shift):
+  """A shot whose every keyframed value moves, each by another interpolation, with keyframes inside and outside its
+  frames; shift tells one shot's values from another's."""
+  move = {"positionX": keys((-4, f"{shift}", "linear", None), (30, f"{shift + 40}", "linear", None)),
+    "positionY": keys((2, "-7.5", "easeInOut", None), (11, f"{shift}/3", "hold", None), (15, "9", "linear", None)),
+    "scale": keys((0, "1", "easeIn", None), (20, f"{2 + shift}", "linear", None)),
+    "rotation": keys((3, "0", "bezier", ["0.25", "0", "0.75", "1"]), (17, f"{90 + shift}", "linear", None)),
+    "anchorX": keys((5, "12", "easeOut", None), (9, "-3", "linear", None)), "anchorY": f"{shift}",
+    "cropLeft": keys((0, "0", "linear", None), (40, "20", "linear", None)), "cropTop": "1.5",
+    "cropRight": keys((6, "4", "hold", None), (7, "0", "linear", None)), "cropBottom": "0"}
+  return {**entry(shot, start, length, source, sourceIn), "speed": keys((0, "1", "linear", None), (8, "2", "hold", None),
+    (14, "1/2", "easeOut", None), (26, "3/2", "linear", None)), "opacity": keys((1, "0.25", "easeIn", None),
+    (12, "1", "linear", None), (19, f"{shift}/10", "linear", None)), "transform": move}
+
+
+def shownOn(cut, shot, first, end):
+  """What a shot shows on the timeline's frames first to end - 1, its own or not: per frame its source, the source
+  time, and every keyframed value, by the shot's keyframes as they stand."""
+  _, found = cut.located(shot)
+  offsets = shotTime.offsets(found.speed, first - found.start, end - found.start, cut.frameRate)
+  curves = {name: keyframes.valuesOver(found.value(name), first - found.start, end - found.start)
+    for name in shotValues}
+  return [(found.activeTake.source, found.activeTake.sourceIn + offsets[place],
+    {name: curve[place] for name, curve in curves.items()}) for place in range(end - first)]
+
+
+def shown(cut, track="V1"):
+  """{frame of the timeline: what the shot there shows on it} for a track."""
+  return {found.start + place: content for found in cut.track(track).entries
+    for place, content in enumerate(shownOn(cut, found.shot, found.start, found.end))}
+
+
+class AnimatedThroughEditsTests(unittest.TestCase):
+  """Every edit that moves a shot's first frame, or a shot, keeps on each frame the shot keeps its source time and
+  every one of its keyframed values, and a frame a shot gains shows what its speed and keyframes go on to."""
+
+  def cut(self):
+    """Shots 1, 2 and 3 back to back from frame 10, twenty frames each, and shot 4 after a gap."""
+    return timeline(("V1", [animated(1, 10, 20, "a", "2", 1), animated(2, 30, 20, "b", "5", 2),
+      animated(3, 50, 20, "c", "7", 3), animated(4, 80, 10, "d", "1", 4)]))
+
+  def testEveryValueOfTheFixtureMovesOverItsShot(self):
+    first = shownOn(self.cut(), 1, 10, 30)
+    for name in ("speed", "opacity", "positionX", "positionY", "scale", "rotation", "anchorX", "cropLeft", "cropRight"):
+      self.assertGreater(len({content[2][name] for content in first}), 1, name)
+    self.assertEqual(len({content[1] for content in first}), 20)
+
+  def testARippleOfAStartLaterShowsOnEveryFrameWhatLayThatManyFramesLater(self):
+    before = shown(self.cut())
+    after = shown(checked(edits.trimShot(self.cut(), 2, "start", 6, "ripple", "track")))
+    self.assertEqual(after, {**{frame: before[frame] for frame in range(10, 30)},
+      **{frame: before[frame + 6] for frame in range(30, 64)}, **{frame: before[frame + 6] for frame in range(74, 84)}})
+
+  def testARippleOfAStartEarlierPutsBeforeTheShotWhatItsSpeedAndKeyframesLeadUpFrom(self):
+    cut = self.cut()
+    before = shown(cut)
+    after = shown(checked(edits.trimShot(self.cut(), 2, "start", -5, "ripple", "track")))
+    lead = shownOn(cut, 2, 25, 30)
+    self.assertEqual(after, {**{frame: before[frame] for frame in range(10, 30)},
+      **{30 + place: content for place, content in enumerate(lead)},
+      **{frame + 5: before[frame] for frame in range(30, 70)}, **{frame + 5: before[frame] for frame in range(80, 90)}})
+    self.assertLess(lead[0][1], before[30][1])
+
+  def testARollOfACutLeavesEveryFrameItsPictureButThoseThatChangeShots(self):
+    cut = self.cut()
+    before = shown(cut)
+    later = shown(checked(edits.trimShot(self.cut(), 2, "start", 4, "roll", "track")))
+    self.assertEqual(later, {**before, **{30 + place: content for place, content in enumerate(shownOn(cut, 1, 30, 34))}})
+    earlier = shown(checked(edits.trimShot(self.cut(), 2, "start", -4, "roll", "track")))
+    self.assertEqual(earlier, {**before, **{26 + place: content for place, content in enumerate(shownOn(cut, 2, 26, 30))}})
+    byTheEnd = shown(checked(edits.trimShot(self.cut(), 2, "end", -3, "roll", "track")))
+    self.assertEqual(byTheEnd, {**before, **{47 + place: content for place, content in enumerate(shownOn(cut, 3, 47, 50))}})
+
+  def testASlideMovesAShotWithAllItShowsAndItsNeighboursGiveAndTakeFrames(self):
+    cut = self.cut()
+    before = shown(cut)
+    slid = shown(checked(edits.slideShot(self.cut(), 2, 5)))
+    self.assertEqual(slid, {**before, **{30 + place: content for place, content in enumerate(shownOn(cut, 1, 30, 35))},
+      **{frame + 5: before[frame] for frame in range(30, 50)}})
+    back = shown(checked(edits.slideShot(self.cut(), 2, -7)))
+    self.assertEqual(back, {**before, **{frame - 7: before[frame] for frame in range(30, 50)},
+      **{43 + place: content for place, content in enumerate(shownOn(cut, 3, 43, 50))}})
+    # A slide into a gap: the shot after the gap is untouched, and the shot before grows.
+    last = shown(checked(edits.slideShot(self.cut(), 3, 6)))
+    self.assertEqual(last, {**{frame: content for frame, content in before.items() if not 50 <= frame < 70},
+      **{50 + place: content for place, content in enumerate(shownOn(cut, 2, 50, 56))},
+      **{frame + 6: before[frame] for frame in range(50, 70)}})
+
+  def testAnOverwriteLeavesEveryFrameAroundItItsPicture(self):
+    before = shown(self.cut())
+    placed = lambda start, length: shown(checked(edits.placeShot(self.cut(), "V1", start, length,
+      edits.newTake("a", "e", Fraction(3), False), Fraction(1), "overwrite", "track")))
+    plain = lambda start, length: {start + place: ("e", 3 + Fraction(place, 24), {name: Fraction(1 if name in ("speed",
+      "opacity", "scale") else 0) for name in shotValues}) for place in range(length)}
+    # Inside one shot, which is split around it; across a cut; and over a whole shot and into its neighbours.
+    for start, length in ((36, 6), (26, 9), (28, 25)):
+      self.assertEqual(placed(start, length), {**before, **plain(start, length)}, (start, length))
+
+  def testAnInsertMovesEverythingFromItsFrameOnWithAllItShows(self):
+    before = shown(self.cut())
+    inserted = shown(checked(edits.placeShot(self.cut(), "V1", 37, 8, edits.newTake("a", "e", Fraction(3), False),
+      Fraction(1), "insert", "track")))
+    self.assertEqual(inserted, {**{frame: content for frame, content in before.items() if frame < 37},
+      **{37 + place: ("e", 3 + Fraction(place, 24), {name: Fraction(1 if name in ("speed", "opacity", "scale") else 0)
+        for name in shotValues}) for place in range(8)},
+      **{frame + 8: content for frame, content in before.items() if frame >= 37}})
+
+  def testASplitATrimAndAFreezeKeepEveryFrameTheyKeep(self):
+    cut = self.cut()
+    before = shown(cut)
+    self.assertEqual(shown(checked(edits.splitShot(self.cut(), 2, 41))), before)
+    trimmed = shown(checked(edits.trimShot(self.cut(), 2, "start", 7, "trim", "track")))
+    self.assertEqual(trimmed, {frame: content for frame, content in before.items() if not 30 <= frame < 37})
+    frozen = checked(edits.freezeFrame(self.cut(), 2, 38, 4, "track"))
+    held = before[38]
+    self.assertEqual(shown(frozen), {**{frame: content for frame, content in before.items() if frame < 38},
+      **{38 + place: (held[0], held[1], {**held[2], "speed": Fraction(0)}) for place in range(4)},
+      **{frame + 4: content for frame, content in before.items() if frame >= 38}})
+
+
 class TransitionTests(unittest.TestCase):
   def testATransitionLiesAboutTheCutByItsPlaceAndTakesItsSourceHandlesWhereItNeedsThem(self):
     self.assertEqual([across(checked(joined(frames=frames, place=place))) for frames, place in ((6, "centred"), (5, "centred"),
@@ -457,7 +583,7 @@ class TransitionTests(unittest.TestCase):
       "place one of ['centred', 'endsAtCut', 'startsAtCut'] and its easing one of ['linear', 'easeIn', 'easeOut', 'easeInOut']")
     for more, problem in (({"kind": "dissolve"}, f"a transition's kind is one of {kinds}, got 'dissolve', 'centred' and 'linear'"),
         ({"easing": "hold"}, f"a transition's kind is one of {kinds}, got 'crossfade', 'centred' and 'hold'"),
-        ({"frames": 0}, "a transition lasts at least one frame, got 0"),
+        ({"frames": 0}, "a transition lasts at least one frame and at most 20736000, got 0"),
         ({"softness": Fraction(1, 2)}, "a wipe has a softness from 0 to 1 and no other transition has one; this crossfade "
           "has 0.5"),
         ({"kind": "wipeLeft", "softness": Fraction(3, 2)}, "a wipe has a softness from 0 to 1 and no other transition has "

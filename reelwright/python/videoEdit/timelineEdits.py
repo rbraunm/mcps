@@ -239,9 +239,6 @@ def slipShot(timeline, shot, takeName, by):
   take = entry.take(entry.active if takeName is None else takeName)
   if take.synced:
     raise ProjectError(f"take {take.name} of shot {shot} is synced: its place follows the song and cannot slip")
-  if take.sourceIn + by < 0:
-    raise ProjectError(f"take {take.name} of shot {shot} starts at {formatTime(take.sourceIn)} of its source; it "
-      f"cannot slip {formatTime(-by)} earlier")
   take.sourceIn += by
   return timeline
 
@@ -284,6 +281,8 @@ def shiftAfter(timeline, frame, frames, trackName):
 def fittedSpeed(timeline, length, sourceIn, sourceOut):
   """The speed at which a slot of length frames shows a source from sourceIn up to, not including, sourceOut; below
   0, and so backwards, for a sourceOut before sourceIn."""
+  if length < 1:
+    raise ProjectError(f"a shot lasts at least one frame, got {length}")
   if sourceOut == sourceIn:
     raise ProjectError(f"sourceOut is another time than sourceIn, got {formatTime(sourceIn)} for both; a shot that "
       "holds one picture has the speed 0")
@@ -430,6 +429,9 @@ def setBlend(timeline, shot, trackName, blend):
 def framing(timeline, entry, rectangle):
   """(scale, positionX, positionY) that make a rectangle of the frame, as the shot lies in it untransformed, fill
   the frame: (left, top, width), its height following from the frame's shape."""
+  if len(rectangle) != 3:
+    raise ProjectError("a framing is the three numbers left, top and width of a rectangle of the frame, got "
+      f"{len(rectangle)} numbers")
   left, top, width = rectangle
   if width <= 0:
     raise ProjectError(f"a framing is a rectangle of the frame with a width above 0, got {formatTime(width)}")

@@ -31,6 +31,9 @@ from videoEdit.strictModel import StrictModel
 
 interpolations = ("hold", "linear", "easeIn", "easeOut", "easeInOut", "bezier")
 bezierHalvings = 32
+# The most frames a timeline runs for, and so the furthest a frame number lies from 0: a day at 240 frames a
+# second. Every count of frames in a timeline file is held to it, so that none is a number no render could reach.
+mostFrames = 24 * 60 * 60 * 240
 
 
 class Keyframe(StrictModel):
@@ -41,6 +44,8 @@ class Keyframe(StrictModel):
 
   @model_validator(mode="after")
   def interpolationIsKnown(self) -> Self:
+    if not -mostFrames <= self.frame <= mostFrames:
+      raise ValueError(f"a keyframe's frame lies within {mostFrames} frames of its owner's first, got {self.frame}")
     if self.interpolation not in interpolations:
       raise ValueError(f"a keyframe's interpolation is one of {list(interpolations)}, got {self.interpolation!r}")
     if (self.interpolation == "bezier") != (self.bezier is not None):

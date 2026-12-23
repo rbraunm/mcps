@@ -126,7 +126,7 @@ class GrabByFrameTests(FrameTestCase):
   def testTheResultNamesThePictureItsFrameAndItsExactTime(self):
     result = self.grab("ntsc", frame=31)
     self.assertEqual(result, {"file": os.path.join(self.project, "review", "sources", "ntsc", "frame000031.png"),
-      "frame": 31, "time": "31031/30000", "width": 192, "height": 108})
+      "frame": 31, "time": "31031/30000", "width": 192, "height": 108, "overCheckerboard": []})
 
   def testAFrameOutsideTheClipIsRefused(self):
     for frame in (-1, 90):

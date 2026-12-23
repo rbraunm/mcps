@@ -8,8 +8,8 @@ with the layer on it is, per pixel and per channel of R'G'B' at full range in 8 
 round((below * (255 - alpha) + blended * alpha) / 255), blended being the layer's own level for the blend mode
 normal and the blend mode's formula of the level below and the layer's for any other.
 
-A layer hides everything below it on a frame when it is laid on with normal, its opacity level is 255, its source
-has no alpha channel and its picture covers every pixel of the frame. What is hidden is not rendered, so the pieces
+A layer hides everything below it on a frame when it is laid on with normal, its opacity level is 255, every pixel
+of its source is opaque (as the whole decode at logging found it) and its picture covers every pixel of the frame. What is hidden is not rendered, so the pieces
 of a render are bounded wherever the layers that reach the screen change.
 
 The picture of a shot is its source's, fitted inside the frame and centred. A shot whose transform keyframes all
@@ -184,6 +184,40 @@ def outsideFrame(layout, values):
     for axis in (0, 1))
 
 
+def betweenPixels(layout, values):
+  """Whether a resampled picture reaches no pixel of the frame though it lies in it: no pixel's centre is taken
+  from inside the picture or from the one pixel around it over which its alpha falls to 0. A picture scaled to
+  under a pixel across, or cropped to a sliver, falls between the centres of the frame's pixels, and by the rule
+  that a pixel takes the picture at its centre it then draws nothing. Row by row of the frame, the columns whose
+  centres are taken from inside are those between two bounds, and the question is whether a whole number lies
+  between them."""
+  sampled = layout.sampling(values)
+  if sampled[4] == nowhere:
+    return False
+  columnPerColumn, columnPerRow, column0, row0 = sampled[:4]
+  rowPerColumn, rowPerRow = (factor * other for factor, other in zip(layout.downFactors, (columnPerRow, columnPerColumn)))
+  inside = ((columnPerColumn, columnPerRow, column0, sampled[4] - 1, sampled[5] + 1),
+    (rowPerColumn, rowPerRow, row0, sampled[6] - 1, sampled[7] + 1))
+  across = columnPerColumn * rowPerRow - columnPerRow * rowPerColumn
+  # The rows of the frame the picture's four corners, with the pixel around it, lie between.
+  rows = [(-rowPerColumn * (column - column0) + columnPerColumn * (row - row0)) / across
+    for column in (inside[0][3], inside[0][4]) for row in (inside[1][3], inside[1][4])]
+  first, last = max(0, math.floor(min(rows))), min(layout.size[1] - 1, math.ceil(max(rows)))
+  for y in sorted(range(first, last + 1), key=lambda row: abs(2 * row - first - last)):
+    low, high = -1, layout.size[0]
+    for perColumn, perRow, start, lowest, highest in inside:
+      taken = perRow * y + start
+      if perColumn == 0:
+        if not lowest < taken < highest:
+          low, high = 0, 0
+      else:
+        bounds = sorted(((lowest - taken) / perColumn, (highest - taken) / perColumn))
+        low, high = max(low, bounds[0]), min(high, bounds[1])
+    if math.floor(low) + 1 < high:
+      return False
+  return True
+
+
 @dataclasses.dataclass(frozen=True)
 class LayerFacts:
   """What a shot's active take puts on the screen: its library entry, or the timeline it shows where it shows
@@ -332,8 +366,7 @@ class Layers:
           self.known[entry.shot] = LayerFacts(None, self.context.timeline(take.timeline), start, box, False, None)
         else:
           source = self.context.source(take.source)
-          self.known[entry.shot] = LayerFacts(source, None, start, box,
-            self.context.tools.pixelFormat(source.measured.video.pixelFormat)[2], None)
+          self.known[entry.shot] = LayerFacts(source, None, start, box, not source.measured.video.opaque, None)
       except (ProjectError, MediaError) as error:
         self.known[entry.shot] = LayerFacts(None, None, None, None, False, str(error))
     return self.known[entry.shot]
@@ -438,7 +471,8 @@ class Layers:
       whole = facts.box == (self.timeline.width, self.timeline.height, 0, 0)
       return [whole and level for level in full]
     layout, coverage = self.ownLayout(entry), {}
-    covers = lambda values: coverage.setdefault(values, coversFrame(layout, values))
+    covers = lambda values: coverage[values] if values in coverage else coverage.setdefault(values,
+      coversFrame(layout, values))
     return [level and covers(values) for level, values in zip(full, self.placements(entry, first, end))]
 
   def hiding(self, layer, first, end):
@@ -449,10 +483,20 @@ class Layers:
 
   def outside(self, entry, first, end):
     """Per frame first to end - 1, whether a shot's picture lies wholly outside the frame there."""
+    return self.placedSo(entry, first, end, outsideFrame)
+
+  def between(self, entry, first, end):
+    """Per frame first to end - 1, whether a shot's picture falls between the centres of the frame's pixels
+    there and so reaches none."""
+    return self.placedSo(entry, first, end, betweenPixels)
+
+  def placedSo(self, entry, first, end, holds):
+    """Per frame first to end - 1, whether something holds of where a resampled shot's picture lies there."""
     if self.facts(entry).problem is not None or not self.isTransformed(entry):
       return [False] * (end - first)
     layout, found = self.ownLayout(entry), {}
-    return [found.setdefault(values, outsideFrame(layout, values)) for values in self.placements(entry, first, end)]
+    return [found[values] if values in found else found.setdefault(values, holds(layout, values))
+      for values in self.placements(entry, first, end)]
 
   def progress(self, change, first, end):
     """How far a transition has gone on each of the timeline's frames first to end - 1, above 0 and below 1: frame

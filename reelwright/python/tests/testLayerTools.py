@@ -465,19 +465,21 @@ class ServerLayerTests(TimelineToolTestCase):
       shot["rotation"]) for shot in looks["listShots"]["shots"]]), ([describedTrack("V1"), {**describedTrack("V2"),
       "blend": "screen"}], [(1, None, "1", "1", "0"), (2, "normal", curve, eased("1", "2"), "0")]))
     error = "Error executing tool"
-    self.assertEqual(refusals, [
+    # A level given as a number is refused before the tool runs, by the check of its arguments' types; the lines
+    # after these three name the library's page about the error.
+    self.assertEqual(refusals[4].splitlines()[:3], [f"{error} setKeyframe: 1 validation error for setKeyframeArguments",
+      "level", "  Input should be a valid string [type=string_type, input_value=1, input_type=int]"])
+    self.assertEqual(refusals[:4] + refusals[5:], [
       f"{error} setBlendMode: tracks.1.entries.0: Value error, shot 2's blend mode is one of "
       f"{list(blendModes)}, got 'dissolve'",
       f"{error} setBlendMode: track V1 has a blend mode of its own; only a shot can leave it to its track",
       f"{error} setKeyframe: give exactly one of shot and track",
       f"{error} setKeyframe: tracks.1.entries.0: Value error, shot 2's opacity is from 0 to 1, got ['2', '1']",
-      refusals[4],
       f"{error} removeKeyframe: the anchorX of shot 2 has no keyframe on frame 0; it has them on []",
       f"{error} clearKeyframes: tracks.1.entries.0.transform: Value error, a scale is from 1/64 to 64, got ['0']",
       f"{error} animateFraming: a framing is a rectangle of the frame with a width above 0, got 0",
       f"{error} moveTrack: a track's place is 0, the bottom, to 1, the top, got 2",
       f"{error} moveTrack: the timeline has no track named V9; it has ['V1', 'V2']"])
-    self.assertIn("level", refusals[4])
 
 
 if __name__ == "__main__":
