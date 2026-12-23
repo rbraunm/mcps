@@ -54,7 +54,12 @@ from videoEdit.sourceLibrary import logAgain, requireAsLogged
 mixRule = 1
 rateWithoutASong = 48000
 channels = 2
-soundEncoding = ("-c:a", "aac", "-b:a", "256k")
+
+
+def soundEncoding(kilobits):
+  """The arguments that encode a mix: AAC, ffmpeg's own encoder, at a bitrate in kilobits a second."""
+  return ("-c:a", "aac", "-b:a", f"{kilobits}k")
+
 # A sound brought to another rate may come out this many samples short of its length, the resampler's own rounding;
 # what is missing is silence.
 resampledShortfall = 64
@@ -351,11 +356,9 @@ class Mix:
     integrated = number(loudness[-1])
     return None if integrated is None or integrated <= unmeasurable else integrated, number(peak[-1])
 
-  def normalising(self, integrated, truePeak):
-    """What brings a mix of a measured loudness and true peak to the timeline's loudness target: the decibels every
-    sample is changed by, whether the true peak limit held them back, and the loudness and true peak that
-    follow."""
-    loudness = self.timeline.loudness
+  def normalising(self, integrated, truePeak, loudness):
+    """What brings a mix of a measured loudness and true peak to a loudness target: the decibels every sample is
+    changed by, whether the true peak limit held them back, and the loudness and true peak that follow."""
     if integrated is None:
       return {"gain": 0.0, "heldBackByTruePeak": False, "integratedLoudness": None, "truePeak": truePeak,
         "note": "the mix is too quiet or too short for a loudness to be measured, so it is left as it is"}

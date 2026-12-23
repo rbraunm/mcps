@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the upgrade of a project's files from an earlier format (`projectUpgrade.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -30,6 +30,7 @@ project's own folder, never a pile of trimmed clips:
 | Tool | Does |
 |---|---|
 | `createProject` | Makes a folder a project by writing its marker file |
+| `upgradeProject` | Brings a project written in an earlier format to this one, adding to its files only what has a neutral meaning, and states what it added to which file |
 | `listMediaRoots` | This machine's media roots: each name and its folder |
 | `setMediaRoot` | Maps a root name to a folder on this machine |
 | `logSource` | Measures a media file into the source library: SHA-256 and size, container, and per stream its number in the file, the codec, frame size, bit depth, colour tags, pixel shape, how the picture is turned and mirrored for display, whether every pixel is opaque, field order, frame rate and whether it is constant, frame count, start and duration |
@@ -55,7 +56,7 @@ project's own folder, never a pile of trimmed clips:
 | `addTrack`, `removeTrack` | Adds an empty picture track above the others, or an empty sound track; removes an empty one |
 | `moveTrack` | Puts a track at another place among the layers, or a sound track among the sound tracks |
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
-| `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its look, of its masks and of its title, its sound's gain), of a track (opacity, colour numbers, gain) or of the timeline (the song's gain): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
+| `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its look, of its masks and of its title, its sound's gain, its reframes), of a track (opacity, colour numbers, the numbers of its look, gain) or of the timeline (the song's gain, each output's framing): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
 | `setTitle` | Places a title, a shot whose picture is text, or changes one: text, font, size, colours, outline, shadow, box, place, alignment, fades |
 | `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed |
@@ -102,41 +103,77 @@ project's own folder, never a pile of trimmed clips:
 | `nestedStrip` | A shot that shows another timeline, at frames spread over it: the cut's frame over that timeline's own frame |
 | `transitionStrip` | Every frame of a transition, with the frame before and after it, each with what the transition mixes by |
 | `matchCutPicture` | The last frame before a cut and the first after it: side by side, half and half, and their difference |
-| `previewCut` | A small draft of the cut with its sound, the shot number and timecode burned into every frame |
-| `renderCut` | The cut at the timeline's size and final quality, with its sound |
+| `setOutput` | Makes or changes a named output of a timeline: a frame of another size or shape (vertical, square, smaller, larger) with its window on the timeline's frame, fit or filled, a keyframed centre and zoom, a shot's reframe, its encoding and its loudness; removes one |
+| `outputPicture` | One frame of the timeline with every output's window drawn on it, beside that frame of each output |
+| `previewCut` | A small draft of the cut, or of one of its outputs, with its sound, the shot number and timecode burned into every frame |
+| `renderCut` | The cut with its sound at final quality: as the timeline itself, or as one of its outputs at that output's size, framing, encoding and loudness |
 | `pruneCache` | Removes from the render cache what no timeline is joined from any more, and what a stopped process left half made |
 
 ## The project folder
 
 | Path | Holds |
 |---|---|
-| `reelwright.json` | The marker that makes the folder a project: `{"format": 1}` |
+| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 2}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats` and `bars`, or null while the beats are not mapped), `sections` and `lyrics` |
-| `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks and what its mix does |
+| `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks, what its mix does and its outputs |
 | `review/` | Pictures made for review |
-| `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch |
+| `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch; the same of each of its outputs under `outputs/<output>/` |
 | `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/` |
 | `locks/` | The lock file of each project file that has been changed, and `derived.lock`, which every maker of pictures and renders holds |
 
 `review/`, `renders/`, `cache/` and `locks/` are derived, so each holds a `.gitignore` that keeps it out of git; all
 but `locks/` can be deleted at any time.
 
-No two renders share a file, whatever timelines are named: a timeline's name is a folder of its own, and the names
-inside it are made of the words `cut` and `preview` and of frame numbers.
+No two renders share a file, whatever timelines and outputs are named: a timeline's name is a folder of its own,
+an output's a folder of its own under `outputs` inside that, and the names inside are made of the words `cut` and
+`preview` and of frame numbers.
 
 A folder is a project only once `createProject` has written its marker; every other tool refuses a folder without
 it, so a mistyped path stops the tool instead of starting an empty second project. `createProject` takes an existing
 folder, or makes the folder when the one that holds it exists.
 
 Every file is checked whole each time it is read: a field of the wrong type, an unknown field, a range outside its
-clip or beats out of order stop the tool with the file and field named. A file in an older shape is refused the
-same way.
+clip or beats out of order stop the tool with the file and field named. A project written in an earlier format is
+refused until it is upgraded; see "The format of a project's files".
 
 Names (of sources, media roots, timelines, tracks and takes) are letters, digits, dots, hyphens and underscores,
 at most 100 of them, starting with a letter or digit. A name may not end with a dot or be a device name of Windows
 such as `NUL`: Windows
 would fold `take1.` into `take1` and open a device for `NUL.json`.
+
+### The format of a project's files
+
+**A project has one format number**, in its marker: `{"format": 2}`. It speaks for every file of the project. A
+project's files are read together (a render reads the timeline, the sources it names and the song) and by one
+version of this code, so they change shape together; one number is checked at the door of every tool, and git
+shows the marker change in the same commit as the files it speaks for. A number in each file would allow a
+project half in one format and half in another, which no tool could work on.
+
+Reading stays strict: a file must hold every field of the format, of its exact type, and nothing else. **Every
+tool but `upgradeProject` refuses a project of another format than its own**, naming that tool for an earlier
+format, and leaving a later one (written by a later reelwright) as it is.
+
+`upgradeProject` brings a project's files from the format its marker states to this one, a format at a time. A
+step changes the files as JSON data and **adds only what has a neutral meaning**: no masks, no colour settings, no
+look, no outputs, a sound that is off, a cut where a transition could be. What a file lacks and nobody can know
+from the file (a frame rate, a take's place in its source) stops the upgrade, with the file and the field named,
+and nothing is written. After the last step every timeline must read as this format's does; then each file is
+written under its lock, and last the marker. The result states, per file and step, what was added: by the kind of
+part (timeline, track, shot, take) each field with how many parts got it. Source entries and the song are not
+written by an upgrade: what they could lack was measured from the media, and one that does not read as today's is
+named under `leftAsTheyAre` with why and what to do (log the clip again). A format this server knows no step from
+is refused. The upgrade writes in place, so commit the project before it: git is the way back.
+
+| Format | Is |
+|---|---|
+| 1 | Every project written before formats were counted: timelines as they stood before masks, colour settings, titles, sound, looks and outputs, whichever of those fields a file already had. The step from it adds the ones a file lacks, each as "none" |
+| 2 | The first counted format: every field this README describes |
+
+From format 2 on, any change of what a project file holds raises the number (`projectFiles.projectFormat`) and
+adds the step from the format before (`projectUpgrade.steps`); `tests/formerProjects/` holds a timeline of each
+former format as its code wrote it, and the test of each step renders it after the upgrade to the very pixels it
+rendered to before.
 
 ### Changing a project's files
 
@@ -471,8 +508,12 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
 {
   "frameRate": "24", "width": 1920, "height": 1080, "songStart": -744, "nextShot": 8,
   "soundTracks": [], "songGain": "0", "ducking": null, "loudness": null,
+  "outputs": [{"name": "vertical", "width": 1080, "height": 1920, "framing": "fill", "centreX": "960",
+    "centreY": "540", "zoom": "1", "scaler": "bicubic", "quality": "16", "bitrate": null, "preset": "medium",
+    "pixelFormat": "yuv420p", "soundBitrate": 256, "loudness": null}],
   "tracks": [{"name": "V1", "opacity": "1", "blend": "normal", "gain": "0",
     "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": null, "lut": null},
+    "look": {"blur": "0", "sharpen": "0", "glow": null, "grain": null, "vignette": null, "key": null},
     "entries": [
     {"shot": 3, "start": 122, "length": 60, "speed": "1.6", "inBetweens": "none",
       "takes": [{"name": "a", "source": "sc", "timeline": null, "title": null, "synced": false, "sourceIn": "7/240",
@@ -492,7 +533,10 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
         "curves": {"master": [["0", "0"], ["255", "255"]], "red": [["0", "12"], ["255", "240"]],
           "green": [["0", "0"], ["255", "255"]], "blue": [["0", "0"], ["255", "255"]]},
         "lut": {"file": {"root": "project", "path": "looks/tv86.cube"}, "sha256": "9f2c...", "size": 921744}},
-      "sound": null}
+      "look": {"blur": "0", "sharpen": "0", "glow": {"strength": "0.6", "threshold": "0.6", "radius": "30",
+        "blend": "screen"}, "grain": null, "vignette": null, "key": null},
+      "sound": null,
+      "reframes": [{"output": "vertical", "centreX": "1280", "centreY": "540", "zoom": "1"}]}
   ]}]
 }
 ```
@@ -1327,8 +1371,18 @@ a number into 0 to 1; `//` drops the remainder.
 | `glow` | `glow.strength` (`amount`; 0.6) 0 to 4, `glow.threshold` (`threshold`; 0.6) 0 to 0.99, `glow.radius` (`radius`; a thirty-sixth of the frame's height) 0 to 256, `blend` screen or add (screen) | `bright = floor(0.5 + strength * (level - 255 * threshold) / (1 - threshold))` held to 0 to 255 (`lutrgb`), blurred by `gblur` with `sigma = radius` and three steps, laid back by screen, `255 - (255 - level) * (255 - glow) // 255`, or by add, `min(255, level + glow)`. A glow stays inside its layer's alpha |
 | `vignette` | `vignette.amount` (`amount`; 0.4) 0 to 1, `vignette.radius` (`radius`; 0.8) 0 to 2, `vignette.softness` (`softness`; 0.6) 0.01 to 2 | each channel is `level * v // 255`. With `d` the distance of a pixel's centre from the frame's centre, across and down each as a share of half the frame, over `sqrt(2)` (0 at the centre, 1 in the corners) and `x = hold((d - radius) / softness + 1/2)`: `v = round(255 * (1 - amount * x * x * (3 - 2 * x)))`, worked out here and multiplied in by `blend` |
 | `grain` | `grain.amount` (`amount`; 3.7) 0 to 64, `size` 1 to 64 (1 at 1080 lines), `seed` (1) | each channel is `level + g` held to 0 to 255, `g = round(amount * n)` held to -128 to 127: one field for red, green and blue, so the grain is in the brightness. The seed rule follows |
-| `chromaKey` | `colour` (#00FF00), `key.tolerance` (`tolerance`; 0.15) 0.001 to 1, `key.softness` (`softness`; 0.1) 0 to 1, `key.despill` (`despill`; 1) 0 to 1 | the picture as placed is brought to Y'CbCr by the BT.709 matrix at full range without subsampling. With `d = sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / (2 * 255^2))` meaned over the pixel and its eight neighbours, the key's level is `255 * hold((d - tolerance) / softness)` (softness 0: 255 where `d` is above tolerance, else 0): ffmpeg's `chromakey`, the picture first given a border of its own edge pixels, since that filter reads the neighbours of an edge pixel from memory it never wrote. Brightness plays no part, so an unevenly lit screen keys as one. What stays then has the key's colour taken out: for a key with more green than blue, `green - despill * max(0, green - (red + blue) / 2)`, for one with more blue the same of blue (ffmpeg's `despill`); a key with more red than either takes no despill |
+| `chromaKey` | `colour` (#00FF00) or `colourAt`, `key.tolerance` (`tolerance`) 0.001 to 1, `key.softness` (`softness`) 0 to 1, `key.despill` (`despill`; 1, or 0 for a colour with more red than green and blue) 0 to 1 | the picture as placed is brought to Y'CbCr by the BT.709 matrix at full range without subsampling. With `d = sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / (2 * 255^2))` meaned over the pixel and its eight neighbours, the key's level is `255 * hold((d - tolerance) / softness)` (softness 0: 255 where `d` is above tolerance, else 0): ffmpeg's `chromakey`, the picture first given a border of its own edge pixels, since that filter reads the neighbours of an edge pixel from memory it never wrote. Brightness plays no part, so an unevenly lit screen keys as one. What stays then has the key's colour taken out: for a key with more green than blue, `green - despill * max(0, green - (red + blue) / 2)`, for one with more blue the same of blue (ffmpeg's `despill`); a key with more red than either takes no despill |
 | `lumaKey` | `colour` (#000000: the dark goes; #FFFFFF takes the bright), `key.tolerance` (0.1), `key.softness` (0.1) | with `y` the pixel's Y', `k` the colour's, `b = floor(255 * max(0, k / 255 - tolerance))`, `w = floor(255 * min(1, k / 255 + tolerance))` and `s = floor(255 * softness)`: the level is 0 from `b` to `w`, `(y - w) * 255 // s` above `w` and `255 - (y - b + s) * 255 // s` below `b` within `s` of them, and 255 beyond: ffmpeg's `lumakey` |
+
+**A chroma key's usual tolerance and softness follow from its colour.** The distance the key measures is one in
+the colour plane, where a dark or a pale colour lies near grey: pure green lies 0.42 from grey, the dark blue of a
+drawn night sky 0.16. A fixed tolerance that suits green would take every grey with that sky. So a new key's
+tolerance is 0.36 and its softness 0.24 of how far its colour lies from grey (0.152 and 0.101 for #00FF00), and a
+colour nearer than 0.03 to grey is refused for a chroma key. `colourAt` takes the colour from the shot's own
+picture in place of a guess: `[x, y]`, a point of the frame read off `grabCutFrame` with `grid`, gives the mean of
+the 16 by 16 pixels about it on the shot's middle frame (`[x, y, frame]` on another), in the picture as placed,
+before key, colour settings and looks, and the result names it as `pickedColour`. With it one call keys a
+background out: `setLook(shot, look="chromaKey", colourAt=["100", "100"])`.
 
 **A key becomes part of the layer's alpha**: its level is multiplied in like a mask's (`alpha * level // 255`),
 before the colour settings, so a key composes with masks, opacity, blend modes and transitions, and a keyed shot
@@ -1599,7 +1653,7 @@ source time on every frame of the piece (none for a still), what generates its i
 opacity level on every frame of the piece, and for a resampled shot the ten values of its transform on every
 frame of the piece and its largest scale, and for a masked shot each mask's numbers on every frame of the piece (for a
 matte, what decides the pixels of the matte's shot there), and for a shot with colour settings their four numbers
-on every frame, their curves and the SHA-256 of their table's file; for a transition both its shots so, its kind, what it mixes by on every
+on every frame, their curves and the SHA-256 of their table's file; for a shot with a look the look's numbers on every frame and, where it has grain, the frame of the timeline the piece starts on; for a transition both its shots so, its kind, what it mixes by on every
 frame, its softness and its pattern's content; and frame count, frame rate, frame size, colour description,
 encoding, what is burned in and the font it is
 drawn with, the compiler's version and ffmpeg's version. A piece that is in the cache is not rendered again. An
@@ -1678,6 +1732,108 @@ The shot number is drawn in a font a sixth of the frame's height, the frame and 
 under 16 and 10 pixels. **A preview too small to carry them is refused, with the smallest width that does**: the
 longest shot number and the clock of the stretch's last frame have to lie whole inside the frame. A cut of ten
 minutes on a timeline of 1920 by 1080 previews from 96 wide.
+
+### Outputs
+
+**A timeline rendered without an output is itself**: its own frame, at its own size, as every render and picture
+above. **A named output** (`setOutput`) is the same cut in a frame of another size or shape: vertical for a phone,
+square, a smaller copy, a larger delivery size. An output is data of the timeline: its frame, where its window
+lies on the timeline's frame, how it is encoded and how loud it is; `renderCut` and `previewCut` take its name.
+One call makes one: `setOutput(output="vertical")` is a 1080 by 1920 frame filled from the middle of the
+timeline's.
+
+| Field | When left out | Holds |
+|---|---|---|
+| `shape` with `size`, or `width` and `height` | an output named `wide`, `vertical` or `square` has that shape; `size` 1080 | the frame. `shape` is `wide` (16:9), `vertical` (9:16), `square`, or across:down as whole numbers (`4:5`, `21:9`); `size` is the shorter side in pixels, 720, 1080, 1440 and 2160 being the usual ones, and the longer side is the nearest even number. Width and height are even, 64 to 8192, no larger than 8192 by 4320 either way up |
+| `framing` | `fill` for another shape than the timeline's, `fit` for the same | with the zoom 1: `fit` shows the whole frame, with black bars where the shapes differ; `fill` shows as much as fills the output and crops the rest |
+| `centre` | the middle of the timeline's frame | `[x, y]`, the point of the timeline's frame, in its pixels, in the middle of the output's |
+| `zoom` | 1 | how much larger than `fit` or `fill` the frame is shown, 1/64 to 64 |
+| `scaler` | `bicubic` | how the timeline's frame is brought to its size in the output: `bicubic`, `lanczos`, `spline` or `bilinear` |
+| `quality` or `bitrate` | quality 16 | H.264 by x264 at a constant rate factor (0 to 51, lower is better and larger) or at a bitrate in kilobits a second, one of the two |
+| `preset` | `medium` | x264's: `veryfast`, `faster`, `fast`, `medium`, `slow`, `slower`, `veryslow` |
+| `pixelFormat` | `yuv420p` | `yuv420p`, `yuv422p` or `yuv444p`, 8 bits |
+| `soundBitrate` | 256 | AAC, kilobits a second, 32 to 512 |
+| `loudness`, `truePeak` | the timeline's own target | a loudness target of the output's own, as `setMix` states one; `none` goes back to the timeline's |
+
+**The window.** With `W` by `H` the timeline's frame and `w` by `h` the output's, `fit = min(w / W, h / H)` and
+`fill = max(w / W, h / H)`; `k`, the one the framing names times the zoom, is how many of the output's pixels one
+pixel of the timeline is. Pixel `(X, Y)` of the output shows the timeline's frame at
+
+```
+x = centreX + (X + 1/2 - w / 2) / k        y = centreY + (Y + 1/2 - h / 2) / k
+```
+
+and is black where that lies outside the frame. `centreX`, `centreY` and `zoom` are keyframed values: an output's
+own are `output.<name>.centreX` and so on, set by `setKeyframe` with neither shot nor track, on the timeline's
+frames. **A shot may have a reframe for an output** (`setOutput` with `shot`, then `reframe.<name>.centreX` and so
+on with the shot, on the shot's own frames): three values of its own that stand in the place of the output's on the
+shot's frames, which is how a vertical cut follows its subject shot by shot. Of several shots with a reframe that
+cover a frame the one on the highest track decides. A reframe is part of its shot: it moves, trims and splits with
+it, and goes when the shot or the output goes.
+
+**How an output is made.** Its pieces are the timeline's own, cut again every 96 frames (counted from the
+timeline's first) where its framing moves. Each piece is composited as for the timeline's own render, at the
+timeline's size or, where the output takes fewer pixels of the frame than that, at the smallest size that still
+holds them (a draft, and an output smaller than the timeline, never composite more than they show). That composite
+is brought by ffmpeg's `scale` filter, with the output's scaler and with `accurate_rnd` and `full_chroma_int`, to
+the size it has in the output at the piece's largest zoom, and the output's frame is taken out of it: **on whole
+pixels where the framing stays the same over the piece** (the window's corner rounded to the nearest pixel, by
+`crop` and `pad`), and where it moves by the resampling a transformed shot gets, to a 256th of a pixel, so a slow
+reframing does not step. An output that shows the frame at its own scale (a square crop of a 1080 frame at 1080)
+holds the timeline's very pixels. Every proof of a render holds for an output's: the frames of its layers are
+proven before anything is done to them, its pieces are joined by copy, and every frame of the join is on its tick.
+
+**Encoding.** The picture is H.264 by libx264, the one encoder whose stream the join of pieces is proven for: it
+puts at most two frames out of order with every preset offered, which the join counts on (`ultrafast` and
+`superfast` change that and are not offered). `quality` is x264's constant rate factor; `bitrate` is one pass,
+held piece by piece, so a short piece may be over or under it. The pixel format is 8-bit 4:2:0 unless stated;
+4:2:2 and 4:4:4 are for a further step in another program, since few players take them. **The colour tags follow
+the one colour rule**, by the size of the rendered frame: BT.709 for a frame at least 1280 wide or more than 576
+high, BT.601 for a smaller one, limited range, with the primaries and transfer curve of the same standard. The
+result of `renderCut` states all of it under `encoding`. A draft (`previewCut`) of an output is encoded as every
+draft is.
+
+ffmpeg here could also write H.265 (libx265), AV1 (libsvtav1, libaom-av1, librav1e), VP9 (libvpx-vp9), ProRes
+(prores_ks), DNxHD, FFV1 and others, could encode through the graphics card (h264_nvenc and its kin), and x264
+itself takes 10-bit formats. None of these is offered: the proofs of the join (decoding order, frame times, the
+reorder depth) were made for libx264's 8-bit streams, a stream of another encoder would need them made again, and
+everything upstream of the encoder is 8 bits, so a 10-bit file would hold no more than an 8-bit one. A master for
+another program is the 4:4:4 output at a low `quality`.
+
+**Sound.** An output's sound is the timeline's mix, encoded as AAC by ffmpeg's own encoder at `soundBitrate` and
+brought to the output's loudness target where it states one, else to the timeline's: one gain for the whole cut,
+measured as `setMix` describes. Outputs that state the same of the sound share one encoded file in the cache.
+ffmpeg here also has Opus, MP3, AC-3, FLAC and uncompressed sound; AAC in an MP4 is what every player and site
+takes, and it is the one offered.
+
+**Enlarging.** An output that shows the frame larger than it is (a 1080 by 1920 vertical filled from a 1920 by
+1080 timeline shows 608 of its columns at 1.78 times their size; a 2160 output of a 1080 timeline at twice) is an
+enlargement by the scaler: `bicubic` weighs the sixteen pixels around each place, `lanczos` more of them, sharper
+and with some ringing along hard edges, `spline` between the two, `bilinear` four and softest. **None of them adds
+detail**: the enlarged picture holds what the timeline's frame held, softer. ffmpeg's scaler also has `area`,
+`gauss`, `sinc`, `neighbor` and others, and this build has `zscale`, `libplacebo` (on the graphics card) and the
+pixel-art enlargers `xbr`, `hqx` and `super2xsai`; it has no learned upscaler (no `sr`, no `dnn_processing`), and
+none is used here. Where the size matters, the timeline itself is made at the delivery size, so that sources are
+scaled once and titles, masks and looks are drawn at full size.
+
+**The cache keeps outputs apart.** A piece's key holds the output's frame, the render's size, the scaler and the
+framing of every frame of the piece, beside everything that decides the composite, and its encoding; the sound's
+key holds its bitrate and loudness target. So rendering one output never renders another's pieces again, an edit
+of one output's framing renders that output's pieces alone, and `pruneCache` keeps what every output of every
+timeline is joined from. Renders go to `renders/<timeline>/outputs/<output>/`.
+
+`outputPicture` is the picture to judge by: one frame of the timeline with every output's window drawn on it,
+each in a colour of its own, and beside it that frame of each output at the same height, labelled with its size,
+its framing and zoom there, the shot whose reframe decides, and the share of the frame it shows. What a vertical
+cut loses lies outside its rectangle. Its result gives each window in pixels of the timeline's frame, whether it
+reaches beyond the frame (black in the output), and how many of the output's pixels one of the frame's is: above
+1, an enlargement.
+
+What outputs do not do: an output is one window, with no second layout of the layers (a title placed for the wide
+frame may fall outside a vertical one; titles for a vertical cut belong on a timeline of that shape, or inside the
+window); a window does not turn; a framing that stays is placed on whole pixels, so where a moving framing comes to
+rest the picture may settle by up to half a pixel; grain and a vignette are those of the timeline's frame, cropped
+with it.
 
 ### The render cache
 
@@ -1865,7 +2021,8 @@ in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their 
 and lyric lines as pixels (in Consolas, whose every character is as wide as every other, so a title's box is known
 to the pixel), `testCutSound.py` for the mix as samples (sources whose every sample is known, found on their exact
 samples of the mix), `testCutLooks.py` for looks and keys as levels against their stated rules, the seeded
-grain and the shake's keyframes,
+grain and the shake's keyframes, `testCutOutputs.py` for outputs as pixels and files (windows, reframes, keys of the
+cache, encodings), `testProjectUpgrade.py` for a project of an earlier format,
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,

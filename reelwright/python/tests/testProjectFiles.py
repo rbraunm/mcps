@@ -349,7 +349,7 @@ class ProjectMarkerTests(unittest.TestCase):
   def testCreatingMakesTheFolderAndItsMarker(self):
     self.assertEqual(projectFiles.createProject(self.folder), self.folder)
     with open(os.path.join(self.folder, "reelwright.json"), encoding="utf-8") as marker:
-      self.assertEqual(json.load(marker), {"format": 1})
+      self.assertEqual(json.load(marker), {"format": 2})
     self.assertEqual(projectFiles.checkedProjectFolder(self.folder), self.folder)
 
   def testAnExistingFolderBecomesAProjectAndKeepsWhatItHolds(self):
@@ -377,9 +377,10 @@ class ProjectMarkerTests(unittest.TestCase):
     projectFiles.createProject(self.folder)
     markerPath = os.path.join(self.folder, "reelwright.json")
     with open(markerPath, "w", encoding="utf-8") as marker:
-      json.dump({"format": 2}, marker)
+      json.dump({"format": 3}, marker)
     self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{self.folder} is a "
-      "reelwright project of format 2; this server works on format 1")
+      "reelwright project of format 3, written by a later reelwright than this server, which works on format 2; it is "
+      "left as it is")
     with open(markerPath, "w", encoding="utf-8") as marker:
       json.dump({"version": 1}, marker)
     self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{markerPath} is not valid: "

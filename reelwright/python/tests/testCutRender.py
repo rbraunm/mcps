@@ -89,7 +89,8 @@ class FrameRuleTests(CutTestCase):
     result = self.render()
     self.assertEqual(identitiesOfVideo(result["file"]), expected)
     self.assertEqual(result, {"file": os.path.join(self.project, "renders", "main", "cut.mp4"), "firstFrame": 0,
-      "lastFrame": 108, "frames": 109, "seconds": "109/30", "width": 192, "height": 108, "pieces": 11,
+      "lastFrame": 108, "frames": 109, "encoding": {"picture": "libx264 preset medium crf 16", "pixelFormat": "yuv420p",
+      "colour": "smpte170m tv"}, "seconds": "109/30", "width": 192, "height": 108, "pieces": 11,
       "piecesRendered": 11, "piecesFromCache": 0, "groups": 0, "groupsJoined": 0,
       "cacheFilesThatFailedTheirProof": 0, "hasSound": False,
       "shots": [1, 9, 2, 3, 4, 5, 6, 7, 8], "framesWithoutAShot": 5})

@@ -120,13 +120,13 @@ class ServerProcessTests(ServerTestCase):
         "checkTimeline", "colourPicture", "compareSourceFrames", "copyTimeline", "createProject", "createTimeline",
         "cutContactSheet", "cutFrameStrip", "cutLayerSheet", "cutPointSheet", "cutPointStrip", "freezeFrame",
         "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource",
-        "lookPicture", "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "mixPicture", "moveShot", "moveTrack", "nestedStrip", "patchShot", "placeLyrics", "placeShot",
+        "lookPicture", "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "mixPicture", "moveShot", "moveTrack", "nestedStrip", "outputPicture", "patchShot", "placeLyrics", "placeShot",
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
         "removeTrack", "renderCut", "reverseShot", "setActiveTake", "setBlendMode", "setColour", "setInBetweens", "setKeyframe", "setLook", "setMask",
-        "setMediaRoot", "setMix", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
+        "setMediaRoot", "setMix", "setOutput", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
         "setSourceSync", "setTitle", "setTransition", "shakeShot", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
         "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "titleStrip", "trackSongRange", "transitionStrip",
-        "trimShot"])
+        "trimShot", "upgradeProject"])
       self.assertEqual(found.structured_content, {"result": [{"name": "run", "kind": "video",
         "file": {"root": "project", "path": "media/ntsc.mp4"}, "duration": "3.003", "hasAudio": False,
         "isAnalysed": False, "description": "Running by the River", "tags": ["exterior"],
@@ -293,7 +293,7 @@ class ServerProcessTests(ServerTestCase):
       self.assertEqual((json.loads(created.content[0].text), listed.structured_content),
         ({"projectFolder": folder, "marker": "reelwright.json"}, {"result": []}))
       with open(os.path.join(folder, "reelwright.json"), encoding="utf-8") as marker:
-        self.assertEqual(json.load(marker), {"format": 1})
+        self.assertEqual(json.load(marker), {"format": 2})
       self.assertEqual((again.is_error, again.content[0].text), (True, "Error executing tool createProject: "
         f"{folder} is already a reelwright project"))
 

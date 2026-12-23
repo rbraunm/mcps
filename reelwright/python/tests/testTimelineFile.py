@@ -75,7 +75,8 @@ class CreateTests(TimelineFileTestCase):
         "soundTracks": [],
         "songGain": "0",
         "ducking": null,
-        "loudness": null
+        "loudness": null,
+        "outputs": []
       }
       """))
     self.assertEqual(timelinePath(self.project, "main"), self.path)

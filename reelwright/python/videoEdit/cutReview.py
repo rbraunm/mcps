@@ -10,7 +10,7 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import cutRender, cutSound, keyframes, shotTitles, sourceColour, sourceFrames, sourceProbe
+from videoEdit import cutOutputs, cutRender, cutSound, keyframes, shotTitles, sourceColour, sourceFrames, sourceProbe
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Change, cutsAmong, opaque, shownStretches, transformValues, wipeSteps
 from videoEdit.cutRender import CutRenderer, Graph, Profile, literal, renderSize
@@ -18,6 +18,8 @@ from videoEdit.exactTime import formatMilliseconds, formatTime
 from videoEdit.mediaTools import ownRender, provenFrames
 from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, makingDerived, removeHalfMade,
   rendersFolderName, reviewFolder, unfinished)
+
+outputsFolderName = "outputs"
 from videoEdit.sourceFrames import Clip, Tile, inRows, maximumTiles, requireGrid, requireTileCount, writePicture
 from videoEdit.timelineEdits import describedMask, nested, owner
 from videoEdit.timelineModel import loadTimeline, titleValues
@@ -53,15 +55,15 @@ def frameLabel(timeline, frame):
   return f"f{frame} {formatMilliseconds(timeline.timeOf(frame))}s"
 
 
-def cutTiles(renderer, frames, tileWidth, folder, notes=None):
-  """(tiles showing frames of the cut, the shots each shows from the bottom layer up). The pieces that hold the
-  frames are rendered or taken from the cache and joined into one file in folder, and the tiles are frames of that
-  file. Each is labelled with its layers (a transition as 3>4) and its frame, and with its note where notes are
-  given."""
+def cutTiles(renderer, frames, tileWidth, folder, notes=None, output=None):
+  """(tiles showing frames of the cut, or of one of its outputs, named; the shots each shows from the bottom layer
+  up). The pieces that hold the frames are rendered or taken from the cache and joined into one file in folder,
+  and the tiles are frames of that file. Each is labelled with its layers (a transition as 3>4) and its frame, and
+  with its note where notes are given."""
   timeline = renderer.timeline
-  profile = Profile(tileWidth, False, "draft" if tileWidth is not None else "final", False)
+  profile = Profile(tileWidth, False, "draft" if tileWidth is not None else "final", False, output)
   size = renderSize(timeline, profile)
-  pieces = renderer.stretchPieces(0, timeline.length)
+  pieces = renderer.stretchPieces(0, timeline.length, output)
   firsts = [piece.first for piece in pieces]
   holding = [pieces[bisect.bisect_right(firsts, frame) - 1] for frame in frames]
   rendered, _, _ = renderer.rendered(sorted(set(holding), key=lambda piece: piece.first), profile)
@@ -724,7 +726,8 @@ def mixPicture(context, name, first, end, width):
     song = renderer.checkedSong(False)
     songPath = None if song is None else song[1]
     mixed = mix.mixed(first, end, songPath)
-    normalising = None if timeline.loudness is None else renderer.measuredMix(songPath, False)["normalising"]
+    normalising = None if timeline.loudness is None else renderer.measuredMix(songPath, False,
+      timeline.loudness)["normalising"]
     final = mixed.total * 10 ** ((normalising["gain"] if normalising else 0.0) / 20)
     integrated, truePeak = mix.loudnessOf(final)
     count = len(final)
@@ -796,36 +799,107 @@ def mixPicture(context, name, first, end, width):
       "integratedLoudness": integrated, "truePeak": truePeak, "normalising": normalising}}
 
 
-def renderFile(projectFolder, name, isPreview, stretchOfCut):
-  """Where a render goes: a folder of its timeline's name, and in it a file named by what it is (the cut or a
-  preview) and, for a stretch, the stretch's first and last frame. No two renders share a file: a timeline's name
-  is its own folder, and the names inside are made of fixed words and numbers."""
+def renderFile(projectFolder, name, isPreview, stretchOfCut, output=None):
+  """Where a render goes: a folder of its timeline's name, for an output a folder of the output's name inside
+  that under outputs, and in it a file named by what it is (the cut or a preview) and, for a stretch, the
+  stretch's first and last frame. No two renders share a file: a timeline's and an output's name are each their
+  own folder, and the names inside are made of fixed words and numbers."""
   kind = "preview" if isPreview else "cut"
   fileName = f"{kind}.mp4" if stretchOfCut is None else f"{kind}.{stretchOfCut[0]}-{stretchOfCut[1] - 1}.mp4"
-  return os.path.join(derivedFolder(projectFolder, rendersFolderName, name), fileName)
+  return os.path.join(derivedFolder(projectFolder, rendersFolderName, name, *(() if output is None
+    else (outputsFolderName, output))), fileName)
 
 
-def renderCut(context, name, first, end, previewWidth):
-  """Renders a stretch of the cut to a file in the project's renders folder: the final picture with every source
-  checked by its whole content, or with previewWidth a small draft with shot numbers and timecode burned in.
-  Everything the render needs (every source, the song, room for the burn-in) is checked before a piece is made."""
+def renderCut(context, name, first, end, previewWidth, output=None):
+  """Renders a stretch of the cut to a file in the project's renders folder, as the timeline itself or as one of
+  its outputs, named: the final picture with every source checked by its whole content, or with previewWidth a
+  small draft with shot numbers and timecode burned in. Everything the render needs (every source, the song, room
+  for the burn-in) is checked before a piece is made."""
   timeline = loadTimeline(context.folder, name)
   first, end = stretch(timeline, first, end)
   renderer = CutRenderer(context, timeline)
   isPreview = previewWidth is not None
-  profile = Profile(previewWidth, True, "draft", False) if isPreview else Profile(None, False, "final", True)
+  stated = None if output is None else timeline.output(output)
+  profile = Profile(previewWidth, True, "draft", False, output) if isPreview else Profile(None, False, "final", True, output)
   size = renderSize(timeline, profile)
-  pieces = renderer.stretchPieces(first, end)
+  pieces = renderer.stretchPieces(first, end, output)
   if profile.burnIn:
     cutRender.requireBurnInFits(timeline, profile, pieces)
-  output = renderFile(context.folder, name, isPreview, None if (first, end) == (0, timeline.length) else (first, end))
+  target = renderFile(context.folder, name, isPreview, None if (first, end) == (0, timeline.length) else (first, end),
+    output)
   with makingDerived(context.folder):
-    done = renderer.cut(pieces, profile, output)
-  return {"file": output, "firstFrame": first, "lastFrame": end - 1, "frames": end - first,
+    done = renderer.cut(pieces, profile, target)
+  encoding, pixelFormat = renderer.encodingOf(profile)
+  loudness, said = renderer.loudnessOf(output), lambda arguments: " ".join(part.lstrip("-") for part in arguments[1:])
+  return {"file": target, **({} if stated is None else {"output": output}), "firstFrame": first, "lastFrame": end - 1,
+    "frames": end - first, "encoding": {"picture": said(encoding), "pixelFormat": pixelFormat,
+      "colour": " ".join(sourceColour.outputColour(*size)), **({"sound": said(renderer.soundEncoding(output)),
+      "loudness": None if loudness is None else loudness.model_dump(mode="json")} if done["hasSound"] else {})},
     "seconds": formatTime(timeline.timeOf(end - first)), "width": size[0], "height": size[1], "pieces": len(pieces),
     "piecesFromCache": len(pieces) - done["piecesRendered"], **done,
     "shots": list(dict.fromkeys(shot for piece in pieces for shot in piece.shots)),
     "framesWithoutAShot": sum(piece.frames for piece in pieces if not piece.layers)}
+
+
+outputColours = ("0xFFDC00", "0x00E5FF", "0xFF4FD8", "0x5CFF5C", "0xFF8A1E", "0xFFFFFF")
+outputColourNames = ("yellow", "cyan", "pink", "green", "orange", "white")
+
+
+def outputPicture(context, name, time, frame, tileHeight, outputs):
+  """One frame of a timeline as each of its outputs shows it, in a row: first the timeline's own frame with the
+  window of every output drawn on it, each in a colour of its own, and then that frame of each output, all at one
+  height. What an output crops away lies outside its rectangle; a window that reaches beyond the frame is drawn
+  where it lies inside, and the output is black beyond."""
+  timeline = loadTimeline(context.folder, name)
+  found = cutFrame(timeline, time, frame)
+  if not timeline.outputs:
+    raise ProjectError(f"the timeline {name} has no outputs to show beside itself; setOutput makes one")
+  shown = [timeline.output(output) for output in (outputs if outputs is not None else
+    [output.name for output in timeline.outputs])]
+  if not 1 <= len(shown) <= len(outputColours) or len({output.name for output in shown}) != len(shown):
+    raise ProjectError(f"a picture shows 1 to {len(outputColours)} outputs beside the timeline's frame, each once, got "
+      f"{len(shown)}")
+  if not 64 <= tileHeight <= 2160 or tileHeight % 2:
+    raise ProjectError(f"a tile's height is an even number from 64 to 2160, got {tileHeight}")
+  widthAt = lambda size: max(cutRender.smallestRenderWidth, 2 * round(Fraction(size[0] * tileHeight, 2 * size[1])))
+  own = min(timeline.width, widthAt((timeline.width, timeline.height)))
+  ownSize = renderSize(timeline, Profile(own, False, "draft", False))
+  framings = [cutOutputs.framingOver(timeline, output, found, found + 1)[0] for output in shown]
+  facts = [cutOutputs.shown(timeline, output, framing) for output, framing in zip(shown, framings)]
+  boxes = []
+  for colour, fact in zip(outputColours, facts):
+    left, top, width, height = fact["window"]
+    edges = [min(ownSize[0] - 1, max(0, round(left * ownSize[0] / timeline.width))),
+      min(ownSize[1] - 1, max(0, round(top * ownSize[1] / timeline.height))),
+      min(ownSize[0], max(1, round((left + width) * ownSize[0] / timeline.width))),
+      min(ownSize[1], max(1, round((top + height) * ownSize[1] / timeline.height)))]
+    boxes.append((edges[0], edges[1], max(2, edges[2] - edges[0]), max(2, edges[3] - edges[1]), colour))
+  picture = os.path.join(reviewFolder(context.folder, "cut", name),
+    f"outputs{found:06d}h{tileHeight}-{'-'.join(output.name for output in shown)}"[:150] + ".png")
+  with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
+    renderer = CutRenderer(context, timeline)
+    (whole,), (shots,) = cutTiles(renderer, [found], own, folder)
+    tiles = [Tile(whole.clip, whole.index, whole.size, (f"the timeline {timeline.width}x{timeline.height}",
+      frameLabel(timeline, found), *(f"{colourName} {output.name}" for colourName, output in zip(outputColourNames, shown))),
+      None, tuple(boxes))]
+    widths = []
+    for output, colourName, fact, framing in zip(shown, outputColourNames, facts, framings):
+      widths.append(min(output.width, widthAt((output.width, output.height))))
+      holder = os.path.join(folder, output.name)
+      os.makedirs(holder)
+      (tile,), _ = cutTiles(renderer, [found], widths[-1], holder, None, output.name)
+      tiles.append(Tile(tile.clip, tile.index, tile.size, (f"{output.name} {output.width}x{output.height} ({colourName})",
+        f"{output.framing} zoom {float(framing[2]):.3g}"
+        + ("" if fact["byShot"] is None else f" by shot {fact['byShot']}"),
+        f"shows {100 * fact['shareOfTheFrameShown']:.0f} percent of the frame")))
+    cells = inRows(len(tiles), len(tiles))
+    cellWidth, cellHeight = writePicture(context.tools, tiles, cells, picture)
+  return {"file": picture, "frame": found, "time": formatTime(timeline.timeOf(found)), "shots": shots,
+    "width": len(tiles) * cellWidth, "height": cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
+    "timeline": {"column": 0, "width": timeline.width, "height": timeline.height},
+    "outputs": [{"column": place, "output": output.name, "width": output.width, "height": output.height,
+      "framing": output.framing, "colour": colourName, "tile": [width, tile.size[1]], **fact}
+      for place, (output, colourName, fact, width, tile) in enumerate(zip(shown, outputColourNames, facts, widths, tiles[1:]), 1)]}
 
 
 def pruneCache(context):

@@ -323,7 +323,7 @@ class MeasureTests(SoundTestCase):
     for target, limit in ((-14, -1), (-5, -10)):
       self.edit(lambda cut: edits.setMix(cut, None, None, None, None, None, Fraction(target), Fraction(limit)))
       renderer = CutRenderer(self.context(), loadTimeline(self.project, self.name))
-      measured = renderer.measuredMix(None, False)
+      measured = renderer.measuredMix(None, False, renderer.timeline.loudness)
       found[target] = measured["normalising"]
       self.assertEqual((round(measured["integratedLoudness"], 1), round(measured["truePeak"], 1)), (-20.0, -20.0))
     self.assertEqual(([round(found[target]["gain"], 1) for target in (-14, -5)],

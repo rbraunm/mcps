@@ -90,6 +90,8 @@ def setUpModule():
   edit(project, lambda cut: edits.setMask(cut, 3, None, edits.newMask("ellipse", "add", False, None, Fraction(4),
     [Fraction(96), Fraction(54)], [Fraction(120), Fraction(80)], None, None, None, None, None)))
   edit(project, lambda cut: edits.setLook(cut, 3, None, "vignette", {}, False))
+  edit(project, lambda cut: edits.setOutput(cut, "square", None, None, 108, 108, {}, None, None))
+  edit(project, lambda cut: edits.setReframe(cut, 3, "square", [Fraction(96), Fraction(54)], None))
   edit(project, lambda cut: edits.addTrack(edits.addTrack(cut, "T1"), "A1", "sound"))
   edit(project, lambda cut: edits.placeTitle(cut, "T1", 70, 10, edits.titleWith(cut, "A title", None,
     {"size": Fraction(16)}), 2, 2))
@@ -110,6 +112,7 @@ def calls(project, spare):
     "listMediaRoots": [{}],
     "setMediaRoot": [{"name": "extra", "folder": spare}],
     "createProject": [{"projectFolder": os.path.join(spare, "another")}],
+    "upgradeProject": [{"projectFolder": os.path.join(spare, "former")}],
     "logSource": [{"file": media("plain.mp4"), "name": "again", "replace": False, "videoStream": 0, "audioStream": 1},
       {"file": media("ramp.png"), "name": "ramp", "replace": True}],
     "annotateSource": [{"name": "plain", "description": "a walk", "tags": ["exterior"],
@@ -143,7 +146,8 @@ def calls(project, spare):
     "setKeyframe": [{**curve, "frame": 4, "level": "0.5", "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"],
       "timeline": "main"}, {"value": "opacity", "track": "V2", "frame": 4, "level": "0.5"}, {**curve, "level": "0.5"},
       {"value": "opacity", "track": "V2", "level": "0.5"},
-      {"value": "songGain", "frame": 4, "level": "-3"}, {"value": "gain", "shot": 7, "level": "-3"}],
+      {"value": "songGain", "frame": 4, "level": "-3"}, {"value": "gain", "shot": 7, "level": "-3"},
+      {"value": "output.square.zoom", "frame": 4, "level": "1.2"}, {"value": "reframe.square.centreX", "shot": 3, "level": "60"}],
     "removeKeyframe": [{**curve, "frame": 9, "timeline": "main"}],
     "animateFraming": [{"shot": 3, "fromFraming": ["0", "0", "192"], "toFraming": ["48", "27", "96"], "firstFrame": 0,
       "lastFrame": 9, "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"], "timeline": "main"}],
@@ -172,9 +176,14 @@ def calls(project, spare):
     "setLook": [{"shot": 3, "look": "glow", "amount": "0.8", "threshold": "0.5", "radius": "4", "blend": "add",
       "timeline": "main"}, {"track": "V2", "look": "grain", "amount": "3", "size": "2", "seed": 5},
       {"shot": 3, "look": "vignette", "softness": "0.5"}, {"shot": 3, "look": "chromaKey", "colour": "#00FF00",
-      "tolerance": "0.2", "softness": "0.1", "despill": "0.5"}, {"shot": 3, "look": "blur", "off": True}],
+      "tolerance": "0.2", "softness": "0.1", "despill": "0.5"}, {"shot": 3, "look": "chromaKey", "colourAt": ["96", "54", "8"]},
+      {"shot": 3, "look": "blur", "off": True}],
     "shakeShot": [{"shot": 3, "amount": "4", "rotation": "0.5", "period": 3, "seed": 2, "firstFrame": 1, "lastFrame": 8,
       "cover": False, "timeline": "main"}, {"shot": 3}],
+    "setOutput": [{"output": "tall", "shape": "vertical", "size": 108, "framing": "fit", "centre": ["96", "54"],
+      "zoom": "1.5", "scaler": "lanczos", "quality": "20", "preset": "fast", "pixelFormat": "yuv422p", "soundBitrate": 128,
+      "loudness": "-16", "truePeak": "-2", "timeline": "main"}, {"output": "small", "width": 128, "height": 72, "bitrate": 500},
+      {"output": "square", "shot": 3, "centre": ["50", "54"], "zoom": "1.2"}, {"output": "square", "remove": True}],
     "matchColour": [{"shot": 2, "toShot": 1, "method": "quantiles", "frames": 2, "region": ["0", "0", "96", "54"],
       "toRegion": ["0", "0", "96", "54"], "timeline": "main"}, {"shot": 2, "toShot": 1, "frame": 25, "toFrame": 5}],
     "readValueCurve": [{**curve, "firstFrame": 0, "lastFrame": 9, "timeline": "main"},
@@ -220,6 +229,8 @@ def calls(project, spare):
     "colourPicture": [{"shot": 2, "frame": 25, "tileWidth": 96, "scopes": "waveform", "timeline": "main"},
       {"shot": 2, "time": "1", "tileWidth": 96}],
     "lookPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "timeline": "main"}, {"shot": 3, "time": "0.2", "tileWidth": 96}],
+    "outputPicture": [{"frame": 8, "tileHeight": 64, "outputs": ["square"], "timeline": "main"},
+      {"time": "0.2", "tileHeight": 64}],
     "mixPicture": [{"firstFrame": 0, "lastFrame": 30, "width": 400, "timeline": "main"}],
     "titleStrip": [{"shot": 6, "frames": 2, "tileWidth": 96, "timeline": "main"}],
     "shotMotionStrip": [{"shot": 3, "frames": 2, "tileWidth": 96, "timeline": "main"}],
@@ -227,14 +238,15 @@ def calls(project, spare):
     "matchCutPicture": [{"shot": 2, "fromShot": 3, "tileWidth": 96, "timeline": "main"}],
     "nestedStrip": [{"shot": 5, "frames": 2, "tileWidth": 96, "timeline": "main"}],
     "shotTimeStrip": [{"shot": 1, "frames": 2, "tileWidth": 96, "timeline": "main"}],
-    "previewCut": [{"firstFrame": 0, "lastFrame": 9, "width": 192, "timeline": "main"}],
-    "renderCut": [{"firstFrame": 0, "lastFrame": 9, "timeline": "main"}],
+    "previewCut": [{"firstFrame": 0, "lastFrame": 9, "width": 192, "timeline": "main"},
+      {"firstFrame": 5, "lastFrame": 9, "width": 108, "output": "square"}],
+    "renderCut": [{"firstFrame": 0, "lastFrame": 9, "timeline": "main"}, {"firstFrame": 5, "lastFrame": 9, "output": "square"}],
     "pruneCache": [{}]}
 
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "animateFraming", "setMask", "patchShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setLook", "shakeShot", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "setMask", "patchShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setLook", "shakeShot", "setOutput", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")
 
@@ -276,7 +288,10 @@ class ToolSurfaceTests(ServerTestCase):
       else:
         shutil.copyfile(made, kept)
     shutil.rmtree(self.spare, ignore_errors=True)
-    os.makedirs(self.spare)
+    # A project of the format before this one, for the upgrade to work on.
+    os.makedirs(os.path.join(self.spare, "former"))
+    with open(os.path.join(self.spare, "former", "reelwright.json"), "w", encoding="utf-8") as marker:
+      json.dump({"format": 1}, marker)
     with open(self.rootsFile, "w", encoding="utf-8") as rootsFile:
       json.dump({}, rootsFile)
 

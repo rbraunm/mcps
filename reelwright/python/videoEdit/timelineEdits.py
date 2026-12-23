@@ -13,14 +13,14 @@ import hashlib
 import math
 from fractions import Fraction
 
-from videoEdit import keyframes, shotLooks, shotTime
+from videoEdit import cutOutputs, keyframes, shotLooks, shotTime
 from videoEdit.blendModes import normal
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import (Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Sound, Take,
-  Title, TitleFont, Track, Transition, Vignette, colourValues, curveNames, identityTransform, largestOffset, lookParts,
-  maskShapes,
+from videoEdit.timelineModel import (Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Reframe, Sound,
+  Take, Title, TitleFont, Track, Transition, Vignette, colourValues, curveNames, framingValues, identityTransform,
+  largestOffset, lookParts, maskShapes,
   neutralColour, neutralLook, plainSound, shotValues, trackKinds, straightCurve, titleColours, titleValues,
   transitionReach, wipeKinds)
 
@@ -166,7 +166,8 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
   track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, inBetweens="none", takes=[take],
     active=take.name, opacity=Fraction(1), blend=None, transform=identityTransform(), transition=None, masks=[],
-    colour=neutralColour(), look=neutralLook(), sound=plainSound() if timeline.isSoundTrack(track) else None))
+    colour=neutralColour(), look=neutralLook(), sound=plainSound() if timeline.isSoundTrack(track) else None,
+    reframes=[]))
   sortTrack(track)
   return timeline
 
@@ -419,8 +420,8 @@ def setSongStart(timeline, frame):
 def owner(timeline, shot, trackName, name=None):
   """(the shot or the track that a tool names, what to call it): exactly one of the two is named; or the timeline
   itself, for the one value it has of its own, the song's gain, which goes with neither."""
-  if name == "songGain" and shot is None and trackName is None:
-    return timeline, "the song"
+  if shot is None and trackName is None and (name == "songGain" or (isinstance(name, str) and name.startswith("output."))):
+    return timeline, "the song" if name == "songGain" else "the timeline"
   if (shot is None) == (trackName is None):
     raise ProjectError("give exactly one of shot and track")
   return (timeline.located(shot)[1], f"shot {shot}") if trackName is None else (timeline.track(trackName),
@@ -680,7 +681,7 @@ def setLook(timeline, shot, trackName, kind, given, off):
     raise ProjectError(f"the look {kind} takes {list(lookFields[kind])}, got {unknown}")
   if off and given:
     raise ProjectError(f"off takes the look {kind} off and goes with no numbers, got {sorted(given)}")
-  usual = shotLooks.usual(kind, timeline)
+  usual = shotLooks.usual(kind, timeline, given.get("colour"))
 
   def part(model, held, fields):
     if held is None:
@@ -756,6 +757,90 @@ def shakeShot(timeline, shot, amount, rotation, period, seed, firstFrame, lastFr
     entry.setValue("scale", [key.model_copy(update={"value": key.value * factor}) for key in scale]
       if keyframes.isKeyed(scale) else scale * factor)
   return timeline
+
+
+def setOutput(timeline, name, shape, size, width, height, given, loudness, truePeak):
+  """Makes an output of a timeline or changes one. A new output needs its frame: a shape (cutOutputs.sizeOf) with
+  its shorter side, size, which is cutOutputs.usualSide where it is None; or a width and a height; or a name that
+  is itself a shape. It is then as cutOutputs.usual makes it. given is {field: value} of what is stated, each in
+  place of what the output held, a framing value among them becoming that number on every frame; a quality takes
+  a bitrate off and a bitrate a quality. loudness is a target in LUFS, False for the timeline's own target, or
+  None to leave it, and truePeak its limit, -1 where a new target states none."""
+  held = next((output for output in timeline.outputs if output.name == name), None)
+  frame = None
+  if width is not None or height is not None:
+    if width is None or height is None or shape is not None or size is not None:
+      raise ProjectError("an output's frame is given by shape, with size, or by width and height together")
+    frame = (width, height)
+  elif shape is not None or size is not None or (held is None and name in cutOutputs.shapes):
+    if shape is None and (held is not None or name not in cutOutputs.shapes):
+      raise ProjectError("size is the shorter side of a shape: give shape with it")
+    frame = cutOutputs.sizeOf(name if shape is None else shape, cutOutputs.usualSide if size is None else size)
+  if held is None:
+    if frame is None:
+      raise ProjectError(f"the timeline has no output named {name!r:.120}; a new one needs its frame: shape (one of "
+        f"{list(cutOutputs.shapes)} or across:down), or width and height; it has {[output.name for output in timeline.outputs]}")
+    held = cutOutputs.usual(timeline, name, *frame)
+    timeline.outputs.append(held)
+  elif frame is not None:
+    held.width, held.height = frame
+  if "quality" in given and "bitrate" in given:
+    raise ProjectError("an output's picture is encoded at a quality or at a bitrate, one of the two")
+  for field, value in given.items():
+    setattr(held, field, value)
+  if "quality" in given:
+    held.bitrate = None
+  if "bitrate" in given:
+    held.quality = None
+  if loudness is False:
+    if truePeak is not None:
+      raise ProjectError("without a loudness target of its own an output has no true peak limit of its own")
+    held.loudness = None
+  elif loudness is not None or truePeak is not None:
+    if loudness is None and held.loudness is None:
+      raise ProjectError(f"the output {name} has no loudness target of its own yet; loudness gives one")
+    held.loudness = Loudness(target=held.loudness.target if loudness is None else loudness,
+      truePeak=(held.loudness.truePeak if held.loudness else Fraction(-1)) if truePeak is None else truePeak)
+  return timeline
+
+
+def removeOutput(timeline, name):
+  """Takes an output off a timeline, and with it every shot's reframe for it."""
+  timeline.outputs.remove(timeline.output(name))
+  for entry in timeline.allEntries:
+    entry.reframes = [reframe for reframe in entry.reframes if reframe.output != name]
+  return timeline
+
+
+def setReframe(timeline, shot, name, centre, zoom):
+  """Gives a shot a reframe for an output, or changes the one it has: centre (x, y) and zoom each become that
+  number on every frame where they are given; a new reframe starts from the middle of the timeline's frame and
+  the zoom 1. With neither, the shot's reframe is taken off."""
+  track, entry = timeline.located(shot)
+  timeline.output(name)
+  if timeline.isSoundTrack(track):
+    raise ProjectError(f"shot {shot} lies on the sound track {track.name}: it shows nothing to reframe")
+  held = entry.reframe(name)
+  if centre is None and zoom is None:
+    if held is None:
+      raise ProjectError(f"shot {shot} has no reframe for the output {name} to take off")
+    entry.reframes.remove(held)
+    return timeline
+  if centre is not None and len(centre) != 2:
+    raise ProjectError(f"a framing's centre is the two numbers x and y of a point of the timeline's frame, got "
+      f"{len(centre)}")
+  if held is None:
+    held = Reframe(output=name, centreX=Fraction(timeline.width, 2), centreY=Fraction(timeline.height, 2), zoom=Fraction(1))
+    entry.reframes.append(held)
+  if centre is not None:
+    held.centreX, held.centreY = centre
+  if zoom is not None:
+    held.zoom = zoom
+  return timeline
+
+
+def describedReframe(reframe):
+  return {"output": reframe.output, **{name: keyframes.described(getattr(reframe, name)) for name in framingValues}}
 
 
 def describedLook(look):
@@ -970,7 +1055,8 @@ def described(track, entry):
     **({} if isNeutral(entry.colour) else {"colour": describedColour(entry.colour)}),
     **({} if entry.look == neutralLook() else {"look": describedLook(entry.look)}),
     **({"title": describedTitle(take.title)} if take.isTitle else {}),
-    **({} if entry.sound is None else {"sound": describedSound(entry.sound)})}
+    **({} if entry.sound is None else {"sound": describedSound(entry.sound)}),
+    **({"reframes": [describedReframe(reframe) for reframe in entry.reframes]} if entry.reframes else {})}
 
 
 def describedMask(mask):
@@ -1008,7 +1094,9 @@ def changesBetween(before, after):
     ("tracks", [describedTrack(track) for track in before.tracks], [describedTrack(track) for track in after.tracks]),
     ("soundTracks", [describedTrack(track) for track in before.soundTracks],
       [describedTrack(track) for track in after.soundTracks]),
-    ("songStart", before.songStart, after.songStart), ("mix", describedMix(before), describedMix(after))) if was != now}
+    ("songStart", before.songStart, after.songStart), ("mix", describedMix(before), describedMix(after)),
+    ("outputs", [cutOutputs.described(output) for output in before.outputs],
+      [cutOutputs.described(output) for output in after.outputs])) if was != now}
   return {"added": [{"shot": shot, **later[shot]} for shot in sorted(set(later) - set(earlier))],
     "removed": [{"shot": shot, **earlier[shot]} for shot in sorted(set(earlier) - set(later))], "changed": changed,
     **settings}

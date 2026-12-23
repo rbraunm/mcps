@@ -135,8 +135,8 @@ class RuleTests(LookTestCase):
     """The grain the rule gives a frame of the timeline, [row][column], in levels."""
     raw = numpy.random.PCG64(numpy.random.SeedSequence([seed, frame])).random_raw(4 * side * side)
     total = sum(((raw >> numpy.uint64(16 * part)) & numpy.uint64(65535)).astype(numpy.int64) for part in range(4))
-    field = (total - 2 * 65535) / math.sqrt(4 * (65536 ** 2 - 1) / 12)
-    return numpy.clip(numpy.floor(amount * field + 0.5), -128, 127).astype(numpy.int64).reshape(2 * side, 2 * side)
+    grain = numpy.floor((total - 2 * 65535) * amount / math.sqrt(4 * (65536 ** 2 - 1) / 12) + 0.5)
+    return numpy.clip(grain, -128, 127).astype(numpy.int64).reshape(2 * side, 2 * side)
 
   def testAFramesGrainIsDecidedBySeedAndFrameAloneInEveryPieceAndRender(self):
     name = self.built([("V1", 0, 100, "grey")], size=(2 * side, 2 * side))
@@ -218,6 +218,28 @@ class KeyTests(LookTestCase):
     self.assertEqual((int(alpha[0, 10]), int(alpha[0, 20]), int(alpha[0, 40])), (0, 97, 255))
     self.assertEqual(self.shown(name)[0].tolist(), [wanted.tolist()] * 3)
 
+  def testAKeysColourIsTakenFromTheShotsPictureAndItsTolerancesFollowFromHowFarThatLiesFromGrey(self):
+    name = self.built([("V1", 0, 3, "white"), ("V2", 0, 3, "screen")])
+    # The mean of the sixteen by sixteen pixels about (10, 32): columns 2 to 17, rows 24 to 39.
+    mean = [sum(screen(x, y)[channel] for x in range(2, 18) for y in range(24, 40)) / 256 for channel in range(3)]
+    picked = lookReview.pickedColour(self.context(), name, 2, [Fraction(10), Fraction(32)])
+    self.assertEqual(picked, "#" + "".join(f"{round(level):02X}" for level in mean))
+    self.assertEqual(lookReview.pickedColour(self.context(), name, 2, [Fraction(50), Fraction(32), Fraction(2)]), "#C832B4")
+    key = lambda: loadTimeline(self.project, name).tracks[1].entries[0].look.key.model_dump(mode="json")
+    # Pure green lies 0.421 from grey in the colour plane, a dark blue 0.164: 0.36 and 0.24 of that.
+    self.look(name, "chromaKey", shot=2)
+    self.assertEqual(key(), {"kind": "chroma", "colour": "#00FF00", "tolerance": "0.152", "softness": "0.101", "despill": "1"})
+    self.look(name, "chromaKey", shot=2, off=True)
+    self.look(name, "chromaKey", shot=2, colour="#001D87")
+    self.assertEqual(key(), {"kind": "chroma", "colour": "#001D87", "tolerance": "0.059", "softness": "0.039", "despill": "1"})
+    # What a key holds stays when its colour changes; a new key of a colour with more red than green and blue
+    # takes no despill.
+    self.look(name, "chromaKey", shot=2, colour="#00FF00")
+    self.assertEqual((key()["tolerance"], key()["softness"]), ("0.059", "0.039"))
+    self.look(name, "chromaKey", shot=2, off=True)
+    self.look(name, "chromaKey", shot=2, colour="#FF2010")
+    self.assertEqual((key()["colour"], key()["despill"]), ("#FF2010", "0"))
+
   def testAKeyBelongsToAPictureAndDespillToAGreenOrBlueKey(self):
     name = self.built([("V1", 0, 2, "white")])
     self.edit(name, lambda cut: edits.placeShot(edits.addTrack(cut, "grade"), "grade", 0, 2,
@@ -225,8 +247,9 @@ class KeyTests(LookTestCase):
     with self.assertRaisesRegex(Exception, "shot 2 is an adjustment: it has no picture of its own to key"):
       self.look(name, "chromaKey", shot=2)
     with self.assertRaisesRegex(Exception, "despill takes green out of what a green key leaves"):
-      self.look(name, "chromaKey", colour="#FF2010")
-    self.look(name, "chromaKey", colour="#FF2010", despill="0")
+      self.look(name, "chromaKey", colour="#FF2010", despill="1")
+    with self.assertRaisesRegex(ProjectError, "#808488 is grey or nearly so"):
+      self.look(name, "chromaKey", colour="#808488")
     with self.assertRaisesRegex(ProjectError, r"the look lumaKey takes \['colour', 'tolerance', 'softness'\], got \['despill'\]"):
       self.look(name, "lumaKey", despill="1")
 

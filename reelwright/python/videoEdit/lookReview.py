@@ -2,14 +2,45 @@
 its key leaves of it."""
 import os
 import tempfile
+from fractions import Fraction
 
-from videoEdit import keyframes
+from videoEdit import colourReview, keyframes, shotColour
 from videoEdit.cutRender import CutRenderer, Graph, Profile, renderSize
 from videoEdit.cutReview import checkerboard, cutFrame, frameLabel, ownPictures
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder
 from videoEdit.sourceFrames import Tile, inRows, writePicture
 from videoEdit.timelineModel import loadTimeline, lookParts, neutralLook
+
+
+pickedSide = 16
+
+
+def pickedColour(context, name, shot, point):
+  """The colour a shot's own picture has about a point of the frame, as #RRGGBB: the mean of the square of
+  pickedSide pixels of the timeline's frame about it, in the picture as placed, before its key, its colour
+  settings and its looks, every pixel weighed by its alpha. point is [x, y], on the shot's middle frame, or [x, y,
+  frame of the timeline]."""
+  timeline = loadTimeline(context.folder, name)
+  track, entry = timeline.located(shot)
+  if timeline.isSoundTrack(track) or entry.isAdjustment:
+    raise ProjectError(f"shot {shot} has no picture of its own to take a colour from")
+  if len(point) not in (2, 3) or (len(point) == 3 and point[2].denominator != 1):
+    raise ProjectError("colourAt is [x, y], a point of the frame in its pixels, or [x, y, frame], with the frame of the "
+      f"timeline to look on as a whole number; got {len(point)} numbers")
+  found = (entry.start + entry.end - 1) // 2 if len(point) == 2 else int(point[2])
+  if not entry.start <= found < entry.end:
+    raise ProjectError(f"frame {found} is not one of shot {shot}'s, which are {entry.start} to {entry.end - 1}")
+  region = [point[0] - pickedSide // 2, point[1] - pickedSide // 2, Fraction(pickedSide), Fraction(pickedSide)]
+  with makingDerived(context.folder):
+    renderer = CutRenderer(context, timeline)
+    size = renderSize(timeline, Profile(min(colourReview.measuredWidth, timeline.width), False, "draft", False))
+    graph = Graph()
+    placed = renderer.placed(graph, entry, found, found + 1, size, False)
+    levels, weights = colourReview.weighed(colourReview.levelsOf(context, graph, [placed], size),
+      colourReview.regionOf(timeline, size, region))
+  means, _ = shotColour.statistics(levels, weights)
+  return "#" + "".join(f"{round(float(level)):02X}" for level in means)
 
 
 def onFrame(look, frame):

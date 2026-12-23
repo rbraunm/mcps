@@ -44,7 +44,12 @@ brought to a loudness.
 
 Looks (shotLooks.py). An entry and a track each have a look: a blur, a sharpening, a glow, film grain, a vignette
 and a key, each with keyframed numbers, applied to the entry's picture after its colour settings, the entry's own
-and then its track's; an adjustment's look works on the frame below it."""
+and then its track's; an adjustment's look works on the frame below it.
+
+Outputs (cutOutputs.py). A timeline is rendered as itself, or as one of its named outputs: a frame of another
+size or shape that shows a window of the timeline's frame, encoded and with sound as the output states. Where the
+window lies is keyframed, for the whole output on the timeline's frames, and for a shot, which then decides on its
+own frames, as one of the shot's reframes."""
 import os
 import re
 import unicodedata
@@ -131,6 +136,19 @@ glowBlends = ("screen", "add")
 keyKinds = ("chroma", "luma")
 grainSizes = (1, 64)
 largestSeed = 2 ** 31 - 1
+# How an output's frame takes the timeline's when its zoom is 1: all of it, with bars where the shapes differ
+# (fit), or as much as fills it, the rest cropped away (fill).
+outputFramings = ("fit", "fill")
+framingValues = ("centreX", "centreY", "zoom")
+# The scalers of ffmpeg's scale filter that are offered for bringing the timeline's frame to an output's size.
+outputScalers = ("bicubic", "lanczos", "spline", "bilinear")
+# The presets of x264 that reorder at most two frames, as the join of a render's pieces counts on.
+outputPresets = ("veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow")
+outputPixelFormats = ("yuv420p", "yuv422p", "yuv444p")
+qualityRange = (0, 51)
+# Kilobits a second: of the picture, and of the sound in AAC.
+bitrateRange = (100, 400000)
+soundBitrateRange = (32, 512)
 
 
 class FontFile(StrictModel):
@@ -470,6 +488,85 @@ def neutralLook():
   return Look(blur=Fraction(0), sharpen=Fraction(0), glow=None, grain=None, vignette=None, key=None)
 
 
+def requireFraming(what, framing):
+  """Stops unless the keyframed numbers of a framing are in range: the point of the timeline's frame that lies in
+  the middle of the output's, and the zoom."""
+  for name in ("centreX", "centreY"):
+    requireLevels(f"{what}'s {name}", getattr(framing, name), -largestOffset, largestOffset,
+      f"from -{largestOffset} to {largestOffset} pixels of the timeline's frame")
+  requireLevels(f"{what}'s zoom", framing.zoom, Fraction(1, largestScale), largestScale,
+    f"from 1/{largestScale} to {largestScale}")
+
+
+class Reframe(StrictModel):
+  """Where the window of one output lies on a shot's frames, in place of the output's own framing: the point of
+  the timeline's frame, in its pixels, that lies in the middle of the output's frame, and the zoom, each keyframed
+  on the shot's own frames."""
+  output: str
+  centreX: Animated
+  centreY: Animated
+  zoom: Animated
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    requireFraming(f"a reframe for {self.output[:100]}", self)
+    return self
+
+
+class Output(StrictModel):
+  """A named way to render a timeline: a frame of width by height that shows a window of the timeline's frame.
+  With the zoom 1 the window is the whole frame, with bars where the shapes differ (fit), or the largest part of
+  it that has the output's shape (fill); the zoom makes it smaller, and centreX and centreY are the point of the
+  timeline's frame, in its pixels, in the window's middle; the three are keyframed on the timeline's frames. The
+  picture is H.264 at a quality (x264's constant rate factor) or at a bitrate in kilobits a second, one of the
+  two, with a preset of x264 and a pixel format; the sound is AAC at soundBitrate kilobits a second, brought to
+  loudness, or to the timeline's own target where the output states none."""
+  name: str
+  width: int
+  height: int
+  framing: str
+  centreX: Animated
+  centreY: Animated
+  zoom: Animated
+  scaler: str
+  quality: ExactRatio | None
+  bitrate: int | None
+  preset: str
+  pixelFormat: str
+  soundBitrate: int
+  loudness: Loudness | None
+
+  def value(self, name):
+    if name not in framingValues:
+      raise ProjectError(f"the keyframed values of the output {self.name} are {list(framingValues)}, got {name!r}")
+    return getattr(self, name)
+
+  @model_validator(mode="after")
+  def partsAgree(self) -> Self:
+    if not isPlainName(self.name):
+      raise ValueError(f"an output's name is {plainNameRule}, got {self.name[:120]!r}")
+    if any(not frameSides[0] <= side <= frameSides[1] or side % 2 for side in (self.width, self.height)) or (
+        -(-self.width // 16) * -(-self.height // 16) > largestFrameBlocks):
+      raise ValueError(f"an output's width and height are even, from {frameSides[0]} to {frameSides[1]} pixels, and no "
+        f"larger than 8192 by 4320 either way up, got {self.width} by {self.height}")
+    if self.framing not in outputFramings or self.scaler not in outputScalers or self.preset not in outputPresets or (
+        self.pixelFormat not in outputPixelFormats):
+      raise ValueError(f"an output's framing is one of {list(outputFramings)}, its scaler one of {list(outputScalers)}, "
+        f"its preset one of {list(outputPresets)} and its pixelFormat one of {list(outputPixelFormats)}, got "
+        f"{self.framing!r}, {self.scaler!r}, {self.preset!r} and {self.pixelFormat!r}")
+    requireFraming(f"the output {self.name}", self)
+    if (self.quality is None) == (self.bitrate is None) or (self.quality is not None and not
+        qualityRange[0] <= self.quality <= qualityRange[1]) or (self.bitrate is not None and not
+        bitrateRange[0] <= self.bitrate <= bitrateRange[1]):
+      raise ValueError(f"an output's picture is encoded at a quality, {qualityRange[0]} to {qualityRange[1]} (x264's "
+        f"constant rate factor: lower is better), or at a bitrate, {bitrateRange[0]} to {bitrateRange[1]} kilobits a "
+        f"second, one of the two; got {None if self.quality is None else formatTime(self.quality)} and {self.bitrate}")
+    if not soundBitrateRange[0] <= self.soundBitrate <= soundBitrateRange[1]:
+      raise ValueError(f"an output's sound is encoded at {soundBitrateRange[0]} to {soundBitrateRange[1]} kilobits a "
+        f"second, got {self.soundBitrate}")
+    return self
+
+
 class MaskPoint(StrictModel):
   x: Animated
   y: Animated
@@ -682,6 +779,7 @@ class Entry(StrictModel):
   colour: Colour
   look: Look
   sound: Sound | None
+  reframes: list[Reframe]
 
   @property
   def end(self):
@@ -716,7 +814,12 @@ class Entry(StrictModel):
     """The names of the shot's keyframed values: its own, and those of its masks, as mask1.feather."""
     return (*shotValues, *colourValues, *self.look.valueNames, *(f"mask{number}.{name}"
       for number, mask in enumerate(self.masks, 1) for name in mask.valueNames),
-      *(f"title.{name}" for name in titleValues if self.title is not None), *(("gain",) if self.sound is not None else ()))
+      *(f"title.{name}" for name in titleValues if self.title is not None), *(("gain",) if self.sound is not None else ()),
+      *(f"reframe.{reframe.output}.{name}" for reframe in self.reframes for name in framingValues))
+
+  def reframe(self, output):
+    """The shot's reframe for an output, by the output's name, or None."""
+    return next((reframe for reframe in self.reframes if reframe.output == output), None)
 
   def owned(self, name):
     """(what holds one of the shot's keyframed values, the value's name there)."""
@@ -730,6 +833,9 @@ class Entry(StrictModel):
       return (self if name in ("opacity", "speed") else self.transform), name
     if self.look.owned(name) is not None:
       return self.look.owned(name)
+    if isinstance(name, str) and name.startswith("reframe.") and name.rsplit(".", 1)[1] in framingValues and (
+        self.reframe(name[len("reframe."):].rsplit(".", 1)[0]) is not None):
+      return self.reframe(name[len("reframe."):].rsplit(".", 1)[0]), name.rsplit(".", 1)[1]
     if self.title is not None and isinstance(name, str) and name.startswith("title.") and name[6:] in titleValues:
       return self.title, name[6:]
     found = maskValue.match(name) if isinstance(name, str) else None
@@ -798,6 +904,9 @@ class Entry(StrictModel):
           "picture sample for sample, and at another speed it would change its pitch or have to be stretched, "
           "backwards it would play backwards, and a held picture has none; turn the sound off (setSound), or place "
           "the clip's sound as a shot of its own on a sound track")
+    named = [reframe.output for reframe in self.reframes]
+    if len(set(named)) != len(named):
+      raise ValueError(f"shot {self.shot} has one reframe an output, got {[output[:100] for output in named]}")
     if any(take.isTitle for take in self.takes) and (len(self.takes) > 1 or not self.playsAsItIs
         or self.inBetweens != "none"):
       raise ValueError(f"shot {self.shot} shows a title, which has no time of its own: it has one take, the speed 1 "
@@ -854,6 +963,7 @@ class Timeline(StrictModel):
   songGain: Animated
   ducking: Ducking | None
   loudness: Loudness | None
+  outputs: list[Output]
 
   @property
   def entries(self):
@@ -886,15 +996,34 @@ class Timeline(StrictModel):
       raise ProjectError(f"the timeline has no track named {name}; it has {[track.name for track in self.allTracks]}")
     return found[0]
 
+  def output(self, name):
+    found = [output for output in self.outputs if output.name == name]
+    if not found:
+      raise ProjectError(f"the timeline has no output named {name!r:.120}; it has "
+        f"{[output.name for output in self.outputs]}, and setOutput makes one")
+    return found[0]
+
+  @property
+  def valueNames(self):
+    """The names of the timeline's own keyframed values: the song's gain, and each output's framing, as
+    output.vertical.centreX."""
+    return ("songGain", *(f"output.{output.name}.{name}" for output in self.outputs for name in framingValues))
+
+  def owned(self, name):
+    if name == "songGain":
+      return self, name
+    if name not in self.valueNames:
+      raise ProjectError(f"the timeline's own keyframed values are {list(self.valueNames)}, got {name!r:.120}; name a "
+        "shot or a track for theirs")
+    return self.output(name[len("output."):].rsplit(".", 1)[0]), name.rsplit(".", 1)[1]
+
   def value(self, name):
-    if name != "songGain":
-      raise ProjectError(f"the timeline's own keyframed value is songGain, got {name!r}; name a shot or a track for "
-        "theirs")
-    return self.songGain
+    holder, own = self.owned(name)
+    return getattr(holder, own)
 
   def setValue(self, name, keyframes):
-    self.value(name)
-    self.songGain = keyframes
+    holder, own = self.owned(name)
+    setattr(holder, own, keyframes)
 
   def mixSample(self, frame, sampleRate):
     """The sample of the mix on which a frame of the timeline starts: samples are counted from the song's first, at
@@ -962,6 +1091,14 @@ class Timeline(StrictModel):
     names = [track.name for track in self.allTracks]
     if len(set(names)) != len(names) or not all(isPlainName(name) for name in names):
       raise ValueError(f"a track's name is {plainNameRule}, and each is used once, got {names}")
+    outputs = [output.name for output in self.outputs]
+    if len({name.lower() for name in outputs}) != len(outputs):
+      raise ValueError(f"each output's name is used once, whatever its letter case, got {outputs}")
+    for entry in self.allEntries:
+      strays = [reframe.output for reframe in entry.reframes if reframe.output not in outputs]
+      if strays or (entry.reframes and entry.shot in self.soundShots):
+        raise ValueError(f"shot {entry.shot} has reframes for {[output[:100] for output in strays] or 'outputs'}: a "
+          f"reframe is for one of the timeline's outputs, which are {outputs}, and a shot of a sound track has none")
     everyShot = [entry.shot for entry in self.allEntries]
     if len(set(everyShot)) != len(everyShot) or any(not 1 <= shot < self.nextShot for shot in everyShot):
       raise ValueError(f"shot numbers are used once each and lie below nextShot ({self.nextShot}), got "
@@ -1061,7 +1198,7 @@ def newTimeline(projectFolder, name, content):
 
 def createTimeline(projectFolder, name, frameRate, width, height, songStart):
   return newTimeline(projectFolder, name, Timeline(frameRate=frameRate, width=width, height=height, songStart=songStart,
-    nextShot=1, tracks=[], soundTracks=[], songGain=Fraction(0), ducking=None, loudness=None))
+    nextShot=1, tracks=[], soundTracks=[], songGain=Fraction(0), ducking=None, loudness=None, outputs=[]))
 
 
 def copyTimeline(projectFolder, name, copyName):

@@ -32,7 +32,12 @@ no longer has the size its name states, or for a final render the content, is th
 
 Joining costs ffmpeg a look into every file it joins, which for a piece at full size is the decoding of a frame. So
 a cut of many pieces is joined in two steps: its pieces into groups of about sixteen, kept in the cache like the
-pieces, and the groups into the cut. An edit then joins the group it touched again and no other."""
+pieces, and the groups into the cut. An edit then joins the group it touched again and no other.
+
+A render of one of a timeline's outputs (cutOutputs.py) is made of the same pieces: each is composited as for the
+timeline's own render, and the output's frame is then taken out of the composite, by the framing of each of the
+piece's frames, before it is encoded as the output states. What decides that goes into the piece's key, so the
+cache keeps the pieces of every output, and of the timeline itself, apart."""
 import bisect
 import contextlib
 import dataclasses
@@ -51,8 +56,8 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import (cutSound, keyframes, mediaCache, shotColour, shotLooks, shotMasks, shotTime, shotTitles, songMap,
-  sourceColour, sourceProbe)
+from videoEdit import (cutOutputs, cutSound, keyframes, mediaCache, shotColour, shotLooks, shotMasks, shotTime,
+  shotTitles, songMap, sourceColour, sourceProbe)
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import (Change, Layers, Piece, coversFrame, dipColours, opaque, rounded, runsOf, softnessSteps,
   wipeSteps)
@@ -111,12 +116,14 @@ class Profile:
   burnIn: bool
   encoding: str
   readWhole: bool
+  output: str | None = None
 
   @property
   def folderName(self):
-    """The folder of the cache that holds this profile's pieces; the profile can be read back from it. A piece
-    made while its source was read whole is kept apart from one made on this machine's memory of the file, so a
-    final render never takes a piece from a look that trusted a size and a modified time."""
+    """The folder of the cache that holds this profile's pieces; the profile can be read back from it, but for
+    the output it renders, whose pieces differ by their keys. A piece made while its source was read whole is kept
+    apart from one made on this machine's memory of the file, so a final render never takes a piece from a look
+    that trusted a size and a modified time."""
     return "-".join(["whole" if self.readWhole else "seen", "full" if self.width is None else str(self.width),
       "burned" if self.burnIn else "plain", self.encoding])
 
@@ -131,17 +138,26 @@ class Profile:
     return profile if profile.folderName == name else None
 
 
-def isRenderWidth(timeline, width):
-  return smallestRenderWidth <= width <= timeline.width and width % 2 == 0
+def frameOf(timeline, output):
+  """(width, height) of the frame a render shows at full size: the timeline's own, or that of one of its outputs,
+  named."""
+  if output is None:
+    return timeline.width, timeline.height
+  return timeline.output(output).width, timeline.output(output).height
+
+
+def isRenderWidth(timeline, width, output=None):
+  return smallestRenderWidth <= width <= frameOf(timeline, output)[0] and width % 2 == 0
 
 
 def renderSize(timeline, profile):
+  frame = frameOf(timeline, profile.output)
   if profile.width is None:
-    return timeline.width, timeline.height
-  if not isRenderWidth(timeline, profile.width):
-    raise ProjectError(f"a render's width is even, from {smallestRenderWidth} to the timeline's {timeline.width}, got "
-      f"{profile.width}")
-  return profile.width, 2 * round(Fraction(timeline.height * profile.width, 2 * timeline.width))
+    return frame
+  if not isRenderWidth(timeline, profile.width, profile.output):
+    raise ProjectError(f"a render's width is even, from {smallestRenderWidth} to the "
+      + ("timeline's" if profile.output is None else f"output {profile.output}'s") + f" {frame[0]}, got {profile.width}")
+  return profile.width, 2 * round(Fraction(frame[1] * profile.width, 2 * frame[0]))
 
 
 def literal(value):
@@ -396,22 +412,23 @@ def requireBurnInFits(timeline, profile, pieces):
     renderSize(timeline, dataclasses.replace(profile, width=width))))
   if fits(profile.width):
     return
-  wide = [width for width in range(smallestRenderWidth, timeline.width + 1, 2) if fits(width)]
+  wide = [width for width in range(smallestRenderWidth, frameOf(timeline, profile.output)[0] + 1, 2) if fits(width)]
   needed = burnInExtent(renderSize(timeline, profile), shots, clock)
   raise ProjectError(f"a preview {profile.width} wide is too small for what is burned into it: the shot number "
     f"\"{shots}\" and the line \"{clock}\" reach {needed[0]} pixels across and {needed[1]} down a frame of "
     f"{' by '.join(str(side) for side in renderSize(timeline, profile))}; "
     + (f"the smallest width that carries them is {wide[0]}" if wide else
-    f"no preview of this timeline, which is {timeline.width} wide, carries them"))
+    f"no preview of this {'timeline' if profile.output is None else 'output'}, which is "
+    f"{frameOf(timeline, profile.output)[0]} wide, carries them"))
 
 
 def timescale(frameRate):
   return frameRate.numerator * (1 if frameRate.numerator >= 1000 else 1000)
 
 
-def outputArguments(timeline, profile, frames, target):
+def outputArguments(timeline, encoding, pixelFormat, frames, target):
   rate = timeline.frameRate
-  return ["-map", "[v]", "-an", "-frames:v", str(frames), *encodings[profile.encoding][0], "-pix_fmt", "yuv420p", "-g",
+  return ["-map", "[v]", "-an", "-frames:v", str(frames), *encoding, "-pix_fmt", pixelFormat, "-g",
     str(max(1, round(2 * rate))), "-video_track_timescale", str(timescale(rate)), "-y", target]
 
 
@@ -767,10 +784,69 @@ class CutRenderer:
     size = renderSize(self.timeline, profile)
     # Every piece states the one whole colour description all of a render carries: pieces that stated another,
     # or left a part of it to their source, could not be joined into one stream.
-    described = {**self.pictureKey(piece, size), "colour": sourceColour.statedWhole(sourceColour.outputColour(*size)),
-      "encoding": encodings[profile.encoding][0], "burnIn": {"shots": piece.names, "firstFrame": piece.first,
+    output = self.outputOf(profile)
+    picture = self.pictureKey(piece, size) if output is None else self.framedKey(piece, output, size)
+    described = {**picture, "colour": sourceColour.statedWhole(sourceColour.outputColour(*size)),
+      "encoding": self.encodingOf(profile), "burnIn": {"shots": piece.names, "firstFrame": piece.first,
         "font": self.labelFontContent} if profile.burnIn else None}
     return keyOf({"piece": described}, self.tools)
+
+  def outputOf(self, profile):
+    """The output a profile renders, or None for the timeline as itself."""
+    return None if profile.output is None else self.timeline.output(profile.output)
+
+  def encodingOf(self, profile):
+    """(the arguments that encode a render's picture, its pixel format): a draft's are the same for every output;
+    a final render of an output is encoded as the output states."""
+    output = self.outputOf(profile)
+    if output is None or profile.encoding != "final":
+      return encodings[profile.encoding][0], "yuv420p"
+    rate = ("-crf", formatTime(output.quality)) if output.quality is not None else ("-b:v", f"{output.bitrate}k")
+    return ("-c:v", "libx264", "-preset", output.preset, *rate), output.pixelFormat
+
+  def framing(self, piece, output, size):
+    """(the layout of the timeline's frame in an output's render of a size, its placement on each frame of a
+    piece, the size the timeline is composited at for it): its own size, or where the output takes fewer pixels of
+    it than that, the smallest render of it that is at least as wide as it lies in the output."""
+    timeline = self.timeline
+    layout, placements = cutOutputs.layoutOf(timeline, output, size,
+      cutOutputs.framingOver(timeline, output, piece.first, piece.end))
+    width = min(timeline.width, max(smallestRenderWidth, layout.picture[0] + layout.picture[0] % 2))
+    return layout, placements, renderSize(timeline, Profile(None if width == timeline.width else width, False, "final", False))
+
+  def framedKey(self, piece, output, size):
+    """What decides the pixels of a piece of an output's render at a size, before it is encoded."""
+    layout, placements, inner = self.framing(piece, output, size)
+    return {**self.pictureKey(piece, inner), "output": {"frame": [output.width, output.height], "render": size,
+      "picture": layout.picture, "scaler": output.scaler, "placements": [[runEnd - runFirst, [formatTime(value)
+        for value in values[:3]]] for runFirst, runEnd, values in runsOf(placements, 0)]}}
+
+  def framed(self, graph, stack, layout, placements, inner, output):
+    """Adds the chains that take an output's frame out of a piece's composite, which is of the size inner:
+    the composite scaled to the size it has in the output at the piece's largest zoom, and the frame cut out of
+    that, on whole pixels where the framing stays over the piece and resampled where it moves; black where the
+    frame reaches beyond the picture. Returns the label of the output's frame, in planar R'G'B'."""
+    (width, height), picture, label = layout.size, layout.picture, graph.label("framed")
+    scaled = [] if tuple(picture) == tuple(inner) else [
+      f"scale={picture[0]}:{picture[1]}:flags={output.scaler}+accurate_rnd+full_chroma_int", "setsar=1"]
+    if len(set(placements)) > 1:
+      taken = layout.taken(placements)
+      graph.chains.append(f"[{stack}]" + ",".join([*scaled, f"crop={taken[2]}:{taken[3]}:{taken[0]}:{taken[1]}",
+        "format=gbrap"]) + f"[{label}picture]")
+      graph.chains.append(f"{self.resampled(graph, f'{label}picture', [], layout, placements, taken)}[{label}placed]")
+      return self.laidOn(graph, self.black(graph, layout.size), f"{label}placed", normal)
+    sampled = layout.sampling(placements[0])
+    left, top = rounded(sampled[2]), rounded(sampled[3])
+    low = (max(0, left), max(0, top))
+    high = (min(picture[0], left + width), min(picture[1], top + height))
+    if low[0] >= high[0] or low[1] >= high[1]:
+      graph.chains.append(f"[{stack}]nullsink")
+      return self.black(graph, layout.size)
+    cut = [] if (low, high) == ((0, 0), tuple(picture)) else [f"crop={high[0] - low[0]}:{high[1] - low[1]}:{low[0]}:{low[1]}"]
+    bars = [] if (high[0] - low[0], high[1] - low[1]) == (width, height) else [
+      f"pad={width}:{height}:{low[0] - left}:{low[1] - top}:color=black"]
+    graph.chains.append(f"[{stack}]" + ",".join([*scaled, *cut, *bars, "format=gbrp"]) + f"[{label}]")
+    return label
 
   def pictureKey(self, piece, size):
     """What decides the pixels of a piece's picture at a size, before it is encoded."""
@@ -1395,11 +1471,16 @@ class CutRenderer:
     """A piece as ffmpeg makes it: every layer's source checked, every chain written; nothing is run."""
     timeline, size = self.timeline, renderSize(self.timeline, profile)
     colour = sourceColour.outputColour(*size)
-    graph = Graph()
-    graph.chains.append(f"[{self.stacked(graph, piece, size, profile.readWhole)}]null[composite]")
+    graph, output = Graph(), self.outputOf(profile)
+    if output is None:
+      picture = self.stacked(graph, piece, size, profile.readWhole)
+    else:
+      layout, placements, inner = self.framing(piece, output, size)
+      picture = self.framed(graph, self.stacked(graph, piece, inner, profile.readWhole), layout, placements, inner, output)
+    graph.chains.append(f"[{picture}]null[composite]")
     burnIn = burnInFilters(self.tools, timeline, size, piece.names, piece.first) if profile.burnIn else []
-    ending = [sourceColour.stated(composited), f"scale={sourceColour.converting(colour)}:{conversion}", "format=yuv420p",
-      sourceColour.statedWhole(colour), *burnIn]
+    ending = [sourceColour.stated(composited), f"scale={sourceColour.converting(colour)}:{conversion}",
+      f"format={self.encodingOf(profile)[1]}", sourceColour.statedWhole(colour), *burnIn]
     return Compiled(piece, size, graph, ending)
 
   def makePiece(self, compiled, profile, partial):
@@ -1412,16 +1493,26 @@ class CutRenderer:
       # What a decoder says on the way to frames that are each proven by their logged checksum is no failure.
       with compiled.graph.onDisk() as inputs:
         _, report = self.tools.runFFmpeg([*inputs, "-/filter_complex", graph,
-          *outputArguments(self.timeline, profile, compiled.piece.frames, partial)], reads=provenFrames)
+          *outputArguments(self.timeline, *self.encodingOf(profile), compiled.piece.frames, partial)], reads=provenFrames)
     finally:
       with contextlib.suppress(FileNotFoundError):
         os.remove(graph)
     compiled.check(report)
 
-  def stretchPieces(self, first, end):
+  def stretchPieces(self, first, end, output=None):
+    """The pieces of a stretch of the cut; for an output, named, cut again where its framing moves."""
     if not 0 <= first < end:
       raise ProjectError(f"a stretch of the cut runs from a frame to a later one, got {first} to {end}")
-    return self.layers.pieces(first, end)
+    pieces = self.layers.pieces(first, end)
+    if output is None:
+      return pieces
+    whole = []
+    for piece in pieces:
+      framings = cutOutputs.framingOver(self.timeline, self.timeline.output(output), piece.first, piece.end)
+      moves = len({framing[:3] for framing in framings}) > 1
+      bounds = [piece.first, *(cutOutputs.movedCuts(piece.first, piece.end) if moves else ()), piece.end]
+      whole += [Piece(start, stop, piece.layers) for start, stop in zip(bounds, bounds[1:])]
+    return whole
 
   def rendered(self, pieces, profile):
     """([(piece, file)], how many of the pieces were made now, how many of those because the file the cache held
@@ -1462,12 +1553,12 @@ class CutRenderer:
     for piece in pieces:
       self.pieceKey(piece, profile)
     song = self.checkedSong(profile.readWhole)
-    self.soundKey(pieces[0].first, pieces[-1].end)
+    self.soundKey(pieces[0].first, pieces[-1].end, profile.output)
     self.mix.checkedSources(self.requireWhole if profile.readWhole else None)
     for piece in pieces:
       self.checkedPiece(piece, profile.readWhole)
-    sound, soundFailed = self.soundFile(pieces[0].first, pieces[-1].end, song, profile.readWhole) if self.mix.hasSound \
-      else (None, False)
+    sound, soundFailed = self.soundFile(pieces[0].first, pieces[-1].end, song, profile.readWhole, profile.output) \
+      if self.mix.hasSound else (None, False)
     done = lambda made, groups, joinedNow, failed: {"piecesRendered": made, "groups": groups, "groupsJoined": joinedNow,
       "cacheFilesThatFailedTheirProof": failed + soundFailed, "hasSound": self.mix.hasSound}
     if len(pieces) < smallestGroupedCut:
@@ -1502,57 +1593,67 @@ class CutRenderer:
       self.requireWhole(path, song.measured.identity, "the song", songMap.putBack)
     return song, path
 
-  def soundKey(self, first, end):
+  def loudnessOf(self, output=None):
+    """The loudness the mix is brought to in a render: an output's own target, named, or the timeline's."""
+    stated = None if output is None else self.timeline.output(output).loudness
+    return self.timeline.loudness if stated is None else stated
+
+  def soundEncoding(self, output=None):
+    """The arguments that encode a render's sound: AAC, at the timeline's own bitrate or at an output's, named."""
+    return cutSound.soundEncoding(cutOutputs.usualSoundBitrate if output is None
+      else self.timeline.output(output).soundBitrate)
+
+  def soundKey(self, first, end, output=None):
     """The name the sound of a stretch is kept under: the hash of everything that decides its samples, worked out
     from the project's files alone. With a loudness target that is the whole cut's mix too, which the gain is
     measured from."""
-    loudness = self.timeline.loudness
+    loudness = self.loudnessOf(output)
     return keyOf({"sound": {"mix": self.mix.described(first, end), "rule": cutSound.mixRule,
-      "encoding": cutSound.soundEncoding, "loudness": None if loudness is None else
+      "encoding": self.soundEncoding(output), "loudness": None if loudness is None else
         {**loudness.model_dump(mode="json"), "of": self.mix.described(0, self.timeline.length)}}}, self.tools)
 
-  def measuredKey(self):
+  def measuredKey(self, loudness):
     return keyOf({"measured": {"mix": self.mix.described(0, self.timeline.length), "rule": cutSound.mixRule,
-      "loudness": self.timeline.loudness.model_dump(mode="json")}}, self.tools)
+      "loudness": loudness.model_dump(mode="json")}}, self.tools)
 
   def soundFolder(self, readWhole):
     return derivedFolder(self.context.folder, cacheFolderName, "sound", "whole" if readWhole else "seen")
 
-  def measuredMix(self, songPath, readWhole):
-    """What ffmpeg's ebur128 measured of the whole cut's mix, and what brings it to the timeline's loudness target:
-    measured once and kept in the cache, since every stretch of the cut is rendered with the whole cut's gain."""
-    key, folder = self.measuredKey(), self.soundFolder(readWhole)
+  def measuredMix(self, songPath, readWhole, loudness):
+    """What ffmpeg's ebur128 measured of the whole cut's mix, and what brings it to a loudness target: measured
+    once and kept in the cache, since every stretch of the cut is rendered with the whole cut's gain."""
+    key, folder = self.measuredKey(loudness), self.soundFolder(readWhole)
 
     def measure(partial):
       whole = self.mix.mixed(0, self.timeline.length, songPath, self.requireWhole if readWhole else None)
       integrated, truePeak = self.mix.loudnessOf(whole.total)
       with open(partial, "w", encoding="utf-8") as measured:
         json.dump({"integratedLoudness": integrated, "truePeak": truePeak,
-          "normalising": self.mix.normalising(integrated, truePeak)}, measured)
+          "normalising": self.mix.normalising(integrated, truePeak, loudness)}, measured)
     files, _, _ = kept(folder, [key], readWhole, lambda missing: {key: keep(folder, key, ".json", measure) for key in missing})
     with open(files[key], encoding="utf-8") as measured:
       return json.load(measured)
 
-  def loudnessGain(self, songPath, readWhole):
-    """The decibels every sample of the mix is changed by to bring the whole cut to the timeline's loudness target;
-    none without a target."""
-    return 0.0 if self.timeline.loudness is None else self.measuredMix(songPath, readWhole)["normalising"]["gain"]
+  def loudnessGain(self, songPath, readWhole, loudness):
+    """The decibels every sample of the mix is changed by to bring the whole cut to a loudness target; none
+    without a target."""
+    return 0.0 if loudness is None else self.measuredMix(songPath, readWhole, loudness)["normalising"]["gain"]
 
-  def soundFile(self, first, end, checkedSong, readWhole):
+  def soundFile(self, first, end, checkedSong, readWhole, output=None):
     """(the mix of a stretch as a file of the cache, whether the file the cache held failed its proof and was made
     again). The sound is encoded once: its name is the hash of everything that decides its samples. Encoding the
     sound of a whole song takes longer than joining the picture, and no edit of the pictures changes it."""
     songPath = None if checkedSong is None else checkedSong[1]
-    key = self.soundKey(first, end)
+    key = self.soundKey(first, end, output)
 
     def encode(partial):
       mixed = self.mix.mixed(first, end, songPath, self.requireWhole if readWhole else None)
-      samples = mixed.total * 10 ** (self.loudnessGain(songPath, readWhole) / 20)
+      samples = mixed.total * 10 ** (self.loudnessGain(songPath, readWhole, self.loudnessOf(output)) / 20)
       with tempfile.TemporaryDirectory() as folder:
         raw = os.path.join(folder, "mix.f32")
         samples.astype(numpy.float32).tofile(raw)
         self.tools.runFFmpeg(["-f", "f32le", "-ar", str(self.mix.rate), "-ac", str(cutSound.channels), "-i", raw,
-          *cutSound.soundEncoding, "-y", partial], reads=ownRender)
+          *self.soundEncoding(output), "-y", partial], reads=ownRender)
     folder = self.soundFolder(readWhole)
     files, _, failed = kept(folder, [key], readWhole, lambda missing: {key: keep(folder, key, ".m4a", encode)
       for key in missing})
@@ -1619,21 +1720,24 @@ def usedByTimelines(context):
     if timeline.length == 0:
       continue
     renderer = CutRenderer(context, timeline)
-    pieces = renderer.stretchPieces(0, timeline.length)
-    fits = lambda profile: profile is not None and (profile.width is None or isRenderWidth(timeline, profile.width))
-    for folder, profile in folders["pieces"]:
-      for piece in pieces if fits(profile) else ():
+    # The timeline as itself, and each of its outputs.
+    for output in (None, *(output.name for output in timeline.outputs)):
+      pieces = renderer.stretchPieces(0, timeline.length, output)
+      fits = lambda profile: profile is not None and (profile.width is None
+        or isRenderWidth(timeline, profile.width, output))
+      for folder, profile in folders["pieces"]:
+        for piece in pieces if fits(profile) else ():
+          with contextlib.suppress(ProjectError):
+            used[folder].add(renderer.pieceKey(piece, dataclasses.replace(profile, output=output)))
+      for folder, profile in folders["groups"]:
+        if fits(profile) and len(pieces) >= smallestGroupedCut:
+          with contextlib.suppress(ProjectError):
+            used[folder].update(renderer.groupKeys(pieces, dataclasses.replace(profile, output=output))[1])
+      for folder, _ in folders["sound"] if renderer.mix.hasSound else ():
         with contextlib.suppress(ProjectError):
-          used[folder].add(renderer.pieceKey(piece, profile))
-    for folder, profile in folders["groups"]:
-      if fits(profile) and len(pieces) >= smallestGroupedCut:
-        with contextlib.suppress(ProjectError):
-          used[folder].update(renderer.groupKeys(pieces, profile)[1])
-    for folder, _ in folders["sound"] if renderer.mix.hasSound else ():
-      with contextlib.suppress(ProjectError):
-        used[folder].add(renderer.soundKey(0, timeline.length))
-        if timeline.loudness is not None:
-          used[folder].add(renderer.measuredKey())
+          used[folder].add(renderer.soundKey(0, timeline.length, output))
+          if renderer.loudnessOf(output) is not None:
+            used[folder].add(renderer.measuredKey(renderer.loudnessOf(output)))
   return used
 
 

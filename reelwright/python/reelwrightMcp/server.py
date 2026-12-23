@@ -7,9 +7,9 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
-from videoEdit import (colourReview, cutReview, lookReview, shotColour, shotTitles, songMap, songPictures,
+from videoEdit import (colourReview, cutOutputs, cutReview, lookReview, shotColour, shotTitles, songMap, songPictures,
   sourceAnalysis, sourceFrames, sourceLibrary, sourceSync, timelineChecks, timelineEdits, timelineModel)
-from videoEdit import projectFiles
+from videoEdit import projectFiles, projectUpgrade
 from videoEdit.dailyLog import configureLogging
 from videoEdit.exactTime import TimeError, formatTime, parseTime
 from videoEdit.mediaCache import MediaCache
@@ -27,7 +27,8 @@ log = logging.getLogger("reelwrightMcp")
 instructions = (
   "A video editor for Claude. A video project is a folder, usually a git repository, and every tool takes that "
   "folder as projectFolder; the edit lives in the folder's files, so git is its history and any session can pick it "
-  "up. createProject makes a folder a project, and every other tool refuses a folder that is not one. Source clips "
+  "up. createProject makes a folder a project, and every other tool refuses a folder that is not one, and a "
+  "project written in an earlier format until upgradeProject has brought its files to this one. Source clips "
   "are only ever read. A project names a media file by a root and a path under it, never by a "
   f"folder of this machine: the root \"{projectRoot}\" is the project folder, and other roots are names this machine "
   "maps to folders (listMediaRoots, setMediaRoot). logSource measures a clip into the source library "
@@ -102,7 +103,12 @@ instructions = (
   "every render), vignette, and chromaKey or lumaKey, which take a colour or a brightness out of a shot's picture "
   "as part of its alpha; every number is a keyframed value (glow.strength, key.tolerance ...); shakeShot writes a "
   "seeded camera shake as ordinary keyframes of a shot's position and rotation; lookPicture shows a shot without "
-  "and with its looks, and a key as a matte. setTitle places a title, a shot whose picture is text drawn in a font of this "
+  "and with its looks, and a key as a matte. setOutput makes a named output of a timeline, a frame of another "
+  "size or shape (vertical, square, a smaller or larger size) that shows a window of the timeline's frame, fit "
+  "with bars or filled and cropped, with a keyframed centre and zoom for the whole output and, as a shot's reframe, "
+  "for single shots, and its own encoding and loudness; renderCut and previewCut take an output's name, and "
+  "outputPicture shows a frame of every output beside the timeline's with each window drawn on it. "
+  "setTitle places a title, a shot whose picture is text drawn in a font of this "
   "machine or a font file, with outline, shadow and box, at a point of the frame, and is a layer like any other "
   "(opacity, transform, masks, transitions, keyframes of title.size and its other numbers); every character of "
   "its text is drawn as it is. placeLyrics places every lyric line of the song as such a title over its line's "
@@ -230,6 +236,22 @@ def buildServer(environment):
     folder without the marker, so a mistyped path never starts a second project."""
     return inFolder("createProject", projectFolder, lambda: {"projectFolder": projectFiles.createProject(projectFolder),
       "marker": projectFiles.markerFileName})
+
+  @server.tool()
+  def upgradeProject(projectFolder: str) -> dict:
+    """Brings a project written by an earlier reelwright to the format this server reads and writes. A project has
+    one format number, in its marker file reelwright.json, for all of its files; every other tool refuses a
+    project of another format than its own and names this tool. The upgrade goes a format at a time and adds to
+    each file only what has a neutral meaning (no masks, no colour settings, no look, no outputs, a sound that is
+    off): a file that lacks anything else, which nobody can know from the file (a frame rate, a take's place in
+    its source), stops it with the file and the field named, and nothing is written. Returns fromFormat and
+    toFormat; files: per timeline file what was added, per step, by the kind of part (timeline, track, shot,
+    take) and the field, with how many parts got it; and leftAsTheyAre: source entries and the song that today's
+    reading refuses, each with why and what to do (what they lack was measured from the media and is not guessed).
+    A project already of this format, one of a format this server knows no way from, and one of a later format
+    are refused and left as they are. Commit the project before and after: the upgrade writes its files in
+    place, and git is what goes back."""
+    return inFolder("upgradeProject", projectFolder, lambda: projectUpgrade.upgradeProject(projectFolder))
 
   @server.tool()
   def logSource(projectFolder: str, file: str, name: str, replace: bool = False, videoStream: int | None = None,
@@ -538,13 +560,15 @@ def buildServer(environment):
 
   @server.tool()
   def listTimelines(projectFolder: str) -> list[dict]:
-    """The project's timelines: each name with its frame rate, frame size, songStart, tracks, number of shots and
-    length."""
+    """The project's timelines: each name with its frame rate, frame size, songStart, tracks, outputs (each
+    with its size), number of shots and length."""
     def listed(folder):
       cuts = [(name, timelineModel.loadTimeline(folder, name)) for name in timelineModel.timelineNames(folder)]
       return [{"timeline": name, "frameRate": formatTime(cut.frameRate), "width": cut.width, "height": cut.height,
         "songStart": cut.songStart, "tracks": [track.name for track in cut.tracks],
-        "soundTracks": [track.name for track in cut.soundTracks], "shots": len(cut.allEntries),
+        "soundTracks": [track.name for track in cut.soundTracks],
+        "outputs": [{"name": output.name, "width": output.width, "height": output.height} for output in cut.outputs],
+        "shots": len(cut.allEntries),
         "frames": cut.length, "seconds": formatTime(cut.timeOf(cut.length))} for name, cut in cuts]
     return inProject("listTimelines", projectFolder, listed)
 
@@ -595,7 +619,9 @@ def buildServer(environment):
       interpolation: str | None = None, bezier: list[str] | None = None, shot: int | None = None,
       track: str | None = None, timeline: str = "main") -> dict:
     """Sets a keyframed value of a shot or of a track (give exactly one of shot and track; neither for songGain, the
-    song's gain in decibels, on frames of the timeline): with frame, one keyframe
+    song's gain in decibels, and for an output's framing, output.<name>.centreX, output.<name>.centreY and
+    output.<name>.zoom, on frames of the timeline; a shot's reframe for an output is reframe.<name>.centreX and so
+    on, with the shot): with frame, one keyframe
     of it; with frame left out, the number level on every frame, whatever keyframes it had going, which is how a
     value that does not change is set (an opacity of "0.5", a scale of "1.2"). value: for a shot opacity,
     positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight, cropBottom, speed
@@ -1033,7 +1059,8 @@ def buildServer(environment):
   def setLook(projectFolder: str, look: str, shot: int | None = None, track: str | None = None, amount: str | None = None,
       threshold: str | None = None, radius: str | None = None, blend: str | None = None, size: str | None = None,
       seed: int | None = None, softness: str | None = None, colour: str | None = None, tolerance: str | None = None,
-      despill: str | None = None, off: bool = False, timeline: str = "main") -> dict:
+      despill: str | None = None, colourAt: list[str] | None = None, off: bool = False,
+      timeline: str = "main") -> dict:
     """Gives a shot or a whole track a look (give exactly one of shot and track), or changes one it has: what is
     left out stays as it is, and for a look that was not there is what makes it look like itself on this timeline,
     so look alone is enough. A shot's looks change its own picture; a track's change the picture of every shot on
@@ -1049,9 +1076,14 @@ def buildServer(environment):
     alone, so a frame has the same grain in every render, piece and picture.
     vignette: darkens towards the corners by amount (0.4) of the level, half of that at radius (0.8: 0 is the
     frame's centre, 1 its corners), over softness (0.6) of that distance.
-    chromaKey: takes away what is of colour (#RRGGBB, #00FF00) by its hue and saturation whatever its brightness:
-    wholly within tolerance (0.15) of it, coming back over softness (0.1) beyond, and takes the key's green or blue
-    out of what stays by despill (1; 0 for none). lumaKey: takes away what is as bright as colour (#000000, so the
+    chromaKey: takes away what is of colour (#RRGGBB; #00FF00) by its hue and saturation whatever its brightness:
+    wholly within tolerance of it, coming back over softness beyond, and takes the key's green or blue out of what
+    stays by despill (1; 0 for none, and for a colour with more red than green and blue). In place of colour,
+    colourAt [x, y] takes the colour from the shot's own picture: the mean of the 16 by 16 pixels of the frame
+    about that point on the shot's middle frame, or with [x, y, frame] on that frame of the timeline, returned as
+    pickedColour; grabCutFrame with grid gives the point. Tolerance and softness are distances in the colour plane,
+    and left out they follow from the colour: 0.36 and 0.24 of how far it lies from grey (0.15 and 0.1 for pure
+    green, less for a dark or pale colour), so that greys stay. lumaKey: takes away what is as bright as colour (#000000, so the
     dark; #FFFFFF takes the bright), within tolerance (0.1) and softness (0.1) of full scale. A key becomes part of
     the layer's alpha before its colour settings, like a mask, so a keyed shot hides nothing below it; an
     adjustment has no picture to key. The order is key, colour settings, blur, sharpen, glow, vignette, grain,
@@ -1061,13 +1093,22 @@ def buildServer(environment):
     and a shot or a track (a shot's on its own frames, a track's on the timeline's). The README states each look
     as the ffmpeg filters and formulas that make it. lookPicture shows a shot without and with its looks, and a
     key as a matte; shakeShot writes a camera shake."""
+    def pick(folder):
+      if colour is not None or shot is None or look != "chromaKey":
+        raise ProjectError("colourAt takes a chroma key's colour from a shot's own picture: it goes with a shot and "
+          "the look chromaKey, in place of colour")
+      return lookReview.pickedColour(context(folder), timeline, shot, numbers(colourAt))
+    picked = None if colourAt is None else inProject("setLook", projectFolder, pick)
+
     def looked(cut):
       given = {name: parseTime(number) for name, number in (("amount", amount), ("threshold", threshold),
         ("radius", radius), ("size", size), ("softness", softness), ("tolerance", tolerance), ("despill", despill))
         if number is not None}
-      given.update({name: said for name, said in (("blend", blend), ("seed", seed), ("colour", colour)) if said is not None})
+      given.update({name: said for name, said in (("blend", blend), ("seed", seed), ("colour", picked or colour))
+        if said is not None})
       return timelineEdits.setLook(cut, shot, track, look, given, off)
-    return edited("setLook", projectFolder, timeline, looked)
+    result = edited("setLook", projectFolder, timeline, looked)
+    return {**result, **({} if picked is None else {"pickedColour": picked})}
 
   @server.tool()
   def shakeShot(projectFolder: str, shot: int, amount: str | None = None, rotation: str | None = None,
@@ -1387,7 +1428,8 @@ def buildServer(environment):
         "songStart": cut.songStart, "frames": cut.length, "seconds": formatTime(cut.timeOf(cut.length)),
         "tracks": [timelineEdits.describedTrack(track) for track in cut.tracks],
         "soundTracks": [timelineEdits.describedTrack(track) for track in cut.soundTracks],
-        "mix": timelineEdits.describedMix(cut), "shots": [{"shot": entry.shot,
+        "mix": timelineEdits.describedMix(cut), "outputs": [cutOutputs.described(output) for output in cut.outputs],
+        "shots": [{"shot": entry.shot,
           "track": track.name,
           "firstFrame": entry.start, "lastFrame": entry.end - 1, "frames": entry.length,
           "time": formatTime(cut.timeOf(entry.start)), "songTime": formatTime(cut.songTimeOf(entry.start)),
@@ -1635,26 +1677,114 @@ def buildServer(environment):
       shot, frames, tileWidth))
 
   @server.tool()
-  def previewCut(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, width: int = 640,
+  def setOutput(projectFolder: str, output: str, shape: str | None = None, size: int | None = None,
+      width: int | None = None, height: int | None = None, framing: str | None = None, centre: list[str] | None = None,
+      zoom: str | None = None, shot: int | None = None, scaler: str | None = None, quality: str | None = None,
+      bitrate: int | None = None, preset: str | None = None, pixelFormat: str | None = None,
+      soundBitrate: int | None = None, loudness: str | None = None, truePeak: str | None = None, remove: bool = False,
       timeline: str = "main") -> dict:
+    """Makes a named output of a timeline, or changes one: a frame of another size or shape that shows a window of
+    the timeline's frame, with its own encoding and sound. renderCut and previewCut render an output by its name;
+    without one they render the timeline as itself, which needs no output. What is left out stays as it is, and
+    for a new output is the usual, so setOutput(output="vertical") alone is a 1080 by 1920 frame filled from the
+    middle of the timeline's. A new output needs its frame: shape, one of wide (16:9), vertical (9:16), square, or
+    across:down as whole numbers such as 4:5, with size, its shorter side in pixels (1080 when left out; 720, 1080,
+    1440 and 2160 are the usual ones); or width and height, even numbers; or an output named wide, vertical or
+    square takes that shape. framing: with the zoom 1, fit shows the whole frame, with black bars where the shapes
+    differ, and fill shows as much of it as fills the output, the rest cropped away (fill is taken for a new output
+    of another shape than the timeline's, fit for one of the same). centre: [x, y], the point of the timeline's
+    frame, in its pixels, that lies in the middle of the output's (the frame's middle); zoom: how much larger than
+    fit or fill the frame is shown (1; from 1/64 to 64). Pixel (X, Y) of an output w by h shows the timeline's frame
+    at centre + (X + 1/2 - w / 2, Y + 1/2 - h / 2) / k, k being min or max of (w / W, h / H) for fit or fill, times
+    zoom, and is black where that lies outside the frame. With shot, centre and zoom are that shot's reframe for
+    the output: on the shot's own frames they stand in the place of the output's own framing (of several such shots
+    on a frame the one on the highest track decides), which is how a vertical cut follows its subject shot by shot;
+    remove with shot takes the reframe off, and nothing else goes with shot. All of these are keyframed values:
+    setKeyframe with value output.<name>.centreX, output.<name>.centreY or output.<name>.zoom and neither shot nor
+    track (on the timeline's frames), or reframe.<name>.centreX and so on with the shot (on the shot's frames).
+    scaler: how ffmpeg's scale filter brings the timeline's frame to the output's size: bicubic (taken), lanczos
+    (sharper, with some ringing at hard edges), spline or bilinear (softest). An output that shows the frame larger
+    than it is, is an enlargement by that scaler and holds no more detail than the timeline's frame; nothing here
+    invents detail. The picture is H.264 (libx264) at quality, x264's constant rate factor from 0 to 51 (16 when
+    left out; lower is better and larger, 18 to 23 is usual for the web), or at bitrate in kilobits a second (one
+    pass, held piece by piece), one of the two; preset: veryfast, faster, fast, medium (taken), slow, slower or
+    veryslow, slower ones giving a smaller file at the same quality; pixelFormat: yuv420p (taken; what every player
+    and site takes), yuv422p or yuv444p. Colour tags follow the frame's size as for every render: BT.709 for a
+    frame at least 1280 wide or more than 576 high, else BT.601, limited range. The sound is the timeline's mix in
+    AAC at soundBitrate kilobits a second (256), brought to loudness, a target in LUFS with truePeak as setMix takes
+    them (-14 is what music streaming plays at, -16 a common target for short vertical video), or with none to the
+    timeline's own target. remove without shot takes the output off, with every shot's reframe for it.
+    outputPicture shows a frame of every output beside the timeline's with each window drawn on it."""
+    def changed(cut):
+      others = [name for name, said in (("shape", shape), ("size", size), ("width", width), ("height", height),
+        ("framing", framing), ("scaler", scaler), ("quality", quality), ("bitrate", bitrate), ("preset", preset),
+        ("pixelFormat", pixelFormat), ("soundBitrate", soundBitrate), ("loudness", loudness), ("truePeak", truePeak))
+        if said is not None]
+      placed = centre is not None or zoom is not None
+      if shot is not None:
+        if others or remove == placed:
+          raise ProjectError("with shot, centre and zoom are that shot's reframe for the output, and remove takes it "
+            f"off; give centre, zoom or both, or remove alone; got {others or ('both' if placed else 'neither')}")
+        return timelineEdits.setReframe(cut, shot, output, numbers(centre), optionalTime(zoom))
+      if remove:
+        if others or placed:
+          raise ProjectError(f"remove takes the output off and goes with nothing else, got {[*others, *['centre or zoom'] * placed]}")
+        return timelineEdits.removeOutput(cut, output)
+      given = {name: said for name, said in (("framing", framing), ("zoom", optionalTime(zoom)), ("scaler", scaler),
+        ("quality", optionalTime(quality)), ("bitrate", bitrate), ("preset", preset), ("pixelFormat", pixelFormat),
+        ("soundBitrate", soundBitrate)) if said is not None}
+      if centre is not None:
+        if len(centre) != 2:
+          raise ProjectError(f"centre is the two numbers x and y of a point of the timeline's frame, got {len(centre)}")
+        given["centreX"], given["centreY"] = numbers(centre)
+      return timelineEdits.setOutput(cut, output, shape, size, width, height, given,
+        False if loudness == "none" else optionalTime(loudness), optionalTime(truePeak))
+    return edited("setOutput", projectFolder, timeline, changed)
+
+  @server.tool()
+  def outputPicture(projectFolder: str, time: str | None = None, frame: int | None = None, tileHeight: int = 360,
+      outputs: list[str] | None = None, timeline: str = "main") -> dict:
+    """Writes one frame of the cut as each of the timeline's outputs shows it, tiles in a row at one height: first
+    the timeline's own frame with the window of every output drawn on it as a rectangle in a colour of its own
+    (yellow, cyan, pink, green, orange, white, in the outputs' order), then that frame of each output as a draft
+    of its render, labelled with its size, its framing and zoom there, the shot whose reframe decides, and the share
+    of the timeline's frame it shows. What a crop loses is what lies outside its rectangle. frame or time: the
+    frame of the timeline (give exactly one). outputs: the names of those to show, at most six; all when left out.
+    Returns, per output, its framing on that frame (centreX, centreY, zoom, byShot), its window [left, top, width,
+    height] in pixels of the timeline's frame, shareOfTheFrameShown, whether the window reachesBeyondTheFrame
+    (black in the output), and pixelsOfTheOutputPerPixelOfTheFrame: above 1 the output enlarges the frame."""
+    return inProject("outputPicture", projectFolder, lambda folder: cutReview.outputPicture(context(folder), timeline,
+      optionalTime(time), frame, tileHeight, outputs))
+
+  @server.tool()
+  def previewCut(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, width: int = 640,
+      output: str | None = None, timeline: str = "main") -> dict:
     """Renders a draft of the cut, or of firstFrame to lastFrame of it, for the owner to watch and give notes
     against: width pixels wide, with the song, and on every frame the shot's number large and under it the timeline
     frame and the time as minutes, seconds and milliseconds; a frame on which several layers reach the screen
     carries their numbers from the bottom up, as 12+47, and a frame no shot covers is black and carries a dash. A
     note such as "47 runs long" then names one shot. A width too small to carry the shot number and the clock is
-    refused with the smallest that does. Returns the file, renders/<timeline>/preview.mp4 (preview.<first>-<last>.mp4
-    for a stretch), how many pieces were rendered now and how many came from the cache, the groups a long cut was
+    refused with the smallest that does. output: the name of one of the timeline's outputs (setOutput), whose frame
+    the draft then shows, width being at most that output's; left out, the timeline as itself. Returns the file,
+    renders/<timeline>/preview.mp4 (preview.<first>-<last>.mp4 for a stretch; under
+    renders/<timeline>/outputs/<output>/ for an output), how the picture and sound are encoded, how many pieces
+    were rendered now and how many came from the cache, the groups a long cut was
     joined through and how many of them were joined now, cacheFilesThatFailedTheirProof (files of the cache that
     no longer had the size they were kept with, thrown away and made again), whether the cut has sound (hasSound:
     the project has a song), and framesWithoutAShot."""
     return inProject("previewCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline,
-      firstFrame, None if lastFrame is None else lastFrame + 1, width))
+      firstFrame, None if lastFrame is None else lastFrame + 1, width, output))
 
   @server.tool()
   def renderCut(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None,
-      timeline: str = "main") -> dict:
-    """Renders the cut, or firstFrame to lastFrame of it, at the timeline's size and final quality with the song,
-    as renders/<timeline>/cut.mp4 (cut.<first>-<last>.mp4 for a stretch). Every source used, and the song, is
+      output: str | None = None, timeline: str = "main") -> dict:
+    """Renders the cut, or firstFrame to lastFrame of it, with its sound: as the timeline itself, at its own size
+    and final quality (H.264 at x264's constant rate factor 16, preset medium, 4:2:0, AAC at 256 kilobits a
+    second), as renders/<timeline>/cut.mp4 (cut.<first>-<last>.mp4 for a stretch); or, with output, as one of its
+    named outputs (setOutput), at that output's size, framing, encoding and loudness, as
+    renders/<timeline>/outputs/<output>/cut.mp4. The result's encoding states what was used, with the colour tags.
+    The pieces of each output are kept in the cache under their own keys, so rendering one output never renders
+    another's again. Every source used, and the song, is
     first read whole and checked against the SHA-256 it was logged with, once per render, before any piece is
     made. Shots already rendered that way and unchanged come from the cache, so after an edit only what it touched
     is rendered again before the join; a file of the cache whose content is no longer what it was kept with is
@@ -1662,7 +1792,7 @@ def buildServer(environment):
     joined through groups of its pieces, kept in the cache too: groups counts them and groupsJoined those joined
     now. framesWithoutAShot counts the frames no shot covers, which are black."""
     return inProject("renderCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline,
-      firstFrame, None if lastFrame is None else lastFrame + 1, None))
+      firstFrame, None if lastFrame is None else lastFrame + 1, None, output))
 
   @server.tool()
   def pruneCache(projectFolder: str) -> dict:

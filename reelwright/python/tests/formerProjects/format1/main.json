@@ -1,0 +1,178 @@
+{
+  "frameRate": "30",
+  "width": 64,
+  "height": 64,
+  "songStart": 0,
+  "nextShot": 3,
+  "tracks": [
+    {
+      "name": "V1",
+      "opacity": "1",
+      "blend": "normal",
+      "colour": {
+        "exposure": "0",
+        "contrast": "1",
+        "saturation": "1",
+        "warmth": "0",
+        "curves": null,
+        "lut": null
+      },
+      "gain": "0",
+      "entries": [
+        {
+          "shot": 1,
+          "start": 0,
+          "length": 6,
+          "speed": "1",
+          "inBetweens": "none",
+          "takes": [
+            {
+              "name": "a",
+              "source": "tones",
+              "timeline": null,
+              "title": null,
+              "synced": false,
+              "sourceIn": "0",
+              "rejected": false,
+              "note": ""
+            }
+          ],
+          "active": "a",
+          "opacity": "1",
+          "blend": null,
+          "transform": {
+            "positionX": "0",
+            "positionY": "0",
+            "scale": [
+              {
+                "frame": 0,
+                "value": "1",
+                "interpolation": "linear",
+                "bezier": null
+              },
+              {
+                "frame": 5,
+                "value": "1.5",
+                "interpolation": "linear",
+                "bezier": null
+              }
+            ],
+            "rotation": "0",
+            "anchorX": "0",
+            "anchorY": "0",
+            "cropLeft": "0",
+            "cropTop": "0",
+            "cropRight": "0",
+            "cropBottom": "0"
+          },
+          "transition": null,
+          "masks": [],
+          "colour": {
+            "exposure": "0.5",
+            "contrast": "1",
+            "saturation": "1.2",
+            "warmth": "0",
+            "curves": null,
+            "lut": null
+          },
+          "sound": null
+        }
+      ]
+    },
+    {
+      "name": "V2",
+      "opacity": "1",
+      "blend": "normal",
+      "colour": {
+        "exposure": "0",
+        "contrast": "1",
+        "saturation": "1",
+        "warmth": "0",
+        "curves": null,
+        "lut": null
+      },
+      "gain": "0",
+      "entries": [
+        {
+          "shot": 2,
+          "start": 1,
+          "length": 4,
+          "speed": "1",
+          "inBetweens": "none",
+          "takes": [
+            {
+              "name": "a",
+              "source": "white",
+              "timeline": null,
+              "title": null,
+              "synced": false,
+              "sourceIn": "0",
+              "rejected": false,
+              "note": ""
+            }
+          ],
+          "active": "a",
+          "opacity": [
+            {
+              "frame": 0,
+              "value": "0.25",
+              "interpolation": "linear",
+              "bezier": null
+            },
+            {
+              "frame": 3,
+              "value": "0.75",
+              "interpolation": "linear",
+              "bezier": null
+            }
+          ],
+          "blend": null,
+          "transform": {
+            "positionX": "0",
+            "positionY": "0",
+            "scale": "1",
+            "rotation": "0",
+            "anchorX": "0",
+            "anchorY": "0",
+            "cropLeft": "0",
+            "cropTop": "0",
+            "cropRight": "0",
+            "cropBottom": "0"
+          },
+          "transition": null,
+          "masks": [
+            {
+              "shape": "ellipse",
+              "combine": "add",
+              "inverted": false,
+              "space": "picture",
+              "feather": "6",
+              "centreX": "32",
+              "centreY": "32",
+              "width": "40",
+              "height": "24",
+              "rotation": "0",
+              "points": null,
+              "curved": null,
+              "matteShot": null,
+              "matteChannel": null
+            }
+          ],
+          "colour": {
+            "exposure": "0",
+            "contrast": "1",
+            "saturation": "1",
+            "warmth": "0",
+            "curves": null,
+            "lut": null
+          },
+          "sound": null
+        }
+      ]
+    }
+  ],
+  "soundTracks": [],
+  "songGain": "0",
+  "ducking": null,
+  "loudness": null
+}

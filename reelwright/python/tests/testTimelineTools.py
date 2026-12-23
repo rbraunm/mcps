@@ -159,14 +159,14 @@ class EveryToolTests(TimelineToolTestCase):
       {"timeline": "alternate", "file": os.path.join(self.project, "timelines", "alternate.json")}])
 
     summary = {"frameRate": "30", "width": 192, "height": 108, "songStart": -15, "frames": 80, "seconds": "8/3"}
-    self.assertEqual(looks["listTimelines"], [{"timeline": name, **summary, "tracks": ["V1"], "soundTracks": [], "shots": 5}
+    self.assertEqual(looks["listTimelines"], [{"timeline": name, **summary, "tracks": ["V1"], "soundTracks": [], "outputs": [], "shots": 5}
       for name in ("alternate", "main")])
     listed = lambda number, first, length, time, songTime, source, sourceIn, frames, active="a": {"shot": number,
       "track": "V1", "firstFrame": first, "lastFrame": first + length - 1, "frames": length, "time": time,
       "songTime": songTime, "speed": "1", "active": active, "source": source, "takes": [take(source, sourceIn, active)],
       **describedPlain, "shows": {"sourceIn": sourceIn, "sourceFrames": frames}}
     self.assertEqual(looks["listShots"], {"timeline": "main", **summary, "tracks": [describedTrack("V1")], "soundTracks": [],
-      "mix": {"songGain": "0", "ducking": None, "loudness": None}, "shots": [
+      "mix": {"songGain": "0", "ducking": None, "loudness": None}, "outputs": [], "shots": [
       listed(1, 0, 10, "0", "0.5", "plain", "0.5", [15, 24]), listed(6, 15, 5, "0.5", "1", "plain", "0.4", [12, 16]),
       listed(4, 20, 10, "2/3", "7/6", "plain", "2", [60, 69]), listed(2, 36, 15, "1.2", "1.7", "plain", "1", [30, 44], "b"),
       listed(3, 56, 24, "28/15", "71/30", "ntsc", "0.5", [14, 37])], "mostShotsListed": 60, "shotsFollowing": 0,
@@ -212,9 +212,12 @@ class EveryToolTests(TimelineToolTestCase):
       "shots": [1, 6, 4, 2, 3],
       "framesWithoutAShot": 16}
     renders = os.path.join(self.project, "renders", "main")
+    encoded = {"pixelFormat": "yuv420p", "colour": "smpte170m tv", "sound": "aac b:a 256k", "loudness": None}
     self.assertEqual((looks["previewCut"], looks["renderCut"]), (
-      {"file": os.path.join(renders, "preview.mp4"), "width": 96, "height": 54, **rendered},
-      {"file": os.path.join(renders, "cut.mp4"), "width": 192, "height": 108, **rendered}))
+      {"file": os.path.join(renders, "preview.mp4"), "width": 96, "height": 54, **rendered, "encoding": {**encoded,
+        "picture": "libx264 preset veryfast crf 24"}},
+      {"file": os.path.join(renders, "cut.mp4"), "width": 192, "height": 108, **rendered, "encoding": {**encoded,
+        "picture": "libx264 preset medium crf 16"}}))
     # The file is the render made last, after shot 8 came on frames 105 to 114 and its clip's offset was stated as
     # 3.5 s: frame 105, four seconds into the song, shows the clip half a second in.
     self.assertEqual((pruned[1]["file"], identitiesOfVideo(looks["renderCut"]["file"])), (looks["renderCut"]["file"],

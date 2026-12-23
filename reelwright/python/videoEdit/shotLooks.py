@@ -28,12 +28,13 @@ render of another size; every number may be keyframed, and takes hold on its own
              frame's centre, across and down each as a share of half the frame, over sqrt(2) (so 0 at the centre
              and 1 in the corners), x = hold((d - radius) / softness + 1/2) and v = round(255 * (1 - amount * x * x
              * (3 - 2 * x))).
-  grain      Each channel becomes level + g, held to 0 to 255, with g = round(amount * n) held to -128 to 127 and
-             n the grain of the pixel's cell on that frame of the timeline. The frame is divided into cells of
-             size pixels of the timeline's frame, ceil(width / size) across and ceil(height / size) down, and a
-             render's pixel takes the cell its centre lies in, so a draft shows a sample of the final's grain.
-             n is worked out from the grain's seed and the timeline's frame number alone (grainField), so a frame
-             has the same grain in every render, piece and picture.
+  grain      Each channel becomes level + g, held to 0 to 255, with g = floor(amount * (sum - 131070) / d + 1/2),
+             held to -128 to 127, sum being the grain sum of the pixel's cell on that frame of the timeline and d
+             = sqrt(4 * (65536^2 - 1) / 12), its deviation. The frame is divided into cells of size pixels of the
+             timeline's frame, ceil(width / size) across and ceil(height / size) down, and a render's pixel takes
+             the cell its centre lies in, so a draft shows a sample of the final's grain. A cell's sum is worked
+             out from the grain's seed and the timeline's frame number alone (grainNumbers), so a frame has the same
+             grain in every render, piece and picture.
 
 hold brings a number into 0 to 1."""
 import math
@@ -42,7 +43,8 @@ from fractions import Fraction
 import numpy
 
 from videoEdit import keyframes
-from videoEdit.timelineModel import lookParts, neutralLook
+from videoEdit.projectFiles import ProjectError
+from videoEdit.timelineModel import colourText, lookParts, neutralLook
 
 # Goes into the key of every piece that carries a look, and up with anything here that changes a pixel.
 lookRule = 1
@@ -51,21 +53,36 @@ blurSteps = 3
 sharpenRadius = Fraction(1, 720)
 # A grain is the sum of this many numbers of 16 bits, each evenly spread, brought to mean 0 and deviation 1.
 grainTerms = 4
+grainMean = grainTerms * 65535 / 2
 grainDeviation = math.sqrt(grainTerms * (65536 ** 2 - 1) / 12)
 # Y'CbCr from R'G'B' by BT.709 at full range.
 lumaWeights = (0.2126, 0.7152, 0.0722)
-kinds = ("blur", "sharpen", "glow", "grain", "vignette", "chromaKey", "lumaKey")
+# A chroma key's usual tolerance and softness, as shares of how far its colour lies from grey, and the least that
+# may be for the colour to be keyed by.
+usualTolerance, usualSoftness, leastChroma = Fraction(36, 100), Fraction(24, 100), 0.03
 
 
-def usual(kind, timeline):
-  """What a look is on a timeline when nothing about it is stated: numbers that make it look like itself."""
+def usual(kind, timeline, colour=None):
+  """What a look is on a timeline when nothing about it is stated: numbers that make it look like itself. A chroma
+  key's tolerance and softness follow from its colour (green where none is stated): how far that colour lies from
+  grey in the colour plane, as the key measures distance, times usualTolerance and usualSoftness, so that grey is
+  not taken away with a key colour that is dark or pale."""
   height = Fraction(timeline.height)
+  if kind == "chromaKey":
+    colour = "#00FF00" if colour is None else colour
+    if not colourText.match(colour):
+      raise ProjectError(f"a key's colour is #RRGGBB, got {colour[:20]!r}")
+    _, blue, red = keyColour(colour)
+    fromGrey = math.hypot(blue - 128, red - 128) / (255 * math.sqrt(2))
+    if fromGrey < leastChroma:
+      raise ProjectError(f"{colour} is grey or nearly so, and a chroma key takes away by hue and saturation: it would "
+        "take every grey with it; lumaKey takes away by brightness")
+    return {"kind": "chroma", "colour": colour, "tolerance": Fraction(round(usualTolerance * fromGrey * 1000), 1000),
+      "softness": Fraction(round(usualSoftness * fromGrey * 1000), 1000), "despill": Fraction(1 if spills(colour) else 0)}
   return {"blur": {"amount": height / 60}, "sharpen": {"amount": Fraction(1, 2)},
     "glow": {"strength": Fraction(3, 5), "threshold": Fraction(3, 5), "radius": height / 36, "blend": "screen"},
     "grain": {"amount": Fraction(37, 10), "size": max(Fraction(1), height / 1080), "seed": 1},
     "vignette": {"amount": Fraction(2, 5), "radius": Fraction(4, 5), "softness": Fraction(3, 5)},
-    "chromaKey": {"kind": "chroma", "colour": "#00FF00", "tolerance": Fraction(3, 20), "softness": Fraction(1, 10),
-      "despill": Fraction(1)},
     "lumaKey": {"kind": "luma", "colour": "#000000", "tolerance": Fraction(1, 10), "softness": Fraction(1, 10),
       "despill": Fraction(0)}}[kind]
 
@@ -107,26 +124,37 @@ def described(look, first, end):
     "parts": parts, "numbers": runs}
 
 
-def grainField(seed, frame, columns, rows):
-  """The grain of every cell on one frame of a timeline, [row, column], mean 0 and deviation 1: numpy's PCG64
-  generator, seeded with the two numbers (seed, frame), puts out one number of 64 bits a cell, row by row, and a
-  cell's grain is the sum of that number's four parts of 16 bits, less its mean, over its deviation."""
-  raw = numpy.random.PCG64(numpy.random.SeedSequence([seed, frame])).random_raw(rows * columns)
-  total = sum(((raw >> numpy.uint64(16 * part)) & numpy.uint64(65535)).astype(numpy.int64) for part in range(grainTerms))
-  return ((total - grainTerms * 65535 / 2) / grainDeviation).reshape(rows, columns)
+def grainNumbers(seed, frame, columns, rows):
+  """What the grain of every cell on one frame of a timeline is worked out from, [row, column]: numpy's PCG64
+  generator, seeded with the two numbers (seed, frame), puts out one number of 64 bits a cell, row by row. A
+  cell's sum is that of its number's four parts of 16 bits, and its grain n is (sum - grainMean) /
+  grainDeviation: mean 0, deviation 1."""
+  return numpy.random.PCG64(numpy.random.SeedSequence([seed, frame])).random_raw(rows * columns).reshape(rows, columns)
 
 
 def grainPlanes(grain, amounts, frames, size, frameSize):
   """The grain of a render of a size on frames of a timeline whose frame is frameSize, as levels about 128,
-  [frame, row, column]: amounts are the grain's amount on each of those frames."""
+  [frame, row, column]: 128 + floor((sum - grainMean) * amount / grainDeviation + 1/2), held to 0 to 255; amounts
+  are the grain's amount on each of those frames. Only the cells a render's pixels take are worked out, and the
+  level of every sum there can be is worked out once an amount."""
   cell = float(grain.size)
   columns, rows = (math.ceil(side / cell) for side in frameSize)
   across = numpy.minimum(((numpy.arange(size[0]) + 0.5) * frameSize[0] / size[0] / cell).astype(numpy.int64), columns - 1)
   down = numpy.minimum(((numpy.arange(size[1]) + 0.5) * frameSize[1] / size[1] / cell).astype(numpy.int64), rows - 1)
-  planes = numpy.empty((len(frames), size[1], size[0]), dtype=numpy.uint8)
+  everyCell = (size[0], size[1]) == (columns, rows)
+  everySum = numpy.arange(grainTerms * 65535 + 1)
+  levelOf, planes = {}, numpy.empty((len(frames), size[1], size[0]), dtype=numpy.uint8)
   for place, (frame, amount) in enumerate(zip(frames, amounts)):
-    field = numpy.clip(numpy.floor(amount * grainField(grain.seed, frame, columns, rows) + 0.5), -128, 127)
-    planes[place] = (field + 128).astype(numpy.uint8)[down][:, across]
+    numbers = grainNumbers(grain.seed, frame, columns, rows)
+    parts = numpy.ascontiguousarray(numbers if everyCell else numbers[down[:, None], across[None, :]]).view(
+      numpy.uint16).reshape(size[1], size[0], grainTerms)
+    sums = parts[..., 0].astype(numpy.uint32)
+    for term in range(1, grainTerms):
+      sums += parts[..., term]
+    if amount not in levelOf:
+      levelOf[amount] = numpy.clip(numpy.floor((everySum - grainMean) * amount / grainDeviation + 128.5), 0, 255).astype(
+        numpy.uint8)
+    planes[place] = levelOf[amount][sums]
   return planes
 
 
@@ -145,6 +173,13 @@ def keyColour(colour):
   brightness = lumaWeights[0] * red + lumaWeights[1] * green + lumaWeights[2] * blue
   return (math.floor(brightness + 0.5), math.floor(128 + (blue - brightness) / 1.8556 + 0.5),
     math.floor(128 + (red - brightness) / 1.5748 + 0.5))
+
+
+def spills(colour):
+  """Whether despill can take a key's colour out of what the key leaves: the colour holds more green or more blue
+  than red."""
+  red, green, blue = (int(colour[place:place + 2], 16) for place in (1, 3, 5))
+  return red < max(green, blue)
 
 
 def spilling(colour):

@@ -46,12 +46,14 @@ class Clip:
 @dataclasses.dataclass(frozen=True)
 class Tile:
   """A frame of a clip at a size, with the lines of text under it; grid is None or (step, (width, height)): lines
-  every step units across a picture that is width by height of those units, each labelled with its coordinate."""
+  every step units across a picture that is width by height of those units, each labelled with its coordinate;
+  boxes are rectangles drawn on the picture, each (left, top, width, height, colour) in the tile's own pixels."""
   clip: Clip
   index: int
   size: tuple
   labels: tuple
   grid: tuple | None = None
+  boxes: tuple = ()
 
   @property
   def overCheckerboard(self):
@@ -211,7 +213,9 @@ def writePicture(tools, tiles, cells, picture):
       upright = f"[checker{number}][clear{number}]overlay=format=gbrp:alpha=straight:shortest=1,format=rgb24"
     else:
       upright = f"[frame{number}]" + ",".join([*scaled, "format=rgb24", *turn])
-    filters = [upright, *gridFilters(tools, tile.size, tile.grid), f"pad={cellWidth}:{cellHeight}:0:0:black",
+    drawn = [f"drawbox=x={left}:y={top}:w={width}:h={height}:color={colour}:t=2"
+      for left, top, width, height, colour in tile.boxes]
+    filters = [upright, *gridFilters(tools, tile.size, tile.grid), *drawn, f"pad={cellWidth}:{cellHeight}:0:0:black",
       *labelFilters(tools, tile.size, tile.labels)]
     chains.append(f"{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
   if len(tiles) > 1:
