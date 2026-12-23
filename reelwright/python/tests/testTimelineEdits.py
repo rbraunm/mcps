@@ -704,13 +704,18 @@ class TrackTests(unittest.TestCase):
 
 
 class NameTests(unittest.TestCase):
-  rule = ("letters, digits, dots, hyphens and underscores, starting with a letter or digit, not ending with a dot, and "
-    "not a device name of Windows such as NUL")
+  rule = ("letters, digits, dots, hyphens and underscores, at most 100 of them, starting with a letter or digit, not "
+    "ending with a dot, and not a device name of Windows such as NUL")
 
   def testATrackNameWithALineEndOrAnotherAlphabetsDigitsIsRefused(self):
     for name in ("V1\n", "V\u0661", "V1.", "nul"):
       self.assertEqual(refusal(lambda: edits.addTrack(three(), name)), f"value: Value error, a track's name is "
         f"{self.rule}, and each is used once, got {['V1', 'V2', name]}")
+
+  def testANameOfAHundredCharactersIsTakenAndOneOfAHundredAndOneIsRefused(self):
+    self.assertEqual([track.name for track in checked(edits.addTrack(three(), "V" * 100)).tracks], ["V1", "V2", "V" * 100])
+    self.assertEqual(refusal(lambda: edits.addTrack(three(), "V" * 101)), f"value: Value error, a track's name is "
+      f"{self.rule}, and each is used once, got {['V1', 'V2', 'V' * 101]}")
 
   def testATakeNameWithALineEndIsRefused(self):
     self.assertEqual(refusal(lambda: edits.addTake(three(), 2, edits.newTake("b\n", "b2", Fraction(0), False))),

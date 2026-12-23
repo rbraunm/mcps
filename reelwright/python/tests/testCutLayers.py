@@ -565,31 +565,33 @@ class CacheTests(LayerTestCase):
     self.assertEqual([(tile["frame"], tile["shots"]) for tile in sheet["tiles"]], [(39, [1])])
 
   def testAShotThatShowsAPartOfAMuchEnlargedPictureHasThatPartAloneScaledAndResampled(self):
-    # Four times the size about the centre of a clip that fills the frame of 192 by 108: the picture is 768 by
-    # 432, of which the frame takes columns 288 to 479 and rows 162 to 269, a pixel to a pixel. With the pixel
-    # either side that a mean reaches and one more for the resampler's 256ths, the part is 194 by 110 from (287,
-    # 161); the source's part that gives it reaches 8 pixels further on every fourth pixel.
+    # Four times the size of a clip that fills the frame of 192 by 108, moved to show its right end, where its
+    # frame number stands: the picture is 768 by 432, of which the frame takes columns 576 to 767 and rows 162 to
+    # 269, a pixel to a pixel. With the pixel either side that a mean reaches and one more for the resampler's
+    # 256ths, held inside the picture, the part is 193 by 110 from (575, 161); the source's part that gives it
+    # reaches 8 pixels further on every fourth pixel.
     name = self.built([("V1", 0, 4, "plain")], size=(192, 108))
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 1, None, "scale", Fraction(4)))
+    self.edit(name, lambda cut: edits.clearKeyframes(cut, 1, None, "positionX", Fraction(-288)))
     cut = loadTimeline(self.project, name)
     renderer = CutRenderer(self.context(), cut)
     piece, = renderer.stretchPieces(0, 4)
     layout = renderer.layers.ownLayout(cut.entries[0])
     self.assertEqual((layout.picture, layout.taken(renderer.layers.placements(cut.entries[0], 0, 4))),
-      ((768, 432), (287, 161, 194, 110)))
+      ((768, 432), (575, 161, 193, 110)))
     compiled = renderer.compiled(piece, Profile(None, False, "final", False))
     written = compiled.written()
-    self.assertEqual([step in written for step in ("crop=72:44:60:32,", "scale=288:176:", "crop=194:110:47:33,",
+    self.assertEqual([step in written for step in ("crop=60:44:132:32,", "scale=240:176:", "crop=193:110:47:33,",
       "scale=768:432")], [True, True, True, False])
-    self.assertEqual(compiled.graph.largestPlane, 196 * 112)
-    # The frame is, pixel for pixel, the middle of the whole picture scaled at once.
+    self.assertEqual(compiled.graph.largestPlane, 195 * 112)
+    # The frame is, pixel for pixel, that part of the whole picture scaled at once, on each of its four frames.
     video = self.context().source("plain").measured.video
     whole = tools.runFFmpeg([*pictureInput(self.context().sourcePath("plain")), "-vf", ",".join([
-      *renderer.scaling(video, (768, 432), (0, 0, 768, 432)), "crop=192:108:288:162"]), "-frames:v", "4", "-f",
+      *renderer.scaling(video, (768, 432), (0, 0, 768, 432)), "crop=192:108:576:162"]), "-frames:v", "4", "-f",
       "rawvideo", "-pix_fmt", "gbrp", "-"])[0]
     wanted = numpy.frombuffer(whole, dtype=numpy.uint8).reshape(4, 3, 108, 192).astype(numpy.int64)[:, [2, 0, 1]]
     self.assertTrue(numpy.array_equal(composite(self.context(), name), wanted))
-    self.assertGreater(len(numpy.unique(wanted)), 2)
+    self.assertEqual(len({frame.tobytes() for frame in wanted}), 4)
 
   def testAChangedKeyframeRendersThePiecesWhoseFramesItChangesAndNoOthers(self):
     # Shot 3 lies over the second half of shots 1 and 2, so the cut is two pieces.

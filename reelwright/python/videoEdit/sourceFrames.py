@@ -12,7 +12,7 @@ import tempfile
 from fractions import Fraction
 
 from videoEdit import sourceColour
-from videoEdit.exactTime import formatMilliseconds, formatTime
+from videoEdit.exactTime import formatMilliseconds, formatTime, timeInName
 from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, pictureInput, provenFrames
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
 from videoEdit.sourceLibrary import verifiedSource
@@ -302,7 +302,7 @@ def compareSourceFrames(tools, roots, projectFolder, names, time, frame, columns
   requireTileCount(len(names), f"{len(names)} sources")
   clips = [clipOf(tools, roots, projectFolder, name) for name in names]
   tiles = [labelledTile(clip, frameAt(clip, time, frame), tileWidth, True) for clip in clips]
-  moment = f"f{frame}" if time is None else f"t{formatTime(time).replace('/', 'over')}"
+  moment = f"f{frame}" if time is None else f"t{timeInName(time)}"
   digest = hashlib.sha256("+".join(names).encode("ascii")).hexdigest()[:12]
   picture = os.path.join(reviewFolder(projectFolder, "compare"), f"{len(names)}clips-{digest}-{moment}w{tileWidth}.png")
   with makingDerived(projectFolder):

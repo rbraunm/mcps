@@ -887,8 +887,8 @@ class CutRenderer:
     if all(coversFrame(layout, values) for values in placements):
       plane = (max(wide, width), max(height, high))
       padded = "" if plane == (wide, high) else f"pad={plane[0]}:{plane[1]}:0:0:color=black@0,"
-      return (f"[{picture}]{holding}{padded}perspective={cornerOptions(layout, placements, plane, (-partLeft, -partTop))},"
-        f"crop={width}:{height}:0:0")
+      corners = cornerOptions(layout, placements, plane, (-partLeft, -partTop))
+      return f"[{picture}]{holding}{padded}perspective={corners},crop={width}:{height}:0:0"
     plane = (max(wide + 2, width), max(high + 2, height))
     left, top = (plane[0] - wide) // 2, (plane[1] - high) // 2
     around = f"pad={plane[0]}:{plane[1]}:{left}:{top}"
@@ -905,8 +905,9 @@ class CutRenderer:
     graph.chains += [f"{alpha},{around}:color=black[{picture}around]",
       f"[{picture}colour]{around}:color=black@0,fillborders=left={left}:right={plane[0] - wide - left}:top={top}:"
       f"bottom={plane[1] - high - top}:mode=smear[{picture}smeared]"]
-    return (f"[{picture}smeared][{picture}around]alphamerge,{'' if cropped else holding}"
-      f"perspective={cornerOptions(layout, placements, plane, (left - partLeft, top - partTop))},crop={width}:{height}:0:0")
+    corners = cornerOptions(layout, placements, plane, (left - partLeft, top - partTop))
+    return (f"[{picture}smeared][{picture}around]alphamerge,{'' if cropped else holding}perspective={corners},"
+      f"crop={width}:{height}:0:0")
 
   def levelPlane(self, graph, levels, size):
     """Adds the chain of a grey plane of the frame's size that holds, on each frame, that frame's level of the

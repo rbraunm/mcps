@@ -317,7 +317,7 @@ class RefusalTests(TimelineToolTestCase):
       ("setShotSpeed", {"shot": 1}, "give exactly one of speed and sourceOut"),
       ("removeTrack", {"name": "V1"}, "track V1 still holds shots [1, 2]"),
       ("addTrack", {"name": "V2"}, "value: Value error, a track's name is letters, digits, dots, hyphens and "
-        "underscores, starting with a letter or digit, not ending with a dot, and not a device name of Windows such as "
+        "underscores, at most 100 of them, starting with a letter or digit, not ending with a dot, and not a device name of Windows such as "
         "NUL, and each is used once, got ['V1', 'V2', 'V2']"),
       ("createTimeline", {"frameRate": "30", "width": 192, "height": 108}, "the project already has a timeline named "
         "main"),

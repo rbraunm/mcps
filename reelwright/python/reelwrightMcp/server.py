@@ -79,7 +79,7 @@ instructions = (
   "shot numbers and timecode burned in for the owner to give notes against, and renderCut the final picture, both "
   "with the song from the timeline's songStart. Tracks are layers from the bottom: where shots of several tracks "
   "cover a frame they are laid on one another over black, each by its blend mode (setBlendMode), its own alpha and "
-  "its opacity, in R'G'B' at 8 bits; a layer laid on with normal at full opacity that has no alpha channel and "
+  "its opacity, in R'G'B' at 8 bits; a layer laid on with normal at full opacity whose source is opaque and "
   "covers the frame hides what is below. A logged still fills a shot of any length. Opacity and a shot's transform "
   "(position, scale, rotation, anchor, crop, in pixels of the timeline's frame about the fitted, centred picture) "
   "are keyframed values: a number, or keyframes with hold, linear, eased or Bezier interpolation, on frames counted "
@@ -91,7 +91,9 @@ instructions = (
   "what it touched is rendered again, and every frame of every layer is checked to be the source frame the "
   "timeline names, by the checksum the frame had when its clip was logged. A shot that is resampled by a "
   "transform is placed to a 256th of a pixel, so slow moves and push-ins do not step, and costs about as much as "
-  "one more layer. pruneCache removes from the cache what no timeline uses any more.")
+  "one more layer: only the part of its picture that the frame shows is resampled. A source's picture is shown "
+  "turned and mirrored as its file says (a phone's display matrix, a JPEG's EXIF orientation), and a source with "
+  "transparent pixels over a checkerboard. pruneCache removes from the cache what no timeline uses any more.")
 
 
 def optionalTime(text):
@@ -207,13 +209,17 @@ def buildServer(environment):
     what the edit calls the clip (letters, digits, dots, hyphens, underscores). Every frame is decoded once, so
     logging takes as long as decoding the clip. Returns the entry: kind (video, audio or still), file (root and
     path), and under measured the file's SHA-256 and size, the container, and per stream its number in the file, the
-    codec, frame size, pixel format, bit depth, colour tags, pixel aspect, rotation, field order, frame rate and
-    whether it is constant, frame count, start time and duration (video), or sample rate, channels, start time and
-    duration of the decoded sound (audio). The frames counted are those a decode puts out. A file with more than one
-    video or audio stream is refused with its streams listed until videoStream or audioStream names, by its number
-    in the file, the one this source uses. Interlaced, more than 8-bit and high dynamic range video, and a file
-    ffmpeg reports errors in, are refused with what was found. A name already logged is refused unless replace is
-    set, which measures the file again, keeps the description, tags and usable ranges, and drops the analysis."""
+    codec, frame size, pixel format, bit depth, colour tags, pixel aspect, rotation and mirrored (the quarter turns
+    counter-clockwise and the mirroring left to right by which the file says its picture is shown: a phone's display
+    matrix, a JPEG's EXIF orientation; every picture and render shows it so), opaque (whether every pixel of every
+    frame is opaque, as its pixels are and not as its format could be), field order, frame rate and whether it is
+    constant, frame count, start time and duration (video), or sample rate, channels, start time and duration of the
+    decoded sound (audio). The frames counted are those a decode puts out. A file with more than one video or audio
+    stream is refused with its streams listed until videoStream or audioStream names, by its number in the file, the
+    one this source uses. Interlaced, more than 8-bit and high dynamic range video, a CMYK JPEG or TIFF, a TIFF of
+    several pages and a file ffmpeg reports errors in are refused with what was found. An animated GIF, PNG or WebP
+    is a clip of its frames at their own times. A name already logged is refused unless replace is set, which
+    measures the file again, keeps the description, tags and usable ranges, and drops the analysis."""
     return inProject("logSource", projectFolder, lambda folder: sourceDetail(name,
       sourceLibrary.logSource(tools, roots, folder, file, name, replace, videoStream, audioStream)))
 
@@ -266,9 +272,10 @@ def buildServer(environment):
   def grabSourceFrame(projectFolder: str, source: str, time: str | None = None, frame: int | None = None,
       width: int | None = None) -> dict:
     """Writes one frame of a logged source as a PNG in the project's review folder and returns its path, frame
-    number and exact time; Read the file to see it. Give exactly one of time (the frame on screen at that time of
-    the source) and frame (counted from 0). width: scales the picture to this many pixels wide; left out, it has the
-    clip's display size."""
+    number and exact time; Read the file to see it. A source with transparent pixels is shown over a grey
+    checkerboard and named under overCheckerboard, as in every picture of sources. Give exactly one of time (the
+    frame on screen at that time of the source) and frame (counted from 0). width: scales the picture to this many
+    pixels wide; left out, it has the clip's display size."""
     return inProject("grabSourceFrame", projectFolder, lambda folder: sourceFrames.grabSourceFrame(tools, roots, folder,
       source, optionalTime(time), frame, width))
 
@@ -504,20 +511,21 @@ def buildServer(environment):
   def setKeyframe(projectFolder: str, value: str, frame: int, level: str, interpolation: str = "linear",
       bezier: list[str] | None = None, shot: int | None = None, track: str | None = None,
       timeline: str = "main") -> dict:
-    """Sets a keyframe of a keyframed value of a shot or of a track (give exactly one of shot and track). value: for a
-    shot opacity, positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight, cropBottom
-    or speed (source seconds per timeline second on that frame: keyframes of it are a speed ramp, 0 holds the
-    picture, below 0 runs backwards); for a track opacity. frame: for a shot, counted from the shot's first frame
-    (0); for a track, a frame of the timeline; it may lie outside the shot. level: the value on that frame, exact,
-    such as "0.5" or "1/3". interpolation: how the value goes on to the next keyframe: hold (stays until the next
-    keyframe's frame), linear, easeIn (x * x), easeOut (1 - (1 - x) * (1 - x)), easeInOut (x * x * (3 - 2 * x)), or
-    bezier with bezier: the four numbers x1, y1, x2, y2 of a cubic Bezier curve from (0, 0) to (1, 1), each from 0
-    to 1. A keyframe on a frame that has one replaces it. A value that was a number becomes this one keyframe: the
-    number is gone, so a change over time needs a keyframe for where it starts as well. Before the first keyframe a
-    value is the first one's, from the last one on the last one's. Opacity is 0 to 1 and multiplies the track's
-    with the shot's; the transform values are pixels of the timeline's frame (x to the right, y down), scale a
-    factor from 1/64 to 64, rotation degrees clockwise: the picture, fitted inside the frame and centred, is scaled
-    and turned about its anchor (a point counted from the picture's centre) and moved by position; crop takes
+    """Sets a keyframe of a keyframed value of a shot or of a track (give exactly one of shot and track). value: for
+    a shot opacity, positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight,
+    cropBottom or speed (source seconds per timeline second on that frame: keyframes of it are a speed ramp, 0 holds
+    the picture, below 0 runs backwards); for a track opacity. frame: for a shot, counted from the shot's first
+    frame (0); for a track, a frame of the timeline; it may lie outside the shot. level: the value on that frame,
+    exact, such as "0.5" or "1/3". interpolation: how the value goes on to the next keyframe: hold (stays until the
+    next keyframe's frame), linear, easeIn (x * x), easeOut (1 - (1 - x) * (1 - x)), easeInOut (x * x * (3 - 2 *
+    x)), or bezier with bezier: the four numbers x1, y1, x2, y2 of a cubic Bezier curve from (0, 0) to (1, 1), each
+    from 0 to 1. A keyframe on a frame that has one replaces it. A value that was a number becomes this one
+    keyframe: the number is gone, so a change over time needs a keyframe for where it starts as well. Before the
+    first keyframe a value is the first one's, from the last one on the last one's. Opacity is 0 to 1 and multiplies
+    the track's with the shot's; the transform values are pixels of the timeline's frame (x to the right, y down),
+    scale a factor from 1/64 to 64, rotation degrees clockwise (positions and anchors from -65536 to 65536, rotation
+    from -3600000 to 3600000, speed from -90000 to 90000): the picture, fitted inside the frame and centred, is
+    scaled and turned about its anchor (a point counted from the picture's centre) and moved by position; crop takes
     pixels of the fitted picture off a side."""
     return edited("setKeyframe", projectFolder, timeline, lambda cut: timelineEdits.setKeyframe(cut, shot, track, value,
       frame, parseTime(level), interpolation, None if bezier is None else [parseTime(number) for number in bezier]))
@@ -578,23 +586,24 @@ def buildServer(environment):
       atSongTime: str | None = None, sourceIn: str | None = None, synced: bool = False, speed: str | None = None,
       sourceOut: str | None = None, mode: str = "place", ripple: str = "track", take: str = "a",
       nestedTimeline: str | None = None, timeline: str = "main") -> dict:
-    """Puts a new shot on a track and returns its number as shot. start: its first frame, or atSongTime: a time of the
-    song, the frame starting nearest which is its first (give exactly one). length: frames. source: a logged clip
-    with video, or a logged still, whose one frame fills a shot of any length (at speed 1, with any sourceIn from
-    0); or, in its place, nestedTimeline: another timeline of the project, shown as if it were a clip: its frames
-    are that timeline's frames as a render has them (black where it has no shot, opaque, without its sound), at its
-    own frame rate and size, sourceIn being a time of it from 0 to its length. It is compiled into the same render
-    from the original clips, so a change of that timeline shows here at the next render; a timeline that shows
-    itself, directly or through others, is refused. sourceIn: the source time shown on the shot's first frame; or
-    synced: true for a take that follows the song by the clip's measured sync offset (give exactly one). speed:
-    source seconds per timeline second, such as "0.5" or "8/5", 1 when left out, 0 for a held picture, below 0 for
-    backwards; or sourceOut: the source time the shot stops short of, which sets the speed that fits sourceIn to
-    sourceOut into the shot's frames. Frame k of the shot shows the source frame on screen at sourceIn + k * speed
-    / frameRate. mode: place (the frames must be free), overwrite (what is there gives way: covered shots go, shots
-    across an edge are trimmed, a shot across the whole range is split around it), or insert (everything from start
-    on moves later by length; a shot across start is split there). ripple: track or all, which tracks an insert
-    moves. take: the name of the shot's first take. The shot starts with opacity 1, its track's blend mode and no
-    transform. A source without a picture, or one that has no frame for one of the shot's frames, is refused."""
+    """Puts a new shot on a track and returns its number as shot. start: its first frame, or atSongTime: a time of
+    the song, the frame starting nearest which is its first (give exactly one). length: frames. source: a logged
+    clip with video, or a logged still, whose one frame fills a shot of any length (at speed 1, whatever its
+    sourceIn: a still has no head, and its shot trims at its start as freely as at its end); or, in its place,
+    nestedTimeline: another timeline of the project, shown as if it were a clip: its frames are that timeline's
+    frames as a render has them (black where it has no shot, opaque, without its sound), at its own frame rate and
+    size, sourceIn being a time of it from 0 to its length. It is compiled into the same render from the original
+    clips, so a change of that timeline shows here at the next render; a timeline that shows itself, directly or
+    through others, is refused. sourceIn: the source time shown on the shot's first frame; or synced: true for a
+    take that follows the song by the clip's measured sync offset (give exactly one). speed: source seconds per
+    timeline second, such as "0.5" or "8/5", 1 when left out, 0 for a held picture, below 0 for backwards; or
+    sourceOut: the source time the shot stops short of, which sets the speed that fits sourceIn to sourceOut into
+    the shot's frames. Frame k of the shot shows the source frame on screen at sourceIn + k * speed / frameRate.
+    mode: place (the frames must be free), overwrite (what is there gives way: covered shots go, shots across an
+    edge are trimmed, a shot across the whole range is split around it), or insert (everything from start on moves
+    later by length; a shot across start is split there). ripple: track or all, which tracks an insert moves. take:
+    the name of the shot's first take. The shot starts with opacity 1, its track's blend mode and no transform. A
+    source without a picture, or one that has no frame for one of the shot's frames, is refused."""
     return edited("placeShot", projectFolder, timeline, lambda cut: timelineEdits.placeShot(cut, track,
       startFrame(cut, start, atSongTime), length, takeFrom(take, source, sourceIn, synced, nestedTimeline),
       placedSpeed(cut, length, sourceIn, speed, sourceOut), mode, ripple), lambda before: {"shot": before.nextShot})
@@ -830,40 +839,41 @@ def buildServer(environment):
     """Measures the cut between firstFrame and lastFrame (the whole cut when left out) and returns facts, not
     judgements, about the shots that have frames there. gaps: frames no shot covers (black in a render). hidden:
     shots, or parts of them, under a shot of a later track that hides everything below it (laid on with normal at
-    full opacity, without an alpha channel, its picture covering the frame), with the frames and that shot.
+    full opacity, every pixel of its source opaque, its picture covering the frame), with the frames and that shot.
     layered: the stretches where more than one layer reaches the screen, with the shots from the bottom and their
     blend modes. unseen: shots on frames where nothing of them can reach a pixel though nothing hides them, by why:
     opacity (level 0), crop (nothing left of the picture), outsideFrame (the transform puts the picture outside the
-    frame); wholeShot says whether that holds for all of the shot. blendedOntoBlack: stretches whose lowest layer
-    has another blend mode than normal, so it blends with black. keyframesOutsideTheirShot: keyframes on frames
-    before a shot's first or after its last, which shape the value inside the shot. sourceProblems: takes, active
-    or not, whose source is not logged, is not video, or has no frame for part of the shot. mediaProblems: sources,
-    and the song, whose file is missing on this machine or holds other content than was logged: what a render would
-    stop at. flaggedFrames: what the clip's analysis marked (black, frozen, spike, shotChange) among the source
-    frames an active take shows on screen, with those sourceFrames and the cutFrames of the timeline that show
-    them; frames under a shot of a later track are not looked at. sourcesNotAnalysed lists clips on screen with no
-    analysis. outsideUsableRanges: shots whose frames, on screen or hidden, show source time outside every usable
-    range annotated on their clip. cuts: every change of what shows, with its time in the song, the shots on screen
-    before and after it from the bottom layer up (a cut is where a layer that reaches the screen starts or ends),
-    and, where the song has a beat map (hasBeatMap), its distance from the nearest beat and the nearest bar start
-    (after it when positive) in seconds and in frames; isNearestFrame is true when no frame starts nearer that beat
-    or bar. reuse: sources shown by more than one shot of the whole cut, and the pairs of shots that show source
-    frames in common, with how many. shotLengths: the shortest and the longest with their shots, and the median.
-    conform: how each used source differs from the timeline's rate, size and shape, which the render makes up for
-    by showing the source frame on screen at each moment and by fitting the picture inside the frame, and its
-    primaries and transfer curve where they are tagged otherwise than the render states, which are not converted.
-    retimed: shots that do not simply play at speed 1, each with its speed, the frames on which it shows an earlier
-    source time than the frame before (backwards) or the same (held), and for a shot with generated in-betweens how
-    many of its frames are source frames and how many generated. transitions: per shot that comes in by one, what
-    it is, its cutFrame and first and last frame, what each handle shows of its shot beyond the shot's own frames
-    (kind, frames, and the first and last source frame reached), and what is doubtful: shorterShots (its shots that
-    are shorter than it), framesShowingOneSourceFrameOnBothSides and sourceFramesOnBothSides (where both shots are
-    of one source: a mix of a picture with itself, or frames already on screen), and flaggedInHandles (what the
-    analysis marked among the source frames the handles reach). A cut that a transition lies about names it under
-    transitions. nested: shots that show another timeline, with the lowest and highest of its frames shown, how its
-    rate and frame differ from this timeline's, and its takes that cannot fill their shots, which a render would
-    stop at. At most mostCutsChecked cuts (60) are checked at once: the result's lastFrame is then the frame before
-    the next cut, cutsFollowing counts the cuts left, and nextFirstFrame is the firstFrame that goes on."""
+    frame), betweenPixels (the picture is under a pixel across there and no pixel's centre lies in it); wholeShot
+    says whether that holds for all of the shot. blendedOntoBlack: stretches whose lowest layer has another blend
+    mode than normal, so it blends with black. keyframesOutsideTheirShot: keyframes on frames before a shot's first
+    or after its last, which shape the value inside the shot. sourceProblems: takes, active or not, whose source is
+    not logged, is not video, or has no frame for part of the shot. mediaProblems: sources, and the song, whose file
+    is missing on this machine or holds other content than was logged: what a render would stop at. flaggedFrames:
+    what the clip's analysis marked (black, frozen, spike, shotChange) among the source frames an active take shows
+    on screen, with those sourceFrames and the cutFrames of the timeline that show them; frames under a shot of a
+    later track are not looked at. sourcesNotAnalysed lists clips on screen with no analysis. outsideUsableRanges:
+    shots whose frames, on screen or hidden, show source time outside every usable range annotated on their clip.
+    cuts: every change of what shows, with its time in the song, the shots on screen before and after it from the
+    bottom layer up (a cut is where a layer that reaches the screen starts or ends), and, where the song has a beat
+    map (hasBeatMap), its distance from the nearest beat and the nearest bar start (after it when positive) in
+    seconds and in frames; isNearestFrame is true when no frame starts nearer that beat or bar. reuse: sources shown
+    by more than one shot of the whole cut, and the pairs of shots that show source frames in common, with how many.
+    shotLengths: the shortest and the longest with their shots, and the median. conform: how each used source
+    differs from the timeline's rate, size and shape, which the render makes up for by showing the source frame on
+    screen at each moment and by fitting the picture inside the frame, and its primaries and transfer curve where
+    they are tagged otherwise than the render states, which are not converted. retimed: shots that do not simply
+    play at speed 1, each with its speed, the frames on which it shows an earlier source time than the frame before
+    (backwards) or the same (held), and for a shot with generated in-betweens how many of its frames are source
+    frames and how many generated. transitions: per shot that comes in by one, what it is, its cutFrame and first
+    and last frame, what each handle shows of its shot beyond the shot's own frames (kind, frames, and the first and
+    last source frame reached), and what is doubtful: shorterShots (its shots that are shorter than it),
+    framesShowingOneSourceFrameOnBothSides and sourceFramesOnBothSides (where both shots are of one source: a mix of
+    a picture with itself, or frames already on screen), and flaggedInHandles (what the analysis marked among the
+    source frames the handles reach). A cut that a transition lies about names it under transitions. nested: shots
+    that show another timeline, with the lowest and highest of its frames shown, how its rate and frame differ from
+    this timeline's, and its takes that cannot fill their shots, which a render would stop at. At most
+    mostCutsChecked cuts (60) are checked at once: the result's lastFrame is then the frame before the next cut,
+    cutsFollowing counts the cuts left, and nextFirstFrame is the firstFrame that goes on."""
     return inProject("checkTimeline", projectFolder, lambda folder: timelineChecks.checkTimeline(context(folder),
       timelineModel.loadTimeline(folder, timeline), firstFrame, None if lastFrame is None else lastFrame + 1))
 

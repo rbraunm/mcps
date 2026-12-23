@@ -9,8 +9,9 @@ round((below * (255 - alpha) + blended * alpha) / 255), blended being the layer'
 normal and the blend mode's formula of the level below and the layer's for any other.
 
 A layer hides everything below it on a frame when it is laid on with normal, its opacity level is 255, every pixel
-of its source is opaque (as the whole decode at logging found it) and its picture covers every pixel of the frame. What is hidden is not rendered, so the pieces
-of a render are bounded wherever the layers that reach the screen change.
+of its source is opaque (as the whole decode at logging found it) and its picture covers every pixel of the frame.
+What is hidden is not rendered, so the pieces of a render are bounded wherever the layers that reach the screen
+change.
 
 The picture of a shot is its source's, fitted inside the frame and centred. A shot whose transform keyframes all
 hold the values of no transform is placed so, on whole pixels. Any other shot is resampled: its source is scaled

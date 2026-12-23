@@ -77,7 +77,7 @@ class MediaRootsTests(unittest.TestCase):
       "\"project\", which names the project's own folder")
     for name in ("my footage", "footage\n", "footage.", "aux"):
       self.assertEqual(self.refusal(lambda: self.roots.setRoot(name, self.takes)), "a media root's name is letters, "
-        "digits, dots, hyphens and underscores, starting with a letter or digit, not ending with a dot, and not a "
+        "digits, dots, hyphens and underscores, at most 100 of them, starting with a letter or digit, not ending with a dot, and not a "
         f"device name of Windows such as NUL, got {name!r}")
     missing = os.path.join(self.holder.name, "absent")
     self.assertEqual(self.refusal(lambda: self.roots.setRoot("archive", missing)), "a media root maps to an existing "
@@ -134,7 +134,7 @@ class RootsFileTests(unittest.TestCase):
     for text in ("[]", "{\"footage\": \"relative/folder\"}", "{\"project\": \"C:/footage\"}", "{\"my footage\": \"C:/x\"}",
         "{\"footage\\n\": \"C:/x\"}"):
       self.assertEqual(self.refusal({"mediaRootsFile": self.written(text)}), f"the media roots file {self.path} must "
-        "hold one JSON object of root names (letters, digits, dots, hyphens and underscores, starting with a letter "
+        "hold one JSON object of root names (letters, digits, dots, hyphens and underscores, at most 100 of them, starting with a letter "
         "or digit, not ending with a dot, and not a device name of Windows such as NUL; not \"project\") to full "
         "folder paths")
 

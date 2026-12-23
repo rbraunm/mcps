@@ -111,7 +111,8 @@ def endProgramsWithThisProcess():
     if not job:
       raise ctypes.WinError(ctypes.get_last_error())
     limits = JobLimits(limitFlags=killOnJobClose)
-    if not kernel.SetInformationJobObject(job, extendedLimitInformation, ctypes.byref(limits), ctypes.sizeof(limits))         or not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
+    limited = kernel.SetInformationJobObject(job, extendedLimitInformation, ctypes.byref(limits), ctypes.sizeof(limits))
+    if not limited or not kernel.AssignProcessToJobObject(job, kernel.GetCurrentProcess()):
       error = ctypes.WinError(ctypes.get_last_error())
       kernel.CloseHandle(job)
       raise SettingError("this process could not be put into a job of Windows that ends the programs it starts "
@@ -244,8 +245,9 @@ class MediaTools:
       if pixelFormat.get("components"):
         flags = pixelFormat["flags"]
         holdsRGB, holdsAlpha = bool(flags["rgb"] or flags["palette"]), bool(flags["alpha"])
-        described[pixelFormat["name"]] = PixelFormat(max(component["bit_depth"] for component in pixelFormat["components"]),
-          holdsRGB, holdsAlpha, not holdsRGB and len(pixelFormat["components"]) == 1 + holdsAlpha, bool(flags["palette"]))
+        components = pixelFormat["components"]
+        described[pixelFormat["name"]] = PixelFormat(max(component["bit_depth"] for component in components), holdsRGB,
+          holdsAlpha, not holdsRGB and len(components) == 1 + holdsAlpha, bool(flags["palette"]))
     return described
 
   def pixelFormat(self, name):

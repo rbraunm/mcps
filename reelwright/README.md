@@ -32,7 +32,7 @@ project's own folder, never a pile of trimmed clips:
 | `createProject` | Makes a folder a project by writing its marker file |
 | `listMediaRoots` | This machine's media roots: each name and its folder |
 | `setMediaRoot` | Maps a root name to a folder on this machine |
-| `logSource` | Measures a media file into the source library: SHA-256 and size, container, and per stream its number in the file, the codec, frame size, bit depth, colour tags, pixel shape, rotation, field order, frame rate and whether it is constant, frame count, start and duration |
+| `logSource` | Measures a media file into the source library: SHA-256 and size, container, and per stream its number in the file, the codec, frame size, bit depth, colour tags, pixel shape, how the picture is turned and mirrored for display, whether every pixel is opaque, field order, frame rate and whether it is constant, frame count, start and duration |
 | `annotateSource` | Records what Claude judged about a logged clip: a description, tags, and the usable ranges |
 | `listSources` | The library, optionally only the clips whose name, description or tags contain a text |
 | `analyseSource` | Measures every frame of a clip and records its black runs, frozen runs, frame-difference spikes and shot changes |
@@ -75,7 +75,7 @@ project's own folder, never a pile of trimmed clips:
 | `setTransition`, `removeTransition` | Makes a shot come in from the shot before it by a crossfade, a dip or a wipe; takes the transition off |
 | `addTake`, `setActiveTake`, `markTake`, `removeTake` | A shot's alternates: add one, choose which shows, record a verdict, take one off |
 | `listShots` | The timeline as it stands, or the shots starting in a stretch of it, with what each shot's active take shows |
-| `checkTimeline` | Measures the cut or a stretch of it: gaps, hidden and layered shots, shots that reach no pixel, source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
+| `checkTimeline` | Measures the cut or a stretch of it: gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
 | `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG |
 | `cutFrameStrip` | A frame of the cut with the frames before and after it, in one labelled row |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
@@ -119,7 +119,7 @@ clip or beats out of order stop the tool with the file and field named. A file i
 same way.
 
 Names (of sources, media roots, timelines, tracks and takes) are letters, digits, dots, hyphens and underscores,
-starting with a letter or digit. A name may not end with a dot or be a device name of Windows such as `NUL`: Windows
+at most 100 of them, starting with a letter or digit. A name may not end with a dot or be a device name of Windows such as `NUL`: Windows
 would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### Changing a project's files
@@ -200,9 +200,51 @@ A file with more than one video or audio stream is refused with its streams list
 numbers are recorded, and every later read of the clip names its stream.
 
 Refused at logging, each with what was found: interlaced video (the field order), video of more than 8 bits (the bit
-depth and pixel format), high dynamic range video (the transfer curve), a rotation that is not a quarter turn, a
-colour matrix nothing here converts, frames whose timestamps do not rise, and a file that changes while it is being
-measured.
+depth and pixel format), high dynamic range video (the transfer curve), a display matrix that does more than turn
+by quarter turns and mirror, a colour matrix nothing here converts, frames whose timestamps do not rise, a file
+that changes while it is being measured, and the kinds of picture named under "Pictures of every kind".
+
+### Turned and mirrored pictures
+
+A file may say that its picture is to be turned or mirrored for display: a phone's video carries a display matrix
+on its stream, and a JPEG the EXIF orientation of the camera that took it, which ffmpeg reads into a display matrix
+on the frame. `logSource` reads both (the stream's, and the first frame's) and records what they say as
+`rotation`, the quarter turns counter-clockwise in degrees (0, 90, 180, 270), and `mirrored`, whether the picture
+is mirrored left to right before it is turned. The eight EXIF orientations are these:
+
+| EXIF orientation | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|
+| `rotation` | 0 | 0 | 180 | 180 | 90 | 270 | 270 | 90 |
+| `mirrored` | no | yes | no | yes | yes | no | yes | no |
+
+`width` and `height` stay those of the stored picture; a source turned by 90 or 270 is shown, fitted and laid out
+by its turned shape everywhere. **ffmpeg is told to turn nothing by itself wherever a source is opened**
+(`-noautorotate`): left to itself it turns the frames of some files before any filter sees them, a JPEG's among
+them, so that a picture logged as lying was handed on standing and squeezed into the lying shape. The turn is made
+here, in one place for pictures and renders (`sourceProbe.upright`): the stored picture is scaled, turned into
+R'G'B', and then mirrored and turned as it was logged. A stream whose matrix and whose first frame's matrix differ
+is refused. A TIFF's own orientation tag is not read by ffmpeg, so a TIFF is shown as it is stored.
+
+### Pictures of every kind
+
+- **Grey.** A grey PNG, JPEG or TIFF, with or without alpha, and a clip stored without colour, are grey levels at
+  full range: a level is that level of red, green and blue. See "Colour".
+- **Alpha is what the pixels hold.** A format that can hold transparency says nothing of whether a file does: a
+  palette PNG's always can, and a GIF's frames always come with an alpha channel. `logSource` looks at the alpha of
+  every pixel of every frame and records `opaque`. A source that is opaque hides what is below it like one without
+  an alpha channel; one that is not is laid on by its alpha, and pictures of it show it over a checkerboard.
+- **Animated GIF, animated PNG, animated WebP: clips.** Each is a clip of its frames at the times the file gives
+  them, of a varying rate like any other, and plays once: the file's loop count is not followed. A GIF and an
+  animated PNG say how long their last frame stays; an animated WebP's last frame is given the length ffmpeg
+  gives it.
+- **Progressive JPEG, TIFF and WebP with alpha, BMP:** stills like any other.
+- **Refused, saying what they are:** a **TIFF of several pages** (ffmpeg decodes the first page and nothing would
+  say that there are others: save the page wanted as a file of its own), a **CMYK JPEG** and a **CMYK TIFF**
+  (printing inks become colours only through the colour profile of a printing process, which nothing here reads;
+  ffmpeg would hand a JPEG's black on as alpha), and pictures of 1 or 16 bits a channel.
+- Not looked at here: HEIC and AVIF, colour profiles and wide gamuts, and clips with alpha in ProRes 4444, HEVC or
+  VP9.
+
 
 ### What ffmpeg reports
 
@@ -260,7 +302,10 @@ Every picture tool takes the timestamp of each frame from the clip's frame times
 from the earliest wanted frame to the latest, and hands each wanted frame, found by its timestamp, to every tile
 that shows it. ffmpeg reports the timestamp and a checksum of every frame it puts in a tile; a frame other than the
 one asked for, or one whose pixels are not those it was logged with, stops the tool. Pictures are shown at display
-shape: non-square pixels are scaled out and a rotated clip is turned. Tiles read left to right, then down; each is
+shape: non-square pixels are scaled out and a turned or mirrored source is turned and mirrored as it was logged.
+**A source that holds transparent pixels is shown over a grey checkerboard** of 16-pixel squares at the levels 96
+and 160, each tile's own from its top left corner, merged by the source's alpha as a layer is; the result names
+those sources under `overCheckerboard`, an empty list for a picture of opaque sources. Tiles read left to right, then down; each is
 labelled with its frame number and its time in seconds cut to the millisecond (`f120 5.000s`), and in a comparison
 with its clip's name above that. A picture holds up to 100 tiles.
 
@@ -279,6 +324,12 @@ converted: review pictures, the renderer and the analysis. ffmpeg is never left 
 
 - A stream's own matrix and range tags are believed.
 - Untagged RGB pixels (a PNG, a still) are RGB at full range.
+- **Grey pixels have no matrix**: a grey level is that level of red, green and blue, at full range, whatever
+  matrix the file is tagged with (a grey PNG says `gbr`, a grey JPEG `bt470bg`). ffmpeg itself reads every grey
+  stream as full range, whatever the file says, and its scaler turns grey into R'G'B' level for level whatever
+  range it is told; a test holds it to that. So a clip stored without colour whose levels are in fact limited range
+  is shown as it is stored, with black at 16. A grey stream that reads as limited range is refused. For the
+  analysis, grey levels are brought into limited range by a table, so that black is 16 for grey as for any clip.
 - Untagged YUV pixels are limited range, with a matrix decided by frame size as players decide it: **BT.709 for a
   frame at least 1280 wide or more than 576 high, BT.601 for a smaller one.**
 
@@ -412,6 +463,8 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
 - **Frames.** Every count of frames is in frames of the timeline's own rate. Frame 0 is the first, and frame f is on
   screen from f / frameRate seconds. The rate is exact, such as `30000/1001`, from 1 to 240; width and height are
   even, from 64 to 8192, and the frame is no larger than H.264 has a level for (8192 by 4320 fits, either way up).
+  **A timeline runs for at most 20,736,000 frames**, a day at 240 frames a second: no shot ends later, and a
+  keyframe's frame and `songStart` lie within that many frames of 0.
 - **Shots.** A shot is a slot of whole frames on a track (`start`, `length`) filled from its active take. Shots are
   numbered once, from `nextShot`, and keep their number for life, through every move, trim and swap of takes; the
   later half of a split is a new shot. A track's shots are in order and do not overlap.
@@ -432,11 +485,15 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
   layer is transparent, so the lowest one stands on black and an upper one shows what is below. A rotated clip and
   a clip of non-square pixels are shown at display shape.
 - **Stills.** A logged still (a PNG, a JPEG: a source of one frame without sound) fills a shot of any length. Its
-  one frame is on screen at every time from 0 on, so the frame rule holds as it stands: every frame of the shot
-  shows that frame, whatever the take's `sourceIn`, which a trim or a split moves as for any clip and which changes
-  nothing. **Speed means nothing for a still, so a still's shot plays at speed 1** and any other is refused, as is
-  a synced take and generated in-betweens. A still of more than 8 bits a channel is refused at logging, as such
-  video is.
+  one frame is on screen at every time, so every frame of the shot shows that frame, whatever the take's
+  `sourceIn`, which a trim or a split moves as for any clip and which changes nothing. **A still has no head**: its
+  shot is trimmed, rolled and rippled at its start as freely as at its end, and its `sourceIn` may come to lie
+  before 0, where a clip has nothing. **Speed means nothing for a still, so a still's shot plays at speed 1** and
+  any other is refused, as is a synced take and generated in-betweens. A still of more than 8 bits a channel is
+  refused at logging, as such video is.
+- **Every number is held to what a render can carry**, in the file as in a tool's arguments, and refused beyond it
+  with the limits named: a speed from -90000 to 90000, a `sourceIn` within 20,736,000 seconds of 0, and the limits
+  of a transform (see "Transforms").
 
 ### Time
 
@@ -577,11 +634,13 @@ With `b` the level of the stack below, `s` the layer's level, `m` what the blend
 so alpha 0 leaves the stack as it was and alpha 255 puts the blend in its place. The lowest layer blends with the
 black the stack starts from, which `checkTimeline` names when its mode is not `normal`.
 
-**A layer hides everything below it** on a frame when it is laid on with `normal`, its opacity level is 255, its
-source has no alpha channel and its picture covers every pixel of the frame. What is hidden is not rendered and
+**A layer hides everything below it** on a frame when it is laid on with `normal`, its opacity level is 255, every
+pixel of its source is opaque and its picture covers every pixel of the frame. What is hidden is not rendered and
 need not be renderable: a broken take under such a layer stops nothing. Nothing else hides: a layer at level 254,
-one moved by a pixel, or one whose pixel format holds alpha (a palette PNG's does, whatever its pixels) lets the
-layers below be rendered under it.
+one moved by a pixel, or one whose source holds a pixel that is not opaque lets the layers below be rendered under
+it. Whether a source is opaque is what its pixels hold, as the whole decode at logging found them (`opaque` in its
+library entry), not what its format could hold: a palette PNG without a transparent colour hides, and one with
+such a colour does not.
 
 `moveTrack` changes the order of the layers. `addTrack` adds one on top.
 
@@ -691,11 +750,11 @@ down**. The picture is first fitted inside the frame, centred; that is the shot 
 
 | Value | Is | Without a transform |
 |---|---|---|
-| `anchorX`, `anchorY` | the anchor: a point of the fitted picture, counted from the picture's centre | 0, 0: the centre |
+| `anchorX`, `anchorY` | the anchor: a point of the fitted picture, counted from the picture's centre, from -65536 to 65536 | 0, 0: the centre |
 | `scale` | the factor by which the picture is scaled about its anchor, from 1/64 to 64. **Scale 1 is the fitted picture**, whatever the source's own size | 1 |
-| `rotation` | degrees by which the picture is turned about its anchor, clockwise | 0 |
-| `positionX`, `positionY` | how far the anchor is moved from where it lay | 0, 0 |
-| `cropLeft`, `cropTop`, `cropRight`, `cropBottom` | pixels of the fitted picture taken off that side, before scaling and turning | 0 |
+| `rotation` | degrees by which the picture is turned about its anchor, clockwise, from -3600000 to 3600000 (ten thousand turns) | 0 |
+| `positionX`, `positionY` | how far the anchor is moved from where it lay, from -65536 to 65536 | 0, 0 |
+| `cropLeft`, `cropTop`, `cropRight`, `cropBottom` | pixels of the fitted picture taken off that side, before scaling and turning, from 0 to 8192 | 0 |
 
 So a point of the fitted picture at `q` in the frame, with the anchor at `A`, is shown at
 `A + position + turned(scale * (q - A))`. All ten are keyframed values.
@@ -733,9 +792,31 @@ scaled up once), with no step from frame to frame beyond that; the tests measure
 up elsewhere is small are drawn from the larger picture by the same bilinear rule, without a filter for the
 reduction; a shot that goes from 1 to 4 shows that as shimmer at its small end.
 
+**A picture under a pixel across can fall between the pixels.** A pixel takes the picture at its centre, so a
+picture scaled or cropped so small that, with the pixel around it over which its alpha falls, no pixel's centre
+lies in it, draws nothing on that frame; a quarter of a pixel further on it may reach a centre and show.
+`checkTimeline` lists such frames under `unseen` as `betweenPixels`.
+
+**Only the part of the scaled picture that a piece's frames take pixels from is resampled.** Every pixel's place
+lies between the places the frame's four corner pixels are taken at; the part reaches a pixel further for the mean
+and one more for the 256ths, and is cut out of the scaled picture before `perspective` works on it. So a frame at
+four times the size costs what a frame costs and not sixteen. **Where the scaler gives the same pixels for a part
+of the source as for the whole, only that part of the source is scaled**: ffmpeg's scaler steps through its source
+by a whole number of 65536ths of a pixel for each pixel it puts out, so where the picture is scaled by a ratio
+whose numerator is a power of two (twice, four times, 8/3, a half) and the stored picture's sides are multiples of
+four, a part that starts and ends on the right source pixels, eight pixels beyond what is wanted, is scaled to the
+very pixels the whole picture would give there. A test holds that, bit for bit, for every kind of pixels the tests
+log; at any other ratio (three times, 1.3) a part's pixels differ by a level here and there, and the whole picture
+is scaled and the part cut out of it.
+
 **A shot whose transform changes is cut into pieces of at most 96 frames**, counted from its first frame: the
-filter reads the whole table of a piece's frames again on every frame, which costs with the table's length. A
-transform that stays the same over a piece costs nothing of the kind and cuts nothing.
+filter reads the whole table of a piece's frames again on every frame, which costs with the table's length. **It is
+also cut where the part of the scaled picture that the frame takes has halved or doubled in area since the piece
+began**, counted from the same frames: a piece is resampled from the part all its frames take between them, so a
+push from 1 to 4 in one piece would cost on every frame what its first frame costs. A transform that stays the
+same over a piece costs nothing of the kind and cuts nothing. The cuts change no pixel, and `checkTimeline` and the
+contact sheet show such a shot as the one stretch it is.
+
 
 A frame on which a resampled shot's transform happens to be none shows the pixels of a shot without a transform,
 as long as its largest scale is 1.
@@ -753,24 +834,52 @@ from an empty cache: a clip alone renders at 54 ms a frame (60 ms before there w
 upper at half opacity at 93 ms, with the upper screened at 103 ms, three clips at 111 ms; about half of each is the
 encoding. A layer without a transform so costs some 40 ms a frame.
 
-**A resampled shot costs about as much as one more layer or two.** Measured the same way (48 frames at 1920 by
-1080, final quality, an empty cache; in a run in which the cases above came out a fifth slower than stated there,
-a clip alone at 71 ms a frame): a still of 2560 by 1440 pushed in from 1 to 1.1, which covers the frame, 91 ms a
-frame, of which 54 are decoding and compositing; a clip at half size moved across another clip 130 ms (71), and
-the same turning 119 ms (74). At a preview's 640 pixels the push-in is 48 ms a frame and the turn 71 ms.
+**A resampled shot costs about as much as one more layer, and a shot that shows a part of its picture
+enlarged costs little more than the clip alone.** Each of these is a final render at 1920 by 1080 from an empty
+cache on 24 threads: the whole call, with its join and its hashing of the sources. The memory is the most that
+any one ffmpeg of the render held. The machine was doing other work at times, and a clip alone, sixty frames, came
+out at 45 to 64 ms a frame over the runs, in 843 MB, nearly all of it the encoder's; where a case was run twice,
+both times are given.
 
-Before, the resampling was done by `geq`, which works an expression out for every pixel of every channel: the
-same three cases took 484, 737 and 952 ms a frame (449, 973 and 1037 of them compositing), and the previews 83
-and 178 ms. Measured side by side on this ffmpeg, 48 frames of 1920 by 1080 in planar R'G'B' with alpha and no
-encoding (best of three runs): the push-in 349 ms a frame by `geq` and 32 by `perspective`; a small picture that
-moves and turns 1264 and 34; a picture of 3840 by 2160 panned in the frame 1223 and 74. The other filters ffmpeg
-has for this were measured as well and do not place a picture between pixels: `overlay` with a place per frame,
-`scale` with a size per frame and `zoompan` step by whole pixels (a mark moved a tenth of a pixel a frame was
-found up to 0.8 to 0.9 pixels from where it belonged, against 0.011 for `perspective` and for `geq`), and
-`libplacebo` moved a picture by whole pixels at its own size and turns only by quarters. A resampler written as an
-OpenCL kernel gave the same pixels as `perspective` at about its speed, and would tie the result to a graphics
-card and its driver. What `perspective` costs follows the area of the plane it works on, the larger of the frame
-and the picture at the shot's largest scale: a picture much larger than the frame costs accordingly.
+| Edit, at 1920 by 1080 | with `geq` | `perspective` on the whole scaled picture | now |
+|---|---|---|---|
+| A push from 1 to 1.3 over ten seconds (300 frames) of a still of 1920 by 1080 | | 26 ms a frame, 1043 MB | 25, 28 ms a frame, 1033 MB |
+| The same of a still of 4000 by 3000 | | 25 ms, 1058 MB | 24, 29 ms, 1055 MB |
+| A clip punched in to twice its size, 60 frames | | 108 ms, 921 MB | 59, 65 ms, 921 MB |
+| A clip punched in to four times its size | | 223 ms, 1555 MB | 42, 56 ms, 863 MB |
+| The same moved half a pixel | | 198 ms, 1513 MB | 51, 53 ms, 857 MB |
+| A clip punched in to three times its size (the whole picture is scaled) | | 161 ms, 1234 MB | 59, 89 ms, 904 MB |
+| A clip punched in to eight times its size | | 607 ms, 3555 MB | 68 ms, 841 MB |
+| A clip punched in to seven times its size (the whole picture is scaled) | | 677 ms, 2969 MB | 123 ms, 1204 MB |
+| A clip pushed from 1 to 4 over 60 frames | | 432 ms, 1593 MB, in one piece | 85, 87 ms, 966 MB, in four pieces |
+| Four frames of a still pushed from 1 to 1.05, to 2, to 4, to 8: the whole call | 3.3, 6.9, 20.9, 77.8 s; 2.2 GB at 8 | 1.5, 1.7, 2.6, 7.2 s; 2.7 GB at 8 | 1.7, 1.6, 2.0, 3.7 s; 2.6 GB at 8 |
+| A push-in on a still of 64 by 64 with other numbers on every frame: 300, 1800, 5400, 10800 frames | 19, 73, 85, 122 s; 105, 461, 1312, 2592 MB | 3.1, 8.7, 24, 50 s; 35 MB each | 2.1, 9.6, 25, 52 s; 35 MB each |
+
+The first column is the resampler as it was with `geq`, which works an expression out for every pixel of every
+channel and reads the numbers of every frame of a piece on each of its threads, so that a long piece took memory
+by its length (as an independent review measured it). The middle column is `perspective` in pieces of at most 96
+frames, working on the whole scaled picture: that ended the growth with a shot's length, and a slow push-in was
+already cheap, but a shot that shows a part of a much enlarged picture cost by the size of the whole picture, in
+time and in memory. The last column resamples the part a piece takes.
+
+**What still costs by the size of the whole picture is a frame that shows all of a picture scaled for a much
+closer framing**: the first frame of a push from 1 to 8 is drawn from the picture at eight times its size, 15360 by
+8640, of which it takes every pixel, and ffmpeg holds that plane several times over: 2.6 GB for that one piece of
+one frame, and 0.9 s. That follows from the rule that a shot is resampled from one picture at its largest scale,
+which is what keeps a push-in from changing its sharpness along the way. The cuts by the part taken keep it to the
+frames that need it, and **pieces whose plane is larger than four frames of 3840 by 2160 are rendered one at a
+time**, so that four of them never hold their planes at once.
+
+Measured side by side on this ffmpeg before `geq` was replaced, 48 frames of 1920 by 1080 in planar R'G'B' with
+alpha and no encoding (best of three runs): a push-in 349 ms a frame by `geq` and 32 by `perspective`; a small
+picture that moves and turns 1264 and 34; a picture of 3840 by 2160 panned in the frame 1223 and 74. The other
+filters ffmpeg has for this were measured as well and do not place a picture between pixels: `overlay` with a
+place per frame, `scale` with a size per frame and `zoompan` step by whole pixels (a mark moved a tenth of a pixel
+a frame was found up to 0.8 to 0.9 pixels from where it belonged, against 0.011 for `perspective` and for `geq`),
+and `libplacebo` moved a picture by whole pixels at its own size and turns only by quarters. A resampler written
+as an OpenCL kernel gave the same pixels as `perspective` at about its speed, and would tie the result to a
+graphics card and its driver.
+
 
 ### A timeline as a clip
 
@@ -890,7 +999,9 @@ frame before any cut over the first after it.
 Each editing tool is one read, change and write of the timeline file under its lock. The changed timeline is
 checked whole before it is written, and **an edit may not leave a take, active or not, without a source frame for
 each of its shot's frames**: the source must be logged, have a picture, and hold the range the frame rule asks of
-it (a still holds any), and the shot's largest scale must leave its picture within 16384 pixels a side. An edit
+it (a clip holds the times from 0 up to its length, so a head trimmed or slipped to before 0 is refused with the
+range it would need; a still holds any time, before 0 as well), and the shot's largest scale must leave its
+picture within 16384 pixels a side. An edit
 that fails any of this is refused with the reason, and the file stays byte for byte as it was. A source of sound
 alone is not placed on a timeline.
 
@@ -958,8 +1069,8 @@ there, and the cuts, gaps and flagged frames inside it.
 |---|---|
 | `gaps` | Runs of frames no shot covers |
 | `hidden` | Shots, or parts of them, under a shot of a later track that hides everything below it (see "Layers"): the frames, and that shot |
-| `layered` | The stretches where more than one layer reaches the screen: the shots from the bottom, and the blend mode of each |
-| `unseen` | Shots on frames where nothing of them can reach a pixel though nothing hides them, by `why`: `opacity` (the level is 0), `crop` (nothing is left of the picture), `outsideFrame` (the transform puts the picture wholly outside the frame, to within a pixel); `wholeShot` says whether that holds for every frame of the shot |
+| `layered` | The stretches where more than one layer reaches the screen: the shots from the bottom, and the blend mode of each. A stretch is as long as its layers stay the same, however many pieces a render cuts it into |
+| `unseen` | Shots on frames where nothing of them can reach a pixel though nothing hides them, by `why`: `opacity` (the level is 0), `crop` (nothing is left of the picture), `outsideFrame` (the transform puts the picture wholly outside the frame, to within a pixel), `betweenPixels` (the picture lies in the frame and is so small there, scaled to under a pixel or cropped to a sliver, that no pixel's centre lies in it or in the pixel around it over which its alpha falls); `wholeShot` says whether that holds for every frame of the shot |
 | `blendedOntoBlack` | Stretches whose lowest layer has another blend mode than `normal`, and so blends with black |
 | `keyframesOutsideTheirShot` | Keyframes on frames before a shot's first or after its last |
 | `sourceProblems` | Takes, active or not, that cannot fill their shot: the source is not logged, has no picture, or lacks frames for part of the shot (those a transition's `source` handle needs among them); a wipe's pattern that is not logged or no still; a shown timeline that is not there, is empty, is too short or shows itself; a still at another speed than 1 or synced; a picture scaled past 16384 pixels a side; a synced take without an offset that holds for this song |
@@ -973,7 +1084,7 @@ there, and the cuts, gaps and flagged frames inside it.
 | `cuts` | Every frame on which a layer that reaches the screen starts or one that reached it ends, and the cut of every transition that reaches the screen (the frame its incoming shot starts on, with the transition's kind and frames under `transitions`; before it the transition counts as its outgoing shot and from it on as its incoming one), with the shots on screen before and after it from the bottom (`from`, `to`), its time in the song and, where the song has a beat map, its distance from the nearest beat and the nearest bar start, in seconds and in frames, positive when the cut comes after; `isNearestFrame` is true when no frame starts nearer. Of two equally near beats the earlier is named |
 | `reuse` | Sources shown by more than one shot of the whole cut, on screen or hidden, and the pairs of shots that show source frames in common, with how many. The frames themselves are compared, whichever way a shot goes through them and those a transition's handle shows among them: two shots that step through one stretch of a clip on different frames share none |
 | `shotLengths` | The shortest and the longest length with their shots, and the median |
-| `conform` | Per used source, how it differs from the timeline: frame rate, a varying rate, picture size, shape, pixel shape, rotation, which the render makes up for; and primaries or a transfer curve tagged otherwise than the render states, which nothing converts |
+| `conform` | Per used source, how it differs from the timeline: frame rate, a varying rate, picture size, shape, pixel shape, and whether it is mirrored or turned, which the render makes up for; and primaries or a transfer curve tagged otherwise than the render states, which nothing converts |
 
 `hasSong` and `hasBeatMap` say what the cuts could be measured against: a cut has its `songTime` when the project
 has a song, and its `nearestBeat` and `nearestBar` when the song has a beat map with beats and bars.
@@ -999,7 +1110,8 @@ edit changes the keys of the pieces it touched and of no others: after a slip, o
 of a shot that shows the same pictures, none; **after a change of a keyframe, the pieces on whose frames a value
 changed**, since the key holds the values and not the keyframes (a keyframe that leaves every frame's value as it
 was renders nothing; one that raises a shot's largest scale renders all of that shot's pieces). Four pieces at
-final quality are rendered at once, or eight drafts. Pieces with the same pixels are one file.
+final quality are rendered at once, or eight drafts; of pieces that resample a plane larger than four frames of
+3840 by 2160, one at a time. Pieces with the same pixels are one file.
 
 A piece ends wherever the layers that reach the screen change: where a shot starts or ends, where a transition's
 frames begin and end, and where a layer begins or ceases to hide what is below it, as on the frame a fade-in
@@ -1007,7 +1119,8 @@ reaches full opacity. It also ends where a layer's source turns round in time (a
 within a piece every layer goes through its source one way; a layer that goes backwards is cut into pieces of
 at most as many frames as fit into 512 MB at four bytes a pixel (64 frames of 1920 by 1080), because ffmpeg turns
 the order of frames round by holding them all in memory; and a shot whose transform changes is cut every 96
-frames, counted from its first (see "Transforms").
+frames, counted from its first, and where the part of its picture that the frame takes has halved or doubled (see
+"Transforms").
 
 Each layer of a piece is a chain of its own: its source's frames put on the piece's frames by the frame rule
 (the frames the piece shows are picked from the stream by their timestamps, turned round for a layer that goes
@@ -1101,10 +1214,15 @@ at that size.
 
 A render stopped halfway (a killed process, a closed session) leaves the files it was making under the names they
 were being made under, and none under a name that looks finished. The next call that makes pictures or renders
-alone removes them; see "Changing a project's files". An ffmpeg the stopped process had started is not always
-stopped with it (Windows' `taskkill /T` left such runs alive in 6 of 30 trials) and then writes its piece to the
-end: the next call waits up to 10 seconds for a file such a run holds open, and a file it opens only after that stays, under its
-half-made name, until the call after removes it.
+alone removes them; see "Changing a project's files". **Every ffmpeg and ffprobe the server starts ends with the
+server.** At startup the server puts itself into a job of Windows that ends its processes when its last handle
+closes; the server holds the only handle, and a program belongs to its starter's job from its first moment. So
+however the server ends (its session closes, it is killed, it crashes), Windows ends what it had started, and no
+ffmpeg is left to write a piece after the next call has cleaned up. (Before, an ffmpeg of a stopped render was not
+always stopped with it: Windows' `taskkill /T` left such runs alive in 6 of 30 trials, and one could write a
+half-made piece after the clean-up, which then stayed until the call after.) The next call still waits up to 10
+seconds for a file that a process stopped a moment ago has not let go of. A server that cannot put itself into
+such a job does not start, and says so.
 
 The cache grows with every state of the cut that was rendered: nothing is removed from it by rendering. Measured
 on a moving test pattern at 1920 by 1080, 30 frames a second: a piece of two seconds is 2.8 MB at final quality
@@ -1236,7 +1354,24 @@ in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their 
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,
-`testSongMap.py` and `testSourceSync.py` for the song.
+`testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
+palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
+the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the
+server's tools through the protocol some six thousand times, each time with one argument replaced by a number far
+too large or too small, a text that is no time, no name or four hundred digits long, a list of the wrong length or
+the wrong things, a value of another kind, or nothing, and holds that every refusal says why; what a tool accepts
+of such values and writes into a timeline is then checked and rendered. A tool the server gains fails that test
+until it is given a call that works.
+
+The test files share nothing but the programs: each makes its own sources, projects and media cache in temporary
+folders, so they also run side by side, which takes a quarter of the time on a machine with cores to spare:
+
+```powershell
+..\.venv\Scripts\python.exe tests\sideBySide.py 6
+```
+
+runs six files at a time, prints each file's time and result as it ends, keeps each file's output in a temporary
+folder it names, and exits with 1 when any file failed.
 
 Registered for Claude Code at user scope:
 

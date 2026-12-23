@@ -32,8 +32,10 @@ derivedLockName = "derived.lock"
 partialMark = ".partial."
 failImmediately, exclusiveLock = 1, 2
 plainName = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?\Z")
-plainNameRule = ("letters, digits, dots, hyphens and underscores, starting with a letter or digit, not ending with a "
-  "dot, and not a device name of Windows such as NUL")
+plainNameRule = ("letters, digits, dots, hyphens and underscores, at most 100 of them, starting with a letter or "
+  "digit, not ending with a dot, and not a device name of Windows such as NUL")
+# A name is the name of a file, with an ending, and of its lock: Windows takes 255 characters for a file's name.
+longestName = 100
 # Windows opens the device, not a file, for these names, with or without an extension.
 deviceNames = frozenset(["CON", "PRN", "AUX", "NUL", *(f"{port}{number}" for port in ("COM", "LPT")
   for number in range(1, 10))])
@@ -74,7 +76,7 @@ def problemsOf(validationError):
 def isPlainName(name):
   """Whether a name can be a file's and a folder's name on Windows without meaning another one: Windows drops a
   trailing dot, so take1. and take1 would be one folder."""
-  return bool(plainName.match(name)) and name.split(".")[0].upper() not in deviceNames
+  return bool(plainName.match(name)) and len(name) <= longestName and name.split(".")[0].upper() not in deviceNames
 
 
 def requirePlainName(name, what):

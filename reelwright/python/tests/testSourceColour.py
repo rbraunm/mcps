@@ -95,6 +95,38 @@ class RuleTests(unittest.TestCase):
     self.assertEqual([sourceColour.colourOf(tools, video(1920, 1080, pixelFormat=pixelFormat, matrix=matrix))
       for pixelFormat, matrix in (("rgb24", "unknown"), ("gbrp", "gbr"), ("pal8", "unknown"))], [("gbr", "pc")] * 3)
 
+  def testGreyPixelsHaveNoMatrixAndAreTakenAtFullRangeWhateverMatrixTheyAreTaggedWith(self):
+    self.assertEqual([sourceColour.colourOf(tools, video(1920, 1080, pixelFormat=pixelFormat, matrix=matrix,
+      pixelRange=pixelRange)) for pixelFormat, matrix, pixelRange in (("gray", "gbr", "pc"), ("ya8", "gbr", "pc"),
+      ("gray", "bt470bg", "unknown"), ("gray", "unknown", "pc"), ("gray", "ycgco", "unknown"))], [("grey", "pc")] * 5)
+    self.assertEqual((sourceColour.stated(("grey", "pc")), sourceColour.stated(("bt709", "tv"))),
+      ("setparams=range=pc", "setparams=colorspace=bt709:range=tv"))
+
+  def testGreyTaggedAsLimitedRangeIsRefusedBecauseNothingWouldStretchIt(self):
+    with self.assertRaises(MediaError) as raised:
+      sourceColour.colourOf(tools, video(1920, 1080, pixelFormat="gray", pixelRange="tv"))
+    self.assertEqual(str(raised.exception), "the video holds grey pixels (gray) and is tagged with the colour range tv; "
+      "grey is taken at full range, as ffmpeg takes it")
+
+  def testFFmpegTakesGreyLevelsAsTheyAreWhateverRangeAndMatrixItIsTold(self):
+    # What the rule for grey leans on: the scaler turns a grey level into that level of red, green and blue, and
+    # leaves an alpha beside it as it is, whatever the frames are marked as.
+    levels = bytes(level for grey in (0, 16, 87, 128, 235, 255) for level in (grey, 200))
+    for marked in ("range=pc", "range=tv", "colorspace=bt709:range=tv", "colorspace=gbr:range=pc"):
+      shown = runFFmpeg(["-f", "rawvideo", "-pix_fmt", "ya8", "-s", "6x1", "-i", "-", "-vf", f"setparams={marked},"
+        "scale=out_range=pc:flags=bicubic+accurate_rnd+full_chroma_int,format=gbrap", "-f", "rawvideo", "-pix_fmt",
+        "rgba", "-"], levels)
+      self.assertEqual(list(shown), [level for grey in (0, 16, 87, 128, 235, 255) for level in (grey, grey, grey, 200)],
+        marked)
+
+  def testTheBrightnessOfGreyIsItsLevelBroughtIntoLimitedRange(self):
+    measured = runFFmpeg(["-f", "rawvideo", "-pix_fmt", "gray", "-s", "4x1", "-i", "-", "-vf",
+      sourceColour.asBrightness(video(4, 1, pixelFormat="gray"), ("grey", "pc")), "-f", "rawvideo", "-pix_fmt", "gray",
+      "-"], bytes([0, 30, 128, 255]))
+    self.assertEqual(list(measured), [16, 42, 126, 235])
+    self.assertEqual(sourceColour.asBrightness(video(1920, 1080), ("bt709", "pc")),
+      "setparams=colorspace=bt709:range=pc,scale=out_color_matrix=bt709:out_range=tv")
+
   def testAMatrixThatIsNotHandledOrDoesNotFitThePixelsIsRefused(self):
     for facts, reason in ((video(1920, 1080, matrix="ycgco"), "the video is tagged with the colour matrix ycgco; the "
         "matrices handled are bt709, fcc, bt470bg, smpte170m, smpte240m, bt2020nc"),

@@ -1,11 +1,14 @@
 """Times are exact fractions of a second. In files and tool arguments a time is text: a decimal ("12.5") or a
 fraction ("1001/30000"), never a binary float."""
+import hashlib
 import re
 from fractions import Fraction
 from typing import Annotated
 
 from pydantic import BeforeValidator, PlainSerializer
 
+# A time of more characters than this is named by its hash where it is part of a file's name.
+longestNamedTime = 40
 timeText = re.compile(r"\A-?[0-9]+(\.[0-9]+)?\Z|\A-?[0-9]+/[1-9][0-9]*\Z")
 
 
@@ -41,6 +44,13 @@ def formatTime(time):
   whole, fraction = divmod(scaled, 10 ** digits)
   text = f"{whole}.{fraction:0{digits}d}" if digits else str(whole)
   return f"-{text}" if time < 0 else text
+
+
+def timeInName(time):
+  """A time as part of a file's name: its exact text, a fraction's slash written out, or for a time of very many
+  digits, which no file's name has room for, the start of its text's hash."""
+  text = formatTime(time).replace("/", "over")
+  return text if len(text) <= longestNamedTime else f"hash{hashlib.sha256(text.encode('ascii')).hexdigest()[:16]}"
 
 
 def formatMilliseconds(time):

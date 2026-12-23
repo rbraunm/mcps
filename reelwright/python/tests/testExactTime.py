@@ -1,7 +1,9 @@
 import unittest
 from fractions import Fraction
 
-from videoEdit.exactTime import TimeError, formatMilliseconds, formatTime, parseTime
+import hashlib
+
+from videoEdit.exactTime import TimeError, formatMilliseconds, formatTime, parseTime, timeInName
 
 
 class ParseTimeTests(unittest.TestCase):
@@ -60,6 +62,12 @@ class FormatTimeTests(unittest.TestCase):
 
 
 class FormatMillisecondsTests(unittest.TestCase):
+  def testATimeInAFilesNameIsItsTextAndOfATimeOfVeryManyDigitsTheStartOfItsHash(self):
+    self.assertEqual([timeInName(Fraction(text)) for text in ("12.5", "1001/30000", "-3")], ["12.5", "1001over30000", "-3"])
+    long = "0." + "0" * 400 + "1"
+    self.assertEqual((timeInName(Fraction("0." + "0" * 37 + "1")), timeInName(Fraction(long))),
+      ("0." + "0" * 37 + "1", "hash" + hashlib.sha256(long.encode("ascii")).hexdigest()[:16]))
+
   def testATimeIsCutToTheMillisecond(self):
     self.assertEqual(formatMilliseconds(Fraction(13, 15)), "0.866")
     self.assertEqual(formatMilliseconds(Fraction(61)), "61.000")

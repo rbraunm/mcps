@@ -194,14 +194,14 @@ class ReadTests(TimelineFileTestCase):
         "sourceIn within 20736000 seconds of its source's start, got 20736000.5"),
       (changed(valid, (*firstTake, "source"), "../plain"), "tracks.0.entries.0.takes.0: Value error, take a names its "
         "source as the library does, and a timeline by its name, which is letters, digits, dots, hyphens and "
-        "underscores, starting with a letter or "
+        "underscores, at most 100 of them, starting with a letter or "
         "digit, not ending with a dot, and not a device name of Windows such as NUL, got '../plain'"),
       (changed(changed(valid, (*firstShot, "takes"), [synced]), (*firstShot, "speed"), "2"), "tracks.0.entries.0: "
         "Value error, shot 1 has a synced take, which plays at speed 1, and speed 2"),
       (changed(valid, (*firstShot, "inBetweens"), "smooth"), "tracks.0.entries.0: Value error, shot 1's inBetweens is "
         "one of ['none', 'blend', 'motion'], got 'smooth'"),
       (changed(valid, ("tracks", 0, "name"), "V 1"), "value: Value error, a track's name is letters, digits, dots, "
-        "hyphens and underscores, starting with a letter or digit, not ending with a dot, and not a device name of "
+        "hyphens and underscores, at most 100 of them, starting with a letter or digit, not ending with a dot, and not a device name of "
         "Windows such as NUL, and each is used once, got ['V 1']"),
       (changed(valid, ("frameRate",), "0"), "value: Value error, a timeline's frame rate is 1 to 240 frames a second, "
         "as a fraction with a numerator of at most 2147483647, got 0"),

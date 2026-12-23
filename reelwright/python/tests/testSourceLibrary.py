@@ -124,13 +124,13 @@ class LibraryTests(LibraryTestCase):
   def testANameThatCouldLeaveTheSourcesFolderIsRefused(self):
     for name in ("../walk", "walk/one", "", ".hidden", "walk one", "walk\n", "walk\u0661", "walk.", "nul", "COM1.take"):
       self.assertEqual(self.refusal(lambda: self.log("plain.mp4", name)), "a source's name is letters, digits, dots, "
-        "hyphens and underscores, starting with a letter or digit, not ending with a dot, and not a device name of "
+        "hyphens and underscores, at most 100 of them, starting with a letter or digit, not ending with a dot, and not a device name of "
         f"Windows such as NUL, got {name!r}")
 
   def testNamesThatWindowsWouldFoldIntoOneFolderCannotBothBeLogged(self):
     self.log("plain.mp4", "take1")
     self.assertEqual(self.refusal(lambda: self.log("ntsc.mp4", "take1.")), "a source's name is letters, digits, dots, "
-      "hyphens and underscores, starting with a letter or digit, not ending with a dot, and not a device name of "
+      "hyphens and underscores, at most 100 of them, starting with a letter or digit, not ending with a dot, and not a device name of "
       "Windows such as NUL, got 'take1.'")
     self.assertEqual(sourceLibrary.loggedNames(self.project), ["take1"])
 

@@ -612,9 +612,11 @@ class KilledRenderTests(CutTestCase):
     finished = cached(self.project)["whole-full-plain-final"]
     self.assertEqual((stillRendering, working > 0, rendersIn(self.project), len(left) > 0, [name for name in os.listdir(
       os.path.join(self.project, "renders", "big")) if ".partial." not in name]), (True, True, [], True, []))
-    # An ffmpeg that had outlived the render would have written its piece to the end: every piece left half made
-    # is a file cut off in the middle, which nothing can read as a video.
-    self.assertEqual([path for path in left if path.endswith(".mp4") and isWholeVideo(path)], [])
+    # An ffmpeg that had outlived the render would have written its piece to the end, and by the time no ffmpeg
+    # is left every piece left half made would be a whole video. (One may be whole all the same: a piece whose
+    # ffmpeg had just finished when the render was stopped, before the piece was given its name.) The ffmpegs that
+    # ended with the render left theirs cut off in the middle, which nothing reads as a video.
+    self.assertTrue([path for path in left if path.endswith(".mp4") and not isWholeVideo(path)], left)
     result = self.render(name="big")
     self.assertEqual((halfMade(self.project), result["pieces"], result["piecesFromCache"],
       result["cacheFilesThatFailedTheirProof"]), ([], self.shotCount, len([name for name in finished

@@ -6,7 +6,7 @@ import re
 import tempfile
 from fractions import Fraction
 
-from videoEdit.exactTime import formatTime
+from videoEdit.exactTime import formatTime, timeInName
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
 from videoEdit.songMap import verifiedSong
@@ -106,8 +106,7 @@ def songStrip(tools, roots, projectFolder, start, end, width, rows):
   sampleRate = song.measured.audio.sampleRate
   edges = [stripStart + (stripEnd - stripStart) * row / rows for row in range(rows + 1)]
   picture = os.path.join(reviewFolder(projectFolder, "song"),
-    f"strip-{formatTime(stripStart).replace('/', 'over')}-{formatTime(stripEnd).replace('/', 'over')}-{rows}rows"
-    f"w{width}.png")
+    f"strip-{timeInName(stripStart)}-{timeInName(stripEnd)}-{rows}rowsw{width}.png")
   with tempfile.TemporaryDirectory() as textFolder:
     chains, described, sampleRanges = [], [], []
     for number, (rowStart, rowEnd) in enumerate(zip(edges, edges[1:])):

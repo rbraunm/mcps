@@ -7,7 +7,6 @@ leads."""
 from fractions import Fraction
 
 import numpy
-from scipy import signal
 
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
@@ -63,6 +62,9 @@ def alikeness(song, take, rate):
   heard = ((songEnergy > quietest * overlap * songBefore[-1] / len(song))
     & (takeEnergy > quietest * overlap * takeBefore[-1] / len(take)))
   alike = numpy.full(len(lags), -numpy.inf)
+  # Loaded where it is used: scipy's signal package takes as long to load as the rest of the server together, and
+  # the server starts once for every session.
+  from scipy import signal
   products = signal.correlate(song, take, mode="full", method="fft")
   alike[heard] = products[heard] / numpy.sqrt(songEnergy[heard] * takeEnergy[heard])
   songSounding, takeSounding = soundingBefore(song, rate), soundingBefore(take, rate)
