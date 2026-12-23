@@ -11,12 +11,16 @@ from fractions import Fraction
 import anyio
 import numpy
 
+import movingMedia
 from layerCut import build, keyed
 from syntheticMedia import (layerSources, makeClickTrack, makeSoundVideo, noise, roots, soundOf, standardSources, tools,
   writeWave)
 from testServer import ServerTestCase
-from videoEdit import projectFiles, songMap, sourceLibrary, sourceSync, textStyles
+from testSourceMattes import modelInstalled, squareMask
+from videoEdit import projectFiles, shotStabilizing, songMap, sourceLibrary, sourceMotion, sourceSync, textStyles
 from videoEdit import timelineEdits as edits
+from videoEdit.cutLayers import Layers
+from videoEdit.projectContext import ProjectContext
 from videoEdit.timelineModel import changeTimeline
 
 sampleRate = 48000
@@ -51,7 +55,8 @@ def edit(project, operation, name="main"):
 def setUpModule():
   """A project that every tool has something to work on: a clip with sound that is a stretch of the song, a clip
   without, two stills, a mapped song, a timeline of two tracks with a transition, keyframes, a transform, a shot
-  with two takes and a shot that shows the second timeline."""
+  with two takes and a shot that shows the second timeline; a clip of a marked square on a known path with a motion
+  track of the square and a matte of it drawn here, on the timeline twice, the second shot stabilized."""
   global template
   template = tempfile.TemporaryDirectory()
   project = template.name
@@ -100,6 +105,17 @@ def setUpModule():
     "place", "track"))
   edit(project, lambda cut: edits.placeLyrics(cut, "T1", [(1, 30, 60, "a line")], lambda text, number: edits.titleWith(
     cut, text, None, {"size": Fraction(8)}, lyricLine=number), 0, 0, 0, 0, []))
+  moving = movingMedia.movingProject(project, square=movingMedia.squareFrames(20),
+    drawn=[numpy.where(squareMask(frame), 255, 0).astype(numpy.uint8) for frame in range(20)])
+  for name, path in moving.items():
+    sourceLibrary.logSource(tools, roots, project, path, name, False)
+  context = ProjectContext(tools, roots, project)
+  sourceMotion.trackMotion(context, "square", "mark", "point", 5, [Fraction(str(round(number, 3)))
+    for number in movingMedia.squarePath(5)], None, 25, "start", None, None, None, None)
+  for start in (120, 140):
+    edit(project, lambda cut: edits.placeShot(cut, "V1", start, 20, edits.newTake("a", "square", Fraction(0), False),
+      Fraction(1), "place", "track"))
+  edit(project, lambda cut: shotStabilizing.stabilized(Layers(context, cut), cut, 10, {}, None, None, False))
 
 
 def tearDownModule():
@@ -122,6 +138,15 @@ def calls(project, spare):
     "listSources": [{"search": "pl"}],
     "analyseSource": [{"source": "plain", "blackLevel": 32, "blackShare": "98", "frozenDifference": "0.1",
       "minimumFrozenFrames": 3, "spikeRatio": "4", "spikeFloor": "2", "shotChangeScore": "10"}],
+    "trackMotion": [{"source": "square", "motion": "again", "frame": 5, "point": ["61.25", "89.5"], "size": 25,
+      "against": "previous", "errorLimit": "1", "leastConfidence": "0.5", "firstFrame": 2, "lastFrame": 9, "tiles": 3,
+      "tileWidth": 96}, {"source": "square", "motion": "card", "frame": 0, "corners": [["34", "54"], ["66", "54"],
+      ["66", "86"], ["34", "86"]], "lastFrame": 6}, {"source": "square", "motion": "mark", "remove": True},
+      {"source": "square"}],
+    "segmentSource": [{"source": "square", "matte": "drawn", "firstFrame": 2, "lastFrame": 9, "tiles": 2, "tileWidth": 96},
+      *([{"source": "square", "matte": "cut", "frame": 5, "points": [["61", "89"]], "excluded": [["5", "5"]],
+      "box": ["40", "68", "44", "44"], "firstFrame": 4, "lastFrame": 7, "model": "tiny", "replace": False, "tiles": 2,
+      "tileWidth": 96}] if modelInstalled else [])],
     "grabSourceFrame": [{"source": "plain", "frame": 3, "width": 96, "grid": 64}, {"source": "plain", "time": "0.5"}],
     "sourceContactSheet": [{"source": "plain", "columns": 2, "rows": 1, "start": "0", "end": "1", "tileWidth": 96}],
     "sourceFrameStrip": [{"source": "plain", "frame": 3, "before": 1, "after": 1, "tileWidth": 96},
@@ -157,11 +182,14 @@ def calls(project, spare):
     "setMask": [{"shot": 3, "shape": "ellipse", "mask": 1, "centre": ["96", "54"], "size": ["60", "40"], "rotation": "10",
       "feather": "6", "inverted": True, "combine": "subtract", "space": "frame", "timeline": "main"},
       {"shot": 3, "shape": "outline", "points": [["10", "10"], ["100", "10"], ["60", "90"]], "curved": True},
-      {"shot": 3, "shape": "matte", "matteShot": 4, "matteChannel": "alpha"}, {"shot": 3, "shape": "none", "mask": 1}],
+      {"shot": 3, "shape": "matte", "matteShot": 4, "matteChannel": "alpha"}, {"shot": 3, "shape": "none", "mask": 1},
+      {"shot": 9, "shape": "matte", "matteSource": "drawn", "matteChannel": "brightness", "inverted": False,
+      "combine": "add"}],
     "patchShot": [{"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"], "replaces": [],
       "heldFrame": 102,
       "firstFrame": 101, "lastFrame": 105, "centreAtEnd": ["80", "50"], "mirrored": True, "shape": "rectangle", "feather": "3", "rotation": "5", "track": "V2", "timeline": "main"},
-      {"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"]}],
+      {"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"]},
+      {"shot": 9, "centre": ["60", "50"], "size": ["30", "30"], "heldFrame": 139, "motion": "mark"}],
     "setTextStyle": [{"textStyle": "captions", "font": "Consolas", "bold": True, "italic": True, "colour": "#FFEE00",
       "outline": "0.05", "outlineColour": "#000000", "shadowX": "0.05", "shadowY": "0.05", "shadowBlur": "0.1",
       "shadowOpacity": "0.5", "shadowColour": "#101010", "boxPadding": "0.2", "boxOpacity": "0.5", "boxColour": "#202020"},
@@ -189,6 +217,11 @@ def calls(project, spare):
       {"shot": 3, "look": "vignette", "softness": "0.5"}, {"shot": 3, "look": "chromaKey", "colour": "#00FF00",
       "tolerance": "0.2", "softness": "0.1", "despill": "0.5"}, {"shot": 3, "look": "chromaKey", "colourAt": ["96", "54", "8"]},
       {"shot": 3, "look": "blur", "off": True}],
+    "followMotion": [{"shot": 9, "motion": "mark", "value": "transform", "ofShot": 9, "firstFrame": 121, "lastFrame": 130,
+      "timeline": "main"}],
+    "stabilizeShot": [{"shot": 9, "smoothing": 5, "shakiness": 4, "accuracy": 9, "edges": "keep", "zoom": "1",
+      "firstFrame": 0, "lastFrame": 19, "tiles": 2, "tileWidth": 96, "timeline": "main"}, {"shot": 9, "measure": True},
+      {"shot": 10, "off": True, "tiles": 2, "tileWidth": 96}],
     "shakeShot": [{"shot": 3, "amount": "4", "rotation": "0.5", "period": 3, "seed": 2, "firstFrame": 1, "lastFrame": 8,
       "cover": False, "timeline": "main"}, {"shot": 3}],
     "setOutput": [{"output": "tall", "shape": "vertical", "size": 108, "framing": "fit", "centre": ["96", "54"],
@@ -264,7 +297,7 @@ def calls(project, spare):
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "animateFraming", "setMask", "patchShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setLook", "shakeShot", "setOutput", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "setMask", "patchShot", "followMotion", "stabilizeShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setLook", "shakeShot", "setOutput", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")
 
@@ -298,7 +331,7 @@ class ToolSurfaceTests(ServerTestCase):
   def asMade(self):
     """Puts the files a tool may have written back as the template has them; the media, which is only read, and
     what was rendered stay."""
-    for name in ("timelines", "sources", "song.json", "reelwright.json", "textStyles.json"):
+    for name in ("timelines", "sources", "motion", "song.json", "reelwright.json", "textStyles.json"):
       made, kept = os.path.join(template.name, name), os.path.join(self.project, name)
       if os.path.isdir(made):
         shutil.rmtree(kept, ignore_errors=True)

@@ -955,10 +955,9 @@ def buildServer(environment):
     and meanJolt, how much that move changes from frame to frame, which is the shake itself), and one picture: the
     camera's path across and down, as the clip has it in red and steadied in green, over frames of the shot as
     they are and steadied, every tile under the same fixed grid."""
-    given = {name: value for name, value in (("smoothing", smoothing), ("shakiness", shakiness), ("accuracy", accuracy),
-      ("edges", edges), ("zoom", optionalTime(zoom))) if value is not None}
-
     def steadied(cut):
+      given = {name: value for name, value in (("smoothing", smoothing), ("shakiness", shakiness), ("accuracy", accuracy),
+        ("edges", edges), ("zoom", optionalTime(zoom))) if value is not None}
       if measure and not (given or off or firstFrame is not None or lastFrame is not None):
         return cut
       return shotStabilizing.stabilized(Layers(context(checkedProjectFolder(projectFolder)), cut), cut, shot, given,
@@ -1999,8 +1998,8 @@ def buildServer(environment):
     it. frame or time: a frame of the timeline inside the shot; left out, the shot's middle frame. grid: draws on every tile a line every so many
     pixels of the timeline's frame, labelled with its coordinate, as grabCutFrame does. Returns each mask with the
     numbers it has on that frame."""
-    return inProject("maskPicture", projectFolder, lambda folder: cutReview.maskPicture(context(folder), timeline, shot,
-      optionalTime(time), frame, tileWidth, grid))
+    return shortened(inProject("maskPicture", projectFolder, lambda folder: cutReview.maskPicture(context(folder),
+      timeline, shot, optionalTime(time), frame, tileWidth, grid)))
 
   @server.tool()
   def colourPicture(projectFolder: str, shot: int, time: str | None = None, frame: int | None = None,
