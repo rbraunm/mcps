@@ -1451,7 +1451,12 @@ def buildServer(environment):
     opacity (level 0), crop (nothing left of the picture), outsideFrame (the transform puts the picture outside the
     frame), betweenPixels (the picture is under a pixel across there and no pixel's centre lies in it); wholeShot
     says whether that holds for all of the shot. blendedOntoBlack: stretches whose lowest layer has another blend
-    mode than normal, so it blends with black. keyframesOutsideTheirShot: keyframes on frames before a shot's first
+    mode than normal, so it blends with black. looks: shots that have a look, their own (own) or their track's
+    (ofTrack), by the looks' names, and isKeyed for a shot of whose picture a key takes part away. outputs: per
+    output of the timeline its size, reframedShots (the shots in the stretch whose reframe decides its framing),
+    framesReachingBeyondTheFrame (where its window lies partly outside the timeline's frame and the output is
+    black there) and mostPixelsOfTheOutputPerPixelOfTheFrame (above 1 the output enlarges the picture).
+    keyframesOutsideTheirShot: keyframes on frames before a shot's first
     or after its last, which shape the value inside the shot. sourceProblems: takes, active or not, whose source is
     not logged, is not video, or has no frame for part of the shot. mediaProblems: sources, and the song, whose file
     is missing on this machine or holds other content than was logged: what a render would stop at. flaggedFrames:
@@ -1679,7 +1684,8 @@ def buildServer(environment):
   @server.tool()
   def setOutput(projectFolder: str, output: str, shape: str | None = None, size: int | None = None,
       width: int | None = None, height: int | None = None, framing: str | None = None, centre: list[str] | None = None,
-      zoom: str | None = None, shot: int | None = None, scaler: str | None = None, quality: str | None = None,
+      zoom: str | None = None, shot: int | None = None, centreAtEnd: list[str] | None = None,
+      scaler: str | None = None, quality: str | None = None,
       bitrate: int | None = None, preset: str | None = None, pixelFormat: str | None = None,
       soundBitrate: int | None = None, loudness: str | None = None, truePeak: str | None = None, remove: bool = False,
       timeline: str = "main") -> dict:
@@ -1699,14 +1705,16 @@ def buildServer(environment):
     zoom, and is black where that lies outside the frame. With shot, centre and zoom are that shot's reframe for
     the output: on the shot's own frames they stand in the place of the output's own framing (of several such shots
     on a frame the one on the highest track decides), which is how a vertical cut follows its subject shot by shot;
-    remove with shot takes the reframe off, and nothing else goes with shot. All of these are keyframed values:
+    centreAtEnd, [x, y], with centre and shot: the centre then goes evenly from centre on the shot's first frame
+    to there on its last, to follow what moves through the shot; remove with shot takes the reframe off, and
+    nothing else goes with shot. All of these are keyframed values:
     setKeyframe with value output.<name>.centreX, output.<name>.centreY or output.<name>.zoom and neither shot nor
     track (on the timeline's frames), or reframe.<name>.centreX and so on with the shot (on the shot's frames).
     scaler: how ffmpeg's scale filter brings the timeline's frame to the output's size: bicubic (taken), lanczos
     (sharper, with some ringing at hard edges), spline or bilinear (softest). An output that shows the frame larger
     than it is, is an enlargement by that scaler and holds no more detail than the timeline's frame; nothing here
     invents detail. The picture is H.264 (libx264) at quality, x264's constant rate factor from 0 to 51 (16 when
-    left out; lower is better and larger, 18 to 23 is usual for the web), or at bitrate in kilobits a second (one
+    left out; lower is better and larger, 18 to 23 is usual for the web, and 0 is lossless, which few players take), or at bitrate in kilobits a second (one
     pass, held piece by piece), one of the two; preset: veryfast, faster, fast, medium (taken), slow, slower or
     veryslow, slower ones giving a smaller file at the same quality; pixelFormat: yuv420p (taken; what every player
     and site takes), yuv422p or yuv444p. Colour tags follow the frame's size as for every render: BT.709 for a
@@ -1720,12 +1728,14 @@ def buildServer(environment):
         ("framing", framing), ("scaler", scaler), ("quality", quality), ("bitrate", bitrate), ("preset", preset),
         ("pixelFormat", pixelFormat), ("soundBitrate", soundBitrate), ("loudness", loudness), ("truePeak", truePeak))
         if said is not None]
-      placed = centre is not None or zoom is not None
+      placed = centre is not None or zoom is not None or centreAtEnd is not None
       if shot is not None:
         if others or remove == placed:
-          raise ProjectError("with shot, centre and zoom are that shot's reframe for the output, and remove takes it "
-            f"off; give centre, zoom or both, or remove alone; got {others or ('both' if placed else 'neither')}")
-        return timelineEdits.setReframe(cut, shot, output, numbers(centre), optionalTime(zoom))
+          raise ProjectError("with shot, centre, centreAtEnd and zoom are that shot's reframe for the output, and "
+            f"remove takes it off; give some of them, or remove alone; got {others or ('both' if placed else 'neither')}")
+        return timelineEdits.setReframe(cut, shot, output, numbers(centre), optionalTime(zoom), numbers(centreAtEnd))
+      if centreAtEnd is not None:
+        raise ProjectError("centreAtEnd is for a shot's reframe: it goes with shot")
       if remove:
         if others or placed:
           raise ProjectError(f"remove takes the output off and goes with nothing else, got {[*others, *['centre or zoom'] * placed]}")
@@ -1743,18 +1753,20 @@ def buildServer(environment):
 
   @server.tool()
   def outputPicture(projectFolder: str, time: str | None = None, frame: int | None = None, tileHeight: int = 360,
-      outputs: list[str] | None = None, timeline: str = "main") -> dict:
+      outputs: list[str] | None = None, grid: int | None = None, timeline: str = "main") -> dict:
     """Writes one frame of the cut as each of the timeline's outputs shows it, tiles in a row at one height: first
     the timeline's own frame with the window of every output drawn on it as a rectangle in a colour of its own
     (yellow, cyan, pink, green, orange, white, in the outputs' order), then that frame of each output as a draft
     of its render, labelled with its size, its framing and zoom there, the shot whose reframe decides, and the share
     of the timeline's frame it shows. What a crop loses is what lies outside its rectangle. frame or time: the
     frame of the timeline (give exactly one). outputs: the names of those to show, at most six; all when left out.
+    grid: draws on the timeline's frame a line every so many of its pixels, labelled with its coordinate, as
+    grabCutFrame does, to read a reframing's centre off.
     Returns, per output, its framing on that frame (centreX, centreY, zoom, byShot), its window [left, top, width,
     height] in pixels of the timeline's frame, shareOfTheFrameShown, whether the window reachesBeyondTheFrame
     (black in the output), and pixelsOfTheOutputPerPixelOfTheFrame: above 1 the output enlarges the frame."""
     return inProject("outputPicture", projectFolder, lambda folder: cutReview.outputPicture(context(folder), timeline,
-      optionalTime(time), frame, tileHeight, outputs))
+      optionalTime(time), frame, tileHeight, outputs, grid))
 
   @server.tool()
   def previewCut(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, width: int = 640,

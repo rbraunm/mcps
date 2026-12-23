@@ -12,7 +12,7 @@ import numpy
 
 from layerCut import build, composite, keyed, plain, timelineOf
 from syntheticMedia import layerSide, makeStill, readPicture, roots, tools
-from videoEdit import lookReview, projectFiles, shotLooks, sourceLibrary
+from videoEdit import lookReview, projectFiles, shotLooks, sourceLibrary, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.cutLayers import Layers
 from videoEdit.cutRender import Profile
@@ -188,6 +188,9 @@ class KeyTests(LookTestCase):
     # A keyed shot hides nothing: the layer below reaches the screen under it.
     context = self.context()
     self.assertEqual([piece.shots for piece in Layers(context, loadTimeline(self.project, name)).pieces(0, 3)], [[1, 2]])
+    self.look(name, "grain", track="V2")
+    self.assertEqual(timelineChecks.checkTimeline(context, loadTimeline(self.project, name))["looks"],
+      [{"shot": 2, "track": "V2", "isAdjustment": False, "own": ["key"], "ofTrack": ["grain"], "isKeyed": True}])
 
   def testAChromaKeysEdgeIsTheStatedRampOfTheDistanceInTheColourPlane(self):
     # A tolerance that ends, and a softness that begins, between the screen and the colour beside it: the level is

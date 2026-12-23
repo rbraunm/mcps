@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour
+from videoEdit import cutOutputs, cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf, shownStretches
 from videoEdit.exactTime import formatTime
@@ -17,6 +17,7 @@ from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceFrames import displaySize
 from videoEdit.sourceLibrary import loggedNames, requireAsLogged
 from videoEdit.timelineEdits import isNeutral
+from videoEdit.timelineModel import lookParts
 
 halfAFrame = Fraction(1, 2)
 # A result lists its cuts one by one, and a tool's result has to stay readable: a cut of hundreds of shots is
@@ -410,6 +411,37 @@ def sourcesWithin(context, name):
     for take in entry.takes if take.source is not None}
 
 
+def looksOf(timeline, checked):
+  """The shots that have a look, of their own or their track's: which looks, and whether a key takes part of the
+  shot away, so that it hides nothing below it."""
+  named = lambda look: [*(name for name in ("blur", "sharpen") if any(keyframes.levelsOf(getattr(look, name)))),
+    *(part for part in lookParts if getattr(look, part) is not None)]
+  return [{"shot": entry.shot, "track": track.name, "isAdjustment": entry.isAdjustment, "own": named(entry.look),
+    "ofTrack": named(track.look),
+    "isKeyed": not entry.isAdjustment and (entry.look.key is not None or track.look.key is not None)}
+    for track, entry in checked if not timeline.isSoundTrack(track) and (named(entry.look) or named(track.look))]
+
+
+def outputsOf(timeline, first, end):
+  """Per output of the timeline, over the frames first to end - 1: the shots there that have a reframe for it, the
+  frames on which its window reaches beyond the timeline's frame, where the output is black, and the most pixels
+  of the output that one pixel of the frame becomes, which above 1 is an enlargement."""
+  found = []
+  for output in timeline.outputs:
+    framings = cutOutputs.framingOver(timeline, output, first, end)
+    windows = {framing[:3]: cutOutputs.window(timeline, output, framing) for framing in dict.fromkeys(
+      framing[:3] for framing in framings)}
+    beyond = [left < 0 or top < 0 or left + width > timeline.width or top + height > timeline.height
+      for left, top, width, height in (windows[framing[:3]] for framing in framings)]
+    found.append({"output": output.name, "width": output.width, "height": output.height,
+      "reframedShots": sorted({framing[3] for framing in framings if framing[3] is not None}),
+      "framesReachingBeyondTheFrame": [[runFirst, runEnd - 1] for runFirst, runEnd, reaches in runsOf(beyond, first)
+        if reaches],
+      "mostPixelsOfTheOutputPerPixelOfTheFrame": round(float(cutOutputs.scales(timeline, output)[1]
+        * max(framing[2] for framing in framings)), 4)})
+  return found
+
+
 def checkTimeline(context, timeline, first=None, end=None):
   """What the checks find in a stretch of the cut, from frame first up to, not including, frame end; the whole cut
   where neither is given. A stretch that holds more than cutsPerCheck cuts is checked up to the cut after those,
@@ -490,6 +522,7 @@ def checkTimeline(context, timeline, first=None, end=None):
     "coloured": [{"shot": entry.shot, "track": track.name, "isAdjustment": entry.isAdjustment,
       "hasOwnColour": not isNeutral(entry.colour), "hasTrackColour": not isNeutral(track.colour)}
       for track, entry in checked if entry.isAdjustment or not isNeutral(entry.colour) or not isNeutral(track.colour)],
+    "looks": looksOf(timeline, checked), "outputs": [] if first is None else outputsOf(timeline, first, end),
     "keyframesOutsideTheirShot": strayKeyframes([entry for _, entry in checked]), "sourceProblems": problems,
     "nested": nested,
     "mediaProblems": mediaProblems(context, within | {take.source for _, entry in checked for take in entry.takes}

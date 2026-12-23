@@ -1058,9 +1058,10 @@ class CutRenderer:
 
   def keyPlane(self, graph, label, key, start, stop, size):
     """Adds the chain that turns a layer's picture into the grey plane its key leaves of it on the frames start to
-    stop - 1 that the key's keyframes count (shotLooks.py states the rule); returns the plane's label. ffmpeg's
-    chromakey reads the neighbours of a pixel on the frame's edge from memory it never wrote, so the picture is
-    given a border of its own edge pixels first."""
+    stop - 1 that the key's keyframes count (shotLooks.py states the rule); returns the plane's label. On the
+    pixels of the frame's edge ffmpeg's chromakey gives levels that follow from no neighbours the frame has
+    (measured on ffmpeg 9.1), so the picture is given a border of its own edge pixels first, and the rule's
+    "beyond the edge the edge pixel goes on" holds."""
     rate, plane = self.timeline.frameRate, graph.label("key")
     brightness, blue, red = shotLooks.keyColour(key.colour)
     numbers = {name: shotLooks.over(key, name, start, stop) for name in ("tolerance", "softness")}

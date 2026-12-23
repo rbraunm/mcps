@@ -845,11 +845,12 @@ outputColours = ("0xFFDC00", "0x00E5FF", "0xFF4FD8", "0x5CFF5C", "0xFF8A1E", "0x
 outputColourNames = ("yellow", "cyan", "pink", "green", "orange", "white")
 
 
-def outputPicture(context, name, time, frame, tileHeight, outputs):
+def outputPicture(context, name, time, frame, tileHeight, outputs, grid=None):
   """One frame of a timeline as each of its outputs shows it, in a row: first the timeline's own frame with the
   window of every output drawn on it, each in a colour of its own, and then that frame of each output, all at one
   height. What an output crops away lies outside its rectangle; a window that reaches beyond the frame is drawn
-  where it lies inside, and the output is black beyond."""
+  where it lies inside, and the output is black beyond. With grid the timeline's frame is ruled in its pixels, so
+  that a reframing's centre can be read off it."""
   timeline = loadTimeline(context.folder, name)
   found = cutFrame(timeline, time, frame)
   if not timeline.outputs:
@@ -874,14 +875,16 @@ def outputPicture(context, name, time, frame, tileHeight, outputs):
       min(ownSize[0], max(1, round((left + width) * ownSize[0] / timeline.width))),
       min(ownSize[1], max(1, round((top + height) * ownSize[1] / timeline.height)))]
     boxes.append((edges[0], edges[1], max(2, edges[2] - edges[0]), max(2, edges[3] - edges[1]), colour))
+  ruled = frameGrid(timeline, grid, ownSize)
   picture = os.path.join(reviewFolder(context.folder, "cut", name),
-    f"outputs{found:06d}h{tileHeight}-{'-'.join(output.name for output in shown)}"[:150] + ".png")
+    f"outputs{found:06d}h{tileHeight}{'' if grid is None else f'grid{grid}'}-{'-'.join(output.name for output in shown)}"[:150]
+    + ".png")
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
     renderer = CutRenderer(context, timeline)
     (whole,), (shots,) = cutTiles(renderer, [found], own, folder)
     tiles = [Tile(whole.clip, whole.index, whole.size, (f"the timeline {timeline.width}x{timeline.height}",
       frameLabel(timeline, found), *(f"{colourName} {output.name}" for colourName, output in zip(outputColourNames, shown))),
-      None, tuple(boxes))]
+      ruled, tuple(boxes))]
     widths = []
     for output, colourName, fact, framing in zip(shown, outputColourNames, facts, framings):
       widths.append(min(output.width, widthAt((output.width, output.height))))
@@ -896,7 +899,7 @@ def outputPicture(context, name, time, frame, tileHeight, outputs):
     cellWidth, cellHeight = writePicture(context.tools, tiles, cells, picture)
   return {"file": picture, "frame": found, "time": formatTime(timeline.timeOf(found)), "shots": shots,
     "width": len(tiles) * cellWidth, "height": cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
-    "timeline": {"column": 0, "width": timeline.width, "height": timeline.height},
+    "timeline": {"column": 0, "width": timeline.width, "height": timeline.height}, **gridOf(timeline, grid),
     "outputs": [{"column": place, "output": output.name, "width": output.width, "height": output.height,
       "framing": output.framing, "colour": colourName, "tile": [width, tile.size[1]], **fact}
       for place, (output, colourName, fact, width, tile) in enumerate(zip(shown, outputColourNames, facts, widths, tiles[1:]), 1)]}

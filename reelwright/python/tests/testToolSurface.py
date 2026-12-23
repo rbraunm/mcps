@@ -183,7 +183,8 @@ def calls(project, spare):
     "setOutput": [{"output": "tall", "shape": "vertical", "size": 108, "framing": "fit", "centre": ["96", "54"],
       "zoom": "1.5", "scaler": "lanczos", "quality": "20", "preset": "fast", "pixelFormat": "yuv422p", "soundBitrate": 128,
       "loudness": "-16", "truePeak": "-2", "timeline": "main"}, {"output": "small", "width": 128, "height": 72, "bitrate": 500},
-      {"output": "square", "shot": 3, "centre": ["50", "54"], "zoom": "1.2"}, {"output": "square", "remove": True}],
+      {"output": "square", "shot": 3, "centre": ["50", "54"], "zoom": "1.2", "centreAtEnd": ["90", "54"]},
+      {"output": "square", "remove": True}],
     "matchColour": [{"shot": 2, "toShot": 1, "method": "quantiles", "frames": 2, "region": ["0", "0", "96", "54"],
       "toRegion": ["0", "0", "96", "54"], "timeline": "main"}, {"shot": 2, "toShot": 1, "frame": 25, "toFrame": 5}],
     "readValueCurve": [{**curve, "firstFrame": 0, "lastFrame": 9, "timeline": "main"},
@@ -229,7 +230,7 @@ def calls(project, spare):
     "colourPicture": [{"shot": 2, "frame": 25, "tileWidth": 96, "scopes": "waveform", "timeline": "main"},
       {"shot": 2, "time": "1", "tileWidth": 96}],
     "lookPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "timeline": "main"}, {"shot": 3, "time": "0.2", "tileWidth": 96}],
-    "outputPicture": [{"frame": 8, "tileHeight": 64, "outputs": ["square"], "timeline": "main"},
+    "outputPicture": [{"frame": 8, "tileHeight": 64, "outputs": ["square"], "grid": 64, "timeline": "main"},
       {"time": "0.2", "tileHeight": 64}],
     "mixPicture": [{"firstFrame": 0, "lastFrame": 30, "width": 400, "timeline": "main"}],
     "titleStrip": [{"shot": 6, "frames": 2, "tileWidth": 96, "timeline": "main"}],
@@ -351,8 +352,9 @@ class ToolSurfaceTests(ServerTestCase):
     self.assertEqual((failedAsGiven, unexplained, unanswered), ([], [], []))
     # How many calls were made with one argument wrong, and which of them wrote a value no cut needs into a
     # timeline, which was then checked and rendered: a time of one part in ten to the 401, which is carried exactly
-    # wherever a time of its size belongs (a mask's feather and rotation, a colour's four numbers, a title's numbers
-    # that may be 0, a gain and the decibels the song ducks by among them); a note and a title's text of any length
+    # wherever a time of its size belongs (a mask's feather and rotation, a colour's four numbers, a look's numbers
+    # that may be 0, a shake's reach, an output's quality, a title's numbers that may be 0, a gain and the decibels
+    # the song ducks by among them); a note and a title's text of any length
     # up to the title's 2000 characters; and a shift from a frame beyond every shot, which moves nothing.
     smallest = shortened("0." + "0" * 400 + "1")
     self.assertEqual((tried, sorted(written)), (11039, sorted([*[("addTake", "sourceIn", smallest)] * 2,
@@ -361,13 +363,17 @@ class ToolSurfaceTests(ServerTestCase):
       *[("placeShot", "sourceIn", smallest)] * 3,
       ("placeShot", "sourceOut", smallest), ("placeShot", "speed", smallest),
       *[("setColour", name, smallest) for name in ("contrast", "exposure", "saturation", "warmth")] * 3,
-      *[("setKeyframe", "level", smallest)] * 6, *[("setMask", "feather", smallest)] * 2, ("setMask", "rotation", smallest),
-      ("setMix", "duckBy", smallest), ("setMix", "songGain", smallest), *[("setSound", "gain", smallest)] * 2,
+      *[("setKeyframe", "level", smallest)] * 7,
+      *[("setLook", name, smallest) for name in ("amount", "amount", "amount", "despill", "radius", "radius", "softness",
+        "softness", "threshold")], *[("setMask", "feather", smallest)] * 2, ("setMask", "rotation", smallest),
+      ("setMix", "duckBy", smallest), ("setMix", "songGain", smallest), ("setOutput", "quality", smallest),
+      *[("setSound", "gain", smallest)] * 2,
       ("setTitle", "atSongTime", smallest), *[("setTitle", name, smallest) for name in ("boxOpacity", "boxPadding",
         "outline", "shadowBlur", "shadowOpacity", "shadowX", "shadowY", "x", "y")] * 3,
       *[("setTitle", "text", shortened(text)) for text in wrongTexts if isExtreme(text)] * 3,
       ("setShotSpeed", "sourceOut", smallest), ("setShotSpeed", "speed", smallest),
       ("setTransition", "softness", smallest),
+      *[("shakeShot", name, smallest) for name in ("amount", "rotation")] * 2,
       *[("shiftShotsAfter", "frame", shortened(number)) for number in wrongIntegers if isExtreme(number)],
       ("slipShot", "by", smallest)])))
 

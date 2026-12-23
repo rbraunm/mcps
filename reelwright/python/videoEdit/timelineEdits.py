@@ -812,28 +812,35 @@ def removeOutput(timeline, name):
   return timeline
 
 
-def setReframe(timeline, shot, name, centre, zoom):
+def setReframe(timeline, shot, name, centre, zoom, centreAtEnd=None):
   """Gives a shot a reframe for an output, or changes the one it has: centre (x, y) and zoom each become that
   number on every frame where they are given; a new reframe starts from the middle of the timeline's frame and
-  the zoom 1. With neither, the shot's reframe is taken off."""
+  the zoom 1. With centreAtEnd the centre goes evenly from centre on the shot's first frame to there on its last,
+  to follow what moves through the shot. With none of them, the shot's reframe is taken off."""
   track, entry = timeline.located(shot)
   timeline.output(name)
   if timeline.isSoundTrack(track):
     raise ProjectError(f"shot {shot} lies on the sound track {track.name}: it shows nothing to reframe")
   held = entry.reframe(name)
+  if centreAtEnd is not None and (centre is None or entry.length < 2):
+    raise ProjectError("centreAtEnd is where the centre is on the last frame of a shot of two frames or more, and "
+      "goes with centre, where it is on the first")
   if centre is None and zoom is None:
     if held is None:
       raise ProjectError(f"shot {shot} has no reframe for the output {name} to take off")
     entry.reframes.remove(held)
     return timeline
-  if centre is not None and len(centre) != 2:
-    raise ProjectError(f"a framing's centre is the two numbers x and y of a point of the timeline's frame, got "
-      f"{len(centre)}")
+  for pair in (centre, centreAtEnd):
+    if pair is not None and len(pair) != 2:
+      raise ProjectError(f"a framing's centre is the two numbers x and y of a point of the timeline's frame, got "
+        f"{len(pair)}")
   if held is None:
     held = Reframe(output=name, centreX=Fraction(timeline.width, 2), centreY=Fraction(timeline.height, 2), zoom=Fraction(1))
     entry.reframes.append(held)
   if centre is not None:
-    held.centreX, held.centreY = centre
+    held.centreX, held.centreY = centre if centreAtEnd is None else ([Keyframe(frame=frame, value=value,
+      interpolation="linear", bezier=None) for frame, value in ((0, first), (entry.length - 1, last))]
+      for first, last in zip(centre, centreAtEnd))
   if zoom is not None:
     held.zoom = zoom
   return timeline

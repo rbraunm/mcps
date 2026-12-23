@@ -11,7 +11,7 @@ import numpy
 
 from layerCut import build, composite, keyed, plain, timelineOf
 from syntheticMedia import layerProject, readPicture, roots, tools
-from videoEdit import cutOutputs, cutReview, sourceProbe
+from videoEdit import cutOutputs, cutReview, sourceProbe, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.cutRender import CutRenderer, Profile
 from videoEdit.projectContext import ProjectContext
@@ -115,6 +115,15 @@ class FramingTests(OutputTestCase):
     cut = loadTimeline(self.project, name)
     self.assertEqual([framing[0::3] for framing in cutOutputs.framingOver(cut, cut.output("square"), 3, 6)],
       [(64, None), (34, 2), (36, 2)])
+    # A centre at the shot's end makes the reframe a pan from the one to the other.
+    self.edit(name, lambda cut: edits.setReframe(cut, 1, "square", [Fraction(40), Fraction(32)], None,
+      [Fraction(60), Fraction(30)]))
+    cut = loadTimeline(self.project, name)
+    self.assertEqual([framing[:2] + framing[3:] for framing in cutOutputs.framingOver(cut, cut.output("square"), 0, 3)],
+      [(40, 32, 1), (50, 31, 1), (60, 30, 1)])
+    checked = timelineChecks.checkTimeline(self.context(), cut)["outputs"]
+    self.assertEqual(checked, [{"output": "square", "width": 64, "height": 64, "reframedShots": [1, 2],
+      "framesReachingBeyondTheFrame": [[1, 2]], "mostPixelsOfTheOutputPerPixelOfTheFrame": 1.0}])
     self.edit(name, lambda cut: edits.removeOutput(cut, "square"))
     self.assertEqual([entry.reframes for entry in loadTimeline(self.project, name).entries], [[], []])
 
@@ -237,9 +246,10 @@ class PictureTests(OutputTestCase):
     name = self.built(size=(256, 128))
     self.output(name, "square", width=128, height=128)
     self.output(name, "tall", width=64, height=128, centreX=Fraction(96), centreY=Fraction(64))
-    result = cutReview.outputPicture(self.context(), name, None, 2, 128, None)
-    self.assertEqual((result["frame"], result["tileWidth"], result["width"], result["timeline"]),
-      (2, 256, 3 * 256, {"column": 0, "width": 256, "height": 128}))
+    result = cutReview.outputPicture(self.context(), name, None, 2, 128, None, 64)
+    self.assertEqual((result["frame"], result["tileWidth"], result["width"], result["timeline"], result["grid"]),
+      (2, 256, 3 * 256, {"column": 0, "width": 256, "height": 128},
+      {"step": 64, "of": [256, 128], "unit": "pixels of the timeline's frame"}))
     self.assertEqual([(found["output"], found["colour"], found["tile"], found["window"], found["shareOfTheFrameShown"])
       for found in result["outputs"]], [("square", "yellow", [128, 128], [64.0, 0.0, 128.0, 128.0], 0.5),
       ("tall", "cyan", [64, 128], [64.0, 0.0, 64.0, 128.0], 0.25)])
@@ -247,7 +257,7 @@ class PictureTests(OutputTestCase):
     at = lambda tile, x, y: tuple(pixels[3 * ((y * width) + tile * 256 + x):][:3])
     # The square's window is drawn in yellow from column 64 of the timeline's frame, the tall one's, drawn after
     # it, in cyan on the same column; its right edge, on column 127, is its own.
-    self.assertEqual([at(0, 64, 60), at(0, 127, 60), at(0, 191, 60)], [(0, 229, 255), (0, 229, 255), (255, 220, 0)])
+    self.assertEqual([at(0, 64, 60), at(0, 127, 60), at(0, 191, 100)], [(0, 229, 255), (0, 229, 255), (255, 220, 0)])
     with self.assertRaisesRegex(ProjectError, "has no outputs to show beside itself"):
       cutReview.outputPicture(self.context(), self.built(suffix="none"), None, 2, 128, None)
 

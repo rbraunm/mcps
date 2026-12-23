@@ -86,7 +86,7 @@ project's own folder, never a pile of trimmed clips:
 | `setTransition` | Makes a shot come in from the shot before it by a crossfade, a dip or a wipe, or by a cut again |
 | `addTake`, `setActiveTake`, `markTake`, `removeTake` | A shot's alternates: add one, choose which shows, record a verdict, take one off |
 | `listShots` | The timeline as it stands, or the shots starting in a stretch of it, with what each shot's active take shows |
-| `checkTimeline` | Measures the cut or a stretch of it: its sound (clipping, silent shots, sound shots past their source), titles that reach the frame's edge, gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
+| `checkTimeline` | Measures the cut or a stretch of it: its sound (clipping, silent shots, sound shots past their source), titles that reach the frame's edge, shots with looks and keyed shots, outputs whose window leaves the frame, gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
 | `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG; with `grid`, under labelled lines every so many pixels of the timeline's frame, to read a place off as numbers |
 | `cutFrameStrip` | A frame of the cut with the frames before and after it, in one labelled row |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
@@ -1371,7 +1371,7 @@ a number into 0 to 1; `//` drops the remainder.
 | `glow` | `glow.strength` (`amount`; 0.6) 0 to 4, `glow.threshold` (`threshold`; 0.6) 0 to 0.99, `glow.radius` (`radius`; a thirty-sixth of the frame's height) 0 to 256, `blend` screen or add (screen) | `bright = floor(0.5 + strength * (level - 255 * threshold) / (1 - threshold))` held to 0 to 255 (`lutrgb`), blurred by `gblur` with `sigma = radius` and three steps, laid back by screen, `255 - (255 - level) * (255 - glow) // 255`, or by add, `min(255, level + glow)`. A glow stays inside its layer's alpha |
 | `vignette` | `vignette.amount` (`amount`; 0.4) 0 to 1, `vignette.radius` (`radius`; 0.8) 0 to 2, `vignette.softness` (`softness`; 0.6) 0.01 to 2 | each channel is `level * v // 255`. With `d` the distance of a pixel's centre from the frame's centre, across and down each as a share of half the frame, over `sqrt(2)` (0 at the centre, 1 in the corners) and `x = hold((d - radius) / softness + 1/2)`: `v = round(255 * (1 - amount * x * x * (3 - 2 * x)))`, worked out here and multiplied in by `blend` |
 | `grain` | `grain.amount` (`amount`; 3.7) 0 to 64, `size` 1 to 64 (1 at 1080 lines), `seed` (1) | each channel is `level + g` held to 0 to 255, `g = round(amount * n)` held to -128 to 127: one field for red, green and blue, so the grain is in the brightness. The seed rule follows |
-| `chromaKey` | `colour` (#00FF00) or `colourAt`, `key.tolerance` (`tolerance`) 0.001 to 1, `key.softness` (`softness`) 0 to 1, `key.despill` (`despill`; 1, or 0 for a colour with more red than green and blue) 0 to 1 | the picture as placed is brought to Y'CbCr by the BT.709 matrix at full range without subsampling. With `d = sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / (2 * 255^2))` meaned over the pixel and its eight neighbours, the key's level is `255 * hold((d - tolerance) / softness)` (softness 0: 255 where `d` is above tolerance, else 0): ffmpeg's `chromakey`, the picture first given a border of its own edge pixels, since that filter reads the neighbours of an edge pixel from memory it never wrote. Brightness plays no part, so an unevenly lit screen keys as one. What stays then has the key's colour taken out: for a key with more green than blue, `green - despill * max(0, green - (red + blue) / 2)`, for one with more blue the same of blue (ffmpeg's `despill`); a key with more red than either takes no despill |
+| `chromaKey` | `colour` (#00FF00) or `colourAt`, `key.tolerance` (`tolerance`) 0.001 to 1, `key.softness` (`softness`) 0 to 1, `key.despill` (`despill`; 1, or 0 for a colour with more red than green and blue) 0 to 1 | the picture as placed is brought to Y'CbCr by the BT.709 matrix at full range without subsampling. With `d = sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / (2 * 255^2))` meaned over the pixel and its eight neighbours, the key's level is `255 * hold((d - tolerance) / softness)` (softness 0: 255 where `d` is above tolerance, else 0): ffmpeg's `chromakey`, the picture first given a border of its own edge pixels: on the frame's edge that filter's levels follow from no neighbours the frame has (measured on ffmpeg 9.1), and with the border the edge pixel goes on beyond the edge. Brightness plays no part, so an unevenly lit screen keys as one. What stays then has the key's colour taken out: for a key with more green than blue, `green - despill * max(0, green - (red + blue) / 2)`, for one with more blue the same of blue (ffmpeg's `despill`); a key with more red than either takes no despill |
 | `lumaKey` | `colour` (#000000: the dark goes; #FFFFFF takes the bright), `key.tolerance` (0.1), `key.softness` (0.1) | with `y` the pixel's Y', `k` the colour's, `b = floor(255 * max(0, k / 255 - tolerance))`, `w = floor(255 * min(1, k / 255 + tolerance))` and `s = floor(255 * softness)`: the level is 0 from `b` to `w`, `(y - w) * 255 // s` above `w` and `255 - (y - b + s) * 255 // s` below `b` within `s` of them, and 255 beyond: ffmpeg's `lumakey` |
 
 **A chroma key's usual tolerance and softness follow from its colour.** The distance the key measures is one in
@@ -1749,7 +1749,7 @@ timeline's.
 | `centre` | the middle of the timeline's frame | `[x, y]`, the point of the timeline's frame, in its pixels, in the middle of the output's |
 | `zoom` | 1 | how much larger than `fit` or `fill` the frame is shown, 1/64 to 64 |
 | `scaler` | `bicubic` | how the timeline's frame is brought to its size in the output: `bicubic`, `lanczos`, `spline` or `bilinear` |
-| `quality` or `bitrate` | quality 16 | H.264 by x264 at a constant rate factor (0 to 51, lower is better and larger) or at a bitrate in kilobits a second, one of the two |
+| `quality` or `bitrate` | quality 16 | H.264 by x264 at a constant rate factor (0 to 51, lower is better and larger; 0 is lossless, which few players take) or at a bitrate in kilobits a second, one of the two |
 | `preset` | `medium` | x264's: `veryfast`, `faster`, `fast`, `medium`, `slow`, `slower`, `veryslow` |
 | `pixelFormat` | `yuv420p` | `yuv420p`, `yuv422p` or `yuv444p`, 8 bits |
 | `soundBitrate` | 256 | AAC, kilobits a second, 32 to 512 |
@@ -1767,7 +1767,9 @@ and is black where that lies outside the frame. `centreX`, `centreY` and `zoom` 
 own are `output.<name>.centreX` and so on, set by `setKeyframe` with neither shot nor track, on the timeline's
 frames. **A shot may have a reframe for an output** (`setOutput` with `shot`, then `reframe.<name>.centreX` and so
 on with the shot, on the shot's own frames): three values of its own that stand in the place of the output's on the
-shot's frames, which is how a vertical cut follows its subject shot by shot. Of several shots with a reframe that
+shot's frames, which is how a vertical cut follows its subject shot by shot. `centreAtEnd` beside `centre` makes
+the reframe a pan in one call: the centre goes evenly from `centre` on the shot's first frame to `centreAtEnd` on
+its last. Of several shots with a reframe that
 cover a frame the one on the highest track decides. A reframe is part of its shot: it moves, trims and splits with
 it, and goes when the shot or the output goes.
 
@@ -1825,7 +1827,9 @@ timeline is joined from. Renders go to `renders/<timeline>/outputs/<output>/`.
 `outputPicture` is the picture to judge by: one frame of the timeline with every output's window drawn on it,
 each in a colour of its own, and beside it that frame of each output at the same height, labelled with its size,
 its framing and zoom there, the shot whose reframe decides, and the share of the frame it shows. What a vertical
-cut loses lies outside its rectangle. Its result gives each window in pixels of the timeline's frame, whether it
+cut loses lies outside its rectangle; with `grid` the timeline's frame is ruled in its pixels, to read a centre
+off. `checkTimeline` lists, per output, the shots whose reframe decides, the frames on which its window reaches
+beyond the frame, and how far it enlarges. Its result gives each window in pixels of the timeline's frame, whether it
 reaches beyond the frame (black in the output), and how many of the output's pixels one of the frame's is: above
 1, an enlargement.
 

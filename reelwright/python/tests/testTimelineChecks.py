@@ -19,7 +19,7 @@ settings = AnalysisSettings(blackLevel=32, blackShare=Fraction(98), frozenDiffer
   minimumFrozenFrames=3, spikeRatio=Fraction(4), spikeFloor=Fraction(2), shotChangeScore=Fraction(10))
 nothingFound = {"frames": 0, "seconds": "0", "hasSong": True, "hasBeatMap": True, "firstFrame": None, "lastFrame": None,
   "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "masked": [], "titles": [],
-  "sound": {"hasSound": True, "sampleRate": 48000, "shots": [], "problems": [], "peak": None, "framesOverFullScale": []}, "coloured": [], "keyframesOutsideTheirShot": [], "retimed": [],
+  "sound": {"hasSound": True, "sampleRate": 48000, "shots": [], "problems": [], "peak": None, "framesOverFullScale": []}, "coloured": [], "looks": [], "outputs": [], "keyframesOutsideTheirShot": [], "retimed": [],
   "transitions": [], "nested": [],
   "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [],
   "outsideUsableRanges": [], "cuts": [], "reuse": [], "shotLengths": None, "conform": [], "mostCutsChecked": 60,
