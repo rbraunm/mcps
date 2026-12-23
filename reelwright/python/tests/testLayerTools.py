@@ -1,4 +1,5 @@
 import os
+import random
 import unittest
 from fractions import Fraction
 
@@ -11,11 +12,17 @@ from testTimelineTools import TimelineToolTestCase
 from videoEdit import cutReview, sourceFrames, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.blendModes import blendModes
+from videoEdit.cutLayers import Layers
+from videoEdit.cutRender import CutRenderer, sourcePart
+from videoEdit.mediaTools import pictureInput
 from videoEdit.projectContext import ProjectContext
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import loadSource
-from videoEdit.timelineModel import changeTimeline, loadTimeline
+from videoEdit.timelineModel import changeTimeline, createTimeline, loadTimeline
 
+partSources = {"plain": "plain.mp4", "photo": "ramp.jpg", "ramp": "ramp.png", "grey": "grey.png",
+  "paletteClear": "paletteClear.png", "window": "window.png", "wide": "wide.mp4", "movingGIF": "moving.gif",
+  "greyClip": "grey.mkv"}
 sources = {"still": "still.png", "ramp": "ramp.png", "photo": "ramp.jpg", "blue": "blue.png", "white": "white.png",
   "window": "window.png", "narrow": "narrow.png", "plain": "plain.mp4", "alpha": "alpha.mov"}
 half = Fraction(1, 2)
@@ -93,6 +100,49 @@ class StillTests(ToolTestCase):
     self.assertEqual((split["pieces"], split["piecesRendered"], identitiesOfVideo(split["file"])[18:30],
       loadTimeline(self.project, name).located(3)[1].activeTake.sourceIn), (4, 2, [(7, 0)] * 12, Fraction(7, 3) + Fraction(1, 5)))
 
+  def testAStillHasNoHeadSoItsShotTrimsRollsAndRipplesFreelyAtItsStart(self):
+    # A still placed from its time 0: a clip so placed has nothing before its first frame to show.
+    name = self.built([("V1", 10, 10, "plain"), ("V1", 20, 10, "still"), ("V1", 40, 10, "still")],
+      size=(frameWidth, frameHeight))
+    laid = lambda: [(entry.shot, entry.start, entry.length) for entry in loadTimeline(self.project, name).entries]
+    self.edit(name, lambda cut: edits.trimShot(cut, 3, "start", -5, "trim", "track"))
+    self.edit(name, lambda cut: edits.trimShot(cut, 2, "start", -4, "roll", "track"))
+    self.edit(name, lambda cut: edits.trimShot(cut, 1, "end", -2, "roll", "track"))
+    self.edit(name, lambda cut: edits.trimShot(cut, 2, "start", -3, "ripple", "track"))
+    self.edit(name, lambda cut: edits.slideShot(cut, 1, -6))
+    self.edit(name, lambda cut: edits.slipShot(cut, 3, None, Fraction(-9)))
+    self.assertEqual(laid(), [(1, 4, 4), (2, 8, 25), (3, 38, 15)])
+    self.assertEqual([take.sourceIn for entry in loadTimeline(self.project, name).entries[1:] for take in entry.takes],
+      [Fraction(-15, 30), Fraction(-5, 30) - 9])
+    self.assertEqual(self.check(name)["sourceProblems"], [])
+    self.assertEqual(identitiesOfVideo(self.render(name)["file"]), [(0, 0)] * 4 + [(1, k) for k in range(4)]
+      + [(7, 0)] * 25 + [(0, 0)] * 5 + [(7, 0)] * 15)
+    # The clip before it has a head: rolled, trimmed or slipped past its first frame, it is refused with what it
+    # would need.
+    self.assertEqual([self.refusal(lambda: self.edit(name, operation)) for operation in (
+      lambda cut: edits.trimShot(cut, 1, "start", -1, "trim", "track"),
+      lambda cut: edits.slipShot(cut, 1, None, Fraction(-1, 30)))],
+      ["take a of shot 1 needs plain from -1/30 to 0.1, and the clip runs from 0 to 3",
+      "take a of shot 1 needs plain from -1/30 to 1/15, and the clip runs from 0 to 3"])
+
+  def testAHeldShotTrimsAtItsHeadLikeAStillAndAShownTimelineLikeAClip(self):
+    name = self.built([("V1", 10, 10, "plain"), ("V1", 30, 10, "plain")], size=(frameWidth, frameHeight))
+    inner = self.built([("V1", 0, 20, "plain")], suffix=".inner", size=(frameWidth, frameHeight))
+    self.edit(name, lambda cut: edits.setShotSpeed(cut, 1, Fraction(0), None))
+    self.edit(name, lambda cut: edits.trimShot(cut, 1, "start", -10, "trim", "track"))
+    self.edit(name, lambda cut: edits.placeShot(cut, "V1", 50, 10, edits.newTake("a", None, Fraction(1, 5), False, inner),
+      Fraction(1), "place", "track"))
+    self.edit(name, lambda cut: edits.trimShot(cut, 3, "start", -6, "trim", "track"))
+    self.assertEqual([(entry.shot, entry.start, entry.length, entry.activeTake.sourceIn)
+      for entry in loadTimeline(self.project, name).entries], [(1, 0, 20, Fraction(0)), (2, 30, 10, Fraction(0)),
+      (3, 44, 16, Fraction(0))])
+    self.assertEqual(self.refusal(lambda: self.edit(name, lambda cut: edits.trimShot(cut, 3, "start", -1, "trim", "track"))),
+      f"take a of shot 3 needs the timeline {inner} from -1/30 to 0.5, and it runs from 0 to 2/3")
+    self.assertEqual(identitiesOfVideo(self.render(name)["file"])[:20], [(1, 0)] * 20)
+
+  def check(self, name):
+    return timelineChecks.checkTimeline(self.context(), loadTimeline(self.project, name))
+
   def testAStillOfAnotherSizeIsFittedAndAPhotographsColoursAreFullRange(self):
     # The JPEG of the ramp is 64 by 64 in 4:2:0 at full range; compression moves its levels by a few.
     name = self.built([("V1", 0, 3, "photo")])
@@ -150,6 +200,39 @@ class LayerCheckTests(ToolTestCase):
     self.assertEqual(self.check(name)["unseen"][1], {"shot": 3, "why": "opacity", "frames": [[0, 11]], "wholeShot": True})
     # What is unseen is transparent in the render: frame 11 shows the blue of shot 1 alone.
     self.assertTrue((composite(self.context(), name, 11, 12)[0] == numpy.array([[[0]], [[0]], [[255]]])).all())
+
+  def testAPictureThatFallsBetweenThePixelsCentresIsUnseenAndOneThatReachesACentreIsNot(self):
+    # The narrow picture is 32 wide in a frame of 64: at 1/64 it is half a pixel wide, and with the pixel around it
+    # over which its alpha falls it reaches from half a pixel left of the frame's middle to half a pixel right of
+    # it: just short of the centres of the two middle columns. Moved a quarter of a pixel, it reaches one of them.
+    name = self.built([("V1", 0, 4, "blue"), ("V2", 0, 4, "narrow")])
+    keyed(self.project, name, "scale", [(0, "1/64", "hold")], shot=2)
+    keyed(self.project, name, "positionX", [(0, 0, "hold"), (2, "1/4", "hold")], shot=2)
+    self.assertEqual(self.check(name)["unseen"], [{"shot": 2, "why": "betweenPixels", "frames": [[0, 1]],
+      "wholeShot": False}])
+    found = composite(self.context(), name)
+    blue = numpy.broadcast_to(numpy.array([[[0]], [[0]], [[255]]]), found[0].shape)
+    self.assertEqual([bool((frame == blue).all()) for frame in found], [True, True, False, False])
+    # So does a picture cropped to one of its columns and shown at a quarter of its size: with the pixel around
+    # it the column is three quarters of a pixel wide in the frame. (A keyframe beyond the shot keeps the picture
+    # at full size, of which crop leaves a whole column.)
+    sliver = self.built([("V1", 0, 2, "white")], suffix=".sliver")
+    keyed(self.project, sliver, "scale", [(0, "1/4", "hold"), (50, 1, "hold")], shot=1)
+    keyed(self.project, sliver, "cropLeft", [(0, 31, "hold")], shot=1)
+    keyed(self.project, sliver, "cropRight", [(0, 32, "hold")], shot=1)
+    keyed(self.project, sliver, "positionX", [(0, 0, "hold"), (1, "1/2", "hold")], shot=1)
+    self.assertEqual(self.check(sliver)["unseen"], [{"shot": 1, "why": "betweenPixels", "frames": [[0, 0]],
+      "wholeShot": False}])
+    drawn = composite(self.context(), sliver)
+    self.assertEqual([int(frame.max()) > 0 for frame in drawn], [False, True])
+
+  def testLayersThatStayTheSameAreOneStretchHoweverTheirShotsAreCutIntoPieces(self):
+    name = self.built([("V1", 0, 200, "blue"), ("V2", 0, 200, "narrow")])
+    keyed(self.project, name, "positionX", [(0, 0, "linear"), (199, 9, "linear")], shot=2)
+    pieces = Layers(self.context(), loadTimeline(self.project, name)).pieces(0, 200)
+    self.assertEqual([(piece.first, piece.end) for piece in pieces], [(0, 96), (96, 192), (192, 200)])
+    self.assertEqual(self.check(name)["layered"], [{"firstFrame": 0, "lastFrame": 199, "shots": [1, 2],
+      "blends": ["normal", "normal"]}])
 
   def testALowestLayerWithABlendModeBlendsWithBlack(self):
     name = self.built([("V1", 0, 8, "ramp"), ("V2", 4, 8, "white")])
@@ -350,6 +433,53 @@ class TrapTests(unittest.TestCase):
       "sense=source", (16, 4))[0, 0].tolist()
     self.assertEqual(fine, [(255 * round(256 * x / 1024) * 256 + 32768) >> 16 for x in range(16)])
 
+  def testTheScalerGivesAPartOfAPictureTheVeryPixelsItGivesTheWholeWhereItsStepsAreExact(self):
+    # So a shot that shows a part of a much enlarged picture has that part alone scaled. Every kind of pixels the
+    # layer tests log, at ratios whose numerator is a power of two, each at parts taken at random.
+    holder, context = layerProject(roots, **partSources)
+    with holder:
+      createTimeline(holder.name, "main", Fraction(30), 64, 64, 0)
+      renderer = CutRenderer(context, loadTimeline(holder.name, "main"))
+      parts = random.Random(7)
+      compared = 0
+      for name in partSources:
+        video = context.source(name).measured.video
+
+        def pixels(filters):
+          return tools.runFFmpeg([*pictureInput(context.sourcePath(name)), "-vf", ",".join(filters), "-frames:v", "1", "-f",
+            "rawvideo", "-pix_fmt", "gbrap", "-"])[0]
+        for ratio in (Fraction(1), Fraction(2), Fraction(4), Fraction(8, 3), Fraction(1, 2), Fraction(16, 3)):
+          scaled = (video.width * ratio, video.height * ratio)
+          if any(side.denominator != 1 for side in scaled):
+            continue
+          scaled = tuple(int(side) for side in scaled)
+          for _ in range(3):
+            width, height = parts.randint(1, scaled[0]), parts.randint(1, scaled[1])
+            part = (parts.randint(0, scaled[0] - width), parts.randint(0, scaled[1] - height), width, height)
+            if sourcePart((video.width, video.height), scaled, part) is None:
+              continue
+            whole = pixels([*renderer.scaling(video, scaled, (0, 0, *scaled)),
+              f"crop={part[2]}:{part[3]}:{part[0]}:{part[1]}"])
+            self.assertEqual(len(whole), 4 * width * height)
+            self.assertTrue(pixels(renderer.scaling(video, scaled, part)) == whole, (name, ratio, part))
+            compared += 1
+      self.assertGreater(compared, 60)
+
+  def testAPartOfTheSourceIsScaledAloneOnlyWhereTheScalersStepsAreExact(self):
+    # Four times, and 8/3: the source's part reaches 8 pixels around what is wanted, on every fourth or twelfth
+    # pixel, which are whole pixels of the scaled picture.
+    self.assertEqual(sourcePart((1920, 1080), (7680, 4320), (2880, 1620, 1920, 1080)),
+      ((712, 396, 496, 288), (1984, 1152), (32, 36)))
+    self.assertEqual(sourcePart((1920, 1080), (5120, 2880), (1001, 500, 700, 300)),
+      ((360, 168, 288, 144), (768, 384), (41, 52)))
+    # Halved, the scaler reaches twice as far.
+    self.assertEqual(sourcePart((1920, 1080), (960, 540), (300, 200, 100, 100)), ((584, 384, 232, 232), (116, 116), (8, 8)))
+    # Three times is a step of 65536 / 3; a width that no colour plane of a quarter divides; and a part that is
+    # all there is.
+    self.assertEqual([sourcePart(stored, scaled, part) for stored, scaled, part in (
+      ((1920, 1080), (5760, 3240), (100, 100, 500, 500)), ((1918, 1080), (3836, 2160), (100, 100, 500, 500)),
+      ((1920, 1080), (7680, 4320), (0, 0, 7680, 4320)), ((64, 64), (128, 128), (20, 20, 90, 90)))], [None] * 4)
+
   def testFillbordersSmearsAPicturesEdgeOutwardsAndPadPutsNothingAroundAnAlpha(self):
     smeared = self.levels("format=gray,geq=lum='10*X+Y',crop=4:2:0:0,pad=8:4:2:1:color=black,fillborders=left=2:right=2:"
       "top=1:bottom=1:mode=smear", (8, 4))[0]
@@ -418,6 +548,10 @@ class ServerLayerTests(TimelineToolTestCase):
         ("removeKeyframe", {"shot": 2, "value": "anchorX", "frame": 0}),
         ("clearKeyframes", {"shot": 2, "value": "scale", "level": "0"}),
         ("animateFraming", {"shot": 2, "fromFraming": ["0", "0", "0"], "toFraming": ["0", "0", "64"]}),
+        ("animateFraming", {"shot": 2, "fromFraming": ["0", "0"], "toFraming": ["0", "0", "64"]}),
+        ("animateFraming", {"shot": 2, "fromFraming": ["0", "0", "64"], "toFraming": ["0", "0", "64", "64"]}),
+        ("setKeyframe", {"shot": 2, "value": "positionX", "frame": 0, "level": "1" + "0" * 400}),
+        ("clearKeyframes", {"shot": 2, "value": "rotation", "level": "-3600000.5"}),
         ("moveTrack", {"name": "V2", "position": 2}), ("moveTrack", {"name": "V9", "position": 0}))]
       return listed, steps, looks, refusals
     listed, steps, looks, refusals = self.withServer(work)
@@ -478,6 +612,14 @@ class ServerLayerTests(TimelineToolTestCase):
       f"{error} removeKeyframe: the anchorX of shot 2 has no keyframe on frame 0; it has them on []",
       f"{error} clearKeyframes: tracks.1.entries.0.transform: Value error, a scale is from 1/64 to 64, got ['0']",
       f"{error} animateFraming: a framing is a rectangle of the frame with a width above 0, got 0",
+      f"{error} animateFraming: a framing is the three numbers left, top and width of a rectangle of the frame, got 2 "
+      "numbers",
+      f"{error} animateFraming: a framing is the three numbers left, top and width of a rectangle of the frame, got 4 "
+      "numbers",
+      f"{error} setKeyframe: tracks.1.entries.0.transform: Value error, positionX is from -65536 to 65536 pixels, got "
+      f"['1{'0' * 400}', '0']",
+      f"{error} clearKeyframes: tracks.1.entries.0.transform: Value error, a rotation is from -3600000 to 3600000 "
+      "degrees, got ['-3600000.5']",
       f"{error} moveTrack: a track's place is 0, the bottom, to 1, the top, got 2",
       f"{error} moveTrack: the timeline has no track named V9; it has ['V1', 'V2']"])
 

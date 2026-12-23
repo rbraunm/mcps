@@ -10,7 +10,8 @@ from videoEdit import cutReview, keyframes
 from videoEdit import timelineEdits as edits
 from videoEdit.blendModes import blendModes
 from videoEdit.cutLayers import Layers
-from videoEdit.cutRender import Profile
+from videoEdit.cutRender import CutRenderer, Profile
+from videoEdit.mediaTools import pictureInput
 from videoEdit.projectContext import ProjectContext
 from videoEdit.timelineModel import changeTimeline, loadTimeline
 
@@ -538,6 +539,57 @@ class CacheTests(LayerTestCase):
     keyed(self.project, name, "positionX", [(0, 0, "linear"), (199, 5, "linear")], shot=1)
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "scale", Fraction(3, 2)))
     self.assertEqual(self.pieces(name), [(0, 10, []), (10, 106, [1]), (106, 202, [1]), (202, 210, [1]), (210, 410, [2])])
+
+  def testAShotThatZoomsIsAlsoCutWhereThePartOfItsPictureTheFrameTakesHasHalvedOnTheSameFramesInAnyStretch(self):
+    # A push from 1 to 4 over sixty frames: the picture is scaled to four times its size, of which the first frame
+    # takes all and the last a sixteenth. A piece ends where its frames take half the area its first frame takes,
+    # so that no frame is resampled from much more of the picture than it shows.
+    name = self.built([("V1", 10, 60, "ramp")])
+    keyed(self.project, name, "scale", [(0, 1, "linear"), (59, 4, "linear")], shot=1)
+    self.assertEqual(self.pieces(name), [(0, 10, []), (10, 19, [1]), (19, 32, [1]), (32, 51, [1]), (51, 70, [1])])
+    cut = loadTimeline(self.project, name)
+    layers = Layers(self.context(), cut)
+    layout = layers.ownLayout(cut.entries[0])
+    areas = [width * height for _, _, width, height in (layout.taken([values])
+      for values in layers.placements(cut.entries[0], 10, 70))]
+    self.assertEqual((areas[0], areas[-1], layout.picture), (256 * 256, 66 * 66, (256, 256)))
+    for first, end in ((10, 19), (19, 32), (32, 51), (51, 70)):
+      taken = areas[first - 10:end - 10]
+      self.assertTrue(all(2 * area > taken[0] for area in taken), (first, end))
+      self.assertTrue(end == 70 or 2 * areas[end - 10] <= taken[0], (first, end))
+    # The cuts are counted from the shot's own frames: a stretch of the cut is cut on the same frames.
+    self.assertEqual([(piece.first, piece.end) for piece in layers.pieces(20, 50)], [(20, 32), (32, 50)])
+    self.assertEqual([(piece.first, piece.end) for piece in layers.pieces(25, 33)], [(25, 32), (32, 33)])
+    # Whoever looks at the cut sees one stretch: one tile on a contact sheet, one stretch of layers in a check.
+    sheet = cutReview.cutContactSheet(self.context(), name, 4, 1, None, None, 64)
+    self.assertEqual([(tile["frame"], tile["shots"]) for tile in sheet["tiles"]], [(39, [1])])
+
+  def testAShotThatShowsAPartOfAMuchEnlargedPictureHasThatPartAloneScaledAndResampled(self):
+    # Four times the size about the centre of a clip that fills the frame of 192 by 108: the picture is 768 by
+    # 432, of which the frame takes columns 288 to 479 and rows 162 to 269, a pixel to a pixel. With the pixel
+    # either side that a mean reaches and one more for the resampler's 256ths, the part is 194 by 110 from (287,
+    # 161); the source's part that gives it reaches 8 pixels further on every fourth pixel.
+    name = self.built([("V1", 0, 4, "plain")], size=(192, 108))
+    self.edit(name, lambda cut: edits.clearKeyframes(cut, 1, None, "scale", Fraction(4)))
+    cut = loadTimeline(self.project, name)
+    renderer = CutRenderer(self.context(), cut)
+    piece, = renderer.stretchPieces(0, 4)
+    layout = renderer.layers.ownLayout(cut.entries[0])
+    self.assertEqual((layout.picture, layout.taken(renderer.layers.placements(cut.entries[0], 0, 4))),
+      ((768, 432), (287, 161, 194, 110)))
+    compiled = renderer.compiled(piece, Profile(None, False, "final", False))
+    written = compiled.written()
+    self.assertEqual([step in written for step in ("crop=72:44:60:32,", "scale=288:176:", "crop=194:110:47:33,",
+      "scale=768:432")], [True, True, True, False])
+    self.assertEqual(compiled.graph.largestPlane, 196 * 112)
+    # The frame is, pixel for pixel, the middle of the whole picture scaled at once.
+    video = self.context().source("plain").measured.video
+    whole = tools.runFFmpeg([*pictureInput(self.context().sourcePath("plain")), "-vf", ",".join([
+      *renderer.scaling(video, (768, 432), (0, 0, 768, 432)), "crop=192:108:288:162"]), "-frames:v", "4", "-f",
+      "rawvideo", "-pix_fmt", "gbrp", "-"])[0]
+    wanted = numpy.frombuffer(whole, dtype=numpy.uint8).reshape(4, 3, 108, 192).astype(numpy.int64)[:, [2, 0, 1]]
+    self.assertTrue(numpy.array_equal(composite(self.context(), name), wanted))
+    self.assertGreater(len(numpy.unique(wanted)), 2)
 
   def testAChangedKeyframeRendersThePiecesWhoseFramesItChangesAndNoOthers(self):
     # Shot 3 lies over the second half of shots 1 and 2, so the cut is two pieces.

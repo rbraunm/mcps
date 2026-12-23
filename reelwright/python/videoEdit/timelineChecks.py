@@ -6,7 +6,7 @@ from fractions import Fraction
 
 from videoEdit import keyframes, shotTime, songMap, sourceColour
 from videoEdit.blendModes import normal
-from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf
+from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf, shownStretches
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import isKeyed
 from videoEdit.mediaTools import MediaError
@@ -375,7 +375,8 @@ def checkTimeline(context, timeline, first=None, end=None):
       "frames": min(piece.end, end) - max(piece.first, first)} for piece in inStretch if not piece.layers],
     "hidden": hiddenParts([entry for _, entry in checked], pieces),
     "layered": [{"firstFrame": max(piece.first, first), "lastFrame": min(piece.end, end) - 1, "shots": piece.shots,
-      "blends": [layers.blend(entry) for entry in piece.entries]} for piece in inStretch if len(piece.layers) > 1],
+      "blends": [layers.blend(entry) for entry in piece.entries]} for piece in shownStretches(inStretch)
+      if len(piece.layers) > 1],
     "unseen": unseenParts(layers, [entry for _, entry in checked]),
     "blendedOntoBlack": blendedOntoBlack(layers, inStretch, first, end),
     "keyframesOutsideTheirShot": strayKeyframes([entry for _, entry in checked]), "sourceProblems": problems,

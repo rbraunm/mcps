@@ -28,7 +28,9 @@ frames by its handle: its source going on at its speed, or its edge frame held.
 The resampling is done by ffmpeg's perspective filter, which keeps a place to a 256th of a pixel and means the four
 pixels by weights of 256ths, so a level is within one of the exact mean; the picture is given a border one pixel
 wide, transparent and of the edge's colour, for the fall of the alpha, and what crop takes off is taken off the
-picture's alpha pixel by pixel before it is resampled.
+picture's alpha pixel by pixel before it is resampled. Of the scaled picture only the part the frames of a piece
+take pixels from is resampled, and where the scaler gives the same pixels for a part of the source as for the
+whole, only that part is scaled: what a frame costs follows what it shows, not how large the whole picture is.
 
 A piece also ends where a layer's source turns round in time (a speed that changes sign), so that within a piece
 every layer goes through its source one way; and a layer that goes backwards is cut into pieces short enough for
@@ -61,6 +63,10 @@ reversedBytes = 1 << 29
 # A shot whose transform changes is cut into pieces of at most this many frames, counted from its first: the
 # filter that resamples it reads the whole table of a piece's frames again on every frame.
 placedFrames = 96
+# Such a piece is also cut where the part of the scaled picture the frame takes pixels from has grown or shrunk
+# to this many times its area at the piece's start: the whole piece is resampled from the part its frames take
+# between them, so a piece that zooms far would cost on every frame what its widest frame costs.
+takenGrowth = 2
 dipColours = {"dipToBlack": "black", "dipToWhite": "white"}
 # A wipe's progress is taken in this many steps, and its softness in that many.
 wipeSteps = 65536
@@ -140,6 +146,19 @@ class Layout:
     if kept[0] > kept[1] or kept[2] > kept[3]:
       kept = [nowhere] * 4
     return (perColumn * cosine / (scale * across), perColumn * sine / (scale * down), column0, row0, *kept)
+
+  def taken(self, placements):
+    """(left, top, width, height) of the part of the resampled picture that a render's pixels are taken from on the
+    frames of a piece. Every pixel's place lies between the places of the frame's four corner pixels; a pixel takes
+    the mean of the pixels either side of its place; and one pixel more either way allows for the 256th of a pixel
+    a place is kept to. Held inside the picture, and at least a pixel of it."""
+    points = [point for values in dict.fromkeys(placements)
+      for point in self.corners(self.sampling(values), frameCorners(self.size))]
+    bounds = []
+    for axis, side in enumerate(self.picture):
+      low = min(max(math.floor(min(point[axis] for point in points)) - 1, 0), side - 1)
+      bounds.append((low, max(min(math.ceil(max(point[axis] for point in points)) + 2, side), low + 1)))
+    return bounds[0][0], bounds[1][0], bounds[0][1] - bounds[0][0], bounds[1][1] - bounds[1][0]
 
   def corners(self, sampled, points):
     """Where the resampled picture is taken for pixels of the render, each (column, row)."""
@@ -299,6 +318,20 @@ class Piece:
     return [">".join(str(entry.shot) for entry in entriesOf(layer)) for layer in self.layers]
 
 
+def shownStretches(pieces):
+  """Pieces with those joined that follow one another and have the same layers: a shot is cut into several pieces
+  where its transform moves, its time turns round or a transition's handle ends, and to whoever looks at the cut
+  those are one stretch of it."""
+  joined = []
+  for piece in pieces:
+    if joined and joined[-1].end == piece.first and len(joined[-1].layers) == len(piece.layers) and all(
+        was is now for was, now in zip(joined[-1].layers, piece.layers)):
+      joined[-1] = Piece(joined[-1].first, piece.end, piece.layers)
+    else:
+      joined.append(piece)
+  return joined
+
+
 @dataclasses.dataclass(frozen=True)
 class Cut:
   """A cut: the frame it is on, the shots on screen on the frame before it and on it, from the bottom, and the
@@ -424,7 +457,7 @@ class Layers:
       if facts.problem is not None:
         continue
       if self.isTransformed(entry) and len(set(self.placements(entry, piece.first, piece.end))) > 1:
-        cuts.update(frame for frame in range(piece.first + 1, piece.end) if (frame - entry.start) % placedFrames == 0)
+        cuts.update(frame for frame in self.movedCuts(entry, piece.first, piece.end) if piece.first < frame < piece.end)
       if facts.isStill or not any(level < 0 for level in keyframes.levelsOf(entry.speed)):
         continue
       times = self.times(entry, piece.first, piece.end)
@@ -435,6 +468,24 @@ class Layers:
           cuts.update(range(piece.first + runFirst + self.mostReversed(entry), piece.first + runEnd,
             self.mostReversed(entry)))
     return sorted(cuts)
+
+  def movedCuts(self, entry, first, end):
+    """The frames, among the timeline's frames first to end - 1, on which a shot whose transform moves is cut:
+    every placedFrames frames counted from its first, and within those wherever the part of its picture that the
+    frame takes pixels from has grown or shrunk takenGrowth times since the cut before. Both are counted from the
+    shot's own frames, so the cuts fall on the same frames whatever stretch of the cut is rendered."""
+    layout, cuts = self.ownLayout(entry), []
+    runs = range((first - entry.start) // placedFrames * placedFrames + entry.start, end, placedFrames)
+    for runFirst in runs:
+      cuts.append(runFirst)
+      area = None
+      for frame, values in enumerate(self.placements(entry, runFirst, min(end, runFirst + placedFrames)), runFirst):
+        _, _, width, height = layout.taken([values])
+        if area is not None and not area < takenGrowth * width * height < takenGrowth * takenGrowth * area:
+          cuts.append(frame)
+          area = None
+        area = width * height if area is None else area
+    return cuts
 
   def levels(self, entry, first, end):
     """The opacity level, 0 to 255, of a shot on each of the timeline's frames first to end - 1."""

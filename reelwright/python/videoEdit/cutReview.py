@@ -10,7 +10,7 @@ from fractions import Fraction
 
 from videoEdit import cutRender, keyframes, sourceColour, sourceFrames, sourceProbe
 from videoEdit.blendModes import normal
-from videoEdit.cutLayers import Change, cutsAmong, opaque, transformValues, wipeSteps
+from videoEdit.cutLayers import Change, cutsAmong, opaque, shownStretches, transformValues, wipeSteps
 from videoEdit.cutRender import CutRenderer, Graph, Profile, literal, renderSize
 from videoEdit.exactTime import formatMilliseconds, formatTime
 from videoEdit.mediaTools import provenFrames
@@ -152,15 +152,15 @@ def cutPointSheet(context, name, first, end, frames, rows, tileWidth):
 
 
 def cutContactSheet(context, name, columns, rows, first, end, tileWidth):
-  """One tile per piece of the stretch that shows a shot, in cut order: the middle frame of what is seen of the shot
-  there. A stretch with more of them than the sheet has tiles is shown up to the last tile, and the result says
+  """One tile per stretch of the cut over which the same layers reach the screen, in cut order: its middle frame.
+  A stretch of the cut with more of them than the sheet has tiles is shown up to the last tile, and the result says
   where the next sheet starts."""
   timeline = loadTimeline(context.folder, name)
   first, end = stretch(timeline, first, end)
   if columns < 1 or rows < 1:
     raise ProjectError(f"a contact sheet has at least one column and one row, got {columns} by {rows}")
   requireTileCount(columns * rows, f"{columns} columns by {rows} rows")
-  pieces = [piece for piece in CutRenderer(context, timeline).stretchPieces(first, end) if piece.layers]
+  pieces = [piece for piece in shownStretches(CutRenderer(context, timeline).stretchPieces(first, end)) if piece.layers]
   if not pieces:
     raise ProjectError(f"no shot shows in frames {first} to {end - 1} of the cut")
   shown, following = pieces[:columns * rows], pieces[columns * rows:]
