@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -52,13 +52,15 @@ project's own folder, never a pile of trimmed clips:
 | `createTimeline` | Creates an empty timeline with its frame rate, frame size and the frame the song starts on |
 | `copyTimeline` | Writes a timeline again under another name, for trying another cut beside it |
 | `listTimelines` | The project's timelines with their settings, tracks, shot counts and lengths |
-| `addTrack`, `removeTrack` | Adds an empty track above the others; removes an empty one |
-| `moveTrack` | Puts a track at another place among the layers |
+| `addTrack`, `removeTrack` | Adds an empty picture track above the others, or an empty sound track; removes an empty one |
+| `moveTrack` | Puts a track at another place among the layers, or a sound track among the sound tracks |
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
-| `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, the numbers of its masks) or of a track (opacity): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
+| `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its masks and of its title, its sound's gain), of a track (opacity, colour numbers, gain) or of the timeline (the song's gain): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
 | `setTitle` | Places a title, a shot whose picture is text, or changes one: text, font, size, colours, outline, shadow, box, place, alignment, fades |
 | `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed |
+| `setSound` | A shot's sound: turns a picture shot's own sound on or off, sets a gain in decibels and fades; or a track's gain |
+| `setMix` | What the mix does with the song and its own level: the song's gain, the song ducking under the shots of chosen tracks, a loudness target |
 | `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, warmth, curves and a `.cube` table |
 | `matchColour` | Measures a shot and the shot it is to look like, writes the curves that bring the one to the other, and returns how far apart they were before and after |
 | `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both |
@@ -81,7 +83,7 @@ project's own folder, never a pile of trimmed clips:
 | `setTransition` | Makes a shot come in from the shot before it by a crossfade, a dip or a wipe, or by a cut again |
 | `addTake`, `setActiveTake`, `markTake`, `removeTake` | A shot's alternates: add one, choose which shows, record a verdict, take one off |
 | `listShots` | The timeline as it stands, or the shots starting in a stretch of it, with what each shot's active take shows |
-| `checkTimeline` | Measures the cut or a stretch of it: gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
+| `checkTimeline` | Measures the cut or a stretch of it: its sound (clipping, silent shots, sound shots past their source), titles that reach the frame's edge, gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
 | `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG; with `grid`, under labelled lines every so many pixels of the timeline's frame, to read a place off as numbers |
 | `cutFrameStrip` | A frame of the cut with the frames before and after it, in one labelled row |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
@@ -90,14 +92,15 @@ project's own folder, never a pile of trimmed clips:
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
 | `colourPicture` | A shot without and with its colour settings between the shots before and after it, each with the mean and spread of its colours; optionally a scope of each |
 | `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered; with `grid`, each under the coordinate lines |
+| `mixPicture` | The cut's sound as waveforms: a row for each sound track, for picture tracks' own sound, for the song and for the mix, with shots, gains, fades and ducking as shapes and the mix's loudness |
 | `titleStrip` | A title across its life: the frame before it, frames over it where it comes in, stands and goes out, and the frame after, with the title alone over a checkerboard under each |
 | `shotMotionStrip` | A shot at frames spread over its length, with the frame's outline drawn on its untransformed picture |
 | `shotTimeStrip` | A shot's own source picture at frames spread over its length, each with the source frame, source time and speed there |
 | `nestedStrip` | A shot that shows another timeline, at frames spread over it: the cut's frame over that timeline's own frame |
 | `transitionStrip` | Every frame of a transition, with the frame before and after it, each with what the transition mixes by |
 | `matchCutPicture` | The last frame before a cut and the first after it: side by side, half and half, and their difference |
-| `previewCut` | A small draft of the cut with the song, the shot number and timecode burned into every frame |
-| `renderCut` | The cut at the timeline's size and final quality, with the song |
+| `previewCut` | A small draft of the cut with its sound, the shot number and timecode burned into every frame |
+| `renderCut` | The cut at the timeline's size and final quality, with its sound |
 | `pruneCache` | Removes from the render cache what no timeline is joined from any more, and what a stopped process left half made |
 
 ## The project folder
@@ -107,7 +110,7 @@ project's own folder, never a pile of trimmed clips:
 | `reelwright.json` | The marker that makes the folder a project: `{"format": 1}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats` and `bars`, or null while the beats are not mapped), `sections` and `lyrics` |
-| `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot` and its tracks of shots, each track and shot with its layer settings |
+| `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks and what its mix does |
 | `review/` | Pictures made for review |
 | `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch |
 | `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/` |
@@ -464,7 +467,8 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
 ```json
 {
   "frameRate": "24", "width": 1920, "height": 1080, "songStart": -744, "nextShot": 8,
-  "tracks": [{"name": "V1", "opacity": "1", "blend": "normal",
+  "soundTracks": [], "songGain": "0", "ducking": null, "loudness": null,
+  "tracks": [{"name": "V1", "opacity": "1", "blend": "normal", "gain": "0",
     "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": null, "lut": null},
     "entries": [
     {"shot": 3, "start": 122, "length": 60, "speed": "1.6", "inBetweens": "none",
@@ -484,7 +488,8 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
       "colour": {"exposure": "0.3", "contrast": "1", "saturation": "1", "warmth": "0",
         "curves": {"master": [["0", "0"], ["255", "255"]], "red": [["0", "12"], ["255", "240"]],
           "green": [["0", "0"], ["255", "255"]], "blue": [["0", "0"], ["255", "255"]]},
-        "lut": {"file": {"root": "project", "path": "looks/tv86.cube"}, "sha256": "9f2c...", "size": 921744}}}
+        "lut": {"file": {"root": "project", "path": "looks/tv86.cube"}, "sha256": "9f2c...", "size": 921744}},
+      "sound": null}
   ]}]
 }
 ```
@@ -501,7 +506,8 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
   on one another from the bottom (see "Layers"). Frames no shot covers are black in a render, and `checkTimeline`
   lists them as gaps.
 - **The song.** `songStart` is the timeline frame on which the song's first sample plays, negative when the cut
-  starts inside the song. The cut's sound is the song from there.
+  starts inside the song. The cut's sound is the mix of the song from there with whatever else the timeline plays
+  (see "Sound").
 - **The frame rule.** A shot's first frame shows the source time `sourceIn`, and every frame after it the source
   time of the frame before plus that frame's `speed` over the frame rate; the picture is the source frame on
   screen at that time. At one speed that is `sourceIn + k * speed / frameRate` on frame k. The rule is the same
@@ -1114,6 +1120,93 @@ drawing reaches (`ink`) and **whether it reaches an edge of the frame**, which i
 frame is cut off; a title whose font this machine lacks is named there with the reason, and under
 `sourceProblems` nothing, a title having no source.
 
+### Sound
+
+**The cut's sound is a mix**: the song, the shots of the sound tracks, and the own sound of picture shots that
+have it turned on. It is data like the picture: every render mixes it again from the original files, and it is
+kept in the cache under a hash of everything that decides its samples.
+
+- **Sound tracks** (`soundTracks`) stand beside the picture tracks (`addTrack` with `kind: sound`). Their shots are
+  shots like any other, placed, moved, trimmed, slipped, split and removed by the same tools and numbered with the
+  same numbers; each plays the sound of a logged source (a sound file, or a clip, of which only the sound is used)
+  and shows nothing, so it has no opacity, transform, masks or colour of its own. A shot ripples with `ripple: all`
+  like the picture shots. A source without sound, or of more than two channels, is refused there, and so is a shot
+  that would run past its source's sound.
+- **A picture shot's own sound** is off until `setSound` turns it on. It then **follows its picture by the same
+  time rule**: the sample on which the shot's first frame starts plays the source's sound at the source time that
+  frame shows, and from there sample for sample, through every trim, slip, split and move. That holds at speed 1.
+  **Sound is refused, with the reason, for a shot at another speed, a reversed one, a held one and one with
+  generated in-betweens**: at another speed sound changes its pitch or has to be stretched, and nothing here does
+  either; place the clip's sound as a shot of its own on a sound track instead. `freezeFrame` leaves the held
+  frames silent, the sound stopping before them and going on after. A title, an adjustment and a shot that shows a
+  timeline have no sound. A patch (`patchShot`) is picture only.
+- **The mix's clock.** The mix runs at the song's sample rate (48000 Hz in a project without a song), in two
+  channels, and counts its samples from the song's first: **frame f starts on sample floor((f - songStart) * rate /
+  frameRate)**, a whole sample, rounded down. A stretch of the cut is the samples from its first frame's to its
+  end's, so a stretch rendered alone carries the samples the whole cut carries there.
+- **Where a sound starts.** With q the sample of a source's sound at the source time on a shot's first frame,
+  rounded down, **the mix's sample on which that frame starts plays the source's sample q**, and each later sample
+  the next. The tests place known samples and find each on its exact sample of the mix. Sound of another rate
+  than the mix's is first brought to it whole by ffmpeg's resampler, and q counts its samples then. Sound of one
+  channel is laid on both sides at its level; sound of two is taken as it is. Of a clip whose sound stream starts
+  later or ends earlier than its picture, there is silence where the stream has nothing.
+
+**Levels.** `sound` on a shot is `{"gain", "fadeIn", "fadeOut"}`; a track has `gain`, the timeline `songGain`.
+Every sample of a sound is multiplied by
+
+- `10 ^ ((the shot's gain + its track's gain) / 20)`: **gains are decibels**, from -96 to 24, 0 leaving the sound
+  as it is, and **keyframed values** (`setKeyframe` with `gain` and a shot or a track; with `songGain` and neither,
+  on frames of the timeline). A gain's value on a frame holds on the sample that frame starts on, and between two
+  frames' samples the decibels go evenly, so a keyframed gain has no steps.
+- its **fades**: `fadeIn` frames over which the level rises evenly from 0 on the shot's first sample to 1, and
+  `fadeOut` frames over which it falls evenly to 0 at the shot's end; together at most the shot's length.
+- where the shot comes in or goes out by a transition, **the transition's share. A crossfade between two sound
+  shots that touch is `setTransition` with `crossfade` on the later one**, as between pictures: with x going
+  evenly from 0 on the transition's first sample to 1 at its end and p the transition's easing of x, the incoming
+  sound is multiplied by `sqrt(p)` and the outgoing one by `sqrt(1 - p)`. The two powers add up to one (an
+  equal-power crossfade), which holds the loudness of two unlike sounds. Each sound goes on beyond its own frames
+  over the transition, which its source must have sound for. **A transition between two picture shots does the
+  same to their own sound**, whatever its kind; where a handle holds a shot's edge frame, that shot's sound is not
+  there beyond its own frames.
+
+**The song ducking** (`ducking`: `tracks`, `amount`, `fall`, `rise`; `setMix` with `duckUnder`). Under every shot
+with sound on the tracks named, the song is down by `amount` decibels (12 unless given). It falls there evenly, in
+decibels, over the `fall` frames **before** the shot's first sample (a quarter of a second unless given), so that
+it is already down when the shot starts, stays down to the shot's last sample, and rises evenly over the `rise`
+frames after it (half a second). Where several such shots are near one another the deepest counts, so the song
+does not come up between lines that follow closely. **What triggers it is the timeline, not the sound's level**:
+a shot's frames, whatever is heard in them. A ducker that listens to the level would give a stretch rendered alone
+another result than the whole cut gives there, and would pump with every pause in a voice; this one gives the same
+samples for the same edit, and the shape is in the file to be changed.
+
+**Loudness.** `mixPicture` measures the mix with ffmpeg's `ebur128`: its integrated loudness in LUFS and its true
+peak in decibels of full scale. `setMix` with `loudness` gives the timeline a target (`loudness`: `target`,
+`truePeak`). **The whole cut's mix is then measured, and every sample of every render and preview is multiplied
+by one gain**: the target less the measured loudness, or less than that where it would lift the true peak above
+`truePeak` (-1 unless given), in which case the result says so and what loudness follows. Nothing else is done:
+there is no limiter and no compressor, so the mix keeps its dynamics, and a mix that cannot reach its target under
+its peak limit ends quieter than the target. The measurement is kept in the cache with the sound. A stretch of the
+cut is rendered with the whole cut's gain.
+
+**How it is made.** ffmpeg decodes each sound and brings it to the mix's rate; the samples are multiplied by their
+levels and added up here, in double precision; ffmpeg encodes the sum (AAC, 256 kbit/s) once, and the picture is
+joined to it as before. Nothing limits the sum: **where it goes beyond full scale the encoded sound is cut off
+there**, which `checkTimeline` and `mixPicture` name.
+
+`checkTimeline` reports under `sound`: `shots`, every shot with sound in the stretch with its peak as mixed and,
+where it is `silent`, why (**its source has no sound stream**, which a picture shot with its sound on may have, or
+every sample of it is zero); `problems`, the takes of sound shots that cannot play (**a shot that runs past its
+source's sound**, as after its source was logged again from a shorter file), which a render stops at with the same
+words; `peak`, the mix's peak before any loudness gain, and `framesOverFullScale`, **the frames in which the sum
+lies beyond full scale**.
+
+`mixPicture` draws the mix: a row for each sound track, for each picture track with shots whose own sound is on,
+for the song and, last, for the mix as it is rendered, all over the same frames, with frame numbers and seconds on
+top. A row shows the peak of its samples under each column as a bar about its middle (red beyond full scale), the
+level the sound was multiplied by as a yellow line, where a fade, a crossfade and the song's ducking show as
+shapes, and a white line where each shot starts; its labels name each shot with its gain and fades, each row's
+peak, and the mix's loudness and true peak.
+
 ### Colour
 
 **Colour settings are data** on a shot, on a track, and on an adjustment layer; a render works them out from the
@@ -1692,7 +1785,11 @@ the cache, `testCutReview.py` for pictures of the cut, `testTimelineEdits.py`, `
 `testTimelineTools.py` for the timeline, `testKeyframes.py` for keyframed values, `testCutLayers.py` for layers,
 blend modes, opacity and transforms as pixels, `testCutTime.py` for speed, reverse, holds, ramps and generated
 in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their handles, checks and pictures,
-`testCutNested.py` for a timeline shown in another, `testCutMasks.py` for masks, mattes and patches as pixels, `testCutColour.py` for colour settings, tables, adjustments and matches as levels,
+`testCutNested.py` for a timeline shown in another, `testCutMasks.py` for masks, mattes and patches as pixels,
+`testCutColour.py` for colour settings, tables, adjustments and matches as levels, `testCutTitles.py` for titles
+and lyric lines as pixels (in Consolas, whose every character is as wide as every other, so a title's box is known
+to the pixel), `testCutSound.py` for the mix as samples (sources whose every sample is known, found on their exact
+samples of the mix),
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,

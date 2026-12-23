@@ -16,9 +16,9 @@ from videoEdit.blendModes import normal
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import (Curves, Entry, Mask, MaskPoint, Take, Title, TitleFont, Track, Transition,
-  colourValues, curveNames, identityTransform, maskShapes, neutralColour, shotValues, straightCurve, titleColours,
-  titleValues, transitionReach, wipeKinds)
+from videoEdit.timelineModel import (Curves, Ducking, Entry, Loudness, Mask, MaskPoint, Sound, Take, Title, TitleFont,
+  Track, Transition, colourValues, curveNames, identityTransform, maskShapes, neutralColour, plainSound, shotValues,
+  soundKinds, straightCurve, titleColours, titleValues, transitionReach, wipeKinds)
 
 rippleScopes = ("track", "all")
 
@@ -58,7 +58,7 @@ def sortTrack(track):
 
 
 def rippled(timeline, track, scope):
-  return timeline.tracks if scope == "all" else [track]
+  return timeline.allTracks if scope == "all" else [track]
 
 
 def shiftFrom(tracks, frame, frames):
@@ -77,6 +77,10 @@ def splitEntry(timeline, track, entry, frame):
   later.shot, later.transition = newShot(timeline), None
   moveHead(timeline, later, frame - entry.start)
   entry.length = frame - entry.start
+  if entry.sound is not None:
+    # The sound goes on across the cut: it fades in at the earlier half's start and out at the later half's end.
+    entry.sound.fadeIn, entry.sound.fadeOut = min(entry.sound.fadeIn, entry.length), 0
+    later.sound.fadeIn, later.sound.fadeOut = 0, min(later.sound.fadeOut, later.length)
   for following in track.entries:
     if following.transition is not None and following.transition.fromShot == entry.shot:
       following.transition.fromShot = later.shot
@@ -102,18 +106,35 @@ def clearRange(timeline, track, first, end):
       moveHead(timeline, entry, end - entry.start)
 
 
-def addTrack(timeline, name):
-  timeline.tracks.append(Track(name=name, opacity=Fraction(1), blend=normal, colour=neutralColour(), entries=[]))
+def newTrack(name):
+  return Track(name=name, opacity=Fraction(1), blend=normal, colour=neutralColour(), gain=Fraction(0), entries=[])
+
+
+def addTrack(timeline, name, kind="picture"):
+  """Adds an empty track: a picture track above the other picture tracks, or a sound track after the other sound
+  tracks."""
+  if kind not in soundKinds:
+    raise ProjectError(f"a track's kind is one of {list(soundKinds)}, got {kind!r}")
+  (timeline.soundTracks if kind == "sound" else timeline.tracks).append(newTrack(name))
   return timeline
 
 
+def tracksWith(timeline, track):
+  """The list a track is in: the picture tracks, or the sound tracks."""
+  return timeline.soundTracks if timeline.isSoundTrack(track) else timeline.tracks
+
+
 def moveTrack(timeline, name, position):
-  """Puts a track at another place among the layers: 0 is the bottom."""
+  """Puts a track at another place among the tracks of its kind: for a picture track among the layers, 0 being the
+  bottom; for a sound track among the sound tracks, whose order is that of the rows of the mix's picture."""
   track = timeline.track(name)
-  if not 0 <= position < len(timeline.tracks):
-    raise ProjectError(f"a track's place is 0, the bottom, to {len(timeline.tracks) - 1}, the top, got {position}")
-  timeline.tracks.remove(track)
-  timeline.tracks.insert(position, track)
+  among = tracksWith(timeline, track)
+  if not 0 <= position < len(among):
+    raise ProjectError(f"a sound track's place is 0 to {len(among) - 1} among the sound tracks, got {position}"
+      if among is timeline.soundTracks else
+      f"a track's place is 0, the bottom, to {len(among) - 1}, the top, got {position}")
+  among.remove(track)
+  among.insert(position, track)
   return timeline
 
 
@@ -121,7 +142,7 @@ def removeTrack(timeline, name):
   track = timeline.track(name)
   if track.entries:
     raise ProjectError(f"track {name} still holds shots {[entry.shot for entry in track.entries]}")
-  timeline.tracks.remove(track)
+  tracksWith(timeline, track).remove(track)
   return timeline
 
 
@@ -140,7 +161,7 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
   track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, inBetweens="none", takes=[take],
     active=take.name, opacity=Fraction(1), blend=None, transform=identityTransform(), transition=None, masks=[],
-    colour=neutralColour()))
+    colour=neutralColour(), sound=plainSound() if timeline.isSoundTrack(track) else None))
   sortTrack(track)
   return timeline
 
@@ -172,11 +193,12 @@ def freezeFrame(timeline, shot, frame, frames, ripple):
       f"{entry.inBetweens}), and a held frame is a source frame; set its inBetweens to none first")
   place = frame - entry.start
   held = entry.model_copy(deep=True)
-  held.shot, held.transition = newShot(timeline), None
+  # A held picture has no sound: the shot's sound stops for the frames of the freeze and goes on after them.
+  held.shot, held.transition, held.sound = newShot(timeline), None, None
   covered = shotTime.offsets(entry.speed, place, place + 1, timeline.frameRate)[0]
   for take in held.takes:
     take.sourceIn += covered
-  for name in entry.valueNames:
+  for name in held.valueNames:
     held.setValue(name, keyframes.valueAt(entry.value(name), place))
   held.speed, held.start, held.length = Fraction(0), frame, frames
   makeRoom(timeline, track, frame, frames, ripple)
@@ -276,7 +298,7 @@ def splitShot(timeline, shot, frame):
 
 def shiftAfter(timeline, frame, frames, trackName):
   """Moves every shot that starts at or after a frame, on one track or on all of them."""
-  shiftFrom(timeline.tracks if trackName is None else [timeline.track(trackName)], frame, frames)
+  shiftFrom(timeline.allTracks if trackName is None else [timeline.track(trackName)], frame, frames)
   return timeline
 
 
@@ -389,8 +411,11 @@ def setSongStart(timeline, frame):
   return timeline
 
 
-def owner(timeline, shot, trackName):
-  """(the shot or the track that a tool names, what to call it): exactly one of the two is named."""
+def owner(timeline, shot, trackName, name=None):
+  """(the shot or the track that a tool names, what to call it): exactly one of the two is named; or the timeline
+  itself, for the one value it has of its own, the song's gain, which goes with neither."""
+  if name == "songGain" and shot is None and trackName is None:
+    return timeline, "the song"
   if (shot is None) == (trackName is None):
     raise ProjectError("give exactly one of shot and track")
   return (timeline.located(shot)[1], f"shot {shot}") if trackName is None else (timeline.track(trackName),
@@ -400,21 +425,21 @@ def owner(timeline, shot, trackName):
 def setKeyframe(timeline, shot, trackName, name, frame, value, interpolation, bezier):
   """Sets a keyframe of one of a shot's or a track's values: in place of the one on its frame, as one more, or as
   the first of a value that was a number, which it then no longer is."""
-  owned, _ = owner(timeline, shot, trackName)
+  owned, _ = owner(timeline, shot, trackName, name)
   owned.setValue(name, keyframes.withKeyframe(owned.value(name),
     Keyframe(frame=frame, value=value, interpolation=interpolation, bezier=bezier)))
   return timeline
 
 
 def removeKeyframe(timeline, shot, trackName, name, frame):
-  owned, what = owner(timeline, shot, trackName)
+  owned, what = owner(timeline, shot, trackName, name)
   owned.setValue(name, keyframes.withoutKeyframe(owned.value(name), frame, f"the {name} of {what}"))
   return timeline
 
 
 def clearKeyframes(timeline, shot, trackName, name, value):
   """Makes a value a number that never changes; whatever keyframes it had go."""
-  owned, _ = owner(timeline, shot, trackName)
+  owned, _ = owner(timeline, shot, trackName, name)
   owned.setValue(name, value)
   return timeline
 
@@ -524,8 +549,7 @@ def trackAbove(timeline, track, first, last, trackName):
     return above
   taken = {other.name.lower() for other in timeline.tracks}
   name = next(name for name in (f"patch{number}" for number in range(1, len(taken) + 2)) if name.lower() not in taken)
-  timeline.tracks.insert(place + 1, Track(name=name, opacity=Fraction(1), blend=normal, colour=neutralColour(),
-    entries=[]))
+  timeline.tracks.insert(place + 1, newTrack(name))
   return timeline.tracks[place + 1]
 
 
@@ -543,6 +567,8 @@ def patchShot(timeline, shot, mask, takenFrom, heldFrame, trackName, firstFrame=
   on a new track put there. Returns the timeline; the patch takes the next shot number and a mirrored one the
   number after it."""
   track, entry = timeline.located(shot)
+  if timeline.isSoundTrack(track):
+    raise ProjectError(f"shot {shot} lies on the sound track {track.name}: it shows nothing to patch")
   first, last = entry.start if firstFrame is None else firstFrame, entry.end - 1 if lastFrame is None else lastFrame
   if not entry.start <= first <= last < entry.end:
     raise ProjectError(f"a patch lies on frames of its shot, which are {entry.start} to {entry.end - 1}, got {first} "
@@ -572,7 +598,8 @@ def patchShot(timeline, shot, mask, takenFrom, heldFrame, trackName, firstFrame=
   below = track
   for side in (1, -1) if mirrored else (1,):
     patch = entry.model_copy(deep=True)
-    patch.shot, patch.transition = newShot(timeline), None
+    # A patch is a piece of the picture: the shot's sound stays the shot's alone.
+    patch.shot, patch.transition, patch.sound = newShot(timeline), None, None
     if first > entry.start:
       moveHead(timeline, patch, first - entry.start)
     if heldFrame is not None:
@@ -685,8 +712,9 @@ def placeLyrics(timeline, trackName, lines, titled, lead, hold, fadeIn, fadeOut,
   longer, up to where the next one comes in; one that then has no frame at or after frame 0 is left out and its
   number added to skipped. A line shorter than its fades comes in and goes out over what frames it has."""
   track = timeline.track(trackName)
-  if lead < 0 or hold < 0 or fadeIn < 0 or fadeOut < 0:
-    raise ProjectError(f"lead, hold, fadeIn and fadeOut are frames, 0 or more, got {lead}, {hold}, {fadeIn} and {fadeOut}")
+  if any(not 0 <= frames <= keyframes.mostFrames for frames in (lead, hold, fadeIn, fadeOut)):
+    raise ProjectError(f"lead, hold, fadeIn and fadeOut are frames, 0 to {keyframes.mostFrames}, got {lead}, {hold}, "
+      f"{fadeIn} and {fadeOut}"[:300])
   earlier = {entry.shot for entry in track.entries if entry.title is not None and entry.title.lyricLine is not None}
   track.entries = [entry for entry in track.entries if entry.shot not in earlier]
   for entry in track.entries:
@@ -716,6 +744,76 @@ def describedTitle(title):
     **({} if title.lyricLine is None else {"lyricLine": title.lyricLine})}
 
 
+def setSound(timeline, shot, trackName, on, gain, fadeIn, fadeOut):
+  """Sets the sound of a shot, or the gain of a track. For a shot of a picture track, on turns its own source's
+  sound on or off, and a gain or a fade turns it on; a shot of a sound track always has its sound. gain is the
+  number of decibels it then has on every frame; what is not given stays."""
+  owned, what = owner(timeline, shot, trackName)
+  if shot is None:
+    if on is not None or fadeIn is not None or fadeOut is not None or gain is None:
+      raise ProjectError(f"{what} has a gain; its shots have the fades, and a picture shot's own sound is turned on "
+        "and off shot by shot")
+    owned.gain = gain
+    return timeline
+  if on is False:
+    if timeline.isSoundTrack(timeline.located(shot)[0]):
+      raise ProjectError(f"{what} lies on a sound track and is nothing but its sound; removeShot takes it away")
+    if gain is not None or fadeIn is not None or fadeOut is not None:
+      raise ProjectError("a sound that is turned off takes no gain and no fades")
+    owned.sound = None
+    return timeline
+  if on is None and gain is None and fadeIn is None and fadeOut is None:
+    raise ProjectError("give on, a gain or a fade")
+  held = plainSound() if owned.sound is None else owned.sound
+  owned.sound = Sound(gain=held.gain if gain is None else gain, fadeIn=held.fadeIn if fadeIn is None else fadeIn,
+    fadeOut=held.fadeOut if fadeOut is None else fadeOut)
+  return timeline
+
+
+def setMix(timeline, songGain, duckUnder, duckBy, duckFall, duckRise, loudness, truePeak):
+  """Sets what the mix does with the song and with its own level; what is None stays. songGain: the song's gain
+  on every frame. duckUnder: the tracks under whose shots the song ducks, an empty list for none; duckBy the
+  decibels, duckFall and duckRise the frames, which without ducking so far are 12 decibels, a quarter of a second
+  and half a second. loudness: the target in LUFS, or False for none; truePeak the limit, -1 without one so far."""
+  if songGain is not None:
+    timeline.songGain = songGain
+  if duckUnder is not None and not duckUnder:
+    if duckBy is not None or duckFall is not None or duckRise is not None:
+      raise ProjectError("without tracks to duck under there is no ducking to give numbers to")
+    timeline.ducking = None
+  elif duckUnder is not None or duckBy is not None or duckFall is not None or duckRise is not None:
+    held = timeline.ducking
+    if held is None and duckUnder is None:
+      raise ProjectError("the song ducks under no track yet; duckUnder names the tracks")
+    quarter = int((timeline.frameRate / 4 + Fraction(1, 2)) // 1)
+    timeline.ducking = Ducking(tracks=held.tracks if duckUnder is None else duckUnder,
+      amount=(held.amount if held else Fraction(12)) if duckBy is None else duckBy,
+      fall=(held.fall if held else quarter) if duckFall is None else duckFall,
+      rise=(held.rise if held else 2 * quarter) if duckRise is None else duckRise)
+  if loudness is False:
+    if truePeak is not None:
+      raise ProjectError("without a loudness target there is no gain for a true peak limit to hold back")
+    timeline.loudness = None
+  elif loudness is not None or truePeak is not None:
+    held = timeline.loudness
+    if held is None and loudness is None:
+      raise ProjectError("the mix has no loudness target yet; loudness gives one")
+    timeline.loudness = Loudness(target=held.target if loudness is None else loudness,
+      truePeak=(held.truePeak if held else Fraction(-1)) if truePeak is None else truePeak)
+  return timeline
+
+
+def describedSound(sound):
+  return {"gain": keyframes.described(sound.gain), "fadeIn": sound.fadeIn, "fadeOut": sound.fadeOut}
+
+
+def describedMix(timeline):
+  """What a timeline's mix does beyond adding its sounds up, for a result."""
+  return {"songGain": keyframes.described(timeline.songGain),
+    "ducking": None if timeline.ducking is None else timeline.ducking.model_dump(mode="json"),
+    "loudness": None if timeline.loudness is None else timeline.loudness.model_dump(mode="json")}
+
+
 def describedColour(colour):
   """Colour settings for a result: each number or its keyframes, the curves that are not straight, and the table's
   file."""
@@ -731,7 +829,8 @@ def isNeutral(colour):
 
 def describedTrack(track):
   return {"name": track.name, "opacity": keyframes.described(track.opacity), "blend": track.blend,
-    **({} if isNeutral(track.colour) else {"colour": describedColour(track.colour)})}
+    **({} if isNeutral(track.colour) else {"colour": describedColour(track.colour)}),
+    **({} if track.gain == 0 else {"gain": keyframes.described(track.gain)})}
 
 
 def nested(take):
@@ -749,7 +848,8 @@ def described(track, entry):
     **{name: keyframes.described(entry.value(name)) for name in shotValues},
     **({"masks": [describedMask(mask) for mask in entry.masks]} if entry.masks else {}),
     **({} if isNeutral(entry.colour) else {"colour": describedColour(entry.colour)}),
-    **({"title": describedTitle(take.title)} if take.isTitle else {})}
+    **({"title": describedTitle(take.title)} if take.isTitle else {}),
+    **({} if entry.sound is None else {"sound": describedSound(entry.sound)})}
 
 
 def describedMask(mask):
@@ -766,17 +866,17 @@ def touchedShots(before, after):
   difference = changesBetween(before, after)
   touched = {found["shot"] for found in difference["added"] + difference["changed"]}
   # A transition shows frames of the shot it comes from beyond that shot's own, so the shot is touched with it.
-  touched |= {entry.transition.fromShot for entry in after.entries if entry.shot in touched and entry.transition is not None}
+  touched |= {entry.transition.fromShot for entry in after.allEntries if entry.shot in touched and entry.transition is not None}
   if before.songStart != after.songStart:
-    touched |= {entry.shot for entry in after.entries if any(take.synced for take in entry.takes)}
+    touched |= {entry.shot for entry in after.allEntries if any(take.synced for take in entry.takes)}
   return sorted(touched)
 
 
 def changesBetween(before, after):
   """What an edit did, by shot number: shots added, removed, and changed with only the fields that differ; and the
   tracks and the song's start when the edit changed them."""
-  earlier = {entry.shot: described(track, entry) for track in before.tracks for entry in track.entries}
-  later = {entry.shot: described(track, entry) for track in after.tracks for entry in track.entries}
+  earlier = {entry.shot: described(track, entry) for track in before.allTracks for entry in track.entries}
+  later = {entry.shot: described(track, entry) for track in after.allTracks for entry in track.entries}
   changed = []
   for shot in sorted(set(earlier) & set(later)):
     fields = {field: {"before": earlier[shot].get(field), "after": later[shot].get(field)}
@@ -785,7 +885,9 @@ def changesBetween(before, after):
       changed.append({"shot": shot, **fields})
   settings = {name: {"before": was, "after": now} for name, was, now in (
     ("tracks", [describedTrack(track) for track in before.tracks], [describedTrack(track) for track in after.tracks]),
-    ("songStart", before.songStart, after.songStart)) if was != now}
+    ("soundTracks", [describedTrack(track) for track in before.soundTracks],
+      [describedTrack(track) for track in after.soundTracks]),
+    ("songStart", before.songStart, after.songStart), ("mix", describedMix(before), describedMix(after))) if was != now}
   return {"added": [{"shot": shot, **later[shot]} for shot in sorted(set(later) - set(earlier))],
     "removed": [{"shot": shot, **earlier[shot]} for shot in sorted(set(earlier) - set(later))], "changed": changed,
     **settings}

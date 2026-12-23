@@ -3,7 +3,7 @@ from fractions import Fraction
 
 from pydantic import ValidationError
 
-from plainLayers import describedPlain, describedTrack, plainShot, plainTrack
+from plainLayers import describedPlain, describedTrack, plainMix, plainShot, plainTrack
 from videoEdit import keyframes, shotTime
 from videoEdit import timelineEdits as edits
 from videoEdit.projectFiles import ProjectError, problemsOf
@@ -23,7 +23,7 @@ def entry(shot, start, length, source="walk", sourceIn="0", speed="1"):
 def timeline(*tracks, nextShot=10, frameRate="24"):
   return Timeline.model_validate({"frameRate": frameRate, "width": 192, "height": 108, "songStart": 0,
     "nextShot": nextShot, "tracks": [{"name": name, **plainTrack, "entries": list(entries)}
-    for name, entries in tracks]})
+    for name, entries in tracks], **plainMix})
 
 
 def checked(changed):

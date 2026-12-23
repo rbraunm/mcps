@@ -8,7 +8,7 @@ from fractions import Fraction
 
 from pydantic import ValidationError
 
-from plainLayers import noTransform, plainShot, plainTrack
+from plainLayers import noTransform, plainMix, plainShot, plainTrack
 from syntheticMedia import projectWith
 from videoEdit import timelineEdits as edits
 from videoEdit.blendModes import blendModes
@@ -19,7 +19,7 @@ from videoEdit.timelineModel import (changeTimeline, copyTimeline, createTimelin
 take = {"name": "a", "source": "walk", "timeline": None, "title": None, "synced": False, "sourceIn": "1.5", "rejected": False, "note": ""}
 shot = {"shot": 1, "start": 0, "length": 24, "speed": "1", "takes": [take], "active": "a", **plainShot}
 valid = {"frameRate": "24", "width": 192, "height": 108, "songStart": 0, "nextShot": 3,
-  "tracks": [{"name": "V1", **plainTrack, "entries": [shot, {**shot, "shot": 2, "start": 24}]}]}
+  "tracks": [{"name": "V1", **plainTrack, "entries": [shot, {**shot, "shot": 2, "start": 24}]}], **plainMix}
 
 
 def changed(content, path, value):
@@ -71,7 +71,11 @@ class CreateTests(TimelineFileTestCase):
         "height": 1080,
         "songStart": -744,
         "nextShot": 1,
-        "tracks": []
+        "tracks": [],
+        "soundTracks": [],
+        "songGain": "0",
+        "ducking": null,
+        "loudness": null
       }
       """))
     self.assertEqual(timelinePath(self.project, "main"), self.path)

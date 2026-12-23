@@ -89,9 +89,11 @@ def setUpModule():
   keyed(project, "main", "scale", [(0, "1", "linear"), (9, "1.5", "linear")], shot=3)
   edit(project, lambda cut: edits.setMask(cut, 3, None, edits.newMask("ellipse", "add", False, None, Fraction(4),
     [Fraction(96), Fraction(54)], [Fraction(120), Fraction(80)], None, None, None, None, None)))
-  edit(project, lambda cut: edits.addTrack(cut, "T1"))
+  edit(project, lambda cut: edits.addTrack(edits.addTrack(cut, "T1"), "A1", "sound"))
   edit(project, lambda cut: edits.placeTitle(cut, "T1", 70, 10, edits.titleWith(cut, "A title", None,
     {"size": Fraction(16)}), 2, 2))
+  edit(project, lambda cut: edits.placeShot(cut, "A1", 0, 20, edits.newTake("a", "sung", Fraction(0), False), Fraction(1),
+    "place", "track"))
 
 
 def tearDownModule():
@@ -133,13 +135,14 @@ def calls(project, spare):
     "copyTimeline": [{"timeline": "main", "copy": "third"}],
     "listTimelines": [{}],
     "setSongStart": [{"frame": 3, "timeline": "main"}],
-    "addTrack": [{"name": "V3", "timeline": "main"}],
+    "addTrack": [{"name": "V3", "kind": "sound", "timeline": "main"}],
     "removeTrack": [{"name": "spare", "timeline": "scene"}],
     "moveTrack": [{"name": "V1", "position": 1, "timeline": "main"}],
     "setBlendMode": [{"mode": "screen", "track": "V2", "timeline": "main"}, {"mode": None, "shot": 3}],
     "setKeyframe": [{**curve, "frame": 4, "level": "0.5", "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"],
       "timeline": "main"}, {"value": "opacity", "track": "V2", "frame": 4, "level": "0.5"}, {**curve, "level": "0.5"},
-      {"value": "opacity", "track": "V2", "level": "0.5"}],
+      {"value": "opacity", "track": "V2", "level": "0.5"},
+      {"value": "songGain", "frame": 4, "level": "-3"}, {"value": "gain", "shot": 7, "level": "-3"}],
     "removeKeyframe": [{**curve, "frame": 9, "timeline": "main"}],
     "animateFraming": [{"shot": 3, "fromFraming": ["0", "0", "192"], "toFraming": ["48", "27", "96"], "firstFrame": 0,
       "lastFrame": 9, "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"], "timeline": "main"}],
@@ -158,6 +161,10 @@ def calls(project, spare):
       {"track": "T1", "atSongTime": "5", "length": 4, "text": "x"}],
     "placeLyrics": [{"track": "T1", "style": {"font": "Consolas", "size": "10"}, "firstLine": 1, "lastLine": 1, "lead": 1,
       "hold": 1, "fadeIn": 1, "fadeOut": 1, "timeline": "main"}],
+    "setSound": [{"shot": 4, "on": True, "gain": "-3", "fadeIn": 2, "fadeOut": 2, "timeline": "main"},
+      {"track": "A1", "gain": "-6"}],
+    "setMix": [{"songGain": "-3", "duckUnder": ["A1"], "duckBy": "9", "duckFall": 2, "duckRise": 3, "loudness": "-16",
+      "truePeak": "-2", "timeline": "main"}],
     "setColour": [{"shot": 3, "exposure": "0.5", "contrast": "1.1", "saturation": "0.9", "warmth": "0.2",
       "curves": {"master": [["0", "10"], ["255", "245"]], "red": None}, "lut": media("look.cube"), "reset": True,
       "timeline": "main"}, {"track": "V2", "exposure": "0.3"}, {"shot": 3, "lut": "none"}],
@@ -170,7 +177,7 @@ def calls(project, spare):
       "mode": "overwrite", "ripple": "all", "take": "first", "timeline": "main"},
       {"track": "V2", "length": 5, "source": "sung", "atSongTime": "4", "synced": True},
       {"track": "V2", "length": 5, "nestedTimeline": "scene", "start": 30, "sourceIn": "0", "sourceOut": "0.1"},
-      {"track": "V2", "length": 5, "start": 60, "adjustment": True}],
+      {"track": "V2", "length": 5, "start": 60, "adjustment": True}, {"track": "A1", "source": "sung", "start": 40}],
     "removeShot": [{"shot": 5, "closeGap": True, "ripple": "all", "timeline": "main"}],
     "trimShot": [{"shot": 1, "edge": "end", "frames": -2, "mode": "ripple", "ripple": "all", "timeline": "main"}],
     "slipShot": [{"shot": 1, "by": "0.1", "take": "b", "timeline": "main"}],
@@ -205,6 +212,7 @@ def calls(project, spare):
       {"shot": 3, "time": "0.2", "tileWidth": 96}],
     "colourPicture": [{"shot": 2, "frame": 25, "tileWidth": 96, "scopes": "waveform", "timeline": "main"},
       {"shot": 2, "time": "1", "tileWidth": 96}],
+    "mixPicture": [{"firstFrame": 0, "lastFrame": 30, "width": 400, "timeline": "main"}],
     "titleStrip": [{"shot": 6, "frames": 2, "tileWidth": 96, "timeline": "main"}],
     "shotMotionStrip": [{"shot": 3, "frames": 2, "tileWidth": 96, "timeline": "main"}],
     "transitionStrip": [{"shot": 2, "columns": 3, "tileWidth": 96, "firstFrame": 18, "timeline": "main"}],
@@ -218,7 +226,7 @@ def calls(project, spare):
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "animateFraming", "setMask", "patchShot", "setTitle", "placeLyrics", "setColour", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "setMask", "patchShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")
 

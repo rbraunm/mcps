@@ -159,13 +159,14 @@ class EveryToolTests(TimelineToolTestCase):
       {"timeline": "alternate", "file": os.path.join(self.project, "timelines", "alternate.json")}])
 
     summary = {"frameRate": "30", "width": 192, "height": 108, "songStart": -15, "frames": 80, "seconds": "8/3"}
-    self.assertEqual(looks["listTimelines"], [{"timeline": name, **summary, "tracks": ["V1"], "shots": 5}
+    self.assertEqual(looks["listTimelines"], [{"timeline": name, **summary, "tracks": ["V1"], "soundTracks": [], "shots": 5}
       for name in ("alternate", "main")])
     listed = lambda number, first, length, time, songTime, source, sourceIn, frames, active="a": {"shot": number,
       "track": "V1", "firstFrame": first, "lastFrame": first + length - 1, "frames": length, "time": time,
       "songTime": songTime, "speed": "1", "active": active, "source": source, "takes": [take(source, sourceIn, active)],
       **describedPlain, "shows": {"sourceIn": sourceIn, "sourceFrames": frames}}
-    self.assertEqual(looks["listShots"], {"timeline": "main", **summary, "tracks": [describedTrack("V1")], "shots": [
+    self.assertEqual(looks["listShots"], {"timeline": "main", **summary, "tracks": [describedTrack("V1")], "soundTracks": [],
+      "mix": {"songGain": "0", "ducking": None, "loudness": None}, "shots": [
       listed(1, 0, 10, "0", "0.5", "plain", "0.5", [15, 24]), listed(6, 15, 5, "0.5", "1", "plain", "0.4", [12, 16]),
       listed(4, 20, 10, "2/3", "7/6", "plain", "2", [60, 69]), listed(2, 36, 15, "1.2", "1.7", "plain", "1", [30, 44], "b"),
       listed(3, 56, 24, "28/15", "71/30", "ntsc", "0.5", [14, 37])], "mostShotsListed": 60, "shotsFollowing": 0,

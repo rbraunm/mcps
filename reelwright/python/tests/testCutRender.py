@@ -491,6 +491,19 @@ class GroupedJoinTests(CutTestCase):
   def kept(self):
     return [name.split("-")[0] for name in cached(self.project, "groups").get("whole-full-plain-final", [])]
 
+  def shotWhoseSlipEndsNoGroup(self):
+    """A shot of the long cut whose piece ends no group, neither as it is nor slipped by half a frame: where a
+    group ends is decided by its pieces' keys, so the slip of such a shot changes one group and moves no bound."""
+    profile, timeline = Profile(None, False, "final", True), loadTimeline(self.project, "long")
+    for shot in range(21, 41):
+      keys = []
+      for cut in (timeline, edits.slipShot(timeline.model_copy(deep=True), shot, None, Fraction(1, 60))):
+        renderer = cutRender.CutRenderer(self.fresh(), cut)
+        piece = next(piece for piece in renderer.stretchPieces(0, cut.length) if piece.shots == [shot])
+        keys.append(renderer.pieceKey(piece, profile))
+      if all(int(key[:8], 16) % cutRender.groupEvery for key in keys):
+        return shot
+
   def testWhereAGroupEndsIsDecidedByItsPiecesKeysAndAtTheLatestAfterSixtyFourPieces(self):
     key = lambda number: f"{number:08x}" + "0" * 32
     self.assertEqual(cutRender.groupsOf([key(number) for number in (5, 16, 3, 7, 4096, 1)]), [[0, 1], [2, 3, 4], [5]])
@@ -516,8 +529,9 @@ class GroupedJoinTests(CutTestCase):
   def testAnEditJoinsTheGroupsItTouchedAgainAndNoOther(self):
     before = self.groupKeys()
     self.render(name="long")
-    # Half a frame on, shot 21 shows the frames it showed, from another place in its clip: a piece of its own.
-    edit(self.project, lambda cut: edits.slipShot(cut, 21, None, Fraction(1, 60)), "long")
+    # Half a frame on, a shot shows the frames it showed, from another place in its clip: a piece of its own.
+    slippedShot = self.shotWhoseSlipEndsNoGroup()
+    edit(self.project, lambda cut: edits.slipShot(cut, slippedShot, None, Fraction(1, 60)), "long")
     slipped = self.groupKeys()
     result = self.render(name="long")
     self.assertEqual((sum(was != now for was, now in zip(before, slipped)), len(slipped), result["piecesRendered"],
@@ -544,7 +558,8 @@ class GroupedJoinTests(CutTestCase):
 
   def testPruningKeepsTheGroupsTheCutIsJoinedThroughAsItStands(self):
     self.render(name="long")
-    edit(self.project, lambda cut: edits.slipShot(cut, 21, None, Fraction(1, 60)), "long")
+    slippedShot = self.shotWhoseSlipEndsNoGroup()
+    edit(self.project, lambda cut: edits.slipShot(cut, slippedShot, None, Fraction(1, 60)), "long")
     self.render(name="long")
     now = self.groupKeys()
     self.assertEqual(len(self.kept()), len(now) + 1)

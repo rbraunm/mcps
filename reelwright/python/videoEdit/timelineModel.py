@@ -34,7 +34,13 @@ the picture of another shot of the timeline used as a matte, combined in the ord
 
 A take may show a title in place of a source: text drawn in a font (shotTitles.py) on a picture of the timeline's
 frame that is transparent wherever nothing is drawn. Such a shot is a layer like any other: it has its slot, its
-opacity, transform, masks, colour settings, blend mode and transitions."""
+opacity, transform, masks, colour settings, blend mode and transitions.
+
+Sound (cutSound.py). Beside the tracks of pictures a timeline has sound tracks, whose shots play the sound of a
+logged source and show nothing, and a shot of a picture track may have its own source's sound on. Either is the
+shot's `sound`: a gain in decibels, keyframed, and the frames over which it fades in and out. A track has a gain
+too, the song has one (songGain), the song may duck under the shots of chosen tracks, and the whole mix may be
+brought to a loudness."""
 import os
 import re
 import unicodedata
@@ -82,7 +88,10 @@ colourValues = ("exposure", "contrast", "saturation", "warmth")
 colourRanges = {"exposure": (0, -8, 8), "contrast": (1, 0, 8), "saturation": (1, 0, 8), "warmth": (0, -4, 4)}
 curveNames = ("master", "red", "green", "blue")
 curvePoints = (2, 64)
-trackValues = ("opacity", *colourValues)
+trackValues = ("opacity", *colourValues, "gain")
+# A gain in decibels: 96 down is under the last bit of 16-bit sound, 24 up is sixteen times the level.
+gainRange = (-96, 24)
+soundKinds = ("picture", "sound")
 maskShapes = ("rectangle", "ellipse", "outline", "matte")
 # How a mask changes what the masks before it left of the picture; the levels are 0 to 255, m the mask's own and M
 # what was left: add max(M, m), subtract min(M, 255 - m), intersect min(M, m).
@@ -478,6 +487,57 @@ def identityTransform():
   return Transform(**{name: Fraction(1 if name == "scale" else 0) for name in Transform.model_fields})
 
 
+class Sound(StrictModel):
+  """The sound of a shot: its gain in decibels, a keyframed value counted from the shot's first frame, and the
+  frames over which it comes in from silence at its start and goes out to silence at its end."""
+  gain: Animated
+  fadeIn: int
+  fadeOut: int
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    requireLevels("a sound's gain", self.gain, *gainRange, f"from {gainRange[0]} to {gainRange[1]} decibels")
+    if not 0 <= self.fadeIn <= mostFrames or not 0 <= self.fadeOut <= mostFrames:
+      raise ValueError(f"a sound fades in and out over 0 to {mostFrames} frames, got {self.fadeIn} and {self.fadeOut}")
+    return self
+
+
+def plainSound():
+  return Sound(gain=Fraction(0), fadeIn=0, fadeOut=0)
+
+
+class Ducking(StrictModel):
+  """The song goes down by amount decibels under every shot with sound on the tracks named: it falls over the fall
+  frames before such a shot starts and rises again over the rise frames after it ends."""
+  tracks: list[str]
+  amount: ExactRatio
+  fall: int
+  rise: int
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    if not self.tracks or len(set(self.tracks)) != len(self.tracks):
+      raise ValueError(f"the song ducks under one or more tracks, each named once, got {self.tracks[:8]}")
+    if not 0 < self.amount <= -gainRange[0] or not 0 <= self.fall <= mostFrames or not 0 <= self.rise <= mostFrames:
+      raise ValueError(f"the song ducks by more than 0 and at most {-gainRange[0]} decibels, falling and rising over 0 "
+        f"to {mostFrames} frames, got {formatTime(self.amount)}, {self.fall} and {self.rise}")
+    return self
+
+
+class Loudness(StrictModel):
+  """What the mix is brought to: an integrated loudness in LUFS, by one gain for the whole cut, which is held back
+  where it would lift the true peak above truePeak, in decibels of full scale."""
+  target: ExactRatio
+  truePeak: ExactRatio
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    if not -70 <= self.target <= 0 or not -20 <= self.truePeak <= 0:
+      raise ValueError("a loudness target is -70 to 0 LUFS and a true peak limit -20 to 0 decibels of full scale, got "
+        f"{formatTime(self.target)} and {formatTime(self.truePeak)}")
+    return self
+
+
 class Entry(StrictModel):
   shot: int
   start: int
@@ -492,6 +552,7 @@ class Entry(StrictModel):
   transition: Transition | None
   masks: list[Mask]
   colour: Colour
+  sound: Sound | None
 
   @property
   def end(self):
@@ -525,12 +586,17 @@ class Entry(StrictModel):
   def valueNames(self):
     """The names of the shot's keyframed values: its own, and those of its masks, as mask1.feather."""
     return (*shotValues, *colourValues, *(f"mask{number}.{name}" for number, mask in enumerate(self.masks, 1)
-      for name in mask.valueNames), *(f"title.{name}" for name in titleValues if self.title is not None))
+      for name in mask.valueNames), *(f"title.{name}" for name in titleValues if self.title is not None),
+      *(("gain",) if self.sound is not None else ()))
 
   def owned(self, name):
     """(what holds one of the shot's keyframed values, the value's name there)."""
     if name in colourValues:
       return self.colour, name
+    if name == "gain":
+      if self.sound is None:
+        raise ProjectError(f"shot {self.shot} has no sound on, so no gain; setSound turns its own sound on")
+      return self.sound, name
     if name in shotValues:
       return (self if name in ("opacity", "speed") else self.transform), name
     if self.title is not None and isinstance(name, str) and name.startswith("title.") and name[6:] in titleValues:
@@ -586,6 +652,18 @@ class Entry(StrictModel):
         raise ValueError(f"shot {self.shot} is an adjustment: it has no picture of its own, so it has one take, the "
           "speed 1, no pictures between frames, no transform and no transition; its colour, masks, opacity and "
           "blend mode are what it does to the frame below it")
+    if self.sound is not None:
+      if self.sound.fadeIn + self.sound.fadeOut > self.length:
+        raise ValueError(f"shot {self.shot} is {self.length} frames long, and its sound fades in over "
+          f"{self.sound.fadeIn} and out over {self.sound.fadeOut}; the two fades lie inside the shot, one after the other")
+      if self.activeTake.source is None:
+        raise ValueError(f"shot {self.shot} has its sound on and shows no logged source: a title, an adjustment and "
+          "a timeline shown as a clip have no sound")
+      if not self.playsAsItIs or self.inBetweens != "none":
+        raise ValueError(f"shot {self.shot} has its sound on and does not simply play at speed 1: sound follows its "
+          "picture sample for sample, and at another speed it would change its pitch or have to be stretched, "
+          "backwards it would play backwards, and a held picture has none; turn the sound off (setSound), or place "
+          "the clip's sound as a shot of its own on a sound track")
     if any(take.isTitle for take in self.takes) and (len(self.takes) > 1 or not self.playsAsItIs
         or self.inBetweens != "none"):
       raise ValueError(f"shot {self.shot} shows a title, which has no time of its own: it has one take, the speed 1 "
@@ -598,17 +676,18 @@ class Track(StrictModel):
   opacity: Animated
   blend: str
   colour: Colour
+  gain: Animated
   entries: list[Entry]
 
   def value(self, name):
     if name not in trackValues:
       raise ProjectError(f"a track's keyframed values are {list(trackValues)}, got {name!r}")
-    return self.opacity if name == "opacity" else getattr(self.colour, name)
+    return getattr(self, name) if name in ("opacity", "gain") else getattr(self.colour, name)
 
   def setValue(self, name, keyframes):
     self.value(name)
-    if name == "opacity":
-      self.opacity = keyframes
+    if name in ("opacity", "gain"):
+      setattr(self, name, keyframes)
     else:
       setattr(self.colour, name, keyframes)
 
@@ -616,6 +695,7 @@ class Track(StrictModel):
   def layerIsValid(self) -> Self:
     requireOpacity(f"track {self.name}", self.opacity)
     requireBlend(f"track {self.name}", self.blend)
+    requireLevels(f"track {self.name}'s gain", self.gain, *gainRange, f"from {gainRange[0]} to {gainRange[1]} decibels")
     return self
 
 
@@ -626,20 +706,57 @@ class Timeline(StrictModel):
   songStart: int
   nextShot: int
   tracks: list[Track]
+  soundTracks: list[Track]
+  songGain: Animated
+  ducking: Ducking | None
+  loudness: Loudness | None
 
   @property
   def entries(self):
+    """The shots of the picture tracks."""
     return [entry for track in self.tracks for entry in track.entries]
 
   @property
+  def allTracks(self):
+    return [*self.tracks, *self.soundTracks]
+
+  @property
+  def allEntries(self):
+    return [entry for track in self.allTracks for entry in track.entries]
+
+  @property
+  def soundShots(self):
+    """The numbers of the shots that lie on sound tracks."""
+    return {entry.shot for track in self.soundTracks for entry in track.entries}
+
+  def isSoundTrack(self, track):
+    return any(track is other for other in self.soundTracks)
+
+  @property
   def length(self):
-    return max((entry.end for entry in self.entries), default=0)
+    return max((entry.end for entry in self.allEntries), default=0)
 
   def track(self, name):
-    found = [track for track in self.tracks if track.name == name]
+    found = [track for track in self.allTracks if track.name == name]
     if not found:
-      raise ProjectError(f"the timeline has no track named {name}; it has {[track.name for track in self.tracks]}")
+      raise ProjectError(f"the timeline has no track named {name}; it has {[track.name for track in self.allTracks]}")
     return found[0]
+
+  def value(self, name):
+    if name != "songGain":
+      raise ProjectError(f"the timeline's own keyframed value is songGain, got {name!r}; name a shot or a track for "
+        "theirs")
+    return self.songGain
+
+  def setValue(self, name, keyframes):
+    self.value(name)
+    self.songGain = keyframes
+
+  def mixSample(self, frame, sampleRate):
+    """The sample of the mix on which a frame of the timeline starts: samples are counted from the song's first, at
+    the mix's rate, and a frame starts on a whole sample, rounded down."""
+    samples = self.songTimeOf(frame) * sampleRate
+    return samples.numerator // samples.denominator
 
   def blendOf(self, track, entry):
     """The blend mode an entry is laid over what is below it with: its own, or its track's."""
@@ -647,7 +764,7 @@ class Timeline(StrictModel):
 
   def located(self, shot):
     """(track, entry) of a shot number."""
-    for track in self.tracks:
+    for track in self.allTracks:
       for entry in track.entries:
         if entry.shot == shot:
           return track, entry
@@ -698,13 +815,35 @@ class Timeline(StrictModel):
       raise ValueError(f"songStart lies within {mostFrames} frames of the timeline's first, got {self.songStart}")
     if self.nextShot < 1:
       raise ValueError(f"nextShot is the number the next new shot gets, 1 or more, got {self.nextShot}")
-    names = [track.name for track in self.tracks]
+    names = [track.name for track in self.allTracks]
     if len(set(names)) != len(names) or not all(isPlainName(name) for name in names):
       raise ValueError(f"a track's name is {plainNameRule}, and each is used once, got {names}")
+    everyShot = [entry.shot for entry in self.allEntries]
+    if len(set(everyShot)) != len(everyShot) or any(not 1 <= shot < self.nextShot for shot in everyShot):
+      raise ValueError(f"shot numbers are used once each and lie below nextShot ({self.nextShot}), got "
+        f"{sorted(everyShot)}")
     shots = [entry.shot for entry in self.entries]
-    if len(set(shots)) != len(shots) or any(not 1 <= shot < self.nextShot for shot in shots):
-      raise ValueError(f"shot numbers are used once each and lie below nextShot ({self.nextShot}), got {sorted(shots)}")
-    for track in self.tracks:
+    requireLevels("the song's gain", self.songGain, *gainRange, f"from {gainRange[0]} to {gainRange[1]} decibels")
+    if self.ducking is not None and any(name not in names for name in self.ducking.tracks):
+      raise ValueError(f"the song ducks under the tracks {self.ducking.tracks}, and the timeline's tracks are {names}; "
+        "setMix names other tracks or takes the ducking off")
+    plain = identityTransform()
+    for track in self.soundTracks:
+      if track.opacity != 1 or track.blend != "normal" or track.colour != neutralColour():
+        raise ValueError(f"track {track.name} is a sound track: it shows nothing, so it has the opacity 1, the blend "
+          "mode normal and no colour settings; its gain is what it has")
+      for entry in track.entries:
+        if entry.sound is None or entry.opacity != 1 or entry.blend is not None or entry.masks or (
+            entry.colour != neutralColour()) or entry.transform != plain or any(take.source is None for take in entry.takes):
+          raise ValueError(f"shot {entry.shot} lies on the sound track {track.name}: it plays the sound of a logged "
+            "source and shows nothing, so it has its sound, takes that each name a source, and no opacity, blend "
+            "mode, transform, masks or colour settings of its own")
+        into = entry.transition
+        if into is not None and (into.kind != "crossfade" or "hold" in (into.outgoingHandle, into.incomingHandle)):
+          raise ValueError(f"shot {entry.shot} lies on the sound track {track.name}: it comes in from the shot before "
+            "it by a cut or a crossfade, each sound going on beyond its own frames (the handle source); it has "
+            f"{into.kind} with the handles {into.outgoingHandle} and {into.incomingHandle}")
+    for track in self.allTracks:
       for earlier, later in zip(track.entries, track.entries[1:]):
         if later.start < earlier.end:
           raise ValueError(f"on track {track.name} shot {later.shot} starts at frame {later.start}, before shot "
@@ -776,8 +915,8 @@ def newTimeline(projectFolder, name, content):
 
 
 def createTimeline(projectFolder, name, frameRate, width, height, songStart):
-  return newTimeline(projectFolder, name,
-    Timeline(frameRate=frameRate, width=width, height=height, songStart=songStart, nextShot=1, tracks=[]))
+  return newTimeline(projectFolder, name, Timeline(frameRate=frameRate, width=width, height=height, songStart=songStart,
+    nextShot=1, tracks=[], soundTracks=[], songGain=Fraction(0), ducking=None, loudness=None))
 
 
 def copyTimeline(projectFolder, name, copyName):

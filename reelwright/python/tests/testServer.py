@@ -120,10 +120,10 @@ class ServerProcessTests(ServerTestCase):
         "checkTimeline", "colourPicture", "compareSourceFrames", "copyTimeline", "createProject", "createTimeline",
         "cutContactSheet", "cutFrameStrip", "cutLayerSheet", "cutPointSheet", "cutPointStrip", "freezeFrame",
         "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource",
-        "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "moveShot", "moveTrack", "nestedStrip", "patchShot", "placeLyrics", "placeShot",
+        "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "mixPicture", "moveShot", "moveTrack", "nestedStrip", "patchShot", "placeLyrics", "placeShot",
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
         "removeTrack", "renderCut", "reverseShot", "setActiveTake", "setBlendMode", "setColour", "setInBetweens", "setKeyframe", "setMask",
-        "setMediaRoot", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
+        "setMediaRoot", "setMix", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
         "setSourceSync", "setTitle", "setTransition", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
         "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "titleStrip", "trackSongRange", "transitionStrip",
         "trimShot"])

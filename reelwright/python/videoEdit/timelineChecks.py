@@ -5,7 +5,9 @@ import statistics
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour
+import numpy
+
+from videoEdit import cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf, shownStretches
 from videoEdit.exactTime import formatTime
@@ -182,6 +184,49 @@ def titlesOf(context, timeline, entries):
   titled = [entry for entry in entries if entry.title is not None]
   with ThreadPoolExecutor(max_workers=titlesAtOnce) as pool:
     return list(pool.map(measured, titled))
+
+
+def soundOf(context, timeline, first, end):
+  """What the checks find of the cut's sound from frame first up to frame end: whether it has any; per shot with
+  sound there (a shot of a sound track, or a picture shot whose own sound is on) its source, its peak in decibels
+  of full scale as it is mixed, and why it is silent where it is (its source has no sound stream, or every sample
+  of it is zero); problems, the takes of sound shots that cannot play (a source without sound, a shot that runs
+  past its source's sound), which a render would stop at; the mix's peak before any loudness gain, and
+  framesOverFullScale, the frames in which a sample of the sum lies beyond full scale, where the encoded sound is
+  cut off. The mix is put together to measure it, with the shots that cannot play left out."""
+  mix = cutSound.Mix(context, timeline)
+  found = {"hasSound": mix.hasSound, "sampleRate": mix.rate, "shots": [], "problems": [], "peak": None,
+    "framesOverFullScale": []}
+  if end is None or not mix.hasSound:
+    return found
+  broken = set()
+  for track, entry in mix.sounding:
+    if mix.span(entry)[0] >= end or mix.span(entry)[1] <= first:
+      continue
+    for take in entry.takes if timeline.isSoundTrack(track) else [entry.activeTake]:
+      try:
+        context.requireFits(timeline, entry, take)
+        if context.source(take.source).measured.audio is not None:
+          cutSound.requireMixable(context.source(take.source).measured.audio, take.source)
+      except (ProjectError, MediaError) as error:
+        broken.update({entry.shot} if take.name == entry.active else ())
+        found["problems"].append({"shot": entry.shot, "take": take.name, "isActive": take.name == entry.active,
+          "problem": str(error)})
+  try:
+    songPath = None
+    if mix.song is not None:
+      songPath = context.roots.resolve(context.folder, mix.song.file)
+      requireAsLogged(context.tools, songPath, mix.song.measured.identity, "the song", songMap.putBack)
+    mixed = mix.mixed(first, end, songPath, without=broken)
+  except (ProjectError, MediaError) as error:
+    return {**found, "problem": str(error)}
+  loudest = numpy.abs(mixed.total).max(axis=1) if len(mixed.total) else numpy.zeros(0)
+  found.update(peak=cutSound.decibels(float(loudest.max(initial=0))),
+    framesOverFullScale=stretchesOf([bool(over) for over in mixed.frameOf(mix, loudest > 1)], first),
+    shots=[{"shot": voice.entry.shot, "track": voice.track.name, "ownSound": not timeline.isSoundTrack(voice.track),
+      "source": voice.entry.activeTake.source, "peak": cutSound.decibels(voice.peak),
+      **({} if voice.silent is None else {"silent": voice.silent})} for voice in mixed.voices])
+  return found
 
 
 def blendedOntoBlack(layers, pieces, first, end):
@@ -441,6 +486,7 @@ def checkTimeline(context, timeline, first=None, end=None):
     "blendedOntoBlack": blendedOntoBlack(layers, inStretch, first, end),
     "masked": maskedOf(timeline, [entry for _, entry in checked]),
     "titles": titlesOf(context, timeline, [entry for _, entry in checked]),
+    "sound": soundOf(context, timeline, first, end),
     "coloured": [{"shot": entry.shot, "track": track.name, "isAdjustment": entry.isAdjustment,
       "hasOwnColour": not isNeutral(entry.colour), "hasTrackColour": not isNeutral(track.colour)}
       for track, entry in checked if entry.isAdjustment or not isNeutral(entry.colour) or not isNeutral(track.colour)],

@@ -103,6 +103,13 @@ instructions = (
   "its text is drawn as it is. placeLyrics places every lyric line of the song as such a title over its line's "
   "time in one call, replacing those an earlier call placed; titleStrip shows a title across its life. "
   "grabCutFrame with grid draws labelled lines in pixels of the timeline's frame, to read a place off a picture. "
+  "The cut's sound is a mix: the song, the shots of sound tracks (addTrack with kind sound, then placeShot with a "
+  "source that has sound), and the own sound of picture shots that have it turned on (setSound), each with a gain "
+  "in decibels that is a keyframed value and with fades; setTransition with crossfade crossfades two sound shots; "
+  "setMix sets the song's gain, has the song duck under the shots of chosen tracks, and sets a loudness target the "
+  "whole mix is brought to by one measured gain; mixPicture shows every track, the song and the mix as waveforms "
+  "with levels and loudness, and checkTimeline names clipping and silent shots. A sound starts on the very sample "
+  "its shot's first frame starts on. "
   "cutLayerSheet shows a frame's layers one by one beside the result, and "
   "shotMotionStrip follows a shot's transform over its frames. Renders are cached per piece (a stretch over which "
   "the same layers reach the screen) under a hash of everything that decides the pixels, so after an edit only "
@@ -457,9 +464,38 @@ def buildServer(environment):
       raise ProjectError("sourceOut stands in for speed and goes with a sourceIn; a synced take plays at speed 1")
     return timelineEdits.fittedSpeed(cut, length, parseTime(sourceIn), parseTime(sourceOut))
 
+  def wholeLength(folder, cut, track, source, sourceIn, speed):
+    """The frames of a new shot that is given no length: as many as its source has from sourceIn to its end. On a
+    picture track those are the frames that each have a frame of the clip to show at the shot's speed; on a sound
+    track, the whole frames the source's sound fills."""
+    if source is None:
+      raise ProjectError("a shot shows a logged source (source), another timeline (nestedTimeline), or is an "
+        "adjustment: give one")
+    entry, start = sourceLibrary.loadSource(folder, source), parseTime(sourceIn)
+    if cut.isSoundTrack(cut.track(track)):
+      if entry.measured.audio is None:
+        raise ProjectError(f"{source} has no sound to fill a shot of a sound track with")
+      left = context(folder).soundStart(source) + entry.measured.audio.duration - start
+      frames = int(left * cut.frameRate // 1)
+    else:
+      pace = parseTime("1" if speed is None else speed)
+      if entry.kind != "video" or pace <= 0:
+        raise ProjectError(f"{source} is a {entry.kind} played at the speed {formatTime(pace)}: only a clip that plays "
+          "forwards has an end to run to, so this shot needs its length in frames")
+      frames = -int(-(entry.duration - start) * cut.frameRate / pace // 1)
+    if frames < 1:
+      raise ProjectError(f"nothing of {source} lies from {formatTime(start)} on to fill a frame with; it runs for "
+        f"{formatTime(entry.duration)}")
+    return frames
+
   def shownBy(project, cut, entry):
     """What a shot's active take shows: the source time on its first frame and its first and last source frame, or
     why it cannot show."""
+    if entry.shot in cut.soundShots:
+      try:
+        return {"sound": True, "sourceIn": formatTime(project.requireFits(cut, entry, entry.activeTake))}
+      except (ProjectError, MediaError) as error:
+        return {"sound": True, "problem": str(error)}
     if entry.isAdjustment:
       return {"adjustment": True}
     if entry.title is not None:
@@ -502,7 +538,8 @@ def buildServer(environment):
     def listed(folder):
       cuts = [(name, timelineModel.loadTimeline(folder, name)) for name in timelineModel.timelineNames(folder)]
       return [{"timeline": name, "frameRate": formatTime(cut.frameRate), "width": cut.width, "height": cut.height,
-        "songStart": cut.songStart, "tracks": [track.name for track in cut.tracks], "shots": len(cut.entries),
+        "songStart": cut.songStart, "tracks": [track.name for track in cut.tracks],
+        "soundTracks": [track.name for track in cut.soundTracks], "shots": len(cut.allEntries),
         "frames": cut.length, "seconds": formatTime(cut.timeOf(cut.length))} for name, cut in cuts]
     return inProject("listTimelines", projectFolder, listed)
 
@@ -513,10 +550,14 @@ def buildServer(environment):
     return edited("setSongStart", projectFolder, timeline, lambda cut: timelineEdits.setSongStart(cut, frame))
 
   @server.tool()
-  def addTrack(projectFolder: str, name: str, timeline: str = "main") -> dict:
-    """Adds an empty track above the others, with opacity 1 and the blend mode normal. Tracks are layers from the
-    bottom: where tracks hold shots on the same frames, each is laid on those below."""
-    return edited("addTrack", projectFolder, timeline, lambda cut: timelineEdits.addTrack(cut, name))
+  def addTrack(projectFolder: str, name: str, kind: str = "picture", timeline: str = "main") -> dict:
+    """Adds an empty track. kind picture (taken when left out): a track above the other picture tracks, with
+    opacity 1 and the blend mode normal; picture tracks are layers from the bottom, and where they hold shots on
+    the same frames each is laid on those below. kind sound: a sound track, beside the picture tracks: its shots
+    (placeShot with a logged source that has sound, a sound file or a clip) play that source's sound and show
+    nothing; every sound track is added into the mix, and their order is only that of the rows of mixPicture. A
+    track's name is used once among all tracks."""
+    return edited("addTrack", projectFolder, timeline, lambda cut: timelineEdits.addTrack(cut, name, kind))
 
   @server.tool()
   def removeTrack(projectFolder: str, name: str, timeline: str = "main") -> dict:
@@ -527,7 +568,8 @@ def buildServer(environment):
   def moveTrack(projectFolder: str, name: str, position: int, timeline: str = "main") -> dict:
     """Puts a track at another place among the layers: position 0 is the bottom, and the tracks that were at or
     above that place move up by one. Tracks are layers: where shots of several tracks cover a frame, they are laid
-    on one another from the bottom."""
+    on one another from the bottom. A sound track is moved among the sound tracks, which changes the order of the
+    rows of mixPicture and nothing that is heard."""
     return edited("moveTrack", projectFolder, timeline, lambda cut: timelineEdits.moveTrack(cut, name, position))
 
   @server.tool()
@@ -547,14 +589,17 @@ def buildServer(environment):
   def setKeyframe(projectFolder: str, value: str, level: str, frame: int | None = None,
       interpolation: str | None = None, bezier: list[str] | None = None, shot: int | None = None,
       track: str | None = None, timeline: str = "main") -> dict:
-    """Sets a keyframed value of a shot or of a track (give exactly one of shot and track): with frame, one keyframe
+    """Sets a keyframed value of a shot or of a track (give exactly one of shot and track; neither for songGain, the
+    song's gain in decibels, on frames of the timeline): with frame, one keyframe
     of it; with frame left out, the number level on every frame, whatever keyframes it had going, which is how a
     value that does not change is set (an opacity of "0.5", a scale of "1.2"). value: for a shot opacity,
     positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight, cropBottom, speed
     (source seconds per timeline second on that frame: keyframes of it are a speed ramp, 0 holds the picture, below
     0 runs backwards), exposure, contrast, saturation or warmth (its colour settings, as setColour states them),
-    or a value of one of its masks as setMask names them (mask1.centreX, mask1.feather, mask2.x3); for a track
-    opacity, exposure, contrast, saturation or warmth. frame: for a shot, counted from the shot's first frame (0); for a
+    a value of one of its masks as setMask names them (mask1.centreX, mask1.feather, mask2.x3), of its title
+    (title.size, title.outline, title.shadowX, title.shadowY, title.shadowBlur, title.shadowOpacity,
+    title.boxPadding, title.boxOpacity), or gain (its sound's, in decibels, as setSound states it); for a track
+    opacity, exposure, contrast, saturation, warmth or gain. frame: for a shot, counted from the shot's first frame (0); for a
     track, a frame of the timeline; it may lie outside the shot. level: the value on that frame, exact, such as
     "0.5" or "1/3". interpolation, with a frame: how the value goes on to the next keyframe: hold (stays until the
     next keyframe's frame), linear (taken when left out), easeIn (x * x), easeOut (1 - (1 - x) * (1 - x)),
@@ -843,6 +888,57 @@ def buildServer(environment):
     return {**result, "placedLines": [{"line": found["title"]["lyricLine"], "shot": found["shot"],
       "firstFrame": found["start"], "frames": found["length"]} for found in result["added"]], "skippedLines": skipped}
 
+  @server.tool()
+  def setSound(projectFolder: str, shot: int | None = None, track: str | None = None, on: bool | None = None,
+      gain: str | None = None, fadeIn: int | None = None, fadeOut: int | None = None, timeline: str = "main") -> dict:
+    """Sets the sound of a shot, or the gain of a track (give exactly one of shot and track). A shot of a picture
+    track has its own source's sound off until it is turned on here: on true (or a gain or a fade), and on false
+    turns it off again. Its sound then follows its picture: the mix's sample on which the shot's first frame starts
+    plays the source's sound at the source time that frame shows, and so on sample for sample, through every trim,
+    slip and move. That holds for a shot that plays at speed 1 on every frame; sound is refused, with the reason,
+    for a shot at another speed, a reversed or a held one, a shot with generated in-betweens, a title, an
+    adjustment and a shot that shows a timeline (place the clip's sound as a shot of its own on a sound track
+    instead). freezeFrame leaves the held frames silent. A shot of a sound track always has its sound. gain:
+    decibels, from -96 to 24, 0 leaving the sound as it is, on every frame; it is a keyframed value (setKeyframe
+    with value gain and a shot or a track; the value on a frame holds on the sample the frame starts on, and
+    between two frames the decibels go evenly). A shot's gain and its track's add up. fadeIn, fadeOut: frames over
+    which the shot's sound rises evenly from silence at its first sample and falls evenly to silence at its end;
+    together at most the shot's length. A crossfade between two sound shots that touch is setTransition with the
+    kind crossfade on the later one: over its frames the earlier sound, going on beyond its end, is multiplied by
+    sqrt(1 - p) and the later one, starting before its start, by sqrt(p), p being the transition's progress, so
+    their powers add up to one; a picture transition does the same to its two shots' own sound. What is left out
+    stays. mixPicture shows the result; checkTimeline names a shot with sound on whose source has none."""
+    return edited("setSound", projectFolder, timeline, lambda cut: timelineEdits.setSound(cut, shot, track, on,
+      optionalTime(gain), fadeIn, fadeOut))
+
+  @server.tool()
+  def setMix(projectFolder: str, songGain: str | None = None, duckUnder: list[str] | None = None,
+      duckBy: str | None = None, duckFall: int | None = None, duckRise: int | None = None, loudness: str | None = None,
+      truePeak: str | None = None, timeline: str = "main") -> dict:
+    """Sets what the mix does with the song and with its own level; what is left out stays. songGain: the song's
+    gain in decibels on every frame, -96 to 24 (a keyframed value: setKeyframe with value songGain and neither shot
+    nor track, on frames of the timeline). duckUnder: the tracks under whose shots the song ducks (sound tracks, or
+    picture tracks for their shots whose own sound is on); an empty list takes the ducking off. The rule: under
+    every such shot the song is down by duckBy decibels (12 unless given); it falls there evenly, in decibels,
+    over the duckFall frames before the shot's first sample (a quarter of a second unless given), so that it is
+    already down when the shot starts, and rises again over the duckRise frames after the shot's last sample (half
+    a second); where several shots are near, the deepest counts. What triggers it is the shot's frames on the
+    timeline, not the level of what is heard, so the same edit always gives the same mix. loudness: a target for
+    the whole cut's integrated loudness in LUFS, -70 to 0 (-14 is what music streaming plays at, -23 what European
+    broadcast asks for), or none to take it off. With a target, ffmpeg's ebur128 measures the whole cut's mix, and
+    every sample of every render and preview is multiplied by one gain: the target less the measured loudness, or
+    less where that would lift the true peak above truePeak, decibels of full scale (-1 unless given). Nothing
+    else is done to the dynamics: there is no limiter and no compressor. mixPicture shows the mix and gives the
+    measured loudness, true peak and gain; checkTimeline names the frames where the mix goes beyond full scale."""
+    def mixed(cut):
+      if songGain is None and duckUnder is None and duckBy is None and duckFall is None and duckRise is None and (
+          loudness is None and truePeak is None):
+        raise ProjectError("give what to set: songGain, the ducking (duckUnder, duckBy, duckFall, duckRise) or the "
+          "loudness (loudness, truePeak)")
+      return timelineEdits.setMix(cut, optionalTime(songGain), duckUnder, optionalTime(duckBy), duckFall, duckRise,
+        False if loudness == "none" else optionalTime(loudness), optionalTime(truePeak))
+    return edited("setMix", projectFolder, timeline, mixed)
+
   def pointsOf(curve):
     if curve is None:
       return None
@@ -928,7 +1024,7 @@ def buildServer(environment):
   @server.tool()
   def readValueCurve(projectFolder: str, value: str, shot: int | None = None, track: str | None = None,
       firstFrame: int | None = None, lastFrame: int | None = None, timeline: str = "main") -> dict:
-    """A keyframed value of a shot or a track as numbers: its keyframes, and under values its exact value on every
+    """A keyframed value of a shot or a track (or, with neither, songGain) as numbers: its keyframes, and under values its exact value on every
     frame from firstFrame to lastFrame, with the same as decimals. The frames are the ones the value's keyframes
     count: a shot's own from its first (the whole shot when left out), the timeline's for a track (the whole cut).
     At most 2000 frames a call."""
@@ -946,12 +1042,15 @@ def buildServer(environment):
       firstFrame, None if lastFrame is None else lastFrame + 1))
 
   @server.tool()
-  def placeShot(projectFolder: str, track: str, length: int, source: str | None = None, start: int | None = None,
+  def placeShot(projectFolder: str, track: str, length: int | None = None, source: str | None = None, start: int | None = None,
       atSongTime: str | None = None, sourceIn: str | None = None, synced: bool = False, speed: str | None = None,
       sourceOut: str | None = None, mode: str = "place", ripple: str = "track", take: str = "a",
       nestedTimeline: str | None = None, adjustment: bool = False, timeline: str = "main") -> dict:
     """Puts a new shot on a track and returns its number as shot. start: its first frame, or atSongTime: a time of
-    the song, the frame starting nearest which is its first (give exactly one). length: frames. source: a logged
+    the song, the frame starting nearest which is its first (give exactly one). length: frames; left out for a
+    logged clip or sound, the shot runs to its source's end, from sourceIn or, with that left out too, from the
+    source's start: the whole clip or the whole sound. On a sound track (addTrack with
+    kind sound) the shot plays the sound of source, a logged sound file or clip, and shows nothing. source: a logged
     clip with video, or a logged still, whose one frame fills a shot of any length (at speed 1, whatever its
     sourceIn: a still has no head, and its shot trims at its start as freely as at its end); or, in its place,
     nestedTimeline: another timeline of the project, shown as if it were a clip: its frames are that timeline's
@@ -971,9 +1070,17 @@ def buildServer(environment):
     later by length; a shot across start is split there). ripple: track or all, which tracks an insert moves. take:
     the name of the shot's first take. The shot starts with opacity 1, its track's blend mode and no transform. A
     source without a picture, or one that has no frame for one of the shot's frames, is refused."""
-    return edited("placeShot", projectFolder, timeline, lambda cut: timelineEdits.placeShot(cut, track,
-      startFrame(cut, start, atSongTime), length, takeFrom(take, source, sourceIn, synced, nestedTimeline, adjustment),
-      placedSpeed(cut, length, sourceIn, speed, sourceOut), mode, ripple), lambda before: {"shot": before.nextShot})
+    def placed(cut):
+      if length is None and (sourceOut is not None or synced or nestedTimeline is not None or adjustment):
+        raise ProjectError("length may be left out for a logged clip or sound, which then runs to its source's end; "
+          "a shot with a sourceOut, a synced take, a timeline or an adjustment needs its length in frames")
+      # A shot given neither a length nor a place in its source is the whole source, from its start.
+      startsAt = "0" if length is None and sourceIn is None else sourceIn
+      frames = length if length is not None else wholeLength(checkedProjectFolder(projectFolder), cut, track, source,
+        startsAt, speed)
+      return timelineEdits.placeShot(cut, track, startFrame(cut, start, atSongTime), frames, takeFrom(take, source,
+        startsAt, synced, nestedTimeline, adjustment), placedSpeed(cut, frames, startsAt, speed, sourceOut), mode, ripple)
+    return edited("placeShot", projectFolder, timeline, placed, lambda before: {"shot": before.nextShot})
 
   @server.tool()
   def removeShot(projectFolder: str, shot: int, closeGap: bool = False, ripple: str = "track",
@@ -1179,7 +1286,8 @@ def buildServer(environment):
   @server.tool()
   def listShots(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None,
       timeline: str = "main") -> dict:
-    """The timeline as it stands: its settings and tracks from the bottom, and the shots that start between
+    """The timeline as it stands: its settings, its picture tracks from the bottom, its sound tracks and what its
+    mix does (the song's gain, the ducking, the loudness target), and the shots, of picture and sound tracks, that start between
     firstFrame and lastFrame (all of them when left out), in order of their first frame, each with its number,
     track, first and last frame, length, its time on the timeline and in the song, speed, its takes with the active
     one named, its blend mode (null for its track's), its opacity and the values of its transform (each a number,
@@ -1189,7 +1297,7 @@ def buildServer(environment):
     def listed(folder):
       cut = timelineModel.loadTimeline(folder, timeline)
       project = context(folder)
-      starting = sorted(((entry.start, level, track, entry) for level, track in enumerate(cut.tracks)
+      starting = sorted(((entry.start, level, track, entry) for level, track in enumerate(cut.allTracks)
         for entry in track.entries if (firstFrame is None or entry.start >= firstFrame)
         and (lastFrame is None or entry.start <= lastFrame)), key=lambda found: found[:2])
       shown, following = starting[:shotsPerListing], starting[shotsPerListing:]
@@ -1198,7 +1306,9 @@ def buildServer(environment):
         following.insert(0, shown.pop())
       return {"timeline": timeline, "frameRate": formatTime(cut.frameRate), "width": cut.width, "height": cut.height,
         "songStart": cut.songStart, "frames": cut.length, "seconds": formatTime(cut.timeOf(cut.length)),
-        "tracks": [timelineEdits.describedTrack(track) for track in cut.tracks], "shots": [{"shot": entry.shot,
+        "tracks": [timelineEdits.describedTrack(track) for track in cut.tracks],
+        "soundTracks": [timelineEdits.describedTrack(track) for track in cut.soundTracks],
+        "mix": timelineEdits.describedMix(cut), "shots": [{"shot": entry.shot,
           "track": track.name,
           "firstFrame": entry.start, "lastFrame": entry.end - 1, "frames": entry.length,
           "time": formatTime(cut.timeOf(entry.start)), "songTime": formatTime(cut.songTimeOf(entry.start)),
@@ -1340,6 +1450,27 @@ def buildServer(environment):
     the shot's colours are from that neighbour's, without and with its settings, as matchColour measures it."""
     return inProject("colourPicture", projectFolder, lambda folder: colourReview.colourPicture(context(folder), timeline,
       shot, optionalTime(time), frame, tileWidth, scopes))
+
+  @server.tool()
+  def mixPicture(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, width: int = 1600,
+      timeline: str = "main") -> dict:
+    """Writes the cut's sound from firstFrame to lastFrame (the whole cut when left out) as waveforms, one row
+    under another over the same frames: a row for each sound track, one for each picture track with shots whose
+    own sound is on, one for the song, and last the mix as a render has it. A row shows its sound as it enters
+    the mix, after gains, fades and ducking: under each column the peak of its samples as a bar about the row's
+    middle, full scale reaching the row's top and bottom, red where it lies beyond full scale; a yellow line for
+    the level the sound was multiplied by (0 at the row's bottom, levelLineTop decibels at its top), which is where
+    a fade, a crossfade and the song's ducking show as shapes; a white line where each shot starts and a grey one
+    where it ends. Over each row its name and peak, and each shot's number with its gain in decibels on its first
+    frame and its fades in frames; over the mix its peak, its integrated loudness in LUFS and its true peak, as
+    ffmpeg's ebur128 measures the stretch shown, and the gain that brought it there where the timeline has a
+    loudness target. On top, frame numbers and seconds. Returns the rows with their pixel rows and peaks, each
+    shot's columns, gain, fades and peak (and why it is silent, where it is), how far the song ducks and under
+    which shots, and for the mix its peak, the frames in which it goes beyond full scale, its loudness and true
+    peak, and normalising: the gain, whether the true peak limit held it back, and the loudness and true peak of
+    the whole cut that follow."""
+    return inProject("mixPicture", projectFolder, lambda folder: cutReview.mixPicture(context(folder), timeline,
+      firstFrame, None if lastFrame is None else lastFrame + 1, width))
 
   @server.tool()
   def titleStrip(projectFolder: str, shot: int, frames: int = 5, tileWidth: int = 320, timeline: str = "main") -> dict:

@@ -2,7 +2,7 @@
 clips and song it has read so far."""
 import os
 
-from videoEdit import keyframes, shotTime, shotTitles, songMap, sourceLibrary
+from videoEdit import cutSound, keyframes, shotTime, shotTitles, songMap, sourceLibrary
 from videoEdit.cutLayers import fittedBox, largestPictureSide, rounded
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
@@ -102,6 +102,8 @@ class ProjectContext:
     of the take's source to show. A still has one frame, which is on screen at every time from 0 on: it fills a
     shot of any length, and its shot plays at speed 1, a still being no other picture faster or slower. A take that
     shows a timeline needs that timeline's frames as a clip's are needed: it runs from 0 to its length."""
+    if entry.shot in timeline.soundShots:
+      return self.requireSoundFits(timeline, entry, take)
     if take.isAdjustment:
       return take.sourceIn
     if take.isTitle:
@@ -149,6 +151,31 @@ class ProjectContext:
           f"{entry.inBetweens}), and a transition holds its edge frame; with generated pictures a transition takes "
           "the source as it goes on (the handle source)")
       self.requireInBetweens(entry, take, source, reached)
+    return first
+
+  def soundStart(self, name):
+    """How long after a source's time 0 its sound's first sample plays: nothing for a source that is sound alone,
+    whose time 0 is that sample, and for a clip the time by which its sound stream starts after its first frame."""
+    measured = self.source(name).measured
+    return 0 if measured.video is None else measured.audio.startTime - measured.video.startTime
+
+  def requireSoundFits(self, timeline, entry, take):
+    """The source time a take of a shot of a sound track plays on the shot's first frame; stops unless the take's
+    source has sound for every frame of the shot and for those a crossfade plays of it beyond them."""
+    source = self.source(take.source)
+    audio = source.measured.audio
+    if audio is None:
+      raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which has no sound")
+    cutSound.requireMixable(audio, take.source)
+    first = self.takeIn(timeline, entry, take)
+    before, after, _, _ = timeline.reach(entry)
+    start = self.soundStart(take.source)
+    needed = (first - before / timeline.frameRate, first + (entry.length + after) / timeline.frameRate)
+    if needed[0] < start or needed[1] > start + audio.duration:
+      beyond = "" if (before, after) == (0, 0) else ", with what its crossfades play of it beyond its own frames"
+      raise ProjectError(f"take {take.name} of shot {entry.shot} needs the sound of {take.source} from "
+        f"{formatTime(needed[0])} to {formatTime(needed[1])}{beyond}, and it runs from {formatTime(start)} to "
+        f"{formatTime(start + audio.duration)}")
     return first
 
   def requireScaleFits(self, entry, take, width, height):
@@ -199,7 +226,7 @@ class ProjectContext:
           if take.timeline is not None and name in {take.timeline} | self.shownWithin(take.timeline):
             raise ProjectError(f"take {take.name} of shot {shot} shows the timeline {take.timeline}, which shows "
               f"{name} itself; a timeline is not shown inside itself")
-      activeBefore = {entry.shot: entry.active for entry in before.entries}
+      activeBefore = {entry.shot: entry.active for entry in before.allEntries}
       brokenBefore = self.brokenTakes(before, [shot for shot in touched if shot in activeBefore])
       for (shot, takeName), problem in self.brokenTakes(after, touched).items():
         if (shot, takeName) not in brokenBefore:

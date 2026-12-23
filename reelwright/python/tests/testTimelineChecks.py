@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from fractions import Fraction
 
-from plainLayers import plainShot, plainTrack
+from plainLayers import plainMix, plainShot, plainTrack
 from syntheticMedia import loggedProject, makeClickTrack, makeFaultyClip, roots, standardSources, tools
 from videoEdit import mediaCache, songMap, sourceAnalysis, sourceLibrary, timelineChecks
 from videoEdit.projectContext import ProjectContext
@@ -18,7 +18,8 @@ sources = {"plain": "plain.mp4", "ntsc": "ntsc.mp4", "late": "late.mkv", "jitter
 settings = AnalysisSettings(blackLevel=32, blackShare=Fraction(98), frozenDifference=Fraction("0.1"),
   minimumFrozenFrames=3, spikeRatio=Fraction(4), spikeFloor=Fraction(2), shotChangeScore=Fraction(10))
 nothingFound = {"frames": 0, "seconds": "0", "hasSong": True, "hasBeatMap": True, "firstFrame": None, "lastFrame": None,
-  "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "masked": [], "titles": [], "coloured": [], "keyframesOutsideTheirShot": [], "retimed": [],
+  "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "masked": [], "titles": [],
+  "sound": {"hasSound": True, "sampleRate": 48000, "shots": [], "problems": [], "peak": None, "framesOverFullScale": []}, "coloured": [], "keyframesOutsideTheirShot": [], "retimed": [],
   "transitions": [], "nested": [],
   "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [],
   "outsideUsableRanges": [], "cuts": [], "reuse": [], "shotLengths": None, "conform": [], "mostCutsChecked": 60,
@@ -69,7 +70,7 @@ class CheckTestCase(unittest.TestCase):
     with open(os.path.join(self.project, "timelines", "main.json"), "w", encoding="utf-8") as timelineFile:
       json.dump({"frameRate": frameRate, "width": size[0], "height": size[1], "songStart": songStart, "nextShot": 100,
         "tracks": [{"name": f"V{number + 1}", **plainTrack, "entries": entries}
-        for number, entries in enumerate(tracks)]}, timelineFile)
+        for number, entries in enumerate(tracks)], **plainMix}, timelineFile)
     return timelineChecks.checkTimeline(ProjectContext(tools, roots, self.project), loadTimeline(self.project, "main"),
       first, end)
 

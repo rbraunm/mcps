@@ -6,7 +6,8 @@ everything that decides its pixels: per layer the source's content hash, where i
 blend mode, and its opacity level and the values of its transform on every frame of the piece; and frame count,
 rate, size, colour, encoding, anything burned in and the font it is drawn with, this compiler's version and ffmpeg's
 version. A piece whose key is in the cache is not rendered again; an edit changes the keys of the pieces it touches
-and no others. The cut is the pieces joined without re-encoding, with the song laid under them.
+and no others. The cut is the pieces joined without re-encoding, with its sound, the mix (cutSound.py), laid under
+them: encoded once and kept under the hash of everything that decides its samples.
 
 A piece is composited in planar R'G'B' at full range, 8 bits, with alpha: each layer's source is converted to that
 from the matrix and range the colour rule gives it, the layers are laid onto opaque black from the bottom, and the
@@ -50,8 +51,8 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import (keyframes, mediaCache, shotColour, shotMasks, shotTime, shotTitles, songMap, sourceColour,
-  sourceProbe)
+from videoEdit import (cutSound, keyframes, mediaCache, shotColour, shotMasks, shotTime, shotTitles, songMap,
+  sourceColour, sourceProbe)
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import (Change, Layers, Piece, coversFrame, dipColours, opaque, rounded, runsOf, softnessSteps,
   wipeSteps)
@@ -66,7 +67,6 @@ compilerVersion = 13
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
   "draft": (("-c:v", "libx264", "-preset", "veryfast", "-crf", "24"), 8)}
-soundEncoding = ("-c:a", "aac", "-b:a", "256k")
 # How many frames later than on screen x264, as set here, may put a frame into the file.
 reorderedFrames = 2
 smallestRenderWidth = 64
@@ -608,6 +608,7 @@ class CutRenderer:
     self.inners = {}
     self.cubes = {}
     self.titlesDrawn = {}
+    self.mix = cutSound.Mix(context, timeline)
 
   def inner(self, entry):
     """The renderer of the timeline a shot shows; what it reads whole counts for this render."""
@@ -1326,12 +1327,14 @@ class CutRenderer:
     for piece in pieces:
       self.pieceKey(piece, profile)
     song = self.checkedSong(profile.readWhole)
+    self.soundKey(pieces[0].first, pieces[-1].end)
+    self.mix.checkedSources(self.requireWhole if profile.readWhole else None)
     for piece in pieces:
       self.checkedPiece(piece, profile.readWhole)
-    sound, soundFailed = (None, False) if song is None else self.soundFile(pieces[0].first, pieces[-1].end, song,
-      profile.readWhole)
+    sound, soundFailed = self.soundFile(pieces[0].first, pieces[-1].end, song, profile.readWhole) if self.mix.hasSound \
+      else (None, False)
     done = lambda made, groups, joinedNow, failed: {"piecesRendered": made, "groups": groups, "groupsJoined": joinedNow,
-      "cacheFilesThatFailedTheirProof": failed + soundFailed, "hasSound": song is not None}
+      "cacheFilesThatFailedTheirProof": failed + soundFailed, "hasSound": self.mix.hasSound}
     if len(pieces) < smallestGroupedCut:
       rendered, made, failed = self.rendered(pieces, profile)
       self.joined(rendered, output, sound)
@@ -1352,25 +1355,6 @@ class CutRenderer:
       for group, key in zip(groups, groupKeys)], output, sound)
     return done(madeOfPieces[0], len(groups), sum(key in joinedNow for key in groupKeys), madeOfPieces[1] + len(failed))
 
-  def songSample(self, frame, sampleRate):
-    """The sample of the song, counted from its first, that plays as a frame of the timeline starts."""
-    samples = self.timeline.songTimeOf(frame) * sampleRate
-    return samples.numerator // samples.denominator
-
-  def soundFilter(self, first, end, song):
-    """An audio filter chain giving the song's sound for the stretch, silent where the song does not reach. Each
-    frame starts on a whole sample of the song, rounded down, so a stretch rendered alone carries the samples the
-    whole cut carries there."""
-    sampleRate = song.measured.audio.sampleRate
-    start, stop = (self.songSample(frame, sampleRate) for frame in (first, end))
-    taken = (max(start, 0), min(stop, int(song.duration * sampleRate)))
-    if taken[0] >= taken[1]:
-      # Nothing of the song plays here; one sample of it, silenced, gives the silence the song's rate and channels.
-      return f"asetpts=N/SR/TB,atrim=end_sample=1,volume=0,apad=whole_len={stop - start}"
-    # Samples are numbered from the first one decoded, which is the song's time 0 whatever its start in the file.
-    return (f"asetpts=N/SR/TB,atrim=start_sample={taken[0]}:end_sample={taken[1]},asetpts=N/SR/TB,"
-      f"adelay=delays={max(-start, 0)}S:all=1,apad=whole_len={stop - start}")
-
   def checkedSong(self, readWhole):
     """(the project's song, its file's path), or None for a project without a song. The file is checked to be
     there and to hold what the song was set from, before anything is rendered that it would be laid under."""
@@ -1383,21 +1367,58 @@ class CutRenderer:
       self.requireWhole(path, song.measured.identity, "the song", songMap.putBack)
     return song, path
 
-  def soundKey(self, first, end, song):
-    return keyOf({"sound": {"song": song.measured.identity.sha256, "stream": song.measured.audio.stream,
-      "chain": self.soundFilter(first, end, song), "encoding": soundEncoding}}, self.tools)
+  def soundKey(self, first, end):
+    """The name the sound of a stretch is kept under: the hash of everything that decides its samples, worked out
+    from the project's files alone. With a loudness target that is the whole cut's mix too, which the gain is
+    measured from."""
+    loudness = self.timeline.loudness
+    return keyOf({"sound": {"mix": self.mix.described(first, end), "rule": cutSound.mixRule,
+      "encoding": cutSound.soundEncoding, "loudness": None if loudness is None else
+        {**loudness.model_dump(mode="json"), "of": self.mix.described(0, self.timeline.length)}}}, self.tools)
+
+  def measuredKey(self):
+    return keyOf({"measured": {"mix": self.mix.described(0, self.timeline.length), "rule": cutSound.mixRule,
+      "loudness": self.timeline.loudness.model_dump(mode="json")}}, self.tools)
+
+  def soundFolder(self, readWhole):
+    return derivedFolder(self.context.folder, cacheFolderName, "sound", "whole" if readWhole else "seen")
+
+  def measuredMix(self, songPath, readWhole):
+    """What ffmpeg's ebur128 measured of the whole cut's mix, and what brings it to the timeline's loudness target:
+    measured once and kept in the cache, since every stretch of the cut is rendered with the whole cut's gain."""
+    key, folder = self.measuredKey(), self.soundFolder(readWhole)
+
+    def measure(partial):
+      whole = self.mix.mixed(0, self.timeline.length, songPath, self.requireWhole if readWhole else None)
+      integrated, truePeak = self.mix.loudnessOf(whole.total)
+      with open(partial, "w", encoding="utf-8") as measured:
+        json.dump({"integratedLoudness": integrated, "truePeak": truePeak,
+          "normalising": self.mix.normalising(integrated, truePeak)}, measured)
+    files, _, _ = kept(folder, [key], readWhole, lambda missing: {key: keep(folder, key, ".json", measure) for key in missing})
+    with open(files[key], encoding="utf-8") as measured:
+      return json.load(measured)
+
+  def loudnessGain(self, songPath, readWhole):
+    """The decibels every sample of the mix is changed by to bring the whole cut to the timeline's loudness target;
+    none without a target."""
+    return 0.0 if self.timeline.loudness is None else self.measuredMix(songPath, readWhole)["normalising"]["gain"]
 
   def soundFile(self, first, end, checkedSong, readWhole):
-    """(the song's sound for a stretch as a file of the cache, whether the file the cache held failed its proof and
-    was made again). The sound is encoded once: its name is the hash of everything that decides its samples.
-    Encoding the sound of a whole song takes longer than joining the picture, and no edit of the shots changes
-    it."""
-    song, songPath = checkedSong
-    stream, chain = song.measured.audio.stream, self.soundFilter(first, end, song)
-    key = self.soundKey(first, end, song)
-    folder = derivedFolder(self.context.folder, cacheFolderName, "sound", "whole" if readWhole else "seen")
-    encode = lambda partial: self.tools.runFFmpeg(["-i", songPath, "-filter_complex", f"[0:{stream}]{chain}[a]",
-      "-map", "[a]", *soundEncoding, "-y", partial])
+    """(the mix of a stretch as a file of the cache, whether the file the cache held failed its proof and was made
+    again). The sound is encoded once: its name is the hash of everything that decides its samples. Encoding the
+    sound of a whole song takes longer than joining the picture, and no edit of the pictures changes it."""
+    songPath = None if checkedSong is None else checkedSong[1]
+    key = self.soundKey(first, end)
+
+    def encode(partial):
+      mixed = self.mix.mixed(first, end, songPath, self.requireWhole if readWhole else None)
+      samples = mixed.total * 10 ** (self.loudnessGain(songPath, readWhole) / 20)
+      with tempfile.TemporaryDirectory() as folder:
+        raw = os.path.join(folder, "mix.f32")
+        samples.astype(numpy.float32).tofile(raw)
+        self.tools.runFFmpeg(["-f", "f32le", "-ar", str(self.mix.rate), "-ac", str(cutSound.channels), "-i", raw,
+          *cutSound.soundEncoding, "-y", partial], reads=ownRender)
+    folder = self.soundFolder(readWhole)
     files, _, failed = kept(folder, [key], readWhole, lambda missing: {key: keep(folder, key, ".m4a", encode)
       for key in missing})
     return files[key], key in failed
@@ -1458,7 +1479,6 @@ def usedByTimelines(context):
     folders[kind] = [(os.path.join(holder, name), Profile.ofFolder(name)) for name in sorted(os.listdir(holder))
       if os.path.isdir(os.path.join(holder, name))]
   used = {folder: set() for found in folders.values() for folder, _ in found}
-  song = context.song()
   for name in timelineNames(context.folder):
     timeline = loadTimeline(context.folder, name)
     if timeline.length == 0:
@@ -1474,8 +1494,11 @@ def usedByTimelines(context):
       if fits(profile) and len(pieces) >= smallestGroupedCut:
         with contextlib.suppress(ProjectError):
           used[folder].update(renderer.groupKeys(pieces, profile)[1])
-    for folder, _ in folders["sound"] if song is not None else ():
-      used[folder].add(renderer.soundKey(0, timeline.length, song))
+    for folder, _ in folders["sound"] if renderer.mix.hasSound else ():
+      with contextlib.suppress(ProjectError):
+        used[folder].add(renderer.soundKey(0, timeline.length))
+        if timeline.loudness is not None:
+          used[folder].add(renderer.measuredKey())
   return used
 
 

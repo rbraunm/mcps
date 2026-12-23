@@ -10,16 +10,16 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import cutRender, keyframes, shotTitles, sourceColour, sourceFrames, sourceProbe
+from videoEdit import cutRender, cutSound, keyframes, shotTitles, sourceColour, sourceFrames, sourceProbe
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Change, cutsAmong, opaque, shownStretches, transformValues, wipeSteps
 from videoEdit.cutRender import CutRenderer, Graph, Profile, literal, renderSize
 from videoEdit.exactTime import formatMilliseconds, formatTime
-from videoEdit.mediaTools import provenFrames
+from videoEdit.mediaTools import ownRender, provenFrames
 from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, makingDerived, removeHalfMade,
-  rendersFolderName, reviewFolder)
+  rendersFolderName, reviewFolder, unfinished)
 from videoEdit.sourceFrames import Clip, Tile, inRows, maximumTiles, requireGrid, requireTileCount, writePicture
-from videoEdit.timelineEdits import describedMask, nested
+from videoEdit.timelineEdits import describedMask, nested, owner
 from videoEdit.timelineModel import loadTimeline, titleValues
 
 
@@ -650,13 +650,13 @@ def shotTimeStrip(context, name, shot, count, tileWidth):
 
 
 def valueCurve(context, name, shot, track, value, first, end):
-  """A keyframed value of a shot or a track as numbers: its keyframes, and its value on each frame of a stretch of
-  the frames it counts (a shot's own frames from its first, the timeline's frames for a track)."""
+  """A keyframed value of a shot, of a track or of the timeline (the song's gain) as numbers: its keyframes, and
+  its value on each frame of a stretch of the frames it counts (a shot's own frames from its first, the timeline's
+  frames for a track and for the song)."""
   timeline = loadTimeline(context.folder, name)
-  if (shot is None) == (track is None):
-    raise ProjectError("give exactly one of shot and track")
-  owned = timeline.located(shot)[1] if track is None else timeline.track(track)
-  length = owned.length if track is None else timeline.length
+  owned, _ = owner(timeline, shot, track, value)
+  track = track if shot is not None or track is not None else "the song"
+  length = owned.length if shot is not None else timeline.length
   curve = owned.value(value)
   first, end = 0 if first is None else first, length if end is None else end
   if not first < end or end - first > largestCurve:
@@ -665,6 +665,136 @@ def valueCurve(context, name, shot, track, value, first, end):
   return {"value": value, "countsFrom": "the shot's first frame" if track is None else "the timeline's first frame",
     "keyframes": keyframes.described(curve) if keyframes.isKeyed(curve) else [], "firstFrame": first, "lastFrame": end - 1,
     "values": [formatTime(level) for level in levels], "decimals": [f"{float(level):.6f}" for level in levels]}
+
+
+mixRowHeight, mixLabelHeight, mixAxisHeight, mixFontSize = 96, 34, 20, 13
+mixColours = {"wave": (64, 192, 255), "over": (255, 48, 48), "level": (255, 220, 0), "start": (255, 255, 255),
+  "end": (120, 120, 120), "lane": (28, 28, 28)}
+
+
+def mixRow(width, samples, start, rate, levels, marks, levelTop):
+  """One row of the mix's picture as levels [height, width, 3]: the peak of the samples under each column as a bar
+  about the row's middle, red where it lies beyond full scale, and nothing where every sample is zero; the level line, the factor each sample was multiplied
+  by, with levelTop at the row's top and 0 at its bottom; and a line down the row where each shot starts and where
+  it ends. levels are (first sample, level per sample or one number) counted in the row's samples, marks are
+  (first sample, sample after the last)."""
+  picture = numpy.zeros((mixRowHeight, width, 3), dtype=numpy.uint8)
+  count = len(samples)
+  bounds = numpy.arange(width + 1) * count // width
+  columnOf = lambda sample: min(width - 1, sample * width // count)
+  loudest = numpy.abs(samples).max(axis=1)
+  filled = bounds[1:] > bounds[:-1]
+  peaks = numpy.zeros(width)
+  peaks[filled] = numpy.maximum.reduceat(loudest, bounds[:-1][filled])
+  middle, reach = mixRowHeight // 2, mixRowHeight // 2 - 1
+  rows = numpy.arange(mixRowHeight)[:, None]
+  bars = (numpy.abs(rows - middle) <= numpy.round(numpy.minimum(peaks, 1) * reach)[None, :]) & (peaks > 0)[None, :]
+  picture[bars & (peaks <= 1)[None, :]] = mixColours["wave"]
+  picture[bars & (peaks > 1)[None, :]] = mixColours["over"]
+  for first, level in levels:
+    held = numpy.full(1, level) if not isinstance(level, numpy.ndarray) else level
+    last = first + (len(level) if isinstance(level, numpy.ndarray) else 0)
+    for column in range(columnOf(first), (columnOf(max(first, last - 1)) if isinstance(level, numpy.ndarray) else width - 1) + 1):
+      shown = held[min(len(held) - 1, max(0, bounds[column] - first))]
+      picture[mixRowHeight - 1 - int(round(min(float(shown), levelTop) / levelTop * (mixRowHeight - 1))), column] = \
+        mixColours["level"]
+  for first, end in marks:
+    picture[:, columnOf(first)] = mixColours["start"]
+    picture[:, columnOf(max(first, end - 1))] = mixColours["end"]
+  return picture
+
+
+def mixPicture(context, name, first, end, width):
+  """The mix of a stretch of the cut as waveforms: a row for each sound track, for each picture track with shots
+  whose own sound is on, for the song and, last, for the mix as it is rendered, all over the same frames. Each
+  row shows its sound as it enters the mix, after gains, fades and ducking, with the level it was multiplied by
+  as a yellow line and a line where each shot starts; the labels name the shots with their gain and fades, each
+  row's peak, and the mix's loudness."""
+  timeline = loadTimeline(context.folder, name)
+  first, end = stretch(timeline, first, end)
+  if not 320 <= width <= 8192:
+    raise ProjectError(f"a picture of the mix is 320 to 8192 pixels wide, got {width}")
+  renderer = CutRenderer(context, timeline)
+  mix = renderer.mix
+  if not mix.hasSound:
+    raise ProjectError("the cut has no sound to show: the project has no song, the timeline no shot on a sound track "
+      "and no picture shot whose own sound is on")
+  picture = os.path.join(reviewFolder(context.folder, "cut", name), f"mix{first:06d}-{end - 1:06d}w{width}.png")
+  with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
+    song = renderer.checkedSong(False)
+    songPath = None if song is None else song[1]
+    mixed = mix.mixed(first, end, songPath)
+    normalising = None if timeline.loudness is None else renderer.measuredMix(songPath, False)["normalising"]
+    final = mixed.total * 10 ** ((normalising["gain"] if normalising else 0.0) / 20)
+    integrated, truePeak = mix.loudnessOf(final)
+    count = len(final)
+    highest = max([1.0, *(float(numpy.max(voice.level)) for voice in mixed.voices),
+      *([float(numpy.max(mixed.songLevel))] if mixed.song is not None else [])])
+    levelTop = 2 ** math.ceil(math.log2(highest))
+    columnOf = lambda sample: min(width - 1, sample * width // count)
+    described, bands, labels = [], [], []
+    ordered = [*((row, "soundTrack" if any(row == track.name for track in timeline.soundTracks) else "ownSound",
+      mixed.rows[row]) for row in mixed.rows), *([("song", "song", mixed.song)] if mixed.song is not None else []),
+      ("mix", "mix", final)]
+    for place, (row, kind, samples) in enumerate(ordered):
+      top = mixAxisHeight + place * (mixLabelHeight + mixRowHeight)
+      voices = [voice for voice in mixed.voices if voice.row == row]
+      levels = [(voice.first - mixed.start, voice.level) for voice in voices]
+      if kind == "song":
+        levels = [(0, mixed.songLevel)]
+      bands += [numpy.full((mixLabelHeight, width, 3), mixColours["lane"], dtype=numpy.uint8), mixRow(width, samples,
+        mixed.start, mixed.rate, levels, [(voice.first - mixed.start, voice.end - mixed.start) for voice in voices],
+        levelTop)]
+      peak = cutSound.decibels(float(numpy.abs(samples).max(initial=0)))
+      loud = "silent" if peak is None else f"peak {peak:+.1f} dBFS"
+      if kind == "mix":
+        loud += ("" if integrated is None else f"  {integrated:.1f} LUFS") + (
+          "" if truePeak is None else f"  true peak {truePeak:+.1f} dBFS") + (
+          f"  brought there by {normalising['gain']:+.2f} dB" if normalising else "")
+      labels.append((4, top + 2, f"{row}  {loud}"))
+      shots = []
+      for voice in voices:
+        sound = voice.entry.sound
+        gain = cutSound.decibels(float(numpy.atleast_1d(voice.level)[0])) if not (sound.fadeIn or voice.entry.transition) \
+          else float(keyframes.valueAt(sound.gain, 0) + keyframes.valueAt(voice.track.gain, voice.entry.start))
+        fades = "".join(f" {word} {frames}f" for word, frames in (("in", sound.fadeIn), ("out", sound.fadeOut)) if frames)
+        labels.append((columnOf(voice.first - mixed.start) + 3, top + 2 + mixFontSize + 3,
+          f"shot {voice.entry.shot} {gain:+.1f} dB{fades}" if gain is not None else f"shot {voice.entry.shot} off{fades}"))
+        shots.append({"shot": voice.entry.shot, "source": voice.entry.activeTake.source,
+          "firstFrame": voice.entry.start, "lastFrame": voice.entry.end - 1,
+          "x": [columnOf(voice.first - mixed.start), columnOf(voice.end - 1 - mixed.start)], "gain": gain,
+          "fadeIn": sound.fadeIn, "fadeOut": sound.fadeOut, "peak": cutSound.decibels(voice.peak),
+          **({} if voice.silent is None else {"silent": voice.silent})})
+      described.append({"row": row, "kind": kind, "top": top + mixLabelHeight, "bottom": top + mixLabelHeight + mixRowHeight,
+        "peak": peak, **({"shots": shots} if kind in ("soundTrack", "ownSound") else {})})
+    axis = numpy.zeros((mixAxisHeight, width, 3), dtype=numpy.uint8)
+    step = next((step for step in (1, 2, 5, 10, 24, 25, 30, 48, 50, 60, 100, 120, 240, 250, 300, 500, 600, 1000, 1200, 2400,
+      5000, 6000, 12000, 24000, 60000, 120000) if step * width / (end - first) >= 110), 240000)
+    for frame in range(-(-first // step) * step, end, step):
+      column = columnOf(mix.sample(frame) - mixed.start)
+      axis[:, column] = mixColours["end"]
+      labels.append((column + 3, 3, f"f{frame} {float(timeline.timeOf(frame)):.2f}s"))
+    image = numpy.concatenate([axis, *bands])
+    raw = os.path.join(folder, "mix.rgb")
+    image.tofile(raw)
+    fontFile = context.tools.labelFont.replace("\\", "/").replace(":", "\\:")
+    graph = os.path.join(folder, "graph.txt")
+    with open(graph, "w", encoding="utf-8", newline="\n") as graphFile:
+      graphFile.write("[0:v]" + ",".join(["null", *(f"drawtext=fontfile='{fontFile}':expansion=none:text='{text}':x={x}:"
+        f"y={y}:fontsize={mixFontSize}:fontcolor=white" for x, y, text in labels)]) + "[picture]")
+    with unfinished(picture) as partial:
+      context.tools.runFFmpeg(["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{width}x{image.shape[0]}",
+        "-i", raw, "-/filter_complex", graph, "-map", "[picture]", "-frames:v", "1", "-y", partial], reads=ownRender)
+    over = mixed.frameOf(mix, numpy.abs(final).max(axis=1) > 1)
+  ducked = [entry.shot for entry in mix.duckedUnder(mixed.start, mixed.start + count)]
+  return {"file": picture, "width": width, "height": int(image.shape[0]), "firstFrame": first, "lastFrame": end - 1,
+    "sampleRate": mixed.rate, "samples": count, "levelLineTop": cutSound.decibels(levelTop), "rows": described,
+    "song": None if mixed.song is None else {"gain": keyframes.described(timeline.songGain),
+      "lowestLevel": cutSound.decibels(float(numpy.min(mixed.songLevel))), "ducksUnderShots": ducked},
+    "mix": {"peak": cutSound.decibels(float(numpy.abs(final).max(initial=0))),
+      "framesOverFullScale": [[runFirst, runEnd - 1] for runFirst, runEnd, flag in cutRender.runsOf(
+        [bool(flag) for flag in over], first) if flag],
+      "integratedLoudness": integrated, "truePeak": truePeak, "normalising": normalising}}
 
 
 def renderFile(projectFolder, name, isPreview, stretchOfCut):
