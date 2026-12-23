@@ -15,7 +15,8 @@ colours:
 
 worked out in double precision and rounded to the nearest level. So a pixel the letters cover wholly has the
 letters' colour at alpha 255, and an edge between letters and outline holds their mix, never the black of a
-canvas.
+canvas. An outline whose width is no whole pixel of the drawing (0, or under half a pixel) is none: its layer is
+left out, and a letter's edge holds the letters' colour alone at the letters' own coverage.
 
 Where it lies. The text is drawn on a picture of the timeline's frame, transparent elsewhere. A line is as tall as
 its font says (ascent plus descent at that size), whatever letters it holds, and as wide as its letters' advances;
@@ -80,7 +81,7 @@ from videoEdit.timelineModel import titleValues
 
 fontExtensions = (".ttf", ".otf", ".ttc")
 # What goes into the key of every piece a title is in: the rule by which the planes are drawn and put together.
-drawingRule = 1
+drawingRule = 2
 # The most bytes of pictures one piece of one title is drawn as, at four bytes a pixel.
 mostTitleBytes = 1 << 30
 planes = ("letters", "outlined", "shadow", "box")
@@ -218,8 +219,10 @@ def faceOf(path, withMap=True):
   """The first face of a font file, read once for as long as the file stays as it is."""
   try:
     found = os.stat(path)
-  except OSError as error:
+  except FileNotFoundError as error:
     raise ProjectError(f"the font file {path} is not there") from error
+  except OSError as error:
+    raise ProjectError(f"the font file {path} cannot be read: {error}") from error
   try:
     return readFace(path, found.st_size, found.st_mtime_ns, withMap)
   except (struct.error, IndexError) as error:
@@ -253,10 +256,10 @@ def resolvedFont(tools, roots, projectFolder, font):
     remedy = "set the font again (setTitle with fontFile) or put the file back"
     if not os.path.isfile(path):
       raise ProjectError(f"the font file {path} is not there; {remedy}")
-    sha256, _ = tools.cache.contentOf(path)
-    if sha256 != font.file.sha256:
-      raise ProjectError(f"{path} does not hold the font that was set: that had the SHA-256 {font.file.sha256}, and "
-        f"the file has {sha256}; {remedy}")
+    sha256, size = tools.cache.contentOf(path)
+    if (sha256, size) != (font.file.sha256, font.file.size):
+      raise ProjectError(f"{path} does not hold the font that was set: that had the SHA-256 {font.file.sha256} and "
+        f"{font.file.size} bytes, and the file has {sha256} and {size}; {remedy}")
     return faceOf(path), sha256
   faces = machineFaces(tools)
   wanted = (font.family.lower(), font.bold, font.italic)
@@ -437,13 +440,14 @@ def coverage(tools, face, title, numbers, frame, times, size):
   return numpy.frombuffer(output, dtype=numpy.uint8).reshape(len(planes), size[1], size[0])
 
 
-def composed(covered, title, numbers):
-  """A title's picture from its four planes, as levels [height, width, 4] of red, green, blue and alpha: the box,
-  the shadow, the outline and the letters laid on one another in that order, by the rule in this module's
-  docstring."""
+def composed(covered, title, numbers, times=1):
+  """A title's picture from its four planes, drawn `times` times as large as the timeline's frame, as levels
+  [height, width, 4] of red, green, blue and alpha: the box, the shadow, the outline and the letters laid on one
+  another in that order, by the rule in this module's docstring."""
   values = dict(zip(titleValues, numbers))
   layers = ((covered[3], title.boxColour, float(values["boxOpacity"])),
-    (covered[2], title.shadowColour, float(values["shadowOpacity"])), (covered[1], title.outlineColour, 1.0),
+    (covered[2], title.shadowColour, float(values["shadowOpacity"])),
+    (covered[1], title.outlineColour, 1.0 if rounded(values["outline"] * times) > 0 else 0.0),
     (covered[0], title.colour, 1.0))
   alpha = numpy.zeros(covered.shape[1:], dtype=numpy.float64)
   light = numpy.zeros((*covered.shape[1:], 3), dtype=numpy.float64)
@@ -469,7 +473,8 @@ def timesLarger(frame, size):
 def picture(tools, face, title, numbers, frame, size):
   """A title's picture with its numbers as on one frame, at a size that shows the timeline's frame: levels
   [height, width, 4] of red, green, blue and alpha."""
-  return composed(coverage(tools, face, title, numbers, frame, timesLarger(frame, size), size), title, numbers)
+  times = timesLarger(frame, size)
+  return composed(coverage(tools, face, title, numbers, frame, times, size), title, numbers, times)
 
 
 def inkBox(picture):

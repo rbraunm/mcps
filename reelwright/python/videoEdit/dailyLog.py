@@ -1,6 +1,7 @@
 """The server's log: one file per day that every server process appends to. Windows cannot rename a file another
 process holds open, so rotating by rename fails as soon as two Claude sessions run the server; a new day only opens
 a new file."""
+import contextlib
 import datetime
 import logging
 import os
@@ -37,7 +38,10 @@ class DailyFileHandler(logging.FileHandler):
     for fileName in os.listdir(self.directory):
       match = dailyName.match(fileName)
       if match and match.group(1) == self.logName and datetime.date.fromisoformat(match.group(2)) < oldestKept:
-        os.remove(os.path.join(self.directory, fileName))
+        # Another server of this machine may be removing the same file, or still hold it open: it goes then, or
+        # on the next day's first record. A log's housekeeping never stands in for the outcome of the call logged.
+        with contextlib.suppress(FileNotFoundError, PermissionError):
+          os.remove(os.path.join(self.directory, fileName))
 
 
 def configureLogging(logDirectory, name):

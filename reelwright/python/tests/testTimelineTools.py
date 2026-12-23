@@ -370,7 +370,11 @@ class RefusalTests(TimelineToolTestCase):
       with open(self.timelineFile, "rb") as timelineFile:
         before = timelineFile.read()
       refused = [await call("splitShot", shot=1, frame=30), await call("addTake", shot=1, take="c", source="plain",
-        sourceIn="0.3"), await call("removeTake", shot=1, take="a")]
+        sourceIn="0.3"), await call("removeTake", shot=1, take="a"),
+        # An argument that a call would not use is refused, not dropped.
+        await call("trackMotion", source="plain", motion="mark", remove=True, frame=3),
+        await call("trackMotion", source="plain", point=["1", "1"]),
+        await call("trackMotion", source="plain", motion="mark", against="previous")]
       with open(self.timelineFile, "rb") as timelineFile:
         unchanged = timelineFile.read() == before
       # What leaves the take as it was goes through, and says that it is still broken.
@@ -388,7 +392,10 @@ class RefusalTests(TimelineToolTestCase):
       "Error executing tool splitShot: take a of shot 3 needs plain from 1.5 to 37/15, and the clip runs from 0 to 0.4",
       "Error executing tool addTake: take c of shot 1 needs plain from 0.3 to 34/15, and the clip runs from 0 to 0.4",
       "Error executing tool removeTake: take a is the active take of shot 1; make another take active before removing "
-      "it"], True))
+      "it", "Error executing tool trackMotion: remove takes the motion track off and goes with nothing else, got ['frame']",
+      "Error executing tool trackMotion: name the motion track: motion; a source alone tells its tracks and takes "
+      "nothing else, got ['point']", "Error executing tool trackMotion: a track is measured from frame, the frame of the "
+      "clip it starts on; without it the track as it is kept is shown, and nothing else is taken, got ['against']"], True))
     longer = "take a of shot 1 needs plain from 0.5 to 38/15, and the clip runs from 0 to 0.4"
     self.assertEqual([(step["brokenTakes"], sorted(change["shot"] for change in step["changed"])) for step in through],
       [(broken(True), [1]), (broken(True, longer), [1, 2]), (broken(True, longer), [1])])

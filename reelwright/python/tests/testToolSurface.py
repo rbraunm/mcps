@@ -4,12 +4,15 @@ an error nobody expected; none may be reached from any argument."""
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from fractions import Fraction
 
 import anyio
 import numpy
+from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
 
 import movingMedia
 from layerCut import build, keyed
@@ -216,7 +219,7 @@ def calls(project, spare):
       "timeline": "main"}, {"track": "V2", "look": "grain", "amount": "3", "size": "2", "seed": 5},
       {"shot": 3, "look": "vignette", "softness": "0.5"}, {"shot": 3, "look": "chromaKey", "colour": "#00FF00",
       "tolerance": "0.2", "softness": "0.1", "despill": "0.5"}, {"shot": 3, "look": "chromaKey", "colourAt": ["96", "54", "8"]},
-      {"shot": 3, "look": "blur", "off": True}],
+      {"shot": 3, "look": "vignette", "off": True}],
     "followMotion": [{"shot": 9, "motion": "mark", "value": "transform", "ofShot": 9, "firstFrame": 121, "lastFrame": 130,
       "timeline": "main"}],
     "stabilizeShot": [{"shot": 9, "smoothing": 5, "shakiness": 4, "accuracy": 9, "edges": "keep", "zoom": "1",
@@ -235,7 +238,7 @@ def calls(project, spare):
       {"value": "opacity", "track": "V2"}],
     "readShotTime": [{"shot": 1, "firstFrame": 0, "lastFrame": 9, "timeline": "main"}],
     "placeShot": [{"track": "V2", "length": 5, "source": "plain", "start": 30, "sourceIn": "0.5", "speed": "0.5",
-      "mode": "overwrite", "ripple": "all", "take": "first", "timeline": "main"},
+      "mode": "overwrite", "ripple": "track", "take": "first", "timeline": "main"},
       {"track": "V2", "length": 5, "source": "sung", "atSongTime": "4", "synced": True},
       {"track": "V2", "length": 5, "nestedTimeline": "scene", "start": 30, "sourceIn": "0", "sourceOut": "0.1"},
       {"track": "V2", "length": 5, "start": 60, "adjustment": True}, {"track": "A1", "source": "sung", "start": 40},
@@ -315,18 +318,19 @@ def wrongValues(schema):
     *(wrongLists if "array" in kinds else ()), *ofOtherKinds]
 
 
-class ToolSurfaceTests(ServerTestCase):
-  def setUp(self):
-    super().setUp()
-    self.holder = tempfile.TemporaryDirectory()
-    self.project = os.path.join(self.holder.name, "project")
-    self.spare = os.path.join(self.holder.name, "spare")
+class Bench:
+  """A server's own place to work in: a copy of the template project, a spare folder, and this machine's settings
+  in a folder of its own, so that several servers are called side by side and none sees what another wrote."""
+
+  def __init__(self, holder, number, environment):
+    self.project = os.path.join(holder, f"project{number}")
+    self.spare = os.path.join(holder, f"spare{number}")
+    machine = os.path.join(holder, f"machine{number}")
+    os.makedirs(machine)
+    self.rootsFile = os.path.join(machine, "mediaRoots.json")
+    self.environment = {**environment, "mediaRootsFile": self.rootsFile, "LOCALAPPDATA": machine}
     shutil.copytree(template.name, self.project)
     self.asMade()
-
-  def tearDown(self):
-    self.holder.cleanup()
-    super().tearDown()
 
   def asMade(self):
     """Puts the files a tool may have written back as the template has them; the media, which is only read, and
@@ -343,17 +347,39 @@ class ToolSurfaceTests(ServerTestCase):
     with open(self.rootsFile, "w", encoding="utf-8") as rootsFile:
       json.dump({}, rootsFile)
 
+
+# How many servers are called side by side, each in a project of its own. The calls of one tool's working call are
+# made in a row by one of them; which server makes which is of no matter, since every call starts from the template.
+benchCount = 8
+
+
+class ToolSurfaceTests(ServerTestCase):
+  def setUp(self):
+    super().setUp()
+    self.holder = tempfile.TemporaryDirectory()
+    self.benches = [Bench(self.holder.name, number, self.environment) for number in range(benchCount)]
+
+  def tearDown(self):
+    self.holder.cleanup()
+    super().tearDown()
+
   def testEveryToolSaysWhyItRefusesWhateverItsArgumentsAre(self):
     self.maxDiff = None
-    working = calls(self.project, self.spare)
+    failedAsGiven, unexplained, unanswered, counted, written, served, pending = [], [], [], [], [], [], []
 
-    async def work(session):
-      served = {tool.name: tool.input_schema for tool in (await session.list_tools()).tools}
-      unexplained, failedAsGiven, unanswered, tried, written = [], [], [], 0, []
+    def explained(tool, result):
+      return result is None or not result.is_error or (result.content[0].text.startswith(
+        f"Error executing tool {tool}: ") and len(result.content[0].text) >= len(f"Error executing tool {tool}: ") + 10)
 
-      def explained(tool, result):
-        return result is None or not result.is_error or (result.content[0].text.startswith(
-          f"Error executing tool {tool}: ") and len(result.content[0].text) >= len(f"Error executing tool {tool}: ") + 10)
+    async def serving(bench, work):
+      parameters = StdioServerParameters(command=sys.executable, args=["-m", "reelwrightMcp"], env=bench.environment)
+      with tempfile.TemporaryFile("w+") as errors:
+        async with stdio_client(parameters, errors) as (readStream, writeStream),             ClientSession(readStream, writeStream) as session:
+          await session.initialize()
+          return await work(session)
+
+    async def calling(bench, session):
+      working = calls(bench.project, bench.spare)
 
       async def call(tool, arguments):
         result = None
@@ -363,39 +389,52 @@ class ToolSurfaceTests(ServerTestCase):
           unanswered.append((tool, ascii(arguments)[:300]))
         return result
 
-      for tool, schema in served.items():
-        for given in working[tool]:
-          arguments = {**({"projectFolder": self.project} if "projectFolder" in schema["properties"] else {}), **given}
-          result = await call(tool, arguments)
-          self.asMade()
-          if result is None or result.is_error:
-            failedAsGiven.append((tool, given, result and result.content[0].text))
-            continue
-          for name, value in [(name, value) for name in schema["properties"]
-              for value in wrongValues(schema["properties"][name])] + [(name, None) for name in arguments]:
-            changed = {**arguments, name: value}
-            if value is None:
-              del changed[name]
-            result = await call(tool, changed)
-            tried += 1
-            if not explained(tool, result):
-              unexplained.append((tool, name, ascii(value)[:60], result.content[0].text[:200]))
-            if result is None or not result.is_error:
-              # Whatever a tool accepted of the values no cut needs and wrote into a timeline, the cut can still
-              # be checked and rendered, or each of those says why not.
-              timeline = changed.get("timeline", "main")
-              if tool in editing and timeline in ("main", "scene") and isExtreme(value):
-                written.append((tool, name, shortened(value)))
-                for after, more in (("checkTimeline", {}), ("previewCut", {"width": 192})):
-                  following = await call(after, {"projectFolder": self.project, "timeline": timeline, **more})
-                  if not explained(after, following):
-                    unexplained.append((tool, name, ascii(value)[:60], f"then {following.content[0].text[:200]}"))
-              # A refused call leaves every file as it was; any other may have written some.
-              self.asMade()
-      return sorted(served), failedAsGiven, unexplained, unanswered, tried, written
-    served, failedAsGiven, unexplained, unanswered, tried, written = self.withServer(work)
-    # Every tool the server has is called: a tool added without a call that works fails here.
-    self.assertEqual(served, sorted(working))
+      while pending:
+        tool, schema, number = pending.pop()
+        given = working[tool][number]
+        arguments = {**({"projectFolder": bench.project} if "projectFolder" in schema["properties"] else {}), **given}
+        result = await call(tool, arguments)
+        bench.asMade()
+        if result is None or result.is_error:
+          failedAsGiven.append((tool, given, result and result.content[0].text))
+          continue
+        for name, value in [(name, value) for name in schema["properties"]
+            for value in wrongValues(schema["properties"][name])] + [(name, None) for name in arguments]:
+          changed = {**arguments, name: value}
+          if value is None:
+            del changed[name]
+          result = await call(tool, changed)
+          counted.append(tool)
+          if not explained(tool, result):
+            unexplained.append((tool, name, ascii(value)[:60], result.content[0].text[:200]))
+          if result is None or not result.is_error:
+            # Whatever a tool accepted of the values no cut needs and wrote into a timeline, the cut can still
+            # be checked and rendered, or each of those says why not.
+            timeline = changed.get("timeline", "main")
+            if tool in editing and timeline in ("main", "scene") and isExtreme(value):
+              written.append((tool, name, shortened(value)))
+              for after, more in (("checkTimeline", {}), ("previewCut", {"width": 192})):
+                following = await call(after, {"projectFolder": bench.project, "timeline": timeline, **more})
+                if not explained(after, following):
+                  unexplained.append((tool, name, ascii(value)[:60], f"then {following.content[0].text[:200]}"))
+            # A refused call leaves every file as it was; any other may have written some.
+            bench.asMade()
+
+    async def listed(session):
+      return {tool.name: tool.input_schema for tool in (await session.list_tools()).tools}
+
+    async def work():
+      schemas = await serving(self.benches[0], listed)
+      served.extend(sorted(schemas))
+      working = calls(self.benches[0].project, self.benches[0].spare)
+      # Every tool the server has is called: a tool added without a call that works fails here.
+      self.assertEqual(served, sorted(working))
+      pending.extend((tool, schemas[tool], number) for tool in served for number in range(len(working[tool])))
+      async with anyio.create_task_group() as group:
+        for bench in self.benches:
+          group.start_soon(serving, bench, lambda session, bench=bench: calling(bench, session))
+    anyio.run(work)
+    tried = len(counted)
     self.assertEqual((failedAsGiven, unexplained, unanswered), ([], [], []))
     # How many calls were made with one argument wrong, and which of them wrote a value no cut needs into a
     # timeline, which was then checked and rendered: a time of one part in ten to the 401, which is carried exactly
@@ -405,7 +444,7 @@ class ToolSurfaceTests(ServerTestCase):
     # of any length up to the title's 2000 characters; and a shift from a frame beyond every shot, which moves
     # nothing.
     smallest = shortened("0." + "0" * 400 + "1")
-    self.assertEqual((tried, sorted(written)), (19436, sorted([*[("addTake", "sourceIn", smallest)] * 2,
+    self.assertEqual((tried, sorted(written)), (19624, sorted([*[("addTake", "sourceIn", smallest)] * 2,
       *[("markTake", "note", shortened(text)) for text in wrongTexts if isExtreme(text)],
       ("moveShot", "atSongTime", smallest), *[("patchShot", name, smallest) for name in ("feather", "rotation")] * 3,
       *[("placeShot", "sourceIn", smallest)] * 3,

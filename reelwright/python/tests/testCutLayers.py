@@ -627,6 +627,17 @@ class CacheTests(LayerTestCase):
       keys[what] = key(copy)
     self.assertEqual(len(set(keys.values())), len(keys))
 
+  def testADraftsPieceIsNamedByTheTimelinesOwnFrameToo(self):
+    # The same shot moved by the same pixels in frames of two sizes lies elsewhere in a draft of one width.
+    placed = [("V1", 0, 4, "blue"), ("V2", 0, 4, "narrow")]
+    keys = []
+    for suffix, size in (("small", (128, 128)), ("large", (256, 256))):
+      name = self.built(placed, suffix=suffix, size=size)
+      self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "positionX", Fraction(8)))
+      renderer = cutReview.CutRenderer(self.context(), loadTimeline(self.project, name))
+      keys.append(renderer.pieceKey(renderer.stretchPieces(0, 4)[0], Profile(64, False, "draft", False)))
+    self.assertNotEqual(*keys)
+
   def testAValueSetToWhatItAlreadyIsOnEveryFrameRendersNothing(self):
     name = self.built([("V1", 0, 6, "blue"), ("V2", 0, 6, "ramp")])
     keyed(self.project, name, "positionX", [(0, 2, "linear"), (5, 7, "linear")], shot=2)

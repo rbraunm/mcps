@@ -109,27 +109,27 @@ class Layout:
   box: tuple
   largestScale: Fraction
 
-  @property
+  @functools.cached_property
   def ratio(self):
     return Fraction(self.size[0], self.frame[0]), Fraction(self.size[1], self.frame[1])
 
-  @property
+  @functools.cached_property
   def placed(self):
     """(width, height, left, top) of the untransformed picture in the render, on whole pixels."""
     (across, down), (width, height, left, top) = self.ratio, self.box
     edges = [rounded(edge) for edge in (left * across, (left + width) * across, top * down, (top + height) * down)]
     return max(1, edges[1] - edges[0]), max(1, edges[3] - edges[2]), edges[0], edges[2]
 
-  @property
+  @functools.cached_property
   def picture(self):
     return tuple(max(1, rounded(side * ratio * self.largestScale)) for side, ratio in zip(self.box, self.ratio))
 
-  @property
+  @functools.cached_property
   def perPixel(self):
     """How many pixels of the resampled picture one pixel of the fitted picture in the timeline's frame is."""
     return tuple(Fraction(side, fitted) for side, fitted in zip(self.picture, self.box))
 
-  @property
+  @functools.cached_property
   def downFactors(self):
     """(what the picture's row moves by per column of the render for each unit its column moves per row, the same
     the other way round): the two numbers by which a turn's four factors follow from two of them."""
@@ -177,6 +177,14 @@ class Layout:
     perColumn, perRow = self.downFactors
     return [(columnPerColumn * x + columnPerRow * y + column0,
       perColumn * columnPerRow * x + perRow * columnPerColumn * y + row0) for x, y in points]
+
+
+# Where a shot whose transform moves is cut is worked out from the part taken on every one of its frames, for the
+# whole timeline, by every call that looks at the cut: what was worked out once in a server's life is kept.
+@functools.lru_cache(maxsize=65536)
+def takenOn(layout, values):
+  """Layout.taken for one frame's values."""
+  return layout.taken((values,))
 
 
 def frameCorners(size):
@@ -592,7 +600,7 @@ class Layers:
       cuts.append(runFirst)
       area = None
       for frame, values in enumerate(self.placements(entry, runFirst, min(end, runFirst + placedFrames)), runFirst):
-        _, _, width, height = layout.taken([values])
+        _, _, width, height = takenOn(layout, values)
         if area is not None and not area < takenGrowth * width * height < takenGrowth * takenGrowth * area:
           cuts.append(frame)
           area = None

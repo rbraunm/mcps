@@ -329,6 +329,11 @@ class StackTests(TransitionTestCase):
     name = self.stills([("V1", 0, 10, "blue"), ("V1", 10, 10, "white")])
     self.assertEqual(self.refusal(lambda: self.join(name, 2, "lumaWipe", 6, pattern="plain")),
       "shot 2 comes in by a wipe whose pattern, plain, is no still; a pattern is one grey picture")
+    # A shot of one colour has no source of its own to check, and its wipe's pattern is checked all the same.
+    self.edit(name, lambda cut: edits.placeShot(cut, "V1", 20, 10, edits.newTake("a", None, Fraction(0), False,
+      fill="#FF0000"), Fraction(1), "place", "track"))
+    self.assertEqual(self.refusal(lambda: self.join(name, 3, "lumaWipe", 6, pattern="plain")),
+      "shot 3 comes in by a wipe whose pattern, plain, is no still; a pattern is one grey picture")
     self.assertEqual(self.refusal(lambda: self.join(name, 2, "lumaWipe", 6, pattern="clouds")),
       f"no source named clouds is logged in {self.project}")
     self.join(name, 2, "lumaWipe", 6, pattern="pattern")

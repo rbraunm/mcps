@@ -90,7 +90,7 @@ class PlaceTests(unittest.TestCase):
   def testTheNewShotTakesTheNextNumberBeforeAnyShotTheEditSplitsOff(self):
     for mode in ("place", "overwrite", "insert"):
       cut = checked(edits.placeShot(three(), "V2", 80 if mode == "place" else 40, 6,
-        edits.newTake("a", "e", Fraction(0), False), Fraction(1), mode, "all"))
+        edits.newTake("a", "e", Fraction(0), False), Fraction(1), mode, "all" if mode == "insert" else "track"))
       placed = [found for found in cut.entries if found.activeTake.source == "e"]
       self.assertEqual([found.shot for found in placed], [10], mode)
 
@@ -101,6 +101,13 @@ class PlaceTests(unittest.TestCase):
       "mode is one of ['place', 'overwrite', 'insert'], got 'replace'")
     self.assertEqual(refusal(lambda: place("V9", "place", "track")), "the timeline has no track named V9; it has ['V1', 'V2']")
     self.assertEqual(refusal(lambda: place("V1", "place", "every")), "ripple is one of ['track', 'all'], got 'every'")
+
+  def testARippleOverAllTracksIsRefusedByAnEditThatMovesNoOtherShot(self):
+    unmoving = "this edit moves no other shot, so it takes no ripple, got 'all'"
+    for action in (lambda: edits.placeShot(three(), "V1", 80, 6, edits.newTake("a", "e", Fraction(0), False), Fraction(1),
+        "place", "all"), lambda: edits.removeShot(three(), 2, False, "all"),
+        lambda: edits.trimShot(three(), 2, "end", -4, "trim", "all"), lambda: edits.trimShot(three(), 2, "end", -4, "roll", "all")):
+      self.assertIn(unmoving, refusal(action))
 
   def testAShotOfNoFramesOrBeforeFrameZeroIsRefused(self):
     place = lambda start, length: edits.placeShot(three(), "V1", start, length,

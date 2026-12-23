@@ -81,7 +81,7 @@ class ValueTests(unittest.TestCase):
 
   def testValuesOverAStretchAreTheValueOnEachOfItsFrames(self):
     curve = [key(2, 0), key(6, 8, "hold"), key(9, 1)]
-    self.assertEqual(keyframes.valuesOver(curve, -1, 12), [valueAt(curve, frame) for frame in range(-1, 12)])
+    self.assertEqual(keyframes.valuesOver(curve, -1, 12), [0, 0, 0, 0, 2, 4, 6, 8, 8, 8, 1, 1, 1])
     self.assertEqual(keyframes.valuesOver(curve, 9, 12), [1, 1, 1])
     self.assertEqual((keyframes.valuesOver([key(4, 5)], 0, 3), keyframes.valuesOver(Fraction(2), 0, 3)),
       ([5, 5, 5], [2, 2, 2]))

@@ -337,8 +337,8 @@ def retimedOf(context, timeline, entries):
       if entry.inBetweens != "none":
         own = sum(context.startsFrame(take.source, time) for time in times)
         retimed.update(sourceFrames=own, generatedFrames=entry.length - own)
-    except (ProjectError, MediaError):
-      pass
+    except (ProjectError, MediaError) as error:
+      retimed.update(problem=str(error))
     found.append(retimed)
   return found
 
@@ -347,20 +347,23 @@ def reuseOf(layers, timeline, sources):
   """Of the given sources, those the active takes of more than one shot of the whole cut show, with the pairs of
   shots that show source frames in common and how many: the frames themselves are compared, whichever way a shot
   goes through them, those a transition shows of a shot beyond its own among them, so two shots that step through
-  one stretch on different frames share none."""
-  uses = {}
+  one stretch on different frames share none. A shot whose frames cannot be told (it cannot be shown as it stands)
+  is listed under notCompared."""
+  uses, unknown = {}, {}
   for entry in timeline.entries:
     take = entry.activeTake
     if take.source in sources:
       try:
         frames = set(layers.framesShown(entry, *layers.span(entry)))
       except (ProjectError, MediaError):
+        unknown.setdefault(take.source, []).append(entry.shot)
         continue
       uses.setdefault(take.source, []).append((entry.shot, frames))
   return [{"source": source, "shots": [shot for shot, _ in used],
     "showingTheSameFrames": [{"shots": [first[0], second[0]], "frames": len(first[1] & second[1])}
-      for index, first in enumerate(used) for second in used[index + 1:] if first[1] & second[1]]}
-    for source, used in sorted(uses.items()) if len(used) > 1]
+      for index, first in enumerate(used) for second in used[index + 1:] if first[1] & second[1]],
+    **({"notCompared": unknown[source]} if source in unknown else {})}
+    for source, used in sorted(uses.items()) if len(used) + len(unknown.get(source, ())) > 1]
 
 
 def transitionsOf(context, layers, timeline, entries):

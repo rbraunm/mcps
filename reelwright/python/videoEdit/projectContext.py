@@ -124,6 +124,10 @@ class ProjectContext:
     shows a timeline needs that timeline's frames as a clip's are needed: it runs from 0 to its length."""
     if entry.shot in timeline.soundShots:
       return self.requireSoundFits(timeline, entry, take)
+    if entry.transition is not None and entry.transition.pattern is not None:
+      if self.source(entry.transition.pattern).kind != "still":
+        raise ProjectError(f"shot {entry.shot} comes in by a wipe whose pattern, {entry.transition.pattern}, is no "
+          "still; a pattern is one grey picture")
     if take.isAdjustment:
       return take.sourceIn
     if take.isFill:
@@ -149,10 +153,6 @@ class ProjectContext:
       if source.kind == "audio":
         raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is sound without a picture")
       duration = source.duration
-    if entry.transition is not None and entry.transition.pattern is not None:
-      if self.source(entry.transition.pattern).kind != "still":
-        raise ProjectError(f"shot {entry.shot} comes in by a wipe whose pattern, {entry.transition.pattern}, is no "
-          "still; a pattern is one grey picture")
     self.requireScaleFits(entry, take, *fittedBox(self.shownSize(take), (timeline.width, timeline.height))[:2])
     if source is not None and source.kind == "still":
       if entry.stabilize is not None:
@@ -245,8 +245,7 @@ class ProjectContext:
     it was. A take that already could not (its clip was logged again from a shorter file, or is logged no more)
     stands in no edit's way, so the shot can be repaired: by another active take, by removing or slipping the
     take, by trimming the shot."""
-    def change(before):
-      after = Timeline.model_validate(operation(before.model_copy(deep=True)).model_dump(mode="json"))
+    def accept(before, after):
       touched = touchedShots(before, after)
       for shot in touched:
         for take in after.located(shot)[1].takes:
@@ -260,8 +259,7 @@ class ProjectContext:
           raise ProjectError(problem)
         if after.located(shot)[1].active == takeName != activeBefore[shot]:
           raise ProjectError(f"{problem}; a take that cannot fill its shot is not made the active one")
-      return after
-    return changeTimeline(self.folder, name, change)
+    return changeTimeline(self.folder, name, operation, accept)
 
   def frameOf(self, take, time):
     """The frame of what a take shows that is on screen at a time of it: of its source's video, or of the

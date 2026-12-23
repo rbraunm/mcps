@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import tempfile
@@ -6,7 +7,6 @@ from fractions import Fraction
 
 from syntheticMedia import makeClickTrack, newRoots, pixelAt, readPicture, tools
 from videoEdit import songMap, songPictures
-from videoEdit.exactTime import timeInName
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 
@@ -141,8 +141,8 @@ class SongStripTests(unittest.TestCase):
     tiny = Fraction("0." + "0" * 400 + "1")
     result = self.strip(start=tiny, end=Fraction(10))
     self.assertEqual((os.path.basename(result["file"]), os.path.isfile(result["file"]), result["rows"][0]["start"]),
-      (f"strip-{timeInName(tiny)}-10-1rowsw1000.png", True, "0." + "0" * 400 + "1"))
-    self.assertEqual(len(timeInName(tiny)), 20)
+      (f"strip-hash{hashlib.sha256(('0.' + '0' * 400 + '1').encode('ascii')).hexdigest()[:16]}-10-1rowsw1000.png", True,
+      "0." + "0" * 400 + "1"))
 
   def testTheSoundDrawnIsCheckedToBeTheSamplesOfTheStretch(self):
     with self.assertRaises(MediaError) as raised:

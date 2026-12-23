@@ -343,6 +343,23 @@ class WhereTests(LookTestCase):
     self.assertEqual(held(), {"blur": "0", "sharpen": "0", "glow": None, "grain": None, "vignette": None, "key": None})
     with self.assertRaisesRegex(ProjectError, r"the look blur takes \['amount'\], got \['radius'\]"):
       self.look(name, "blur", radius="3")
+
+  def testALookNamedAgainKeepsItsNumbersAndOffIsRefusedWhereThereIsNoneOfItsKind(self):
+    name = self.built()
+    self.look(name, "blur", amount="5")
+    self.edit(name, lambda cut: edits.setKeyframe(cut, 1, None, "blur", 3, Fraction(2), "linear", None))
+    keyed = loadTimeline(self.project, name).tracks[0].entries[0].look.model_dump(mode="json")["blur"]
+    self.look(name, "blur")
+    self.look(name, "lumaKey")
+    held = lambda: loadTimeline(self.project, name).tracks[0].entries[0].look.model_dump(mode="json")
+    self.assertEqual((held()["blur"], held()["key"]["kind"]), (keyed, "luma"))
+    for kind in ("sharpen", "glow", "chromaKey"):
+      with self.assertRaisesRegex(ProjectError, f"shot 1 has no {kind} to take off"):
+        self.look(name, kind, off=True)
+    self.assertEqual((held()["blur"], held()["key"]["kind"]), (keyed, "luma"))
+    self.look(name, "blur", off=True)
+    self.look(name, "lumaKey", off=True)
+    self.assertEqual((held()["blur"], held()["key"]), ("0", None))
     with self.assertRaisesRegex(ProjectError, "a look is one of"):
       self.look(name, "bloom")
 

@@ -341,7 +341,7 @@ def buildServer(environment):
   @server.tool()
   def trackMotion(projectFolder: str, source: str, motion: str | None = None, frame: int | None = None,
       point: list[str] | None = None, corners: list[list[str]] | None = None, size: int | None = None,
-      against: str = "start", errorLimit: str | None = None, leastConfidence: str | None = None,
+      against: str | None = None, errorLimit: str | None = None, leastConfidence: str | None = None,
       firstFrame: int | None = None, lastFrame: int | None = None, remove: bool = False, tiles: int = 8,
       tileWidth: int = 240) -> dict:
     """Follows a thing through a logged clip and keeps where it lies on each frame as a motion track of the source,
@@ -352,8 +352,8 @@ def buildServer(environment):
     side, odd, of the square about a point that is followed, 41 when left out; give the size of the thing or
     less, since a square that holds the thing and its background follows neither. From the start frame the clip
     is followed forwards to lastFrame and backwards to firstFrame, the clip's ends when left out. against: start
-    (each frame is matched against the start frame's own pixels: errors do not add up, and a thing that changes
-    its look is lost) or previous (each frame against the one before: a thing that changes is followed, and
+    (taken when left out: each frame is matched against the start frame's own pixels: errors do not add up, and a
+    thing that changes its look is lost) or previous (each frame against the one before: a thing that changes is followed, and
     errors add up). Every frame has an error in pixels (a point's: how far the match comes back from where it
     started when followed back; a plane's: how far its features lie from the homography fitted to them) and a
     confidence from 0 to 1 (a point's: how alike its square is to the start frame's; a plane's: the share of its
@@ -364,29 +364,37 @@ def buildServer(environment):
     short and a picture: frames spread over the track, each whole with the point or the plane's outline drawn on
     it, and under each the place close up, labelled with error and confidence; a frame on which the track was
     lost is the last tile, in red. With motion and no frame, the picture of the track as it is kept; with remove,
-    the track is taken off; with a source alone, its tracks in short."""
+    the track is taken off, and nothing else is taken; with a source alone, its tracks in short, and nothing else
+    is taken."""
     def followed(folder):
       project = context(folder)
+      measuring = [name for name, given in (("frame", frame), ("point", point), ("corners", corners), ("size", size),
+        ("against", against), ("errorLimit", errorLimit), ("leastConfidence", leastConfidence), ("firstFrame", firstFrame),
+        ("lastFrame", lastFrame)) if given is not None]
+      sourceMotion.requirePicture(tiles, tileWidth)
       if motion is None:
-        if frame is not None or remove:
-          raise ProjectError("name the motion track: motion")
+        if measuring or remove:
+          raise ProjectError("name the motion track: motion; a source alone tells its tracks and takes nothing else, "
+            f"got {[*measuring, *['remove'] * remove]}")
         return {"source": source, "motions": [sourceMotion.described(name, track)
           for name, track in sorted(sourceMotion.tracksOf(project, source).items())]}
       if remove:
+        if measuring:
+          raise ProjectError(f"remove takes the motion track off and goes with nothing else, got {measuring}")
         sourceMotion.removeMotion(project, source, motion)
         return {"source": source, "removed": motion}
-      sourceMotion.requirePicture(tiles, tileWidth)
       if frame is not None:
         if (point is None) == (corners is None) or (corners is not None and size is not None):
           raise ProjectError("a track starts from point, [x, y], with the size of the square about it, or from "
             "corners, four of [x, y], which take no size")
         sourceMotion.trackMotion(project, source, motion, "point" if corners is None else "plane", frame, numbers(point),
           None if corners is None else [numbers(corner) for corner in corners],
-          sourceMotion.usualSquare if size is None and corners is None else size, against, optionalTime(errorLimit),
+          sourceMotion.usualSquare if size is None and corners is None else size,
+          sourceMotion.againstChoices[0] if against is None else against, optionalTime(errorLimit),
           optionalTime(leastConfidence), firstFrame, lastFrame)
-      elif any(given is not None for given in (point, corners, size, errorLimit, leastConfidence, firstFrame, lastFrame)):
+      elif measuring:
         raise ProjectError("a track is measured from frame, the frame of the clip it starts on; without it the track "
-          "as it is kept is shown, and nothing else is taken")
+          f"as it is kept is shown, and nothing else is taken, got {measuring}")
       return {"source": source, **sourceMotion.described(motion, sourceMotion.trackNamed(project, source, motion)),
         "picture": sourceMotion.motionPicture(project, source, motion, tiles, tileWidth)}
     return inProject("trackMotion", projectFolder, followed)
@@ -582,9 +590,10 @@ def buildServer(environment):
     def inFolder(folder):
       project = context(folder)
       before, after = project.editTimeline(timeline, operation)
-      broken = project.brokenTakes(after, timelineEdits.touchedShots(before, after))
+      difference = timelineEdits.changesBetween(before, after)
+      broken = project.brokenTakes(after, timelineEdits.touchedShots(before, after, difference))
       return {"timeline": timeline, "frames": after.length, **({} if named is None else named(before)),
-        **timelineEdits.changesBetween(before, after), "brokenTakes": [{"shot": shot, "take": take,
+        **difference, "brokenTakes": [{"shot": shot, "take": take,
           "isActive": after.located(shot)[1].active == take, "problem": problem}
           for (shot, take), problem in broken.items()]}
     return inProject(toolName, projectFolder, inFolder)
@@ -1248,7 +1257,8 @@ def buildServer(environment):
     frame's bottom edge. Every
     line is laid out again in each output's frame, as setTitle says; outputs: {output: {x, y, width, scale}}, each
     a number as text, gives every line that layout of its own in an output, as setTitle with output does for one. A line that would lie wholly before frame 0, or that leaves no
-    frame before the next comes in, is left out and named under skippedLines. The titles are ordinary shots
+    frame before the next comes in, is left out and named under skippedLines; a line whose own times round to
+    less than a frame is given one frame. The titles are ordinary shots
     afterwards (setTitle, setKeyframe, moveShot, trimShot, removeShot), told here in short as placedLines (line,
     shot, firstFrame, frames) with replacedShots, the titles of an earlier call taken away; each knows the line it was placed for
     (lyricLine), which is how the next placeLyrics finds and replaces it. remove: true takes every title that
@@ -2248,7 +2258,10 @@ def buildServer(environment):
     and final quality (H.264 at x264's constant rate factor 16, preset medium, 4:2:0, AAC at 256 kilobits a
     second), as renders/<timeline>/cut.mp4 (cut.<first>-<last>.mp4 for a stretch); or, with output, as one of its
     named outputs (setOutput), at that output's size, framing, encoding and loudness, as
-    renders/<timeline>/outputs/<output>/cut.mp4. The result's encoding states what was used, with the colour tags.
+    renders/<timeline>/outputs/<output>/cut.mp4. The result's encoding states what was used, with the colour tags
+    and, where a loudness target holds, normalising: the gain that brought the whole cut's mix to it, whether the
+    true peak limit held the gain back, and the loudness and true peak that follow, or the note that the mix could
+    not be measured (too quiet or too short) and was left as it is.
     The pieces of each output are kept in the cache under their own keys, so rendering one output never renders
     another's again. Every source used, and the song, is
     first read whole and checked against the SHA-256 it was logged with, once per render, before any piece is
@@ -2287,7 +2300,9 @@ def buildServer(environment):
     whole timeline of the project, as the timelines stand now, is joined from, and what a stopped process left half
     made in the review, renders and cache folders. Pieces of earlier states of the cut and of stretches rendered
     alone go; they are rendered again when asked for. Refused while another call is making pictures or renders.
-    Returns the files and bytes removed and kept."""
+    Returns the files and bytes removed and kept, and under notNamed, per timeline, each reason a shot of it cannot
+    be rendered as it stands (a take that no longer fits, a colour table or a font file that is not there): such a
+    shot has no piece, so its pieces went with the others."""
     return inProject("pruneCache", projectFolder, lambda folder: cutReview.pruneCache(context(folder)))
 
   return server

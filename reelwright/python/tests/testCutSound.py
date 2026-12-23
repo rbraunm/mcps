@@ -333,6 +333,19 @@ class MeasureTests(SoundTestCase):
     heard = numpy.array(soundOf(rendered["file"]), dtype=numpy.float64) / 32768
     self.assertEqual((rendered["hasSound"], len(heard), round(float(numpy.abs(heard[48000:96000]).max()), 2)),
       (True, 144000, 0.32))
+    self.assertEqual(rendered["encoding"]["normalising"], found[-5])
+
+  def testASplitThroughASoundsFadeIsRefusedAndOneOutsideLeavesEachHalfItsOwnFade(self):
+    self.timeline()
+    self.place("A1", 0, 60, "sine")
+    self.edit(lambda cut: edits.setSound(cut, 1, None, None, None, 12, 20))
+    for frame in (8, 45):
+      with self.assertRaisesRegex(ProjectError, f"a split at frame {frame} would cut through a fade"):
+        self.edit(lambda cut: edits.splitShot(cut, 1, frame))
+    self.edit(lambda cut: edits.splitShot(cut, 1, 30))
+    cut = loadTimeline(self.project, self.name)
+    self.assertEqual([(entry.length, entry.sound.fadeIn, entry.sound.fadeOut) for entry in cut.soundTracks[0].entries],
+      [(30, 12, 0), (30, 0, 20)])
 
   def testThePictureOfTheMixHasARowForEveryTrackTheSongAndTheMix(self):
     songMap.setSong(tools, roots, holder.name, os.path.join(holder.name, "steady.wav"), True)

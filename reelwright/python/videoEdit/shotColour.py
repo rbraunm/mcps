@@ -109,10 +109,10 @@ def checkedCube(tools, roots, projectFolder, table):
   remedy = "set the file again (setColour with lut) or put the file back"
   if not os.path.isfile(path):
     raise ProjectError(f"the colour table {path} is not there; {remedy}")
-  sha256, _ = tools.cache.contentOf(path)
-  if sha256 != table.sha256:
-    raise ProjectError(f"{path} does not hold the colour table that was set: that had the SHA-256 {table.sha256}, and "
-      f"the file has {sha256}; {remedy}")
+  sha256, size = tools.cache.contentOf(path)
+  if (sha256, size) != (table.sha256, table.size):
+    raise ProjectError(f"{path} does not hold the colour table that was set: that had the SHA-256 {table.sha256} and "
+      f"{table.size} bytes, and the file has {sha256} and {size}; {remedy}")
   return path, readCube(path)
 
 

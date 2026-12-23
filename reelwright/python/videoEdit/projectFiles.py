@@ -172,6 +172,8 @@ def readModel(path, model):
     return model.model_validate_json(readText(path))
   except FileNotFoundError as error:
     raise ProjectError(f"{path} does not exist") from error
+  except UnicodeDecodeError as error:
+    raise ProjectError(f"{path} is not valid: it is not text in UTF-8 ({error})") from error
   except ValidationError as error:
     raise ProjectError(f"{path} is not valid: {problemsOf(error)}") from error
 
@@ -180,13 +182,16 @@ def writeModel(path, content):
   writeText(path, json.dumps(content.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n")
 
 
-def changeModel(projectFolder, path, model, change):
+def changeModel(projectFolder, path, model, change, accept=None):
   """One read-change-write of a project file under its lock. change is given the file's content (None when there is
-  no file) and returns the new content, which is checked whole and written whole. Returns (before, after); a change
+  no file) and returns the new content, which is checked whole and written whole; accept(before, after), where
+  given, sees the checked content before it is written and raises to refuse it. Returns (before, after); a change
   that raises leaves the file as it was."""
   with projectLock(projectFolder, path):
     before = readModel(path, model) if os.path.exists(path) else None
     after = model.model_validate(change(None if before is None else before.model_copy(deep=True)).model_dump(mode="json"))
+    if accept is not None:
+      accept(before, after)
     writeModel(path, after)
   return before, after
 
@@ -260,8 +265,13 @@ def removeHalfMade(projectFolder):
   """Removes every file of the derived folders that still carries the name it was being made under. The caller
   holds the derived lock alone, so no call is making one."""
   removed = []
+
+  def unread(error):
+    # A folder that is not there holds nothing half made; one that cannot be listed might.
+    if not isinstance(error, FileNotFoundError):
+      raise error
   for name in (reviewFolderName, rendersFolderName, cacheFolderName):
-    for folder, _, fileNames in os.walk(os.path.join(projectFolder, name)):
+    for folder, _, fileNames in os.walk(os.path.join(projectFolder, name), onerror=unread):
       for fileName in fileNames:
         if partialMark in fileName:
           path = os.path.join(folder, fileName)

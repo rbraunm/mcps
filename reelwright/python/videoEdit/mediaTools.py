@@ -130,13 +130,18 @@ class StallWatch:
     self.process = process
     self.limit = limit
     self.stalled = False
+    self.failure = None
     self.finished = threading.Event()
     self.thread = threading.Thread(target=self.watch, daemon=True)
 
   def __enter__(self):
     self.handle = kernel.OpenProcess(queryLimitedInformation, False, self.process.pid)
     if not self.handle:
-      raise ctypes.WinError(ctypes.get_last_error())
+      error = ctypes.WinError(ctypes.get_last_error())
+      # Nothing would watch the program or wait for it.
+      self.process.kill()
+      self.process.wait()
+      raise error
     self.thread.start()
     return self
 
@@ -155,15 +160,20 @@ class StallWatch:
       *((moment.dwHighDateTime, moment.dwLowDateTime) for moment in times[2:]))
 
   def watch(self):
-    seen, since = self.activity(), time.monotonic()
-    while not self.finished.wait(min(1, self.limit / 4)):
-      now = self.activity()
-      if now != seen:
-        seen, since = now, time.monotonic()
-      elif time.monotonic() - since >= self.limit:
-        self.stalled = True
-        self.process.kill()
-        return
+    try:
+      seen, since = self.activity(), time.monotonic()
+      while not self.finished.wait(min(1, self.limit / 4)):
+        now = self.activity()
+        if now != seen:
+          seen, since = now, time.monotonic()
+        elif time.monotonic() - since >= self.limit:
+          self.stalled = True
+          self.process.kill()
+          return
+    except OSError as error:
+      # A program nobody watches could hang for good: it is stopped, and the run fails with this reason.
+      self.failure = error
+      self.process.kill()
 
 
 class MediaTools:
@@ -204,6 +214,9 @@ class MediaTools:
   def requireSound(self, program, process, watch, report, reads):
     """Raises unless the run made progress to its end, exited 0 and reported no failure."""
     name = os.path.basename(program)
+    if watch.failure is not None:
+      raise MediaError(f"{name} was stopped: the watch for a stalled run could not read its activity "
+        f"({watch.failure})")
     if watch.stalled:
       raise MediaError(f"{name} was stopped: for {self.stallLimit} seconds it read nothing, wrote nothing and used "
         "no processor time, as when the drive or share its file is on stops answering")

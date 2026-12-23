@@ -71,7 +71,13 @@ class MediaCache:
     """What storeFrameTimes kept for a stream of a content, or None."""
     kept = self.run("SELECT frames FROM frameTimes WHERE sha256 = ? AND stream = ? AND measuredBy = ?",
       (sha256, stream, measuredBy))
-    return json.loads(zlib.decompress(kept[0][0])) if kept else None
+    if not kept:
+      return None
+    try:
+      return json.loads(zlib.decompress(kept[0][0]))
+    except (zlib.error, ValueError) as error:
+      raise MediaError(f"this machine's media cache {self.path} holds frame times that cannot be read ({error}); "
+        "delete the file, and everything in it is measured again") from error
 
   def storeFrameTimes(self, sha256, stream, measuredBy, frames):
     self.run("INSERT OR REPLACE INTO frameTimes VALUES (?, ?, ?, ?)",

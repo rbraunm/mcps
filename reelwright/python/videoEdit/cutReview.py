@@ -1007,14 +1007,20 @@ def renderCut(context, name, first, end, previewWidth, output=None):
     cutRender.requireBurnInFits(timeline, profile, pieces)
   target = renderFile(context.folder, name, isPreview, None if (first, end) == (0, timeline.length) else (first, end),
     output)
+  loudness, said = renderer.loudnessOf(output), lambda arguments: " ".join(part.lstrip("-") for part in arguments[1:])
   with makingDerived(context.folder):
     done = renderer.cut(pieces, profile, target)
+    normalised = {}
+    if done["hasSound"] and loudness is not None:
+      song = renderer.checkedSong(profile.readWhole)
+      normalised = {"normalising": renderer.measuredMix(None if song is None else song[1], profile.readWhole,
+        loudness)["normalising"]}
   encoding, pixelFormat = renderer.encodingOf(profile)
-  loudness, said = renderer.loudnessOf(output), lambda arguments: " ".join(part.lstrip("-") for part in arguments[1:])
   return {"file": target, **({} if stated is None else {"output": output}), "firstFrame": first, "lastFrame": end - 1,
     "frames": end - first, "encoding": {"picture": said(encoding), "pixelFormat": pixelFormat,
       "colour": " ".join(sourceColour.outputColour(*size)), **({"sound": said(renderer.soundEncoding(output)),
-      "loudness": None if loudness is None else loudness.model_dump(mode="json")} if done["hasSound"] else {})},
+      "loudness": None if loudness is None else loudness.model_dump(mode="json"), **normalised}
+      if done["hasSound"] else {})},
     "seconds": formatTime(timeline.timeOf(end - first)), "width": size[0], "height": size[1], "pieces": len(pieces),
     "piecesFromCache": len(pieces) - done["piecesRendered"], **done,
     "shots": list(dict.fromkeys(shot for piece in pieces for shot in piece.shots)),

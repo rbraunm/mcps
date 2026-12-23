@@ -1339,7 +1339,9 @@ opacity`, for the box, the shadow, the outline and the letters in that order:
     alpha' = alpha * (1 - a) + a        colour' = (colour * alpha * (1 - a) + own colour * a) / alpha'
 
 in double precision, rounded to the nearest level. A pixel the letters cover wholly is the letters' colour at
-alpha 255; an edge between letters and outline holds their mix and never the black of a canvas.
+alpha 255; an edge between letters and outline holds their mix and never the black of a canvas. An outline whose
+width is no whole pixel of the drawing (0, or under half a pixel) is none: its layer is left out, and a letter's edge
+holds the letters' colour alone.
 
 **Which characters.** `text` is 1 to 2000 characters in at most 40 lines parted by line feeds. Every character that
 has a picture is allowed and drawn: punctuation of every kind, accented and non-Latin letters. A tab, a carriage
@@ -1543,7 +1545,9 @@ by one gain**: the target less the measured loudness, or less than that where it
 `truePeak` (-1 unless given), in which case the result says so and what loudness follows. Nothing else is done:
 there is no limiter and no compressor, so the mix keeps its dynamics, and a mix that cannot reach its target under
 its peak limit ends quieter than the target. The measurement is kept in the cache with the sound. A stretch of the
-cut is rendered with the whole cut's gain.
+cut is rendered with the whole cut's gain. **Every render and preview tells what was done** under
+`encoding.normalising`: the gain, whether the peak limit held it back, and the loudness and true peak that follow;
+a mix too quiet or too short to be measured is left as it is, and the result says so there.
 
 **How it is made.** ffmpeg decodes each sound and brings it to the mix's rate; the samples are multiplied by their
 levels and added up here, in double precision; ffmpeg encodes the sum (AAC, 256 kbit/s) once, and the picture is
@@ -1667,7 +1671,8 @@ each. Its result gives the distance to each neighbour without and with the setti
 **A look is data** on a shot, on a track, and on an adjustment layer (`setLook`): a blur, a sharpening, a glow,
 film grain, a vignette, and a key that takes a colour or a brightness out of the picture. One call with the look's
 name alone sets numbers that make it look like itself on the timeline it is on (`setLook(shot, look="glow")`);
-whatever is named replaces those, and what a look already holds stays. A shot's looks change its own picture, a
+whatever is named replaces those, and what a look already holds stays (a blur's amount and its keyframes too);
+`off` takes a look off, and is refused where there is none of that kind to take. A shot's looks change its own picture, a
 track's change the picture of every shot on it after the shot's own, and an adjustment's change the frame as the
 layers below it built it, where its masks leave it and at its opacity: grain and a vignette over a whole stretch
 of a cut are one adjustment shot above it.
@@ -1910,7 +1915,8 @@ as `newShot`.
 | `animateFraming` | Replaces a shot's scale and position keyframes by those of a move from one framing to another; the shot's rotation must be 0 and its anchor not keyframed |
 
 `ripple` on `placeShot`, `trimShot` and `removeShot` is `track` (the shot's own track moves) or `all` (every track
-moves). The new shot of `placeShot` takes the next number before any shot the edit splits off.
+moves); it goes with an edit that moves later shots along (`placeShot` with `insert`, `removeShot` with `closeGap`,
+`trimShot` with `ripple`), and `all` is refused with any other, which would move nothing. The new shot of `placeShot` takes the next number before any shot the edit splits off.
 
 Two rules of moving that are meant as they are:
 
@@ -2229,8 +2235,10 @@ project, as the timelines stand, is joined from, in every kind the cache holds: 
 cut, of shots no timeline holds any more, of stretches rendered alone, of other compiler or ffmpeg versions. What a
 copy of a timeline still uses stays. It also removes what a stopped process left half made. It is refused while
 any call is making pictures or renders, which holds `locks/derived.lock`, so nothing a running render is about to
-join is ever removed. The whole `cache/` folder can also be deleted while no call is running; everything is
-rendered again when asked for.
+join is ever removed. A shot that cannot be rendered as it stands (a take that no longer fits, a colour table or a
+font file that is not there) has no piece, so its pieces go with the others; the result names each such reason,
+with its timeline, under `notNamed`. The whole `cache/` folder can also be deleted while no call is running;
+everything is rendered again when asked for.
 
 ## OpenTimelineIO
 
@@ -2437,21 +2445,24 @@ as a shot's mask and, where the optional segmentation part is installed, the mod
 `testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
 palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
 the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the
-server's tools through the protocol some nineteen thousand times, each time with one argument replaced by a number far
+server's tools through the protocol some nineteen thousand times (eight servers side by side, each in a copy of one project), each time with one argument replaced by a number far
 too large or too small, a text that is no time, no name or four hundred digits long, a list of the wrong length or
 the wrong things, a value of another kind, or nothing, and holds that every refusal says why; what a tool accepts
 of such values and writes into a timeline is then checked and rendered. A tool the server gains fails that test
 until it is given a call that works.
 
-The test files share nothing but the programs: each makes its own sources, projects and media cache in temporary
-folders, so they also run side by side, which takes a quarter of the time on a machine with cores to spare:
+**The whole suite in one command.** The test files share nothing but the programs: each makes its own sources,
+projects and media cache in temporary folders, so they run side by side, which is how the suite is run:
 
 ```powershell
-..\.venv\Scripts\python.exe tests\sideBySide.py 6
+..\.venv\Scripts\python.exe tests\sideBySide.py
 ```
 
-runs six files at a time, prints each file's time and result as it ends, keeps each file's output in a temporary
-folder it names, and exits with 1 when any file failed.
+runs every test file, eight at a time (a number after the script's name sets how many), the longest started
+first; prints each file's time and result as it ends, and last how many files passed, how many tests they ran and
+the time; keeps each file's output in a temporary folder it names, and exits with 1 when any file failed or ran no
+test. **One area alone** is its files' names after the number, `tests\sideBySide.py 4 testCutTitles.py
+testCutSound.py`, or the `unittest` line above with the file's name as its pattern.
 
 Registered for Claude Code at user scope:
 

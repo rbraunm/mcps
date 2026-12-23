@@ -83,12 +83,14 @@ def regionOf(timeline, size, region):
     raise ProjectError(f"a region lies within {largestOffset} pixels of the frame's corner and has a width and a "
       f"height above 0, got {[formatTime(number) for number in region]}")
   left, top, width, height = (float(number) for number in region)
+  if left < 0 or top < 0 or left + width > timeline.width or top + height > timeline.height:
+    raise ProjectError(f"the region {[formatTime(number) for number in region]} does not lie inside the frame, which "
+      f"is {timeline.width} by {timeline.height}")
   across, down = size[0] / timeline.width, size[1] / timeline.height
-  found = (max(0, round(left * across)), max(0, round(top * down)), min(size[0], round((left + width) * across)),
-    min(size[1], round((top + height) * down)))
+  found = (round(left * across), round(top * down), round((left + width) * across), round((top + height) * down))
   if found[0] >= found[2] or found[1] >= found[3]:
-    raise ProjectError(f"the region {[formatTime(number) for number in region]} holds no pixel of the frame, which is "
-      f"{timeline.width} by {timeline.height}")
+    raise ProjectError(f"the region {[formatTime(number) for number in region]} holds no pixel of the picture measured, "
+      f"which is {size[0]} by {size[1]} for the frame's {timeline.width} by {timeline.height}")
   return found
 
 

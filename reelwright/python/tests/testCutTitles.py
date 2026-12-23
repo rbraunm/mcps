@@ -116,6 +116,18 @@ class DrawingTests(TitleTestCase):
     self.assertEqual([tuple(int(level) for level in pixel) for pixel in picture[0]], [(255, 255, 255, 255),
       (0x10, 0x20, 0x30, 255), (*mixed, 255), (0x40, 0, 0, 64), (0, 0, 255, 128), (0, 0, 0, 0)])
 
+  def testAnOutlineOfNoWidthIsLeftOutSoALettersEdgeHoldsTheLettersColourAlone(self):
+    # Without an outline the plane drawn for it is the letters' own: a half-covered edge pixel.
+    planes = numpy.zeros((4, 1, 1), dtype=numpy.uint8)
+    planes[0, 0], planes[1, 0] = [128], [128]
+
+    class Colours:
+      colour, outlineColour, shadowColour, boxColour = "#FFFF00", "#000000", "#000000", "#000000"
+    numbers = lambda outline: (Fraction(40), Fraction(outline), Fraction(0), Fraction(0), Fraction(0), Fraction(0), Fraction(4),
+      Fraction(0))
+    edge = lambda outline, times=1: tuple(int(level) for level in shotTitles.composed(planes, Colours, numbers(outline), times)[0, 0])
+    self.assertEqual((edge(0), edge("0.2"), edge("0.2", 3)), ((255, 255, 0, 128), (255, 255, 0, 128), (170, 170, 0, 192)))
+
   def testNoCharacterOfATextIsSyntaxAndEachIsDrawn(self):
     # Eleven characters that are syntax somewhere: a percent sign with braces, a colon, quotes, a backslash, a
     # comma, a semicolon and brackets. The box is eleven characters wide.

@@ -212,6 +212,18 @@ class TableTests(ColourTestCase):
     with self.assertRaisesRegex(ProjectError, "does not hold the colour table that was set"):
       composite(self.context(), name)
 
+  def testATableOfAnotherSizeThanTheTimelineStatesStopsTheRender(self):
+    path, table = self.cube(["LUT_1D_SIZE 2", "0 0 0", "1 1 1"])
+    name = self.built()
+    self.coloured(name, table=table)
+    def stated(cut):
+      cut.located(1)[1].colour.lut.size += 1
+      return cut
+    changeTimeline(self.project, name, stated)
+    with self.assertRaisesRegex(ProjectError, f"that had the SHA-256 {table.sha256} and {table.size + 1} bytes, and the "
+        f"file has {table.sha256} and {table.size}"):
+      composite(self.context(), name)
+
   def testAFileThatIsNoTableIsRefusedWithTheLine(self):
     path, _ = self.cube(["LUT_3D_SIZE 2", "0 0 0", "one two three"])
     with self.assertRaisesRegex(ProjectError, "line 3 of .* is no line of a .cube file: 'one two three'"):
@@ -343,6 +355,9 @@ class MatchTests(ColourTestCase):
 
   def testAMatchNeedsTwoShotsWithPicturesAndAKnownMethod(self):
     name = self.built([("V1", 0, 4, "tones"), ("V1", 4, 4, "shifted")])
+    with self.assertRaisesRegex(ProjectError, r"the region \['40', '0', '32', '32'\] does not lie inside the frame, which is 64 by 64"):
+      colourReview.matchColour(self.context(), name, 2, 1, "mean", 2, None, None,
+        [Fraction(40), Fraction(0), Fraction(32), Fraction(32)], None)
     for arguments, problem in (((2, 2, "meanAndSpread", 2, None, None, None, None), "a shot is matched to another shot"),
         ((2, 1, "histogram", 2, None, None, None, None), "a match's method is mean, meanAndSpread, quantiles, tone or, to write nothing, measure"),
         ((2, 1, "quantiles", 0, None, None, None, None), "measured on 1 to 24 of its frames"),

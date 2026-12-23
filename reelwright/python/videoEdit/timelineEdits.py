@@ -29,9 +29,13 @@ rippleScopes = ("track", "all")
 layoutValues = ("x", "y", "width", "scale")
 
 
-def requireScope(ripple):
+def requireScope(ripple, moving=True):
+  """A ripple's scope is known, and is the usual one where the edit moves no other shot along."""
   if ripple not in rippleScopes:
     raise ProjectError(f"ripple is one of {list(rippleScopes)}, got {ripple!r}")
+  if not moving and ripple != rippleScopes[0]:
+    raise ProjectError(f"ripple says which tracks' later shots move along with an edit that moves them (an insert, a "
+      f"closed gap, a ripple trim); this edit moves no other shot, so it takes no ripple, got {ripple!r}")
 
 
 def moveHead(timeline, entry, frames):
@@ -84,9 +88,12 @@ def splitEntry(timeline, track, entry, frame):
   moveHead(timeline, later, frame - entry.start)
   entry.length = frame - entry.start
   if entry.sound is not None:
+    if entry.sound.fadeIn > entry.length or later.sound.fadeOut > later.length:
+      raise ProjectError(f"shot {entry.shot}'s sound fades in over its first {entry.sound.fadeIn} frames and out over "
+        f"its last {later.sound.fadeOut}; a split at frame {frame} would cut through a fade, which neither half "
+        "could hold whole: split outside the fades, or set them again first (setSound)")
     # The sound goes on across the cut: it fades in at the earlier half's start and out at the later half's end.
-    entry.sound.fadeIn, entry.sound.fadeOut = min(entry.sound.fadeIn, entry.length), 0
-    later.sound.fadeIn, later.sound.fadeOut = 0, min(later.sound.fadeOut, later.length)
+    entry.sound.fadeOut, later.sound.fadeIn = 0, 0
   for following in track.entries:
     if following.transition is not None and following.transition.fromShot == entry.shot:
       following.transition.fromShot = later.shot
@@ -157,7 +164,7 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
   """Puts a new shot on a track. place: the frames must be free. overwrite: what is there gives way. insert:
   everything from start on moves later by length, an entry across start being split there. The new shot takes the
   timeline's next number, before any shot the edit splits off."""
-  requireScope(ripple)
+  requireScope(ripple, mode == "insert")
   track = timeline.track(trackName)
   shot = newShot(timeline)
   if mode == "overwrite":
@@ -216,7 +223,7 @@ def freezeFrame(timeline, shot, frame, frames, ripple):
 
 
 def removeShot(timeline, shot, closeGap, ripple):
-  requireScope(ripple)
+  requireScope(ripple, closeGap)
   track, entry = timeline.located(shot)
   track.entries.remove(entry)
   for following in track.entries:
@@ -238,7 +245,7 @@ def neighbour(track, entry, side):
 def trimShot(timeline, shot, edge, frames, mode, ripple):
   """Moves one edge of a shot by frames. trim: nothing else moves. ripple: the shot's length changes and everything
   after it moves to match. roll: the touching neighbour's edge moves with it, so the cut moves and nothing else."""
-  requireScope(ripple)
+  requireScope(ripple, mode == "ripple")
   track, entry = timeline.located(shot)
   if edge not in ("start", "end") or mode not in ("trim", "ripple", "roll"):
     raise ProjectError(f"edge is 'start' or 'end' and mode is 'trim', 'ripple' or 'roll', got {edge!r} and {mode!r}")
@@ -722,13 +729,21 @@ def setLook(timeline, shot, trackName, kind, given, off):
     for name, value in fields.items():
       setattr(changed, name, value)
     return changed
+  def requireHeld(held):
+    if off and not held:
+      raise ProjectError(f"{'shot ' + str(shot) if shot is not None else 'track ' + trackName} has no {kind} to take off")
   if kind in ("blur", "sharpen"):
-    setattr(look, kind, Fraction(0) if off else given.get("amount", usual["amount"]))
+    held = getattr(look, kind)
+    requireHeld(any(keyframes.levelsOf(held)))
+    setattr(look, kind, Fraction(0) if off else given["amount"] if "amount" in given
+      else held if any(keyframes.levelsOf(held)) else usual["amount"])
   elif kind in lookModels:
     fields = {(lookAmounts[kind] if name == "amount" else name): value for name, value in given.items()}
+    requireHeld(getattr(look, kind) is not None)
     setattr(look, kind, None if off else part(lookModels[kind], getattr(look, kind), fields))
   else:
     held = look.key if look.key is not None and look.key.kind == usual["kind"] else None
+    requireHeld(held is not None)
     look.key = None if off else part(Key, held, given)
   return timeline
 
@@ -1153,10 +1168,11 @@ def describedMask(mask):
     **{name: keyframes.described(mask.value(name)) for name in mask.valueNames}}
 
 
-def touchedShots(before, after):
-  """The shots of after whose pictures an edit may have changed: those it added or changed, and when the song moved
-  against the timeline, every shot with a synced take."""
-  difference = changesBetween(before, after)
+def touchedShots(before, after, difference=None):
+  """The shots of after whose pictures an edit may have changed: those it added or changed (difference, where the
+  caller already has what changesBetween found), and when the song moved against the timeline, every shot with a
+  synced take."""
+  difference = changesBetween(before, after) if difference is None else difference
   touched = {found["shot"] for found in difference["added"] + difference["changed"]}
   # A transition shows frames of the shot it comes from beyond that shot's own, so the shot is touched with it.
   touched |= {entry.transition.fromShot for entry in after.allEntries if entry.shot in touched and entry.transition is not None}
@@ -1168,8 +1184,14 @@ def touchedShots(before, after):
 def changesBetween(before, after):
   """What an edit did, by shot number: shots added, removed, and changed with only the fields that differ; and the
   tracks and the song's start when the edit changed them."""
-  earlier = {entry.shot: described(track, entry) for track in before.allTracks for entry in track.entries}
-  later = {entry.shot: described(track, entry) for track in after.allTracks for entry in track.entries}
+  held = {entry.shot: (track, entry) for track in before.allTracks for entry in track.entries}
+  holds = {entry.shot: (track, entry) for track in after.allTracks for entry in track.entries}
+  # A shot that is the same on the same track is described the same: only the others are described, which is what
+  # keeps an edit of a timeline of hundreds of shots from costing by its length here.
+  same = {shot for shot in set(held) & set(holds) if held[shot][0].name == holds[shot][0].name
+    and held[shot][1] == holds[shot][1]}
+  earlier = {shot: described(*found) for shot, found in held.items() if shot not in same}
+  later = {shot: described(*found) for shot, found in holds.items() if shot not in same}
   changed = []
   for shot in sorted(set(earlier) & set(later)):
     fields = {field: {"before": earlier[shot].get(field), "after": later[shot].get(field)}

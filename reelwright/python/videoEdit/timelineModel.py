@@ -1322,14 +1322,14 @@ def copyTimeline(projectFolder, name, copyName):
   return newTimeline(projectFolder, copyName, loadTimeline(projectFolder, name))
 
 
-def changeTimeline(projectFolder, name, change):
+def changeTimeline(projectFolder, name, change, accept=None):
   """Applies change(timeline) -> timeline under the file's lock, so two servers editing one project take turns and
-  neither writes over an edit it has not read; returns (before, after). A change that raises leaves the file as it
-  was."""
+  neither writes over an edit it has not read; returns (before, after). A change that raises, or whose checked
+  result accept(before, after) refuses by raising, leaves the file as it was."""
   path = requireTimeline(projectFolder, name)
 
   def changed(timeline):
     if timeline is None:
       raise ProjectError(f"the timeline {name} was removed while it was being changed")
     return change(timeline)
-  return changeModel(projectFolder, path, Timeline, changed)
+  return changeModel(projectFolder, path, Timeline, changed, accept)

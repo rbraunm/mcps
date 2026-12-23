@@ -68,7 +68,7 @@ from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder,
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 15
+compilerVersion = 16
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -648,6 +648,7 @@ class CutRenderer:
     self.texts = {}
     self.cubes = {}
     self.titlesDrawn = {}
+    self.measuresFailed = 0
     self.mix = cutSound.Mix(context, timeline)
 
   def inner(self, entry):
@@ -722,7 +723,12 @@ class CutRenderer:
     if not facts.isStill and not facts.isAdjustment and facts.title is None and facts.fill is None:
       described.update(time=self.timeKey(entry, first, end))
     if entry.inBetweens != "none":
-      described.update(inBetweens=[generators[entry.inBetweens], generatorMargin, generatorSteps])
+      # The generator is handed the source frames by the shot's times and speeds over all it is shown on, so a
+      # piece's pictures follow from more than the times of its own frames.
+      reached = self.layers.span(entry)
+      described.update(inBetweens=[generators[entry.inBetweens], generatorMargin, generatorSteps],
+        generatedFrom={"place": first - reached[0], "times": self.timeKey(entry, reached[0], reached[1] + 1),
+          "speeds": [formatTime(keyframes.valueAt(entry.speed, frame - entry.start)) for frame in (reached[0], reached[1] - 1)]})
     if entry.stabilize is not None:
       described.update(stabilize=shotStabilizing.described(entry.stabilize))
     if self.layers.isTransformed(entry):
@@ -869,8 +875,10 @@ class CutRenderer:
     return label
 
   def pictureKey(self, piece, size):
-    """What decides the pixels of a piece's picture at a size, before it is encoded."""
+    """What decides the pixels of a piece's picture at a size, before it is encoded. The timeline's own frame is
+    part of it: at a smaller size, what is placed, masked and blurred in the frame's pixels follows from it."""
     return {"frames": piece.frames, "rate": formatTime(self.timeline.frameRate), "size": size,
+      "frame": [self.timeline.width, self.timeline.height],
       "layers": [self.changeKey(layer, piece.first, piece.end, size) if isinstance(layer, Change)
         else self.layerKey(layer, piece.first, piece.end, size) for layer in piece.layers]}
 
@@ -1599,7 +1607,7 @@ class CutRenderer:
     sound, soundFailed = self.soundFile(pieces[0].first, pieces[-1].end, song, profile.readWhole, profile.output) \
       if self.mix.hasSound else (None, False)
     done = lambda made, groups, joinedNow, failed: {"piecesRendered": made, "groups": groups, "groupsJoined": joinedNow,
-      "cacheFilesThatFailedTheirProof": failed + soundFailed, "hasSound": self.mix.hasSound}
+      "cacheFilesThatFailedTheirProof": failed + soundFailed + self.measuresFailed, "hasSound": self.mix.hasSound}
     if len(pieces) < smallestGroupedCut:
       rendered, made, failed = self.rendered(pieces, profile)
       self.joined(rendered, output, sound)
@@ -1669,7 +1677,8 @@ class CutRenderer:
       with open(partial, "w", encoding="utf-8") as measured:
         json.dump({"integratedLoudness": integrated, "truePeak": truePeak,
           "normalising": self.mix.normalising(integrated, truePeak, loudness)}, measured)
-    files, _, _ = kept(folder, [key], readWhole, lambda missing: {key: keep(folder, key, ".json", measure) for key in missing})
+    files, _, failed = kept(folder, [key], readWhole, lambda missing: {key: keep(folder, key, ".json", measure) for key in missing})
+    self.measuresFailed += len(failed)
     with open(files[key], encoding="utf-8") as measured:
       return json.load(measured)
 
@@ -1745,15 +1754,25 @@ class CutRenderer:
 
 
 def usedByTimelines(context):
-  """{folder of the cache: the keys of its files that a render of a whole timeline of the project, as the
-  timelines stand, is joined from}, for every folder the cache has; a folder's name says how its files were
-  made. A shot that cannot be rendered as it stands has no piece, and a cut that holds one no groups."""
+  """({folder of the cache: the keys of its files that a render of a whole timeline of the project, as the
+  timelines stand, is joined from}, for every folder the cache has; what could not be named). A folder's name says
+  how its files were made. A shot that cannot be rendered as it stands (a broken take, a colour table or a font
+  that is not there) has no piece, and a cut that holds one no groups: each such reason is told once, with its
+  timeline, so that a prune which takes their files says why."""
   folders = {}
   for kind in cacheKinds:
     holder = derivedFolder(context.folder, cacheFolderName, kind)
     folders[kind] = [(os.path.join(holder, name), Profile.ofFolder(name)) for name in sorted(os.listdir(holder))
       if os.path.isdir(os.path.join(holder, name))]
   used = {folder: set() for found in folders.values() for folder, _ in found}
+  notNamed = {}
+
+  @contextlib.contextmanager
+  def named(timeline):
+    try:
+      yield
+    except ProjectError as error:
+      notNamed.setdefault((timeline, str(error)), None)
   for name in timelineNames(context.folder):
     timeline = loadTimeline(context.folder, name)
     if timeline.length == 0:
@@ -1766,27 +1785,29 @@ def usedByTimelines(context):
         or isRenderWidth(timeline, profile.width, output))
       for folder, profile in folders["pieces"]:
         for piece in pieces if fits(profile) else ():
-          with contextlib.suppress(ProjectError):
+          with named(name):
             used[folder].add(renderer.pieceKey(piece, dataclasses.replace(profile, output=output)))
       for folder, profile in folders["groups"]:
         if fits(profile) and len(pieces) >= smallestGroupedCut:
-          with contextlib.suppress(ProjectError):
+          with named(name):
             used[folder].update(renderer.groupKeys(pieces, dataclasses.replace(profile, output=output))[1])
       for folder, _ in folders["sound"] if renderer.mix.hasSound else ():
-        with contextlib.suppress(ProjectError):
+        with named(name):
           used[folder].add(renderer.soundKey(0, timeline.length, output))
           if renderer.loudnessOf(output) is not None:
             used[folder].add(renderer.measuredKey(renderer.loudnessOf(output)))
-  return used
+  return used, [{"timeline": timeline, "problem": problem} for timeline, problem in notNamed]
 
 
 def pruneCache(context):
   """Removes from the project's render cache every file that no render of a whole timeline, as the timelines
-  stand, is joined from, and returns what went and what stayed. The caller holds the derived lock alone."""
+  stand, is joined from, and returns what went and what stayed, and under notNamed what of the timelines cannot
+  be rendered as it stands, whose files therefore went. The caller holds the derived lock alone."""
   kinds = {"removed": [0, 0], "kept": [0, 0]}
+  used, notNamed = usedByTimelines(context)
   # A file that lies beside the folders, as an older layout of the cache kept its pieces, is used by nothing.
   holders = {os.path.join(context.folder, cacheFolderName, kind): set() for kind in cacheKinds}
-  for folder, keys in {**usedByTimelines(context), **holders}.items():
+  for folder, keys in {**used, **holders}.items():
     for fileName in os.listdir(folder):
       path = os.path.join(folder, fileName)
       if os.path.isdir(path):
@@ -1799,4 +1820,5 @@ def pruneCache(context):
         os.remove(path)
     if folder not in holders and not os.listdir(folder):
       os.rmdir(folder)
-  return {f"{kind}{what}": count for kind, counts in kinds.items() for what, count in zip(("Files", "Bytes"), counts)}
+  return {**{f"{kind}{what}": count for kind, counts in kinds.items() for what, count in zip(("Files", "Bytes"), counts)},
+    "notNamed": notNamed}

@@ -667,12 +667,20 @@ class PruneTests(CutTestCase):
     self.assertEqual(({name: len(found) for name, found in cached(self.project).items()}, pruned),
       ({"seen-96-burned-draft": 10, "whole-full-plain-final": 13}, {"removedFiles": 4,
       "removedBytes": sum(before[path] for path in gone), "keptFiles": 23, "keptBytes": sum(after.values()),
-      "halfMadeFilesRemoved": 0}))
+      "notNamed": [], "halfMadeFilesRemoved": 0}))
     self.assertEqual((len(gone), set(after) <= set(before)), (4, True))
     # Nothing a render of either timeline needs went: the final renders take every piece from the cache, and the
     # previews make only what the slips changed, shot 4 for both and the two stretches of shot 1 for main.
     self.assertEqual([self.render(name=name)["piecesRendered"] for name in ("main", "other")], [0, 0])
     self.assertEqual([self.render(previewWidth=96, name=name)["piecesRendered"] for name in ("other", "main")], [1, 2])
+
+  def testPruningTellsWhyTheShotsItCouldNotNameHaveNoPieceAnyMore(self):
+    self.render(previewWidth=96)
+    # Shot 1, whose pieces are the cut's first and third, is slipped past its clip's end without a check.
+    edit(self.project, lambda cut: edits.slipShot(cut, 1, None, Fraction(10)))
+    pruned = cutReview.pruneCache(self.fresh())
+    self.assertEqual((pruned["removedFiles"], [found["timeline"] for found in pruned["notNamed"]],
+      [found["problem"][:34] for found in pruned["notNamed"]]), (2, ["main"], ["take a of shot 1 needs plain from "]))
 
   def testPruningRemovesWhatAStoppedProcessLeftHalfMadeAndFoldersItEmpties(self):
     self.render(previewWidth=96)

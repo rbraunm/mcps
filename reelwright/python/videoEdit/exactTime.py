@@ -1,5 +1,6 @@
 """Times are exact fractions of a second. In files and tool arguments a time is text: a decimal ("12.5") or a
 fraction ("1001/30000"), never a binary float."""
+import functools
 import hashlib
 import re
 from fractions import Fraction
@@ -16,15 +17,29 @@ class TimeError(ValueError):
   pass
 
 
-def parseTime(text):
-  if isinstance(text, Fraction):
-    return text
-  if not isinstance(text, str) or not timeText.match(text):
+# A timeline file holds tens of numbers a shot, most of them the same few ("0", "1"), and is read whole and checked
+# whole on every edit: the texts already parsed and the times already written out are kept.
+keptTimes = 65536
+
+
+@functools.lru_cache(maxsize=keptTimes)
+def parsedText(text):
+  if not timeText.match(text):
     raise TimeError(f"a time is text holding seconds as a decimal or a fraction, such as \"12.5\" or \"1001/30000\", "
       f"got {text!r}")
   return Fraction(text)
 
 
+def parseTime(text):
+  if isinstance(text, Fraction):
+    return text
+  if not isinstance(text, str):
+    raise TimeError(f"a time is text holding seconds as a decimal or a fraction, such as \"12.5\" or \"1001/30000\", "
+      f"got {text!r}")
+  return parsedText(text)
+
+
+@functools.lru_cache(maxsize=keptTimes)
 def formatTime(time):
   """The shortest exact text of a time: a decimal when one is exact, else a fraction."""
   denominator = time.denominator

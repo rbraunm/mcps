@@ -244,6 +244,18 @@ class CacheTests(TimeTestCase):
       found[what] = changed[0]
     self.assertEqual(len(set(found.values())), len(found))
 
+  def testAPieceOfGeneratedPicturesIsNamedByTheSpeedTheGeneratorReadsOnTheShotsLastFrame(self):
+    # The speed on a shot's last frame moves no frame's source time, and decides where the generator is handed the
+    # source frames after it.
+    placed = [("V1", 0, 10, "plain", "0", "1/2")]
+    ending = lambda speed: lambda cut: [edits.setInBetweens(cut, 1, "blend"), keyed((0, "1/2", "hold"), (9, speed, "hold"))(cut, 1)][-1]
+    half, quarter = (self.built(placed, suffix=suffix, change=ending(speed)) for suffix, speed in (("half", "1/2"),
+      ("quarter", "1/4")))
+    times = lambda name: self.context().sourceTimes(loadTimeline(self.project, name),
+      loadTimeline(self.project, name).located(1)[1], loadTimeline(self.project, name).located(1)[1].activeTake, 0, 10)
+    self.assertEqual(times(half), times(quarter))
+    self.assertNotEqual(self.keys(half), self.keys(quarter))
+
   def testTheSameTimesWrittenAnotherWayAndAMovedShotAreTheSamePiece(self):
     placed = [("V1", 0, 12, "plain", "1", "1/2")]
     key, = self.keys(self.built(placed))
