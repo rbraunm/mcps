@@ -15,7 +15,7 @@ from layerCut import build, keyed
 from syntheticMedia import (layerSources, makeClickTrack, makeSoundVideo, noise, roots, soundOf, standardSources, tools,
   writeWave)
 from testServer import ServerTestCase
-from videoEdit import projectFiles, songMap, sourceLibrary, sourceSync
+from videoEdit import projectFiles, songMap, sourceLibrary, sourceSync, textStyles
 from videoEdit import timelineEdits as edits
 from videoEdit.timelineModel import changeTimeline
 
@@ -93,6 +93,7 @@ def setUpModule():
   edit(project, lambda cut: edits.setOutput(cut, "square", None, None, 108, 108, {}, None, None))
   edit(project, lambda cut: edits.setReframe(cut, 3, "square", [Fraction(96), Fraction(54)], None))
   edit(project, lambda cut: edits.addTrack(edits.addTrack(cut, "T1"), "A1", "sound"))
+  textStyles.setStyle(project, "spare", {"colour": "#FFFFFF"})
   edit(project, lambda cut: edits.placeTitle(cut, "T1", 70, 10, edits.titleWith(cut, "A title", None,
     {"size": Fraction(16)}), 2, 2))
   edit(project, lambda cut: edits.placeShot(cut, "A1", 0, 20, edits.newTake("a", "sung", Fraction(0), False), Fraction(1),
@@ -159,15 +160,20 @@ def calls(project, spare):
       "heldFrame": 102,
       "firstFrame": 101, "lastFrame": 105, "centreAtEnd": ["80", "50"], "mirrored": True, "shape": "rectangle", "feather": "3", "rotation": "5", "track": "V2", "timeline": "main"},
       {"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"]}],
-    "setTitle": [{"track": "T1", "start": 82, "length": 6, "text": "It's a line", "font": "Consolas", "bold": True,
+    "setTextStyle": [{"textStyle": "captions", "font": "Consolas", "bold": True, "italic": True, "colour": "#FFEE00",
+      "outline": "0.05", "outlineColour": "#000000", "shadowX": "0.05", "shadowY": "0.05", "shadowBlur": "0.1",
+      "shadowOpacity": "0.5", "shadowColour": "#101010", "boxPadding": "0.2", "boxOpacity": "0.5", "boxColour": "#202020"},
+      {"fontFile": media("consola.ttf")}, {"textStyle": "spare", "remove": True}],
+    "setTitle": [{"track": "T1", "start": 82, "length": 6, "text": "It's a line", "textStyle": "spare", "font": "Consolas", "bold": True,
       "italic": True, "size": "12", "colour": "#FFEE00", "outline": "1", "outlineColour": "#000000", "shadowX": "1",
       "shadowY": "1", "shadowBlur": "1", "shadowOpacity": "0.5", "shadowColour": "#101010", "boxPadding": "2",
       "boxOpacity": "0.5", "boxColour": "#202020", "x": "96", "y": "54", "width": "150", "align": "left",
       "verticalAlign": "top", "fadeIn": 1, "fadeOut": 1, "timeline": "main"},
       {"shot": 6, "text": "other", "fontFile": media("consola.ttf")}, {"track": "T1", "atSongTime": "5", "length": 4, "text": "x"},
-      {"shot": 6, "output": "square", "x": "54", "y": "54", "width": "100", "scale": "0.8"}],
+      {"shot": 6, "output": "square", "x": "54", "y": "54", "width": "100", "scale": "0.8"},
+      {"shot": 6, "follow": ["colour", "outline"]}],
     "placeLyrics": [{"track": "T1", "style": {"font": "Consolas", "size": "10"}, "firstLine": 1, "lastLine": 1, "lead": 1,
-      "hold": 1, "fadeIn": 1, "fadeOut": 1, "outputs": {"square": {"y": "90", "scale": "0.9"}}, "timeline": "main"}],
+      "hold": 1, "fadeIn": 1, "fadeOut": 1, "outputs": {"square": {"y": "90", "scale": "0.9"}}, "textStyle": "spare", "timeline": "main"}],
     "setSound": [{"shot": 4, "on": True, "gain": "-3", "fadeIn": 2, "fadeOut": 2, "timeline": "main"},
       {"track": "A1", "gain": "-6"}],
     "setMix": [{"songGain": "-3", "duckUnder": ["A1"], "duckBy": "9", "duckFall": 2, "duckRise": 3, "loudness": "-16",
@@ -287,7 +293,7 @@ class ToolSurfaceTests(ServerTestCase):
   def asMade(self):
     """Puts the files a tool may have written back as the template has them; the media, which is only read, and
     what was rendered stay."""
-    for name in ("timelines", "sources", "song.json", "reelwright.json"):
+    for name in ("timelines", "sources", "song.json", "reelwright.json", "textStyles.json"):
       made, kept = os.path.join(template.name, name), os.path.join(self.project, name)
       if os.path.isdir(made):
         shutil.rmtree(kept, ignore_errors=True)

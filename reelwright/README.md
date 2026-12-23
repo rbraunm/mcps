@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -57,7 +57,8 @@ project's own folder, never a pile of trimmed clips:
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
 | `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its look, of its masks and of its title, its sound's gain, its reframes), of a track (opacity, colour numbers, the numbers of its look, gain) or of the timeline (the song's gain, each output's framing): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
-| `setTitle` | Places a title, a shot whose picture is text, or changes one: text, font, size, colours, outline, shadow, box, place, alignment, the width its lines break at, fades; or gives it a layout of its own in one output |
+| `setTextStyle` | Sets a text style of the project, the look its titles and lyric lines share: font, colours, outline, shadow and box, the lengths as shares of the text's size; `project` is the one every text takes unless it names another |
+| `setTitle` | Places a title, a shot whose picture is text, or changes one: text, its text style, size, place, alignment, the width its lines break at, fades, and whatever of the look it states itself over its style; or gives it a layout of its own in one output |
 | `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed, with a layout of their own per output where wanted, and tells them in short |
 | `setSound` | A shot's sound: turns a picture shot's own sound on or off, sets a gain in decibels and fades; or a track's gain |
 | `setMix` | What the mix does with the song and its own level: the song's gain, the song ducking under the shots of chosen tracks, a loudness target |
@@ -112,8 +113,9 @@ project's own folder, never a pile of trimmed clips:
 
 | Path | Holds |
 |---|---|
-| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 4}` |
+| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 5}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
+| `textStyles.json` | The project's text styles by name, once one was set: each a font, colours, and outline, shadow and box as shares of a text's size |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats`, `bars`, `note` and `confirmed`, or null while the beats are not mapped), `sections` and `lyrics` |
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks, what its mix does and its outputs |
 | `review/` | Pictures made for review |
@@ -143,7 +145,7 @@ would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### The format of a project's files
 
-**A project has one format number**, in its marker: `{"format": 4}`. It speaks for every file of the project. A
+**A project has one format number**, in its marker: `{"format": 5}`. It speaks for every file of the project. A
 project's files are read together (a render reads the timeline, the sources it names and the song) and by one
 version of this code, so they change shape together; one number is checked at the door of every tool, and git
 shows the marker change in the same commit as the files it speaks for. A number in each file would allow a
@@ -1071,14 +1073,44 @@ nothing is drawn, so a title hides nothing below it.
 
 ```json
 {"name": "a", "source": null, "timeline": null, "synced": false, "sourceIn": "0", "rejected": false, "note": "",
-  "title": {"text": "SEIZE\nthe Eye of the World",
-    "font": {"family": "Georgia", "bold": false, "italic": false, "file": null},
-    "size": "120", "colour": "#FFFFFF", "outline": "7.5", "outlineColour": "#000000",
-    "shadowX": "5", "shadowY": "5", "shadowBlur": "7.5", "shadowOpacity": "0.6", "shadowColour": "#000000",
-    "boxPadding": "30", "boxOpacity": "0", "boxColour": "#000000",
+  "title": {"text": "SEIZE\nthe Eye of the World", "style": "project",
+    "font": null, "size": "120", "colour": null, "outline": null, "outlineColour": null,
+    "shadowX": null, "shadowY": null, "shadowBlur": null, "shadowOpacity": null, "shadowColour": null,
+    "boxPadding": null, "boxOpacity": "0.4", "boxColour": null,
     "x": "960", "y": "540", "width": "1728", "align": "centre", "verticalAlign": "middle",
     "layouts": [{"output": "vertical", "x": null, "y": "700", "width": null, "scale": "0.8"}], "lyricLine": null}}
 ```
+
+**One look for a project's text.** How text looks is said once, as a **text style** of the project
+(`textStyles.json`, `setTextStyle`): a font, the letters' colour, an outline, a shadow and a box. Every title names
+a style (`style`), and whatever it holds null for is its style's: the title above takes everything from the style
+`project` but its box's opacity, which it states itself. So a title and the lyric lines share one look without
+anything being copied, one `setTextStyle` call restyles every text that follows the style, in every timeline and
+every output, and a title's own value (`setTitle` with `colour`, `font` and so on) stands over the style for that
+title alone until `follow` hands it back.
+
+**A style's lengths are shares of the text's size**, so one style serves a large title and a small caption:
+`outline`, `shadowX`, `shadowY`, `shadowBlur` and `boxPadding` of a style are multiplied by the title's `size`, on
+every frame where the size is keyframed, and become the pixels the sections below speak of. Colours, opacities and
+the font are the style's as they are. A title's own `outline` and so on are pixels.
+
+```json
+{"styles": {"project": {"font": {"family": "Georgia", "bold": true, "italic": false, "file": null},
+  "colour": "#F2ECDD", "outline": "1/16", "outlineColour": "#000000", "shadowX": "1/24", "shadowY": "1/24",
+  "shadowBlur": "1/16", "shadowOpacity": "0.6", "shadowColour": "#000000",
+  "boxPadding": "0.25", "boxOpacity": "0", "boxColour": "#000000"}}}
+```
+
+**The style `project` always exists**, and is the one new titles and `placeLyrics` take. Until it is set it is
+this, chosen to read on dark and on bright pictures and to look like a decision: **Franklin Gothic Medium in a
+warm white (`#F5F0E6`), a thin outline that is nearly black (a twenty-fourth of the size, `#14110F`), and a soft
+black shadow straight below the letters** (an eighteenth of the size down, blurred by a ninth, at 0.7), without a
+box. `setTextStyle` with another name makes a further style, which starts as the project's own is; `remove` takes
+one off once no title names it, and for `project` puts the built-in look back. A style is set only as it can be
+drawn: its font must be one this machine has, with a glyph for every character of the titles that take it. A
+title that names a style the project lacks cannot be placed, and one whose style was taken out of the file by
+hand is named by `checkTimeline` and stops a render. A style holds no place and no size: where a text stands and
+how large it is belong to the title, and `placeLyrics` gives all the lines theirs in one call.
 
 **How text is drawn.** The glyphs come from ffmpeg's `drawtext` (FreeType with HarfBuzz); nothing else draws a
 letter. `drawtext` was chosen over libass for two reasons. **Nothing in a text is syntax**: the text reaches
@@ -1178,9 +1210,10 @@ which capital letters fill about seven tenths, so a size of 108 on a frame 1080 
 of the frame's height. `outline` is the outline's width, `shadowX`, `shadowY` the shadow's offset and `shadowBlur`
 the standard deviation of its blur, all in those pixels.
 
-**Keyframes.** `size`, `outline`, `shadowX`, `shadowY`, `shadowBlur`, `shadowOpacity`, `boxPadding` and
-`boxOpacity` are keyframed values (`setKeyframe` with `title.size` and so on), counted from the shot's first
-frame. **Each is rounded to a whole pixel of the drawing, a half upwards**, as `drawtext` takes them, so a size
+**Keyframes.** `size`, and `outline`, `shadowX`, `shadowY`, `shadowBlur`, `shadowOpacity`, `boxPadding` and
+`boxOpacity` where the title states them itself, are keyframed values (`setKeyframe` with `title.size` and so on),
+counted from the shot's first frame; one that the title leaves to its style is refused there with the reason,
+since it follows the size already. **Each is rounded to a whole pixel of the drawing, a half upwards**, as `drawtext` takes them, so a size
 that is keyframed grows in steps of a pixel; a title that grows or moves evenly does so by its shot's `scale` and
 `position`, which place it to a 256th of a pixel like any picture, and it comes in and goes out by the shot's
 opacity. A title whose own numbers change is drawn anew for every frame on which they differ (about 0.2 to 0.4 s
@@ -1192,9 +1225,8 @@ by ffmpeg's scaler averaging areas. So a draft shows every line where the final 
 up by its shot is drawn from letters of that size, not enlarged from small ones.
 
 `setTitle` places a title (with `track`, `start` or `atSongTime`, and `length`) or changes one (with `shot`; what
-is left out stays). Left to itself a new title is white Arial a twelfth of the frame's height in size, in the
-middle of the frame, with a black outline of a sixteenth of the size and a soft black shadow, has no box, and
-breaks its lines at nine tenths of the frame's width.
+is left out stays). Left to itself a new title takes the style `project`, is a twelfth of the frame's height in
+size, stands in the middle of the frame, and breaks its lines at nine tenths of the frame's width.
 `fadeIn` and `fadeOut` write keyframes of the shot's opacity: on frame j of a fade of n frames the opacity is
 (j + 1) / (n + 1), so the shot's first and last frame already show the title.
 
@@ -1202,9 +1234,10 @@ breaks its lines at nine tenths of the frame's width.
 line's first frame is the frame that starts nearest its start in the song, through the timeline's `songStart`, and
 its last the frame before the one that starts nearest its end. `lead` and `hold` show a line earlier and longer, up
 to where the next one comes in; `fadeIn` and `fadeOut` (3 frames each unless given) fade each; `style` holds any
-of `setTitle`'s names for the look, and `outputs` a layout of their own per output for all the lines. Left to
-itself a caption is bold Arial an eighteenth of the frame's height in size, centred, its lines broken at nine
-tenths of the frame's width, its last line's bottom a tenth of the frame's height above the bottom edge. Each title records its
+of `setTitle`'s names that every line then states itself, `textStyle` the style they take (`project` unless
+named, the titles' own), and `outputs` a layout of their own per output for all the lines. Left to itself a
+caption is an eighteenth of the frame's height in size, centred, its lines broken at nine tenths of the frame's
+width, its last line's bottom a tenth of the frame's height above the bottom edge. Each title records its
 line as `lyricLine`, which is how the next `placeLyrics` on that track finds the titles to replace; titles placed
 any other way stay, and the placed ones are ordinary shots to move, trim, restyle or remove. A line that would lie
 wholly before frame 0 is left out and named. The result tells the titles in short, as `placedLines` (line, shot,

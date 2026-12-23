@@ -182,7 +182,7 @@ def titlesOf(context, timeline, entries):
     title = entry.title
     found = {"shot": entry.shot, "text": title.text, **({} if title.lyricLine is None else {"lyricLine": title.lyricLine})}
     try:
-      shotTitles.requireGlyphs(context.titleFont(title.font)[0], title)
+      shotTitles.requireGlyphs(context.titleFont(context.styledTitle(title).font)[0], title)
       found.update(measured(context.laidOutTitle(timeline, title), title.text, (timeline.width, timeline.height)))
       if timeline.outputs:
         found["outputs"] = [{"output": output.name, **measured(context.laidOutTitle(timeline, title, output), title.text,

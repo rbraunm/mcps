@@ -13,7 +13,7 @@ import numpy
 from layerCut import composite, composites, keyed, plain, timelineOf
 from syntheticMedia import layerProject, makeClickTrack, roots, tools
 from testServer import ServerTestCase
-from videoEdit import cutReview, shotTitles, songMap, timelineChecks
+from videoEdit import cutReview, keyframes, shotTitles, songMap, textStyles, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.cutRender import CutRenderer, Profile
 from videoEdit.projectContext import ProjectContext
@@ -22,7 +22,7 @@ from videoEdit.timelineModel import TitleFont, changeTimeline, createTimeline, l
 
 frame = (192, 108)
 consolas = TitleFont(family="Consolas", bold=False, italic=False, file=None)
-boxed = {"size": Fraction(40), "outline": Fraction(0), "shadowOpacity": Fraction(0), "boxOpacity": Fraction(1),
+boxed = {"size": Fraction(40), "colour": "#FFFFFF", "outline": Fraction(0), "shadowOpacity": Fraction(0), "boxOpacity": Fraction(1),
   "boxPadding": Fraction(4), "boxColour": "#204060", "align": "left", "verticalAlign": "top"}
 
 
@@ -281,6 +281,87 @@ class LayoutTests(TitleTestCase):
        "outputs": [{"output": "tall", "lines": ["aa", "bb"], "ink": [11, 11, 51, 95], "reachesFrameEdge": False}]}])
 
 
+class StyleTests(TitleTestCase):
+  """Titles that leave their look to a text style of the project. Each test has a project of its own, since the
+  styles are the project's."""
+  def setUp(self):
+    self.own, _ = layerProject(roots, blue="blue.png")
+
+  def tearDown(self):
+    self.own.cleanup()
+
+  project = property(lambda self: self.own.name)
+  red = {"font": consolas, "colour": "#FF0000", "outline": Fraction(0), "shadowOpacity": Fraction(0),
+    "boxOpacity": Fraction(1), "boxPadding": Fraction(1, 10), "boxColour": "#204060"}
+
+  def placed(self, name, start=0, **given):
+    self.context().editTimeline(name, lambda cut: edits.placeTitle(cut, "T1", start, 4, edits.titleWith(cut, "MM", None,
+      {"size": Fraction(40), "x": Fraction(20), "y": Fraction(6), "align": "left", "verticalAlign": "top", **given}), 0, 0))
+
+  def colours(self, name, first=0):
+    """(the box of a title's frame, the colour of the box's corner, the level of red and of green of a pixel the
+    letters cover wholly)."""
+    levels = composite(self.context(), name, first, first + 1)[0]
+    box = boxOf(levels)
+    whole = levels[:, levels[0] == 255][:, 0]
+    return box, tuple(int(level) for level in levels[:, box[1], box[0]]), (int(whole[0]), int(whole[1]))
+
+  def testAProjectThatSetNoStyleHasTheStyleProjectAsItIsChosen(self):
+    self.assertEqual({name: textStyles.described(style) for name, style in textStyles.loadStyles(self.project).items()},
+      {"project": {"font": {"family": "Franklin Gothic Medium", "bold": False, "italic": False}, "colour": "#F5F0E6",
+        "outlineColour": "#14110F", "shadowColour": "#000000", "boxColour": "#000000", "outline": "1/24", "shadowX": "0",
+        "shadowY": "1/18", "shadowBlur": "1/9", "boxPadding": "0.25", "shadowOpacity": "0.7", "boxOpacity": "0"}})
+    self.assertEqual(os.path.exists(textStyles.stylesPath(self.project)), False)
+
+  def testATitleLooksAsItsStyleSaysAndAChangeOfTheStyleChangesItWithoutAnEdit(self):
+    # A box's padding of a tenth of the size 40 is 4 pixels: two characters of Consolas, 44 by 47, in 52 by 55.
+    name = self.timeline()
+    textStyles.setStyle(self.project, "project", self.red)
+    self.placed(name)
+    written = loadTimeline(self.project, name).entries[0].title
+    self.assertEqual(([getattr(written, field) for field in textStyles.styleFields], written.style, written.ownValues),
+      ([None] * 12, "project", ("size",)))
+    self.assertEqual(self.colours(name), ((16, 2, 68, 57), (0x20, 0x40, 0x60), (255, 0)))
+    textStyles.setStyle(self.project, "project", {"colour": "#FFFF00", "boxPadding": Fraction(1, 5)})
+    self.assertEqual(self.colours(name), ((12, 0, 72, 61), (0x20, 0x40, 0x60), (255, 255)))
+
+  def testWhatATitleStatesItselfStandsOverItsStyleUntilItFollowsAgain(self):
+    name = self.timeline()
+    textStyles.setStyle(self.project, "project", self.red)
+    textStyles.setStyle(self.project, "other", {"boxColour": "#000080", "boxPadding": Fraction(0)})
+    self.placed(name, colour="#FFFF00", boxPadding=Fraction(0))
+    self.placed(name, start=4, style="other")
+    self.assertEqual((self.colours(name), self.colours(name, 4)), (((20, 6, 64, 53), (0x20, 0x40, 0x60), (255, 255)),
+      ((20, 6, 64, 53), (0, 0, 0x80), (255, 0))))
+    self.context().editTimeline(name, lambda cut: edits.changeTitle(cut, 1, None, None, {}, None, None, ("colour", "boxPadding")))
+    self.assertEqual(self.colours(name), ((16, 2, 68, 57), (0x20, 0x40, 0x60), (255, 0)))
+    self.assertEqual(self.refusal(lambda: self.context().editTimeline(name, lambda cut: edits.changeTitle(cut, 1, None, None,
+      {"colour": "#FFFFFF"}, None, None, ("colour", "weight")))), "follow names what a title leaves to its text style again, "
+      f"of {list(textStyles.styleFields)}, and none that the same call states; got ['colour', 'weight']")
+
+  def testAStylesLengthsAreSharesOfTheTitlesSizeOnEveryFrame(self):
+    name = self.timeline()
+    textStyles.setStyle(self.project, "project", {**self.red, "outline": Fraction(1, 8), "shadowY": Fraction(1, 4)})
+    self.placed(name)
+    keyed(self.project, name, "title.size", [(0, "40", "linear"), (2, "80", "easeIn")], shot=1)
+    styled = self.context().styledTitle(loadTimeline(self.project, name).entries[0].title)
+    self.assertEqual((keyframes.described(styled.outline), keyframes.described(styled.shadowY)),
+      ([{"frame": 0, "value": "5", "interpolation": "linear"}, {"frame": 2, "value": "10", "interpolation": "easeIn"}],
+       [{"frame": 0, "value": "10", "interpolation": "linear"}, {"frame": 2, "value": "20", "interpolation": "easeIn"}]))
+    self.assertEqual(self.refusal(lambda: keyed(self.project, name, "title.outline", [(0, "2", "linear")], shot=1)),
+      "shot 1's title leaves its outline to its text style, project, where it is a share of the title's size; setTitle "
+      "with outline gives the title a number of its own, which can then be keyframed")
+
+  def testATitleThatNamesAStyleTheProjectLacksIsRefusedAndAStyleInUseStays(self):
+    name = self.timeline()
+    self.assertEqual(self.refusal(lambda: self.placed(name, style="captions")), "the title 'MM' names the text style "
+      "captions, which the project does not have; it has ['project'], and setTextStyle makes one")
+    textStyles.setStyle(self.project, "captions", {"font": consolas})
+    self.placed(name, style="captions")
+    self.assertEqual(self.refusal(lambda: textStyles.removeStyle(self.project, "captions")), "the text style captions "
+      f"is still the style of shot 1 of the timeline {name}; give its titles another (setTitle with textStyle) first")
+
+
 class TitleToolTests(ServerTestCase):
   def setUp(self):
     super().setUp()
@@ -326,8 +407,8 @@ class TitleToolTests(ServerTestCase):
       {"line": 4, "shot": 7, "firstFrame": 82, "frames": 50}], [2, 3, 4], [1]))
     titles = {found["shot"]: found["title"] for found in listed["shots"]}
     self.assertEqual((sorted(titles), titles[1]["text"], "lyricLine" in titles[1], titles[7]["text"], titles[7]["lyricLine"],
-      titles[7]["font"], titles[7]["size"], titles[7]["y"], titles[7]["verticalAlign"]), ([1, 5, 6, 7], "A TITLE", False,
-      "caf\u00e9: \"two\"\nlines", 4, {"family": "Arial", "bold": True, "italic": False}, "6", "97.2", "bottom"))
+      (titles[7]["style"], "font" in titles[7]), titles[7]["size"], titles[7]["y"], titles[7]["verticalAlign"]),
+      ([1, 5, 6, 7], "A TITLE", False, "caf\u00e9: \"two\"\nlines", 4, ("project", False), "6", "97.2", "bottom"))
     self.assertEqual(([tile["where"] for tile in strip["tiles"]], [found["frame"] for found in strip["title"]],
       os.path.isfile(strip["file"])), (["before", "inside", "inside", "inside", "after"], [10, 27, 45], True))
     self.assertEqual((wrong, unknown[:80], unknown[-16:]), ("Error executing tool placeLyrics: value: Value error, a "
@@ -346,9 +427,10 @@ class TitleToolTests(ServerTestCase):
       await call("setSongLyrics", lyrics=[{"start": "1", "end": "2", "text": "aa bb cc"}])
       await call("setOutput", output="tall", width=108, height=192)
       placed = await call("setTitle", track="words", start=0, length=6, text="aa bb cc dd", font="Consolas", size="20",
-        width="55")
+        width="55", outline="0", shadowOpacity="0")
       laid = await call("setTitle", shot=1, output="tall", y="100", scale="0.5")
-      lines = await call("placeLyrics", track="words", style={"font": "Consolas", "bold": False, "size": "20", "width": "0"},
+      lines = await call("placeLyrics", track="words", style={"font": "Consolas", "size": "20", "width": "0", "outline": "0",
+        "shadowOpacity": "0"},
         outputs={"tall": {"width": "50", "scale": "0.5"}})
       strip = await call("titleStrip", shot=1, frames=2, tileWidth=64, output="tall")
       checked = await call("checkTimeline", only=["titles"])
@@ -363,18 +445,64 @@ class TitleToolTests(ServerTestCase):
     # In the output a title's width is the same share of the frame's width: 30.9 for 55. At half the output's
     # scale the size is 17 7/9, drawn at 18, and a character 9.9 wide: no two words fit 30.9, and two fit the 50
     # that the lyric line's own layout states. With no width in the timeline's frame that line stays whole there.
+    # The titles have neither outline nor shadow, so ink is where the letters lie: about the middle of the frame
+    # across (96, and 54 in the output), as wide as their lines.
     self.assertEqual([{name: found[name] for name in ("shot", "ink", "outputs") if name in found} | {"lines": found.get("lines")}
       for found in checked["titles"]], [
-      {"shot": 1, "lines": ["aa bb", "cc dd"], "ink": [64, 27, 129, 76], "outputs": [{"output": "tall",
-        "lines": ["aa", "bb", "cc", "dd"], "ink": [41, 59, 69, 141], "reachesFrameEdge": False}]},
-      {"shot": 2, "lines": None, "ink": [48, 70, 145, 96], "outputs": [{"output": "tall", "lines": ["aa bb", "cc"],
-        "ink": [26, 128, 84, 172], "reachesFrameEdge": False}]}])
+      {"shot": 1, "lines": ["aa bb", "cc dd"], "ink": [69, 32, 122, 69], "outputs": [{"output": "tall",
+        "lines": ["aa", "bb", "cc", "dd"], "ink": [44, 63, 63, 135], "reachesFrameEdge": False}]},
+      {"shot": 2, "lines": None, "ink": [53, 75, 139, 89], "outputs": [{"output": "tall", "lines": ["aa bb", "cc"],
+        "ink": [30, 132, 78, 166], "reachesFrameEdge": False}]}])
     self.assertEqual((strip["output"], strip["text"], strip["title"][0]["ink"], strip["tileWidth"], os.path.isfile(strip["file"])),
-      ("tall", chr(10).join(["aa", "bb", "cc", "dd"]), [40, 58, 69, 141], 64, True))
+      ("tall", chr(10).join(["aa", "bb", "cc", "dd"]), [43, 62, 64, 136], 64, True))
     self.assertEqual((mixed, unknown), ("Error executing tool setTitle: with output a title's layout in that output is "
       "set: it goes with shot and with x, y, width and scale, in pixels of the output's frame, and with nothing else; "
       "got ['text']", "Error executing tool placeLyrics: the timeline has no output named 'wide'; it has ['tall'], and "
       "setOutput makes one"))
+
+
+  def testOneCallSetsTheStyleThatTitlesAndLyricLinesShare(self):
+    async def work(session):
+      async def call(tool, **arguments):
+        result = await session.call_tool(tool, {"projectFolder": self.project, **arguments})
+        if result.is_error:
+          return result.content[0].text
+        return result.structured_content["result"] if result.structured_content else json.loads(result.content[0].text)
+      await call("createTimeline", frameRate="24", width=192, height=108)
+      await call("addTrack", name="words")
+      await call("setSongLyrics", lyrics=[{"start": "1", "end": "2", "text": "a line"}])
+      first = await call("setTextStyle")
+      await call("setTitle", track="words", start=0, length=6, text="A TITLE", size="20")
+      await call("placeLyrics", track="words")
+      lacking = await call("setTextStyle", font="No Such Sans")
+      styled = await call("setTextStyle", font="Consolas", bold=True, colour="#FFEE00", outline="0.1", shadowOpacity="0")
+      listed = await call("listShots")
+      own = await call("setTitle", shot=1, italic=True, colour="#FFFFFF")
+      back = await call("setTitle", shot=1, follow=["font", "colour"])
+      second = await call("setTextStyle", textStyle="captions", boxOpacity="0.5")
+      used = await call("setTitle", shot=2, textStyle="captions")
+      kept = await call("setTextStyle", textStyle="captions", remove=True)
+      reset = await call("setTextStyle", remove=True)
+      return first, lacking, styled, listed, own, back, second, used, kept, reset
+    first, lacking, styled, listed, own, back, second, used, kept, reset = self.withServer(work)
+    usual = textStyles.described(textStyles.usual())
+    changed = {**usual, "font": {"family": "Consolas", "bold": True, "italic": False}, "colour": "#FFEE00", "outline": "0.1",
+      "shadowOpacity": "0"}
+    self.assertEqual((first, lacking[:88], styled), ({"textStyle": "project", "style": usual, "styles": {"project": usual},
+      "usedBy": {}}, "Error executing tool setTextStyle: this machine has no font family named 'No Such Sans';",
+      {"textStyle": "project", "style": changed, "styles": {"project": changed}, "usedBy": {"main": 2}}))
+    # Neither title states anything of its look: both are the style's.
+    self.assertEqual([{name: found["title"].get(name) for name in ("style", "font", "colour", "outline", "size")}
+      for found in listed["shots"]], [{"style": "project", "font": None, "colour": None, "outline": None, "size": "20"},
+      {"style": "project", "font": None, "colour": None, "outline": None, "size": "6"}])
+    self.assertEqual((own["changed"][0]["title"]["after"]["font"], own["changed"][0]["title"]["after"]["colour"],
+      "font" in back["changed"][0]["title"]["after"], "colour" in back["changed"][0]["title"]["after"]),
+      ({"family": "Consolas", "bold": True, "italic": True}, "#FFFFFF", False, False))
+    self.assertEqual((second["style"], sorted(second["styles"]), used["changed"][0]["title"]["after"]["style"], kept,
+      reset["styles"], sorted(reset)), ({**changed, "boxOpacity": "0.5"}, ["captions", "project"], "captions",
+      "Error executing tool setTextStyle: the text style captions is still the style of shot 2 of the timeline main; "
+      "give its titles another (setTitle with textStyle) first",
+      {"project": usual, "captions": {**changed, "boxOpacity": "0.5"}}, ["style", "styles", "textStyle", "usedBy"]))
 
 
 if __name__ == "__main__":

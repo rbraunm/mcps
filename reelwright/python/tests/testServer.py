@@ -124,7 +124,7 @@ class ServerProcessTests(ServerTestCase):
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
         "removeTrack", "renderCut", "reverseShot", "setActiveTake", "setBlendMode", "setColour", "setInBetweens", "setKeyframe", "setLook", "setMask",
         "setMediaRoot", "setMix", "setOutput", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
-        "setSourceSync", "setTitle", "setTransition", "shakeShot", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
+        "setSourceSync", "setTextStyle", "setTitle", "setTransition", "shakeShot", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
         "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "titleStrip", "trackSongRange", "transitionStrip",
         "trimShot"])
       self.assertEqual(found.structured_content, {"result": [{"name": "run", "kind": "video",
@@ -296,7 +296,7 @@ class ServerProcessTests(ServerTestCase):
       self.assertEqual((json.loads(created.content[0].text), listed.structured_content),
         ({"projectFolder": folder, "marker": "reelwright.json"}, {"result": []}))
       with open(os.path.join(folder, "reelwright.json"), encoding="utf-8") as marker:
-        self.assertEqual(json.load(marker), {"format": 4})
+        self.assertEqual(json.load(marker), {"format": 5})
       self.assertEqual((again.is_error, again.content[0].text), (True, "Error executing tool createProject: "
         f"{folder} is already a reelwright project"))
 

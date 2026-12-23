@@ -18,6 +18,7 @@ from videoEdit.blendModes import normal
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
+from videoEdit.textStyles import styleFields
 from videoEdit.timelineModel import (Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Reframe, Sound,
   Take, Title, TitleFont, TitleLayout, Track, Transition, Vignette, colourValues, curveNames, framingValues, identityTransform,
   largestOffset, lookParts, maskShapes,
@@ -889,28 +890,30 @@ def fadeKeyframes(length, fadeIn, fadeOut):
   return [Keyframe(frame=frame, value=level, interpolation="linear", bezier=None) for frame, level in sorted(levels.items())]
 
 
-def titleWith(timeline, text, font, given, held=None, lyricLine=None):
-  """A title from what a tool was given: its text, its font, and given, {field: value} for the fields stated.
-  What is not stated stays as the title held has it; without one, a title stands in the middle of the frame in
-  white Arial a twelfth of the frame's height in size, with a black outline of a sixteenth of that size and a
-  soft black shadow, has no box, and breaks its lines at nine tenths of the frame's width. A width of 0 is no
+def titleWith(timeline, text, font, given, held=None, lyricLine=None, follow=()):
+  """A title from what a tool was given: its text, its font, and given, {field: value} for the fields stated,
+  the name of its text style (style) among them. What is not stated stays as the title held has it, and what
+  follow names goes back to the style. Without a title held, a title takes the project's own text style and leaves
+  its font, its colours, its outline, its shadow and its box to it; it stands in the middle of the frame, a twelfth
+  of the frame's height in size, and breaks its lines at nine tenths of the frame's width. A width of 0 is no
   width: the lines stay as they are written."""
   given = {name: None if name == "width" and value == 0 else value for name, value in given.items()}
+  unknown = [name for name in follow if name not in styleFields]
+  if unknown or any(name in given or (name == "font" and font is not None) for name in follow):
+    raise ProjectError(f"follow names what a title leaves to its text style again, of {list(styleFields)}, and none "
+      f"that the same call states; got {list(follow)[:20]}")
   if held is not None:
     changed = held.model_copy(deep=True)
-    for name, value in {**given, **({} if text is None else {"text": text}), **({} if font is None else {"font": font})}.items():
+    for name, value in {**given, **({} if text is None else {"text": text}), **({} if font is None else {"font": font}),
+        **{name: None for name in follow}}.items():
       setattr(changed, name, value)
     return changed
   if text is None:
     raise ProjectError("a new title needs its text")
-  size = given.get("size", Fraction(timeline.height, 12))
-  stated = {"size": size, "colour": "#FFFFFF", "outline": size / 16, "outlineColour": "#000000", "shadowX": size / 24,
-    "shadowY": size / 24, "shadowBlur": size / 16, "shadowOpacity": Fraction(3, 5), "shadowColour": "#000000",
-    "boxPadding": size / 4, "boxOpacity": Fraction(0), "boxColour": "#000000", "x": Fraction(timeline.width, 2),
-    "y": Fraction(timeline.height, 2), "width": Fraction(timeline.width * 9, 10), "align": "centre",
-    "verticalAlign": "middle", **given}
-  return Title(text=text, font=TitleFont(family="Arial", bold=False, italic=False, file=None) if font is None else font,
-    lyricLine=lyricLine, layouts=[], **stated)
+  stated = {"style": "project", "size": Fraction(timeline.height, 12), **{name: None for name in styleFields[1:]},
+    "x": Fraction(timeline.width, 2), "y": Fraction(timeline.height, 2), "width": Fraction(timeline.width * 9, 10),
+    "align": "centre", "verticalAlign": "middle", **given}
+  return Title(text=text, font=font, lyricLine=lyricLine, layouts=[], **stated)
 
 
 def titleLayouts(timeline, layouts):
@@ -948,13 +951,14 @@ def placeTitle(timeline, trackName, start, length, title, fadeIn, fadeOut):
   return timeline
 
 
-def changeTitle(timeline, shot, text, font, given, fadeIn, fadeOut):
+def changeTitle(timeline, shot, text, font, given, fadeIn, fadeOut, follow=()):
   """Changes the title a shot shows: what is given replaces what it had, a keyframed number among it becoming the
-  one number given. With fadeIn or fadeOut the shot's opacity is written anew for both."""
+  one number given, and what follow names is left to the title's text style again. With fadeIn or fadeOut the
+  shot's opacity is written anew for both."""
   _, entry = timeline.located(shot)
   if entry.title is None:
     raise ProjectError(f"shot {shot} shows no title; setTitle with a track, a first frame and a length places one")
-  entry.activeTake.title = titleWith(timeline, text, font, given, entry.title)
+  entry.activeTake.title = titleWith(timeline, text, font, given, entry.title, follow=follow)
   if fadeIn is not None or fadeOut is not None:
     entry.opacity = fadeKeyframes(entry.length, fadeIn or 0, fadeOut or 0)
   return timeline
@@ -987,13 +991,15 @@ def placeLyrics(timeline, trackName, lines, titled, lead, hold, fadeIn, fadeOut,
 
 
 def describedTitle(title):
-  """A title for a result: its text, its font, where it stands, its colours, and each of its keyframed values as
-  its number or its keyframes."""
+  """A title for a result: its text, its text style, what it states of its look itself (its font, its colours,
+  each of its keyframed values as its number or its keyframes; what it leaves to the style is left out), and
+  where it stands."""
   font = title.font
-  return {"text": title.text, "font": {"family": font.family, "bold": font.bold, "italic": font.italic}
-    if font.file is None else {"file": font.file.model_dump(mode="json")},
-    **{name: keyframes.described(getattr(title, name)) for name in titleValues},
-    **{name: getattr(title, name) for name in titleColours}, "x": formatTime(title.x), "y": formatTime(title.y),
+  return {"text": title.text, "style": title.style, **({} if font is None else {"font": {"family": font.family,
+    "bold": font.bold, "italic": font.italic} if font.file is None else {"file": font.file.model_dump(mode="json")}}),
+    **{name: keyframes.described(getattr(title, name)) for name in title.ownValues},
+    **{name: getattr(title, name) for name in titleColours if getattr(title, name) is not None},
+    "x": formatTime(title.x), "y": formatTime(title.y),
     "width": None if title.width is None else formatTime(title.width),
     "align": title.align, "verticalAlign": title.verticalAlign,
     **({"layouts": [{"output": layout.output, **{name: formatTime(getattr(layout, name)) for name in layoutValues

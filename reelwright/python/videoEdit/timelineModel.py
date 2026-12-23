@@ -211,21 +211,24 @@ class Title(StrictModel):
   #RRGGBB, the levels of red, green and blue as layers are laid on one another. width is the widest a line may be,
   in pixels of the timeline's frame: a line that is wider is broken between words (shotTitles.py), and null leaves
   every line as it is written. layouts holds what the title has of its own in single outputs. lyricLine is the
-  number, from 1, of the song's lyric line a title was placed for by placeLyrics, and null for any other."""
+  number, from 1, of the song's lyric line a title was placed for by placeLyrics, and null for any other. style
+  names a text style of the project (textStyles.py): the font, the colours, the outline, the shadow and the box
+  are the style's wherever the title holds null for them, and its own where it states them."""
   text: str
-  font: TitleFont
+  style: str
+  font: TitleFont | None
   size: Animated
-  colour: str
-  outline: Animated
-  outlineColour: str
-  shadowX: Animated
-  shadowY: Animated
-  shadowBlur: Animated
-  shadowOpacity: Animated
-  shadowColour: str
-  boxPadding: Animated
-  boxOpacity: Animated
-  boxColour: str
+  colour: str | None
+  outline: Animated | None
+  outlineColour: str | None
+  shadowX: Animated | None
+  shadowY: Animated | None
+  shadowBlur: Animated | None
+  shadowOpacity: Animated | None
+  shadowColour: str | None
+  boxPadding: Animated | None
+  boxOpacity: Animated | None
+  boxColour: str | None
   x: ExactRatio
   y: ExactRatio
   width: ExactRatio | None
@@ -237,6 +240,11 @@ class Title(StrictModel):
   @property
   def lines(self):
     return self.text.split("\n")
+
+  @property
+  def ownValues(self):
+    """The names of the keyframed values the title states itself; the others are its style's."""
+    return tuple(name for name in titleValues if getattr(self, name) is not None)
 
   def layout(self, output):
     """The title's layout of its own for an output, by the output's name, or None."""
@@ -252,10 +260,14 @@ class Title(StrictModel):
         "line feeds, with at least one character that is not a space and none that has no picture (a tab, a carriage "
         f"return, another control or format character); got {len(self.text)} characters in {len(lines)} lines"
         + (f", among them {unprinted[:8]}" if unprinted else ""))
+    if not isPlainName(self.style):
+      raise ValueError(f"a title's style is a text style of the project by its name, which is {plainNameRule}, got "
+        f"{self.style[:120]!r}")
     for name, (lowest, highest) in titleRanges.items():
-      requireLevels(f"a title's {name}", getattr(self, name), lowest, highest, f"from {lowest} to {highest}")
+      if getattr(self, name) is not None:
+        requireLevels(f"a title's {name}", getattr(self, name), lowest, highest, f"from {lowest} to {highest}")
     for name in titleColours:
-      if not colourText.match(getattr(self, name)):
+      if getattr(self, name) is not None and not colourText.match(getattr(self, name)):
         raise ValueError(f"a title's {name} is #RRGGBB, got {getattr(self, name)[:20]!r}")
     if self.align not in titleAligns or self.verticalAlign not in titleVerticalAligns:
       raise ValueError(f"a title's align is one of {list(titleAligns)} and its verticalAlign one of "
@@ -853,7 +865,8 @@ class Entry(StrictModel):
     """The names of the shot's keyframed values: its own, and those of its masks, as mask1.feather."""
     return (*shotValues, *colourValues, *self.look.valueNames, *(f"mask{number}.{name}"
       for number, mask in enumerate(self.masks, 1) for name in mask.valueNames),
-      *(f"title.{name}" for name in titleValues if self.title is not None), *(("gain",) if self.sound is not None else ()),
+      *(f"title.{name}" for name in (self.title.ownValues if self.title is not None else ())),
+      *(("gain",) if self.sound is not None else ()),
       *(f"reframe.{reframe.output}.{name}" for reframe in self.reframes for name in framingValues))
 
   def reframe(self, output):
@@ -876,6 +889,10 @@ class Entry(StrictModel):
         self.reframe(name[len("reframe."):].rsplit(".", 1)[0]) is not None):
       return self.reframe(name[len("reframe."):].rsplit(".", 1)[0]), name.rsplit(".", 1)[1]
     if self.title is not None and isinstance(name, str) and name.startswith("title.") and name[6:] in titleValues:
+      if name[6:] not in self.title.ownValues:
+        raise ProjectError(f"shot {self.shot}'s title leaves its {name[6:]} to its text style, {self.title.style}, "
+          f"where it is a share of the title's size; setTitle with {name[6:]} gives the title a number of its own, "
+          "which can then be keyframed")
       return self.title, name[6:]
     found = maskValue.match(name) if isinstance(name, str) else None
     if found is None or not 1 <= int(found.group(1)) <= len(self.masks):

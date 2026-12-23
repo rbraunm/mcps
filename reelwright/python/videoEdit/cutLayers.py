@@ -542,7 +542,8 @@ class Layers:
 
   def titleMoves(self, entry, first, end):
     """Whether the own numbers of the title a shot shows change over the timeline's frames first to end - 1."""
-    return entry.title is not None and shotTitles.changes(entry.title, first - entry.start, end - entry.start)
+    title = self.facts(entry).title
+    return title is not None and shotTitles.changes(title, first - entry.start, end - entry.start)
 
   def masksMove(self, entry, first, end):
     """Whether a shot's drawn masks change over the timeline's frames first to end - 1."""

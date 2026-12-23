@@ -2,7 +2,7 @@
 clips and song it has read so far."""
 import os
 
-from videoEdit import cutSound, keyframes, shotTime, shotTitles, songMap, sourceLibrary
+from videoEdit import cutSound, keyframes, shotTime, shotTitles, songMap, sourceLibrary, textStyles
 from videoEdit.cutLayers import fittedBox, largestPictureSide, rounded
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
@@ -26,6 +26,7 @@ class ProjectContext:
     self.timelines = {}
     self.verified = {}
     self.fonts = {}
+    self.styles = None
     self.songRead = False
 
   def timeline(self, name):
@@ -74,11 +75,21 @@ class ProjectContext:
       self.fonts[key] = shotTitles.resolvedFont(self.tools, self.roots, self.folder, font)
     return self.fonts[key]
 
+  def styledTitle(self, title):
+    """A title with what it leaves to its text style stated (textStyles.styled); the project's styles are read
+    once a call."""
+    if self.styles is None:
+      self.styles = textStyles.loadStyles(self.folder)
+    if title.style not in self.styles:
+      raise ProjectError(f"the title {title.text[:40]!r} names the text style {title.style}, which the project does "
+        f"not have; it has {sorted(self.styles)}, and setTextStyle makes one")
+    return textStyles.styled(title, self.styles[title.style])
+
   def laidOutTitle(self, timeline, title, output=None):
-    """A title as it is drawn in the timeline's own frame, or in the frame of one of the timeline's outputs
-    (shotTitles.laidOut)."""
-    frame = (timeline.width, timeline.height)
-    return shotTitles.laidOut(title, self.titleFont(title.font)[0], frame,
+    """A title as it is drawn in the timeline's own frame, or in the frame of one of the timeline's outputs: with
+    its style's look (textStyles.styled) and laid out in that frame (shotTitles.laidOut)."""
+    frame, styled = (timeline.width, timeline.height), self.styledTitle(title)
+    return shotTitles.laidOut(styled, self.titleFont(styled.font)[0], frame,
       frame if output is None else (output.width, output.height), None if output is None else output.name)
 
   def song(self):
@@ -114,7 +125,7 @@ class ProjectContext:
     if take.isAdjustment:
       return take.sourceIn
     if take.isTitle:
-      shotTitles.requireGlyphs(self.titleFont(take.title.font)[0], take.title)
+      shotTitles.requireGlyphs(self.titleFont(self.styledTitle(take.title).font)[0], take.title)
       self.requireScaleFits(entry, take, timeline.width, timeline.height)
       return take.sourceIn
     if take.timeline is not None:

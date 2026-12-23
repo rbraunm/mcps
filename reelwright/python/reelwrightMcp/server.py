@@ -8,7 +8,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
 from videoEdit import (colourReview, cutOutputs, cutReview, lookReview, shotColour, shotTitles, songMap, songPictures,
-  sourceAnalysis, sourceFrames, sourceLibrary, sourceSync, timelineChecks, timelineEdits, timelineModel)
+  sourceAnalysis, sourceFrames, sourceLibrary, sourceSync, textStyles, timelineChecks, timelineEdits, timelineModel)
 from videoEdit import projectFiles
 from videoEdit.dailyLog import configureLogging
 from videoEdit.exactTime import TimeError, formatTime, parseTime
@@ -108,6 +108,8 @@ instructions = (
   "with bars or filled and cropped, with a keyframed centre and zoom for the whole output and, as a shot's reframe, "
   "for single shots, and its own encoding and loudness; renderCut and previewCut take an output's name, and "
   "outputPicture shows a frame of every output beside the timeline's with each window drawn on it. "
+  "setTextStyle sets, once for the project, how its text looks (font, colours, outline, shadow, box): every "
+  "title and lyric line takes the style named project unless it names another or states something itself. "
   "setTitle places a title, a shot whose picture is text drawn in a font of this "
   "machine or a font file, with outline, shadow and box, at a point of the frame, and is a layer like any other "
   "(opacity, transform, masks, transitions, keyframes of title.size and its other numbers); every character of "
@@ -772,9 +774,18 @@ def buildServer(environment):
   titleWords = (*timelineModel.titleColours, "align", "verticalAlign")
   fontWords = ("font", "fontFile", "bold", "italic")
 
+  def styleNamed(folder, name):
+    """A text style of the project by its name."""
+    styles = textStyles.loadStyles(folder)
+    if name not in styles:
+      raise ProjectError(f"the project has no text style named {name!r:.120}; it has {sorted(styles)}, and "
+        "setTextStyle makes one")
+    return styles[name]
+
   def titleFont(folder, held, font, fontFile, bold, italic):
     """The font a title tool was given, or None where it names none: a family with its bold and italic, a font
-    file known by what it holds now, or the held title's family with another bold or italic."""
+    file known by what it holds now, or the family of the font held, a title's own or its style's, with another
+    bold or italic."""
     if font is not None and fontFile is not None:
       raise ProjectError("a title's font is a family by name (font) or a font file by its path (fontFile), not both")
     if fontFile is not None:
@@ -788,10 +799,10 @@ def buildServer(environment):
         file=timelineModel.FontFile(file=roots.referenceFor(folder, fontFile), sha256=sha256, size=size))
     if font is None and bold is None and italic is None:
       return None
-    family = font if font is not None else "Arial" if held is None else held.font.family
+    family = font if font is not None else held.family
     if family is None:
-      raise ProjectError("the title's font is a font file, which is one face; name a family (font) for bold or italic")
-    was = held.font if held is not None and held.font.file is None else None
+      raise ProjectError("the font so far is a font file, which is one face; name a family (font) for bold or italic")
+    was = held if held.file is None else None
     return timelineModel.TitleFont(family=family, file=None, bold=(was.bold if was else False) if bold is None else bold,
       italic=(was.italic if was else False) if italic is None else italic)
 
@@ -822,15 +833,78 @@ def buildServer(environment):
       [fields.get(name) for name in fontWords])
 
   @server.tool()
+  def setTextStyle(projectFolder: str, textStyle: str = "project", font: str | None = None, fontFile: str | None = None,
+      bold: bool | None = None, italic: bool | None = None, colour: str | None = None, outline: str | None = None,
+      outlineColour: str | None = None, shadowX: str | None = None, shadowY: str | None = None,
+      shadowBlur: str | None = None, shadowOpacity: str | None = None, shadowColour: str | None = None,
+      boxPadding: str | None = None, boxOpacity: str | None = None, boxColour: str | None = None,
+      remove: bool = False) -> dict:
+    """Sets a text style of the project: how its text looks, said once (textStyles.json). Every title and lyric
+    line names a style, project unless it names another, and takes from it whatever it does not state itself:
+    its font, its colours, its outline, its shadow and its box. So one call restyles all the text that follows a
+    style, in every timeline and every output, and no title has to be touched; a title's own number or colour
+    (setTitle) stands over the style for that title alone. textStyle: the style's name; project is the one new
+    titles and placeLyrics take, and it always exists. What is left out stays as the style has it; a new style
+    starts as the project's own is. font: a family of this machine's fonts by name, with bold and italic choosing
+    among its faces, or fontFile: the full path of a font file, as setTitle takes them. colour, outlineColour,
+    shadowColour, boxColour: #RRGGBB. The lengths are shares of the size of the text that takes them, so one
+    style serves a large title and a small caption alike: outline (the outline's width; 0 to 0.5, 0 for none),
+    shadowX and shadowY (how far right and down the shadow lies; -2 to 2), shadowBlur (how soft it is, the
+    standard deviation of its blur; 0 to 2), boxPadding (how far a box behind the lines reaches beyond them; 0
+    to 4). shadowOpacity and boxOpacity: 0 to 1 (0: none). Until it is set, project is Franklin Gothic Medium
+    in a warm white (#F5F0E6) with a thin outline that is nearly black (a twenty-fourth of the size, #14110F) and
+    a soft black shadow straight below the letters (an eighteenth of the size down, blurred by a ninth, at 0.7),
+    without a box. remove: takes a style off, which no title may name any more; for project it puts the style
+    back as it is when nothing was set. With nothing but textStyle the styles are told as they are and nothing is
+    written. Returns the style, every style of the project by name, and usedBy: how many titles of each timeline
+    name the style. titleStrip and outputPicture show the result."""
+    def styled(folder):
+      given = {name: said for name, said in (("colour", colour), ("outlineColour", outlineColour),
+        ("shadowColour", shadowColour), ("boxColour", boxColour)) if said is not None}
+      given.update({name: parseTime(said) for name, said in (("outline", outline), ("shadowX", shadowX),
+        ("shadowY", shadowY), ("shadowBlur", shadowBlur), ("shadowOpacity", shadowOpacity), ("boxPadding", boxPadding),
+        ("boxOpacity", boxOpacity)) if said is not None})
+      fontGiven = (font, fontFile, bold, italic)
+      if remove:
+        if given or any(said is not None for said in fontGiven):
+          raise ProjectError("remove takes a text style off and goes with nothing but its name")
+        textStyles.removeStyle(folder, textStyle)
+      else:
+        styles = textStyles.loadStyles(folder)
+        held = styles[textStyle] if textStyle in styles else styles[textStyles.projectStyle]
+        stated = titleFont(folder, held.font, *fontGiven)
+        if stated is not None:
+          given["font"] = stated
+        if given:
+          # A style is set only as its titles can be drawn with it: its font is one this machine has, with a glyph
+          # for every character of the titles that take it.
+          face = shotTitles.resolvedFont(tools, roots, folder, held.model_copy(update=given).font)[0]
+          for timeline, shot in textStyles.usedBy(folder, textStyle):
+            title = timelineModel.loadTimeline(folder, timeline).located(shot)[1].title
+            if title.font is None:
+              shotTitles.requireGlyphs(face, title)
+          textStyles.setStyle(folder, textStyle, given)
+      styles = textStyles.loadStyles(folder)
+      users = {}
+      for timeline, _ in textStyles.usedBy(folder, textStyle):
+        users[timeline] = users.get(timeline, 0) + 1
+      return {"textStyle": textStyle, **({"style": textStyles.described(styleNamed(folder, textStyle))}
+        if textStyle in styles else {}), "styles": {name: textStyles.described(style) for name, style in styles.items()},
+        "usedBy": users}
+    return inProject("setTextStyle", projectFolder, styled)
+
+  @server.tool()
   def setTitle(projectFolder: str, shot: int | None = None, track: str | None = None, start: int | None = None,
-      atSongTime: str | None = None, length: int | None = None, text: str | None = None, font: str | None = None,
+      atSongTime: str | None = None, length: int | None = None, text: str | None = None, textStyle: str | None = None,
+      font: str | None = None,
       fontFile: str | None = None, bold: bool | None = None, italic: bool | None = None, size: str | None = None,
       colour: str | None = None, outline: str | None = None, outlineColour: str | None = None,
       shadowX: str | None = None, shadowY: str | None = None, shadowBlur: str | None = None,
       shadowOpacity: str | None = None, shadowColour: str | None = None, boxPadding: str | None = None,
       boxOpacity: str | None = None, boxColour: str | None = None, x: str | None = None, y: str | None = None,
       width: str | None = None, align: str | None = None, verticalAlign: str | None = None, fadeIn: int | None = None,
-      fadeOut: int | None = None, output: str | None = None, scale: str | None = None, timeline: str = "main") -> dict:
+      fadeOut: int | None = None, follow: list[str] | None = None, output: str | None = None, scale: str | None = None,
+      timeline: str = "main") -> dict:
     """Places a title, or changes one. A title is a shot whose picture is text on a transparent frame: a layer like
     any other, with its track and slot, opacity, transform, masks, colour settings, blend mode and transitions, and
     every edit a shot takes. Without shot: a new title on track from start (or atSongTime, the frame starting
@@ -838,19 +912,22 @@ def buildServer(environment):
     that title is changed, and what is left out stays as it is. text: the lines, parted by line feeds; every other
     character is drawn as it is (apostrophes, quotes, colons, percent signs, braces, backslashes, accented and
     non-Latin letters), and a character the font has no glyph for is refused, as are tabs and other characters
-    without a picture. font: a family of this machine's fonts by name (Arial when a new title names none; every
-    Windows has Arial, Arial Black, Calibri, Cambria, Comic Sans MS, Consolas, Courier New, Georgia, Impact, Segoe
-    UI, Tahoma, Times New Roman, Trebuchet MS and Verdana; a name this machine lacks is refused with the families
-    it has), with bold and italic choosing among its faces; or fontFile: the full path of a .ttf, .otf or .ttc
-    file in the project or under a media root, known by its content from then on, which is the same on every
-    machine. size: the font's size in pixels of the timeline's frame, the height of its em square (capitals are
-    about seven tenths of it); a twelfth of the frame's height when a new title names none. colour, outlineColour,
-    shadowColour, boxColour: #RRGGBB (white letters; black outline, shadow and box). outline: the width of the
-    outline around the letters in pixels (a sixteenth of the size; 0 for none). shadowX, shadowY: how far right and
-    down the shadow of letters and outline lies (a twenty-fourth of the size each), shadowBlur: how soft it is,
-    the standard deviation of the blur in pixels (a sixteenth of the size; 0 for a hard shadow), shadowOpacity: 0
-    to 1 (0.6; 0 for none). boxPadding: how far a box behind the lines reaches beyond them on every side (a
-    quarter of the size), boxOpacity: 0 to 1 (0: no box). x, y: the point of the frame the text stands at, in its
+    without a picture. How a title looks is its text style's (setTextStyle): textStyle names it, project when a new
+    title names none, and the title takes the style's font, colours, outline, shadow and box. Each of these that
+    is given here is the title's own from then on and stands over the style for this title alone: font: a family
+    of this machine's fonts by name (every Windows has Arial, Arial Black, Calibri, Cambria, Comic Sans MS,
+    Consolas, Courier New, Franklin Gothic Medium, Georgia, Impact, Segoe UI, Tahoma, Times New Roman, Trebuchet
+    MS and Verdana; a name this machine lacks is refused with the families it has), with bold and italic choosing
+    among its faces; or fontFile: the full path of a .ttf, .otf or .ttc file in the project or under a media root,
+    known by its content from then on, which is the same on every machine. colour, outlineColour, shadowColour,
+    boxColour: #RRGGBB. outline: the width of the outline around the letters, shadowX, shadowY: how far right and
+    down the shadow of letters and outline lies, shadowBlur: how soft it is (the standard deviation of the blur),
+    boxPadding: how far a box behind the lines reaches beyond them on every side, all in pixels of the timeline's
+    frame; shadowOpacity, boxOpacity: 0 to 1. follow: the names among font, colour, outlineColour, shadowColour,
+    boxColour, outline, shadowX, shadowY, shadowBlur, boxPadding, shadowOpacity and boxOpacity that the title
+    leaves to its style again. size: the font's size in pixels of the timeline's frame, the height of its em
+    square (capitals are about seven tenths of it); a twelfth of the frame's height when a new title names none.
+    x, y: the point of the frame the text stands at, in its
     pixels from the top left corner (the middle of the frame); align: left, centre or right, which of the lines'
     ends or their middle lies on x (centre); verticalAlign: top, middle or bottom, whether the first line's top,
     the lines' middle or the last line's bottom lies on y (middle). A line is as tall as its font says whatever
@@ -867,10 +944,11 @@ def buildServer(environment):
     names, per output, a title that reaches the frame's edge. fadeIn, fadeOut: frames over which the
     title comes in and goes out, written as keyframes of the shot's opacity in place of what it had ((j + 1) / (n
     + 1) on frame j of n, so its first and last frame already show it); left out for a new title, it is there
-    from its first frame to its last. size, outline, shadowX, shadowY, shadowBlur, shadowOpacity, boxPadding and
-    boxOpacity are keyframed values: setKeyframe with value title.size, title.outline and so on; each is rounded
-    to a whole pixel of the drawing, so a keyframed size steps by pixels, and a title that grows evenly is the
-    shot's scale. grabCutFrame with grid shows where x and y lie; titleStrip shows a title across its life."""
+    from its first frame to its last. size, and outline, shadowX, shadowY, shadowBlur, shadowOpacity, boxPadding
+    and boxOpacity once the title states them itself, are keyframed values: setKeyframe with value title.size,
+    title.outline and so on; each is rounded to a whole pixel of the drawing, so a keyframed size steps by pixels,
+    and a title that grows evenly is the shot's scale. grabCutFrame with grid shows where x and y lie; titleStrip
+    shows a title across its life."""
     given = {name: said for name, said in (("size", size), ("colour", colour), ("outline", outline),
       ("outlineColour", outlineColour), ("shadowX", shadowX), ("shadowY", shadowY), ("shadowBlur", shadowBlur),
       ("shadowOpacity", shadowOpacity), ("shadowColour", shadowColour), ("boxPadding", boxPadding),
@@ -883,7 +961,8 @@ def buildServer(environment):
       folder = checkedProjectFolder(projectFolder)
       if output is not None:
         others = [name for name, said in {**given, "text": text, "track": track, "start": start, "atSongTime": atSongTime,
-          "length": length, "fadeIn": fadeIn, "fadeOut": fadeOut}.items() if said is not None and name not in ("x", "y", "width")]
+          "length": length, "fadeIn": fadeIn, "fadeOut": fadeOut, "textStyle": textStyle, "follow": follow}.items()
+          if said is not None and name not in ("x", "y", "width")]
         if shot is None or others:
           raise ProjectError("with output a title's layout in that output is set: it goes with shot and with x, y, "
             f"width and scale, in pixels of the output's frame, and with nothing else; got {others[:8] or 'no shot'}")
@@ -892,36 +971,47 @@ def buildServer(environment):
       if scale is not None:
         raise ProjectError("scale is a title's size in one output against what the rule gives it there: it goes with "
           "output; size is the title's size")
+      if textStyle is not None:
+        styleNamed(folder, textStyle)
+        fields["style"] = textStyle
       if shot is not None:
         if track is not None or start is not None or atSongTime is not None or length is not None:
           raise ProjectError("with shot a title is changed where it lies; track, start, atSongTime and length place "
             "a new one (moveShot and trimShot move and trim a title like any shot)")
         held = cut.located(shot)[1].title
-        return timelineEdits.changeTitle(cut, shot, text, titleFont(folder, held, *fontGiven), fields, fadeIn, fadeOut)
+        base = None if held is None else held.font if held.font is not None else styleNamed(folder,
+          fields.get("style", held.style)).font
+        return timelineEdits.changeTitle(cut, shot, text, None if held is None else titleFont(folder, base, *fontGiven),
+          fields, fadeIn, fadeOut, follow or ())
       if track is None or length is None:
         raise ProjectError("a new title needs its track, its first frame (start or atSongTime) and its length; "
           "with shot an existing title is changed")
+      base = styleNamed(folder, fields.get("style", textStyles.projectStyle)).font
       return timelineEdits.placeTitle(cut, track, startFrame(cut, start, atSongTime), length,
-        timelineEdits.titleWith(cut, text, titleFont(folder, None, *fontGiven), fields), fadeIn or 0, fadeOut or 0)
+        timelineEdits.titleWith(cut, text, titleFont(folder, base, *fontGiven), fields, follow=follow or ()), fadeIn or 0,
+        fadeOut or 0)
     return edited("setTitle", projectFolder, timeline, titled, lambda before: {"shot": before.nextShot if shot is None
       else shot})
 
   @server.tool()
   def placeLyrics(projectFolder: str, track: str, style: dict | None = None, firstLine: int | None = None,
       lastLine: int | None = None, lead: int = 0, hold: int = 0, fadeIn: int = 3, fadeOut: int = 3,
-      outputs: dict | None = None, timeline: str = "main") -> dict:
+      outputs: dict | None = None, textStyle: str = "project", timeline: str = "main") -> dict:
     """Places the song's lyric lines (setSongLyrics) as titles on a track, each over its line's time, in one style,
     in place of every title an earlier placeLyrics put on that track; titles placed any other way stay. A line's
     first frame is the frame that starts nearest its start in the song (through the timeline's songStart), and it
     ends before the frame that starts nearest its end. firstLine, lastLine: the lines to place, counted from 1 (all
     when left out). lead, hold: frames a line shows before its start and after its end, up to where the next line
     comes in. fadeIn, fadeOut: frames over which each line comes in and goes out, as keyframes of its shot's
-    opacity (3 each; a line too short for them takes what frames it has). style: {name: value} of the names
-    setTitle takes for a title's look, each as there: font, fontFile, bold, italic, size, colour, outline,
-    outlineColour, shadowX, shadowY, shadowBlur, shadowOpacity, shadowColour, boxPadding, boxOpacity, boxColour,
-    x, y, width, align, verticalAlign. What is left out is a caption: bold Arial an eighteenth of the frame's
-    height in size, white with a black outline and a soft shadow, its lines centred and broken at nine tenths of
-    the frame's width, the last line's bottom a tenth of the frame's height above the frame's bottom edge. Every
+    opacity (3 each; a line too short for them takes what frames it has). textStyle: the text style of the
+    project the lines take their look from (setTextStyle), project unless named, which is the one the titles
+    take: lines and titles then share a font, colours, outline and shadow, and setTextStyle changes them
+    together. style: {name: value} of what every line states itself, by the names setTitle takes and each as
+    there: font, fontFile, bold, italic, size, colour, outline, outlineColour, shadowX, shadowY, shadowBlur,
+    shadowOpacity, shadowColour, boxPadding, boxOpacity, boxColour, x, y, width, align, verticalAlign. What is
+    left out of size and place is a caption: an eighteenth of the frame's height in size, its lines centred and
+    broken at nine tenths of the frame's width, the last line's bottom a tenth of the frame's height above the
+    frame's bottom edge. Every
     line is laid out again in each output's frame, as setTitle says; outputs: {output: {x, y, width, scale}}, each
     a number as text, gives every line that layout of its own in an output, as setTitle with output does for one. A line that would lie wholly before frame 0, or that leaves no
     frame before the next comes in, is left out and named under skippedLines. The titles are ordinary shots
@@ -948,9 +1038,8 @@ def buildServer(environment):
             f"{list(timelineEdits.layoutValues)}, got {stated!r:.120} for {name!r:.60}")
         layouts[name] = {key: parseTime(value) for key, value in stated.items()}
       size = fields.get("size", Fraction(cut.height, 18))
-      caption = {"size": size, "y": Fraction(cut.height * 9, 10), "verticalAlign": "bottom", **fields}
-      font = titleFont(folder, None, fontGiven[0], fontGiven[1], True if fontGiven[2] is None and fontGiven[1] is None
-        else fontGiven[2], fontGiven[3])
+      caption = {"size": size, "y": Fraction(cut.height * 9, 10), "verticalAlign": "bottom", "style": textStyle, **fields}
+      font = titleFont(folder, styleNamed(folder, textStyle).font, *fontGiven)
       frameOf = lambda time: cut.songStart + int((time * cut.frameRate + Fraction(1, 2)) // 1)
       lines = [(number, frameOf(line.start), max(frameOf(line.end), frameOf(line.start) + 1), line.text)
         for number, line in enumerate(song.lyrics, 1) if first <= number <= last]
