@@ -400,13 +400,14 @@ class ToolSurfaceTests(ServerTestCase):
     # How many calls were made with one argument wrong, and which of them wrote a value no cut needs into a
     # timeline, which was then checked and rendered: a time of one part in ten to the 401, which is carried exactly
     # wherever a time of its size belongs (a mask's feather and rotation, a colour's four numbers, a look's numbers
-    # that may be 0, a shake's reach, an output's quality, a title's numbers that may be 0 and the width its lines
-    # break at, a gain and the decibels the song ducks by among them); a note and a title's text of any length
-    # up to the title's 2000 characters; and a shift from a frame beyond every shot, which moves nothing.
+    # that may be 0, a shake's reach, a stabilizing's zoom, an output's quality, a title's numbers that may be 0 and
+    # the width its lines break at, a gain and the decibels the song ducks by among them); a note and a title's text
+    # of any length up to the title's 2000 characters; and a shift from a frame beyond every shot, which moves
+    # nothing.
     smallest = shortened("0." + "0" * 400 + "1")
-    self.assertEqual((tried, sorted(written)), (17417, sorted([*[("addTake", "sourceIn", smallest)] * 2,
+    self.assertEqual((tried, sorted(written)), (19436, sorted([*[("addTake", "sourceIn", smallest)] * 2,
       *[("markTake", "note", shortened(text)) for text in wrongTexts if isExtreme(text)],
-      ("moveShot", "atSongTime", smallest), *[("patchShot", name, smallest) for name in ("feather", "rotation")] * 2,
+      ("moveShot", "atSongTime", smallest), *[("patchShot", name, smallest) for name in ("feather", "rotation")] * 3,
       *[("placeShot", "sourceIn", smallest)] * 3,
       ("placeShot", "sourceOut", smallest), ("placeShot", "speed", smallest),
       *[("setColour", name, smallest) for name in ("contrast", "exposure", "saturation", "warmth")] * 3,
@@ -422,6 +423,7 @@ class ToolSurfaceTests(ServerTestCase):
       ("setShotSpeed", "sourceOut", smallest), ("setShotSpeed", "speed", smallest),
       ("setTransition", "softness", smallest),
       *[("shakeShot", name, smallest) for name in ("amount", "rotation")] * 2,
+      *[("stabilizeShot", "zoom", smallest)] * 2,
       *[("shiftShotsAfter", "frame", shortened(number)) for number in wrongIntegers if isExtreme(number)],
       ("slipShot", "by", smallest)])))
 

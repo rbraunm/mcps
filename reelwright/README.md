@@ -2420,7 +2420,7 @@ as a shot's mask and, where the optional segmentation part is installed, the mod
 `testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
 palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
 the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the
-server's tools through the protocol some fourteen thousand times, each time with one argument replaced by a number far
+server's tools through the protocol some nineteen thousand times, each time with one argument replaced by a number far
 too large or too small, a text that is no time, no name or four hundred digits long, a list of the wrong length or
 the wrong things, a value of another kind, or nothing, and holds that every refusal says why; what a tool accepts
 of such values and writes into a timeline is then checked and rendered. A tool the server gains fails that test

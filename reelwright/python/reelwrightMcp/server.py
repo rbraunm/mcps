@@ -853,7 +853,7 @@ def buildServer(environment):
       if shape == "none":
         given = [name for name, said in (("centre", centre), ("size", size), ("rotation", rotation), ("points", points),
           ("curved", curved), ("matteShot", matteShot), ("matteChannel", matteChannel), ("feather", feather),
-          ("inverted", inverted), ("combine", combine), ("space", space)) if said is not None]
+          ("inverted", inverted), ("combine", combine), ("space", space), ("matteSource", matteSource)) if said is not None]
         if given:
           raise ProjectError(f"the shape none takes a mask off and goes with nothing but its number, got {given}")
         return timelineEdits.setMask(cut, shot, mask, None)
