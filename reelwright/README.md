@@ -36,7 +36,7 @@ project's own folder, never a pile of trimmed clips:
 | `annotateSource` | Records what Claude judged about a logged clip: a description, tags, and the usable ranges |
 | `listSources` | The library, optionally only the clips whose name, description or tags contain a text |
 | `analyseSource` | Measures every frame of a clip and records its black runs, frozen runs, frame-difference spikes and shot changes |
-| `grabSourceFrame` | One frame of a logged clip, by time or frame number, as a PNG in the review folder |
+| `grabSourceFrame` | One frame of a logged clip, by time or frame number, as a PNG in the review folder; with `grid`, under labelled lines every so many of the source's pixels |
 | `sourceContactSheet` | Frames spread evenly over a clip or a range of it, tiled into one labelled PNG |
 | `sourceFrameStrip` | A frame with the frames before and after it, in one labelled row |
 | `compareSourceFrames` | The same moment of several clips side by side, each labelled with its name, for comparing takes |
@@ -80,14 +80,14 @@ project's own folder, never a pile of trimmed clips:
 | `addTake`, `setActiveTake`, `markTake`, `removeTake` | A shot's alternates: add one, choose which shows, record a verdict, take one off |
 | `listShots` | The timeline as it stands, or the shots starting in a stretch of it, with what each shot's active take shows |
 | `checkTimeline` | Measures the cut or a stretch of it: gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
-| `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG |
+| `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG; with `grid`, under labelled lines every so many pixels of the timeline's frame, to read a place off as numbers |
 | `cutFrameStrip` | A frame of the cut with the frames before and after it, in one labelled row |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
 | `cutPointSheet` | Every cut of a stretch as a row of frames, the cuts running down the middle |
 | `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number |
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
 | `colourPicture` | A shot without and with its colour settings between the shots before and after it, each with the mean and spread of its colours; optionally a scope of each |
-| `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered |
+| `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered; with `grid`, each under the coordinate lines |
 | `shotMotionStrip` | A shot at frames spread over its length, with the frame's outline drawn on its untransformed picture |
 | `shotTimeStrip` | A shot's own source picture at frames spread over its length, each with the source frame, source time and speed there |
 | `nestedStrip` | A shot that shows another timeline, at frames spread over it: the cut's frame over that timeline's own frame |
@@ -323,6 +323,14 @@ for every container: MP4, MOV, Matroska, WebM, FLV, MPEG transport streams and A
 
 A contact sheet decodes the whole stretch between its first and last tile, so a sheet over a long clip takes as
 long as decoding that stretch.
+
+**Reading a place off a picture.** Masks, patches, titles, framings and the regions of a colour match are placed
+by numbers, in pixels of the timeline's frame. `grabCutFrame` and `maskPicture` take `grid`, a step in those
+pixels, and draw a yellow line at every multiple of it across and down, each labelled with its coordinate (x at
+the top of a line that runs down, y at the left of one that runs across), whatever the picture's own width: on a
+draft 640 wide of a frame 1920 wide, the line labelled 960 is the frame's middle. `grabSourceFrame` takes the same
+in pixels of the source's displayed picture. The lines lie at least 32 pixels of the picture apart; a smaller step
+is refused with the smallest that fits.
 
 ## Colour
 

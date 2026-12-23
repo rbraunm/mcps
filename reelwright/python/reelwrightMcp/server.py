@@ -283,14 +283,16 @@ def buildServer(environment):
 
   @server.tool()
   def grabSourceFrame(projectFolder: str, source: str, time: str | None = None, frame: int | None = None,
-      width: int | None = None) -> dict:
+      width: int | None = None, grid: int | None = None) -> dict:
     """Writes one frame of a logged source as a PNG in the project's review folder and returns its path, frame
     number and exact time; Read the file to see it. A source with transparent pixels is shown over a grey
     checkerboard and named under overCheckerboard, as in every picture of sources. Give exactly one of time (the
     frame on screen at that time of the source) and frame (counted from 0). width: scales the picture to this many
-    pixels wide; left out, it has the clip's display size."""
+    pixels wide; left out, it has the clip's display size. grid: draws a line every so many pixels of the source's
+    picture, across and down, each labelled with its coordinate (x from the left, y from the top), so that a place
+    can be read off the picture as numbers; the lines lie at least 32 pixels of the picture apart."""
     return inProject("grabSourceFrame", projectFolder, lambda folder: sourceFrames.grabSourceFrame(tools, roots, folder,
-      source, optionalTime(time), frame, width))
+      source, optionalTime(time), frame, width, grid))
 
   @server.tool()
   def sourceContactSheet(projectFolder: str, source: str, columns: int = 5, rows: int = 4, start: str | None = None,
@@ -1080,12 +1082,15 @@ def buildServer(environment):
 
   @server.tool()
   def grabCutFrame(projectFolder: str, time: str | None = None, frame: int | None = None, width: int | None = None,
-      timeline: str = "main") -> dict:
+      grid: int | None = None, timeline: str = "main") -> dict:
     """Writes one frame of the cut as a PNG in the project's review folder: the frame numbered frame, or on screen at
     time of the timeline (give exactly one). width: a smaller picture from a draft render; left out, the frame comes
-    from the final-quality render at the timeline's size."""
+    from the final-quality render at the timeline's size. grid: draws a line every so many pixels of the timeline's
+    frame, across and down, each labelled with its coordinate (x from the left, y from the top) whatever the
+    picture's own width, so that the place for a mask, a patch, a title or a framing can be read off the picture
+    as the numbers those tools take; the lines lie at least 32 pixels of the picture apart."""
     return inProject("grabCutFrame", projectFolder, lambda folder: cutReview.grabCutFrame(context(folder), timeline,
-      optionalTime(time), frame, width))
+      optionalTime(time), frame, width, grid))
 
   @server.tool()
   def cutFrameStrip(projectFolder: str, time: str | None = None, frame: int | None = None, before: int = 4,
@@ -1138,15 +1143,16 @@ def buildServer(environment):
 
   @server.tool()
   def maskPicture(projectFolder: str, shot: int, time: str | None = None, frame: int | None = None,
-      tileWidth: int = 480, timeline: str = "main") -> dict:
+      tileWidth: int = 480, grid: int | None = None, timeline: str = "main") -> dict:
     """Writes a shot's masks on one frame of the cut as four tiles in a row: the shot's picture as its transform
     places it, over a checkerboard, dimmed where the masks take it away (so a soft edge shows as a ramp) with the
     line of every drawn shape in yellow; what the masks leave of it as black and white, white showing; the shot as
     it is laid on the stack, the checkerboard showing through what is taken away; and the frame as the render has
-    it. frame or time: a frame of the timeline inside the shot; left out, the shot's middle frame. Returns each
-    mask with the numbers it has on that frame."""
+    it. frame or time: a frame of the timeline inside the shot; left out, the shot's middle frame. grid: draws on every tile a line every so many
+    pixels of the timeline's frame, labelled with its coordinate, as grabCutFrame does. Returns each mask with the
+    numbers it has on that frame."""
     return inProject("maskPicture", projectFolder, lambda folder: cutReview.maskPicture(context(folder), timeline, shot,
-      optionalTime(time), frame, tileWidth))
+      optionalTime(time), frame, tileWidth, grid))
 
   @server.tool()
   def colourPicture(projectFolder: str, shot: int, time: str | None = None, frame: int | None = None,

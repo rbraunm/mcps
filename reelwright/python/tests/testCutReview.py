@@ -99,6 +99,34 @@ class GrabTests(PictureTestCase):
     self.assertEqual((os.path.basename(grabbed["file"]), grabbed["width"], grabbed["height"], picture[0], picture[1],
       identityIn(picture, 0, 0, 96, 54)), ("frame000060w96.png", 96, 54, 96, 54, expected[60]))
 
+  def litPixels(self, path, row=None, column=None):
+    """The columns of a row, or the rows of a column, of a picture on which a pixel is not black."""
+    width, height, _ = picture = readPicture(path)
+    along = range(width) if column is None else range(height)
+    return [place for place in along if pixelAt(picture, place if column is None else column,
+      row if column is None else place) != (0, 0, 0)]
+
+  def testAGridLiesOnTheTimelinesPixelsWhateverThePicturesWidth(self):
+    # Frame 81 is black. At half the width the lines for 64 and 128 across lie on columns 32 and 64, the line for
+    # 64 down on row 32; the labels lie right of and under their lines' starts, away from row 50 and column 90.
+    grabbed = cutReview.grabCutFrame(context(), "main", None, 81, 96, 64)
+    self.assertEqual((os.path.basename(grabbed["file"]), grabbed["grid"]), ("frame000081w96grid64.png",
+      {"step": 64, "of": [192, 108], "unit": "pixels of the timeline's frame"}))
+    self.assertEqual((self.litPixels(grabbed["file"], row=50), self.litPixels(grabbed["file"], column=90)),
+      ([32, 64], [32]))
+    self.assertEqual(self.refusal(lambda: cutReview.grabCutFrame(context(), "main", None, 81, 96, 63)),
+      "a grid's step is 64 to 192 here: its lines lie at least 32 pixels of the picture apart, and the picture shows "
+      "192 by 108 at 96 by 54; got 63")
+
+  def testAGridOnASourceGrabLiesOnTheSourcesPixels(self):
+    ruled = sourceFrames.grabSourceFrame(tools, roots, project, "plain", None, 0, None, 48)
+    self.assertEqual(ruled["grid"], {"step": 48, "of": [192, 108], "unit": "pixels of the source's picture"})
+    bare = readPicture(sourceFrames.grabSourceFrame(tools, roots, project, "plain", None, 0, None)["file"])
+    lined = readPicture(ruled["file"])
+    changed = lambda row: [x for x in range(192) if pixelAt(lined, x, row) != pixelAt(bare, x, row)]
+    # Row 80 crosses the three lines that run down; row 96 is a line that runs across.
+    self.assertEqual((changed(80), changed(96)), ([48, 96, 144], list(range(192))))
+
   def testAFrameOutsideTheCutOrNamedTwiceOrNotAtAllIsRefused(self):
     for frame in (109, -1):
       self.assertEqual(self.refusal(lambda: cutReview.grabCutFrame(context(), "main", None, frame, None)),

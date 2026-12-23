@@ -18,7 +18,7 @@ from videoEdit.exactTime import formatMilliseconds, formatTime
 from videoEdit.mediaTools import provenFrames
 from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, makingDerived, removeHalfMade,
   rendersFolderName, reviewFolder)
-from videoEdit.sourceFrames import Clip, Tile, inRows, maximumTiles, requireTileCount, writePicture
+from videoEdit.sourceFrames import Clip, Tile, inRows, maximumTiles, requireGrid, requireTileCount, writePicture
 from videoEdit.timelineEdits import describedMask, nested
 from videoEdit.timelineModel import loadTimeline
 
@@ -89,16 +89,28 @@ def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName, note
       for (column, row), frame, found in zip(cells, frames, shots)]}
 
 
-def grabCutFrame(context, name, time, frame, width):
+def frameGrid(timeline, step, size):
+  """A grid in pixels of the timeline's frame over a picture of a size that shows the whole frame."""
+  return requireGrid(step, (timeline.width, timeline.height), size)
+
+
+def gridOf(timeline, step):
+  """What a result says of the grid a picture was given."""
+  return {} if step is None else {"grid": {"step": step, "of": [timeline.width, timeline.height],
+    "unit": "pixels of the timeline's frame"}}
+
+
+def grabCutFrame(context, name, time, frame, width, grid=None):
   timeline = loadTimeline(context.folder, name)
   found = cutFrame(timeline, time, frame)
   picture = os.path.join(reviewFolder(context.folder, "cut", name),
-    f"frame{found:06d}{'' if width is None else f'w{width}'}.png")
+    f"frame{found:06d}{'' if width is None else f'w{width}'}{'' if grid is None else f'grid{grid}'}.png")
+  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(width, False, "draft", False)))
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
     (tile,), (shots,) = cutTiles(CutRenderer(context, timeline), [found], width, folder)
-    writePicture(context.tools, [Tile(tile.clip, tile.index, tile.size, ())], [(0, 0)], picture)
+    writePicture(context.tools, [Tile(tile.clip, tile.index, tile.size, (), lines)], [(0, 0)], picture)
   return {"file": picture, "frame": found, "time": formatTime(timeline.timeOf(found)), "shots": shots,
-    "width": tile.size[0], "height": tile.size[1]}
+    "width": tile.size[0], "height": tile.size[1], **gridOf(timeline, grid)}
 
 
 def cutFrameStrip(context, name, time, frame, before, after, tileWidth):
@@ -249,7 +261,7 @@ def cutLayerSheet(context, name, time, frame, tileWidth):
 maskedAway = 90
 
 
-def maskPicture(context, name, shot, time, frame, tileWidth):
+def maskPicture(context, name, shot, time, frame, tileWidth, grid=None):
   """A shot's masks on one frame of the cut, four tiles in a row: the shot's picture as its transform places it,
   over a checkerboard, dimmed where the masks take it away and so by the soft edge too, with the line of every
   drawn shape in yellow; what the masks leave as black and white; the shot as it is laid on the stack; and the
@@ -264,7 +276,9 @@ def maskPicture(context, name, shot, time, frame, tileWidth):
   renderer = CutRenderer(context, timeline)
   layers = renderer.layers
   size = renderSize(timeline, Profile(tileWidth, False, "draft", False))
-  picture = os.path.join(reviewFolder(context.folder, "cut", name), f"masks{shot:04d}-{found:06d}w{tileWidth}.png")
+  picture = os.path.join(reviewFolder(context.folder, "cut", name),
+    f"masks{shot:04d}-{found:06d}w{tileWidth}{'' if grid is None else f'grid{grid}'}.png")
+  ruled = frameGrid(timeline, grid, size)
   drawn = [mask for mask in entry.masks if mask.shape != "matte"]
   lines = numpy.zeros((1, size[1], size[0]), dtype=numpy.uint8)
   for mask in drawn:
@@ -286,15 +300,15 @@ def maskPicture(context, name, shot, time, frame, tileWidth):
     clip = ownPictures(context, graph, [over, "matte", "masked"], folder)
     labels = [(f"shot {shot} and its {len(entry.masks)} mask{'s' if len(entry.masks) > 1 else ''}", frameLabel(timeline, found)),
       ("what the masks leave", "white shows"), ("as laid on", "over a checkerboard")]
-    tiles = [Tile(clip, place, size, lines) for place, lines in enumerate(labels)]
+    tiles = [Tile(clip, place, size, lines, ruled) for place, lines in enumerate(labels)]
     (result,), (shots,) = cutTiles(renderer, [found], tileWidth, folder)
-    tiles.append(Tile(result.clip, result.index, result.size, ("result", shotLabel([str(seen) for seen in shots]))))
+    tiles.append(Tile(result.clip, result.index, result.size, ("result", shotLabel([str(seen) for seen in shots])), ruled))
     cellWidth, cellHeight = writePicture(context.tools, tiles, inRows(4, 4), picture)
   values = lambda mask: {value: f"{float(keyframes.valueAt(mask.value(value), found - entry.start)):.3f}"
     for value in mask.valueNames}
   return {"file": picture, "shot": shot, "frame": found, "time": formatTime(timeline.timeOf(found)),
     "width": 4 * cellWidth, "height": cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
-    "columns": ["masksOverShot", "matte", "asLaidOn", "result"], "shots": shots,
+    "columns": ["masksOverShot", "matte", "asLaidOn", "result"], "shots": shots, **gridOf(timeline, grid),
     "masks": [{"mask": number, **describedMask(mask), "onThisFrame": values(mask)}
       for number, mask in enumerate(entry.masks, 1)]}
 

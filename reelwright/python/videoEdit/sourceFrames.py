@@ -25,6 +25,9 @@ labelMargin = 4
 maximumTiles = 100
 checkerSquare = 16
 checkerLevels = (96, 160)
+gridSpacing = 32
+gridFontSize = 12
+gridColour = "0xFFDC00"
 shownTimeBase = re.compile(r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] config in time_base: ([0-9]+)/([0-9]+)")
 
 
@@ -42,10 +45,13 @@ class Clip:
 
 @dataclasses.dataclass(frozen=True)
 class Tile:
+  """A frame of a clip at a size, with the lines of text under it; grid is None or (step, (width, height)): lines
+  every step units across a picture that is width by height of those units, each labelled with its coordinate."""
   clip: Clip
   index: int
   size: tuple
   labels: tuple
+  grid: tuple | None = None
 
   @property
   def overCheckerboard(self):
@@ -96,6 +102,39 @@ def labelFilters(tools, size, labels):
     filters.append(f"drawtext=fontfile='{fontFile}':text='{label}':x={labelMargin}:"
       f"y={size[1] + line * labelLineHeight}+({labelLineHeight}-{labelFontSize})/2:fontsize={labelFontSize}:"
       "fontcolor=white")
+  return filters
+
+
+def requireGrid(step, units, size):
+  """A grid for a picture of a size that shows width by height units: (step, units), or None for no step. A step
+  whose lines would lie nearer than gridSpacing pixels of the picture is refused: their labels would run together."""
+  if step is None:
+    return None
+  smallest = max(1, math.ceil(Fraction(gridSpacing * units[0], size[0])))
+  if not smallest <= step <= max(units):
+    raise ProjectError(f"a grid's step is {smallest} to {max(units)} here: its lines lie at least {gridSpacing} "
+      f"pixels of the picture apart, and the picture shows {units[0]} by {units[1]} at {size[0]} by {size[1]}; got "
+      f"{step}")
+  return step, tuple(units)
+
+
+def gridFilters(tools, size, grid):
+  """Filters that draw a grid over a picture of a size: a line at every multiple of the step, across and down, each
+  labelled with its coordinate, in the units the picture shows (pixels of a timeline's frame, or of a source's
+  picture), which need not be the picture's own pixels. Unit c lies on the picture's pixel floor(c * size / units)."""
+  if grid is None:
+    return []
+  step, units = grid
+  fontFile = tools.labelFont.replace("\\", "/").replace(":", "\\:")
+  filters = []
+  for axis in (0, 1):
+    for coordinate in range(step, units[axis], step):
+      place = coordinate * size[axis] // units[axis]
+      line = f"x={place}:y=0:w=1:h={size[1]}" if axis == 0 else f"x=0:y={place}:w={size[0]}:h=1"
+      at = f"x={place + 2}:y=1" if axis == 0 else f"x=1:y={place + 2}"
+      filters += [f"drawbox={line}:color={gridColour}@0.7:t=fill",
+        f"drawtext=fontfile='{fontFile}':text='{coordinate}':{at}:fontsize={gridFontSize}:fontcolor={gridColour}:"
+        "box=1:boxcolor=black@0.6:boxborderw=1"]
   return filters
 
 
@@ -172,7 +211,8 @@ def writePicture(tools, tiles, cells, picture):
       upright = f"[checker{number}][clear{number}]overlay=format=gbrp:alpha=straight:shortest=1,format=rgb24"
     else:
       upright = f"[frame{number}]" + ",".join([*scaled, "format=rgb24", *turn])
-    filters = [upright, f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.size, tile.labels)]
+    filters = [upright, *gridFilters(tools, tile.size, tile.grid), f"pad={cellWidth}:{cellHeight}:0:0:black",
+      *labelFilters(tools, tile.size, tile.labels)]
     chains.append(f"{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
   if len(tiles) > 1:
     layout = "|".join(f"{column * cellWidth}_{row * cellHeight}" for column, row in cells)
@@ -227,17 +267,18 @@ def labelledTile(clip, index, tileWidth, withName):
   return Tile(clip, index, fittedSize(clip.video, tileWidth), (clip.name, label) if withName else (label,))
 
 
-def grabSourceFrame(tools, roots, projectFolder, name, time, frame, width):
+def grabSourceFrame(tools, roots, projectFolder, name, time, frame, width, grid=None):
   clip = clipOf(tools, roots, projectFolder, name)
   index = frameAt(clip, time, frame)
   size = fittedSize(clip.video, width)
-  suffix = "" if width is None else f"w{width}"
+  suffix = ("" if width is None else f"w{width}") + ("" if grid is None else f"grid{grid}")
   picture = os.path.join(reviewFolder(projectFolder, "sources", name), f"frame{index:06d}{suffix}.png")
-  tile = Tile(clip, index, size, ())
+  tile = Tile(clip, index, size, (), requireGrid(grid, displaySize(clip.video), size))
   with makingDerived(projectFolder):
     writePicture(tools, [tile], [(0, 0)], picture)
   return {"file": picture, "frame": index, "time": formatTime(clip.frameTimes.timeOf(index)), "width": size[0],
-    "height": size[1], "overCheckerboard": overCheckerboard([tile])}
+    "height": size[1], "overCheckerboard": overCheckerboard([tile]),
+    **({} if grid is None else {"grid": {"step": grid, "of": list(displaySize(clip.video)), "unit": "pixels of the source's picture"}})}
 
 
 def frameRange(clip, start, end):
