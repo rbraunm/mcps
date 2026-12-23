@@ -1758,7 +1758,8 @@ A take may show **another timeline of the same project** in place of a source: `
   the frame of the shown timeline on screen at its source time, frame `floor(time * that timeline's rate)`, and
   speed, reverse, holds and ramps go through those frames. `sourceIn` is a time of it, from 0 up to its length.
 - **It is opaque and silent**: a rendered timeline stands on black, so the shot has no alpha of its own and hides
-  what is below it where its picture covers the frame, and the sound of a cut is the project's song alone. A shown
+  what is below it where its picture covers the frame, and the shown timeline's own mix (its sound tracks, its
+  shots' own sound) is not carried into the cut that shows it. A shown
   timeline of another shape is fitted into the frame like any picture, and the shot is a layer like any other: its
   opacity, blend mode, transform and transitions apply to it.
 - **It is compiled, not rendered first.** The pieces of the shown timeline that hold the frames a piece needs are
@@ -1953,7 +1954,7 @@ there, and the cuts, gaps and flagged frames inside it.
 | `sourcesNotAnalysed` | Clips on screen with no analysis, of which nothing can be flagged; a still has one frame and nothing to analyse |
 | `outsideUsableRanges` | Shots whose frames, on screen or hidden, show source time outside every usable range annotated on their clip |
 | `cuts` | Every frame on which a layer that reaches the screen starts or one that reached it ends, and the cut of every transition that reaches the screen (the frame its incoming shot starts on, with the transition's kind and frames under `transitions`; before it the transition counts as its outgoing shot and from it on as its incoming one), with the shots on screen before and after it from the bottom (`from`, `to`), its time in the song and, where the song has a beat map, its distance from the nearest beat and the nearest bar start, in seconds and in frames, positive when the cut comes after; `isNearestFrame` is true when no frame starts nearer. Of two equally near beats the earlier is named |
-| `reuse` | Sources shown by more than one shot of the whole cut, on screen or hidden, and the pairs of shots that show source frames in common, with how many. The frames themselves are compared, whichever way a shot goes through them and those a transition's handle shows among them: two shots that step through one stretch of a clip on different frames share none |
+| `reuse` | Sources shown by more than one shot of the whole cut, on screen or hidden, and the pairs of shots that show source frames in common, with how many. The frames themselves are compared, whichever way a shot goes through them and those a transition's handle shows among them: two shots that step through one stretch of a clip on different frames share none. Listed are the pairs that hold a shot of the stretch checked; of more than twenty for a source, the twenty that share the most frames, with `pairsNotListed` counting the rest. A shot whose frames cannot be told is under `notCompared` |
 | `shotLengths` | The shortest and the longest length with their shots, and the median |
 | `conform` | Per used source, how it differs from the timeline: frame rate, a varying rate, picture size, shape, pixel shape, and whether it is mirrored or turned, which the render makes up for; and primaries or a transfer curve tagged otherwise than the render states, which nothing converts |
 

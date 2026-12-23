@@ -1885,7 +1885,9 @@ def buildServer(environment):
     map (beatMap: its tempos and bars with its note, whose count they are, and confirmed, whether the song's
     owner has confirmed them; null without one), its distance from the nearest beat and the nearest bar start (after it when positive) in
     seconds and in frames; isNearestFrame is true when no frame starts nearer that beat or bar. reuse: sources shown
-    by more than one shot of the whole cut, and the pairs of shots that show source frames in common, with how many.
+    by more than one shot of the whole cut, and the pairs of shots that show source frames in common, with how many:
+    the pairs that hold a shot of the stretch checked, and of more than twenty the twenty that share the most
+    frames, pairsNotListed counting the rest.
     shotLengths: the shortest and the longest with their shots, and the median. conform: how each used source
     differs from the timeline's rate, size and shape, which the render makes up for by showing the source frame on
     screen at each moment and by fitting the picture inside the frame, and its primaries and transfer curve where

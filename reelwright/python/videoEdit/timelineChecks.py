@@ -343,12 +343,18 @@ def retimedOf(context, timeline, entries):
   return found
 
 
-def reuseOf(layers, timeline, sources):
+# A source used by many shots has a pair for every two of them: a result lists the pairs that share the most frames.
+reusePairs = 20
+
+
+def reuseOf(layers, timeline, sources, within):
   """Of the given sources, those the active takes of more than one shot of the whole cut show, with the pairs of
-  shots that show source frames in common and how many: the frames themselves are compared, whichever way a shot
-  goes through them, those a transition shows of a shot beyond its own among them, so two shots that step through
-  one stretch on different frames share none. A shot whose frames cannot be told (it cannot be shown as it stands)
-  is listed under notCompared."""
+  shots that show source frames in common and how many, each pair holding a shot of `within` (the shots of the
+  stretch checked): the frames themselves are compared, whichever way a shot goes through them, those a
+  transition shows of a shot beyond its own among them, so two shots that step through one stretch on different
+  frames share none. Of more than reusePairs pairs those that share the most frames are listed, and
+  pairsNotListed counts the rest. A shot whose frames cannot be told (it cannot be shown as it stands) is listed
+  under notCompared."""
   uses, unknown = {}, {}
   for entry in timeline.entries:
     take = entry.activeTake
@@ -359,11 +365,19 @@ def reuseOf(layers, timeline, sources):
         unknown.setdefault(take.source, []).append(entry.shot)
         continue
       uses.setdefault(take.source, []).append((entry.shot, frames))
-  return [{"source": source, "shots": [shot for shot, _ in used],
-    "showingTheSameFrames": [{"shots": [first[0], second[0]], "frames": len(first[1] & second[1])}
-      for index, first in enumerate(used) for second in used[index + 1:] if first[1] & second[1]],
-    **({"notCompared": unknown[source]} if source in unknown else {})}
-    for source, used in sorted(uses.items()) if len(used) + len(unknown.get(source, ())) > 1]
+  found = []
+  for source, used in sorted(uses.items()):
+    if len(used) + len(unknown.get(source, ())) < 2:
+      continue
+    pairs = [{"shots": [first[0], second[0]], "frames": len(first[1] & second[1])}
+      for index, first in enumerate(used) for second in used[index + 1:]
+      if (first[0] in within or second[0] in within) and first[1] & second[1]]
+    most = sorted(pairs, key=lambda pair: -pair["frames"])[:reusePairs]
+    found.append({"source": source, "shots": [shot for shot, _ in used],
+      "showingTheSameFrames": [pair for pair in pairs if any(pair is kept for kept in most)],
+      **({"pairsNotListed": len(pairs) - len(most)} if len(pairs) > len(most) else {}),
+      **({"notCompared": unknown[source]} if source in unknown else {})})
+  return found
 
 
 def transitionsOf(context, layers, timeline, entries):
@@ -601,7 +615,7 @@ def checkTimeline(context, timeline, first=None, end=None):
     "flaggedFrames": flagged, "sourcesNotAnalysed": sorted(notAnalysed), "outsideUsableRanges": outsideUsable,
     "retimed": retimedOf(context, timeline, [entry for _, entry in checked]),
     "transitions": transitionsOf(context, layers, timeline, [entry for _, entry in checked]),
-    "cuts": cutsOf(timeline, changes, song), "reuse": reuseOf(layers, timeline, shown),
+    "cuts": cutsOf(timeline, changes, song), "reuse": reuseOf(layers, timeline, shown, {entry.shot for _, entry in checked}),
     "shotLengths": {"shortest": ofLength(lengths[0][0]), "longest": ofLength(lengths[-1][0]),
       "median": formatTime(Fraction(statistics.median(length for length, _ in lengths)))} if lengths else None,
     "conform": [{"source": source, "differences": differences} for source, differences in conform if differences],

@@ -138,6 +138,16 @@ class StretchTests(CheckTestCase):
       self.cut(first=35, end=90)["flaggedFrames"]], [("shotChange", [20, 20], [85, 85]), ("black", [20, 24], [85, 89]),
       ("frozen", [20, 24], [85, 89])])
 
+  def testReuseListsThePairsOfTheStretchCheckedAndOfManyTheOnesThatShareTheMostFrames(self):
+    # Eight shots of one clip from the same frame on, seven of two frames and the last of one: 28 pairs, the 21
+    # among the first seven sharing two frames and the seven with the last shot one.
+    shots = [shot(place + 1, 2 * place, 1 if place == 7 else 2, sourceIn="1") for place in range(8)]
+    whole = self.check(shots)["reuse"][0]
+    self.assertEqual((whole["shots"], len(whole["showingTheSameFrames"]), whole["pairsNotListed"],
+      {pair["frames"] for pair in whole["showingTheSameFrames"]}), ([*range(1, 9)], 20, 8, {2}))
+    first = self.check(shots, first=0, end=2)["reuse"][0]
+    self.assertEqual([pair["shots"] for pair in first["showingTheSameFrames"]], [[1, other] for other in range(2, 9)])
+
   def testAGapIsCutToTheStretch(self):
     self.assertEqual((self.cut(first=0, end=15)["gaps"], self.cut(first=75, end=78)["gaps"]),
       ([{"firstFrame": 0, "lastFrame": 9, "frames": 10}], [{"firstFrame": 75, "lastFrame": 77, "frames": 3}]))
