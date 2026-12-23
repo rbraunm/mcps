@@ -72,6 +72,8 @@ def setUpModule():
       shutil.copyfile(os.path.join(folder, fileName), path)
     sourceLibrary.logSource(tools, roots, project, path, name, False)
   sourceSync.measureSourceSync(tools, roots, project, "sung", Fraction("0.2"), Fraction("0.05"))
+  shutil.copyfile(tools.labelFont, os.path.join(media, "consola.ttf"))
+  songMap.changeSong(project, lyrics=[{"start": "1", "end": "2", "text": "a line"}])
   with open(os.path.join(media, "look.cube"), "w", encoding="ascii") as cubeFile:
     cubeFile.write("LUT_1D_SIZE 2\n0 0 0\n1 0.9 0.8\n")
   build(project, [("V1", 0, 20, "plain")], name="scene", size=(192, 108))
@@ -87,6 +89,9 @@ def setUpModule():
   keyed(project, "main", "scale", [(0, "1", "linear"), (9, "1.5", "linear")], shot=3)
   edit(project, lambda cut: edits.setMask(cut, 3, None, edits.newMask("ellipse", "add", False, None, Fraction(4),
     [Fraction(96), Fraction(54)], [Fraction(120), Fraction(80)], None, None, None, None, None)))
+  edit(project, lambda cut: edits.addTrack(cut, "T1"))
+  edit(project, lambda cut: edits.placeTitle(cut, "T1", 70, 10, edits.titleWith(cut, "A title", None,
+    {"size": Fraction(16)}), 2, 2))
 
 
 def tearDownModule():
@@ -145,6 +150,14 @@ def calls(project, spare):
     "patchShot": [{"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"], "heldFrame": 102,
       "firstFrame": 101, "lastFrame": 105, "centreAtEnd": ["80", "50"], "mirrored": True, "shape": "rectangle", "feather": "3", "rotation": "5", "track": "V2", "timeline": "main"},
       {"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"]}],
+    "setTitle": [{"track": "T1", "start": 82, "length": 6, "text": "It's a line", "font": "Consolas", "bold": True,
+      "italic": True, "size": "12", "colour": "#FFEE00", "outline": "1", "outlineColour": "#000000", "shadowX": "1",
+      "shadowY": "1", "shadowBlur": "1", "shadowOpacity": "0.5", "shadowColour": "#101010", "boxPadding": "2",
+      "boxOpacity": "0.5", "boxColour": "#202020", "x": "96", "y": "54", "align": "left", "verticalAlign": "top",
+      "fadeIn": 1, "fadeOut": 1, "timeline": "main"}, {"shot": 6, "text": "other", "fontFile": media("consola.ttf")},
+      {"track": "T1", "atSongTime": "5", "length": 4, "text": "x"}],
+    "placeLyrics": [{"track": "T1", "style": {"font": "Consolas", "size": "10"}, "firstLine": 1, "lastLine": 1, "lead": 1,
+      "hold": 1, "fadeIn": 1, "fadeOut": 1, "timeline": "main"}],
     "setColour": [{"shot": 3, "exposure": "0.5", "contrast": "1.1", "saturation": "0.9", "warmth": "0.2",
       "curves": {"master": [["0", "10"], ["255", "245"]], "red": None}, "lut": media("look.cube"), "reset": True,
       "timeline": "main"}, {"track": "V2", "exposure": "0.3"}, {"shot": 3, "lut": "none"}],
@@ -192,6 +205,7 @@ def calls(project, spare):
       {"shot": 3, "time": "0.2", "tileWidth": 96}],
     "colourPicture": [{"shot": 2, "frame": 25, "tileWidth": 96, "scopes": "waveform", "timeline": "main"},
       {"shot": 2, "time": "1", "tileWidth": 96}],
+    "titleStrip": [{"shot": 6, "frames": 2, "tileWidth": 96, "timeline": "main"}],
     "shotMotionStrip": [{"shot": 3, "frames": 2, "tileWidth": 96, "timeline": "main"}],
     "transitionStrip": [{"shot": 2, "columns": 3, "tileWidth": 96, "firstFrame": 18, "timeline": "main"}],
     "matchCutPicture": [{"shot": 2, "fromShot": 3, "tileWidth": 96, "timeline": "main"}],
@@ -204,7 +218,7 @@ def calls(project, spare):
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "animateFraming", "setMask", "patchShot", "setColour", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "setMask", "patchShot", "setTitle", "placeLyrics", "setColour", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")
 

@@ -16,8 +16,9 @@ from videoEdit.blendModes import normal
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import (Curves, Entry, Mask, MaskPoint, Take, Track, Transition, colourValues, curveNames,
-  identityTransform, maskShapes, neutralColour, shotValues, straightCurve, transitionReach, wipeKinds)
+from videoEdit.timelineModel import (Curves, Entry, Mask, MaskPoint, Take, Title, TitleFont, Track, Transition,
+  colourValues, curveNames, identityTransform, maskShapes, neutralColour, shotValues, straightCurve, titleColours,
+  titleValues, transitionReach, wipeKinds)
 
 rippleScopes = ("track", "all")
 
@@ -35,7 +36,7 @@ def moveHead(timeline, entry, frames):
   entry.length -= frames
   covered = shotTime.offsets(entry.speed, frames, frames + 1, timeline.frameRate)[0]
   for take in entry.takes:
-    if not take.synced and not take.isAdjustment:
+    if not take.synced and take.showsMedia:
       take.sourceIn += covered
   for name in entry.valueNames:
     entry.setValue(name, keyframes.shifted(entry.value(name), -frames))
@@ -620,6 +621,101 @@ def setColour(timeline, shot, trackName, numbers, curves, table, reset):
   return timeline
 
 
+def fadeKeyframes(length, fadeIn, fadeOut):
+  """The opacity of a shot of a length that comes in over its first fadeIn frames and goes out over its last
+  fadeOut: on frame j of a fade of n frames, counted from the shot's edge, the level is (j + 1) / (n + 1), so the
+  shot's first and last frame already show it; the number 1 for a shot that does neither."""
+  if fadeIn < 0 or fadeOut < 0 or fadeIn + fadeOut >= length:
+    raise ProjectError(f"a shot of {length} frames comes in and goes out over at most {length - 1} frames between "
+      f"them, each over 0 or more, got {fadeIn} and {fadeOut}")
+  levels = {}
+  if fadeIn:
+    levels.update({0: Fraction(1, fadeIn + 1), fadeIn: Fraction(1)})
+  if fadeOut:
+    levels.update({length - 1: Fraction(1, fadeOut + 1), length - 1 - fadeOut: Fraction(1)})
+  if not levels:
+    return Fraction(1)
+  return [Keyframe(frame=frame, value=level, interpolation="linear", bezier=None) for frame, level in sorted(levels.items())]
+
+
+def titleWith(timeline, text, font, given, held=None, lyricLine=None):
+  """A title from what a tool was given: its text, its font, and given, {field: value} for the fields stated.
+  What is not stated stays as the title held has it; without one, a title stands in the middle of the frame in
+  white Arial a twelfth of the frame's height in size, with a black outline of a sixteenth of that size and a
+  soft black shadow, and has no box."""
+  if held is not None:
+    changed = held.model_copy(deep=True)
+    for name, value in {**given, **({} if text is None else {"text": text}), **({} if font is None else {"font": font})}.items():
+      setattr(changed, name, value)
+    return changed
+  if text is None:
+    raise ProjectError("a new title needs its text")
+  size = given.get("size", Fraction(timeline.height, 12))
+  stated = {"size": size, "colour": "#FFFFFF", "outline": size / 16, "outlineColour": "#000000", "shadowX": size / 24,
+    "shadowY": size / 24, "shadowBlur": size / 16, "shadowOpacity": Fraction(3, 5), "shadowColour": "#000000",
+    "boxPadding": size / 4, "boxOpacity": Fraction(0), "boxColour": "#000000", "x": Fraction(timeline.width, 2),
+    "y": Fraction(timeline.height, 2), "align": "centre", "verticalAlign": "middle", **given}
+  return Title(text=text, font=TitleFont(family="Arial", bold=False, italic=False, file=None) if font is None else font,
+    lyricLine=lyricLine, **stated)
+
+
+def placeTitle(timeline, trackName, start, length, title, fadeIn, fadeOut):
+  """Puts a new shot that shows a title on free frames of a track; it comes in and goes out by its opacity."""
+  placeShot(timeline, trackName, start, length, Take(name="a", source=None, timeline=None, title=title, synced=False,
+    sourceIn=Fraction(0), rejected=False, note=""), Fraction(1), "place", "track")
+  timeline.located(timeline.nextShot - 1)[1].opacity = fadeKeyframes(length, fadeIn, fadeOut)
+  return timeline
+
+
+def changeTitle(timeline, shot, text, font, given, fadeIn, fadeOut):
+  """Changes the title a shot shows: what is given replaces what it had, a keyframed number among it becoming the
+  one number given. With fadeIn or fadeOut the shot's opacity is written anew for both."""
+  _, entry = timeline.located(shot)
+  if entry.title is None:
+    raise ProjectError(f"shot {shot} shows no title; setTitle with a track, a first frame and a length places one")
+  entry.activeTake.title = titleWith(timeline, text, font, given, entry.title)
+  if fadeIn is not None or fadeOut is not None:
+    entry.opacity = fadeKeyframes(entry.length, fadeIn or 0, fadeOut or 0)
+  return timeline
+
+
+def placeLyrics(timeline, trackName, lines, titled, lead, hold, fadeIn, fadeOut, skipped):
+  """Puts a title on a track for each lyric line, (number, first frame, frame after the last, text) in order, in
+  place of every title an earlier call put there for a lyric line. A line shows lead frames early and hold frames
+  longer, up to where the next one comes in; one that then has no frame at or after frame 0 is left out and its
+  number added to skipped. A line shorter than its fades comes in and goes out over what frames it has."""
+  track = timeline.track(trackName)
+  if lead < 0 or hold < 0 or fadeIn < 0 or fadeOut < 0:
+    raise ProjectError(f"lead, hold, fadeIn and fadeOut are frames, 0 or more, got {lead}, {hold}, {fadeIn} and {fadeOut}")
+  earlier = {entry.shot for entry in track.entries if entry.title is not None and entry.title.lyricLine is not None}
+  track.entries = [entry for entry in track.entries if entry.shot not in earlier]
+  for entry in track.entries:
+    if entry.transition is not None and entry.transition.fromShot in earlier:
+      entry.transition = None
+  spans = [(number, max(0, first - lead), end + hold, text) for number, first, end, text in lines]
+  for place, (number, first, end, text) in enumerate(spans):
+    end = min(end, spans[place + 1][1]) if place + 1 < len(spans) else end
+    if end <= first:
+      skipped.append(number)
+      continue
+    length = end - first
+    placeTitle(timeline, trackName, first, length, titled(text, number), min(fadeIn, (length - 1) // 2),
+      min(fadeOut, (length - 1) // 2))
+  return timeline
+
+
+def describedTitle(title):
+  """A title for a result: its text, its font, where it stands, its colours, and each of its keyframed values as
+  its number or its keyframes."""
+  font = title.font
+  return {"text": title.text, "font": {"family": font.family, "bold": font.bold, "italic": font.italic}
+    if font.file is None else {"file": font.file.model_dump(mode="json")},
+    **{name: keyframes.described(getattr(title, name)) for name in titleValues},
+    **{name: getattr(title, name) for name in titleColours}, "x": formatTime(title.x), "y": formatTime(title.y),
+    "align": title.align, "verticalAlign": title.verticalAlign,
+    **({} if title.lyricLine is None else {"lyricLine": title.lyricLine})}
+
+
 def describedColour(colour):
   """Colour settings for a result: each number or its keyframes, the curves that are not straight, and the table's
   file."""
@@ -652,7 +748,8 @@ def described(track, entry):
     "transition": None if entry.transition is None else entry.transition.model_dump(mode="json"),
     **{name: keyframes.described(entry.value(name)) for name in shotValues},
     **({"masks": [describedMask(mask) for mask in entry.masks]} if entry.masks else {}),
-    **({} if isNeutral(entry.colour) else {"colour": describedColour(entry.colour)})}
+    **({} if isNeutral(entry.colour) else {"colour": describedColour(entry.colour)}),
+    **({"title": describedTitle(take.title)} if take.isTitle else {})}
 
 
 def describedMask(mask):
@@ -695,4 +792,5 @@ def changesBetween(before, after):
 
 
 def newTake(name, source, sourceIn, synced, timeline=None):
-  return Take(name=name, source=source, timeline=timeline, synced=synced, sourceIn=sourceIn, rejected=False, note="")
+  return Take(name=name, source=source, timeline=timeline, title=None, synced=synced, sourceIn=sourceIn, rejected=False,
+    note="")

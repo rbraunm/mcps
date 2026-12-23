@@ -49,7 +49,7 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import keyframes, shotColour, shotMasks, shotTime
+from videoEdit import keyframes, shotColour, shotMasks, shotTime, shotTitles
 from videoEdit.blendModes import normal
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
@@ -256,6 +256,7 @@ class LayerFacts:
   box: tuple
   hasAlpha: bool
   problem: str | None
+  title: object = None
 
   @property
   def isStill(self):
@@ -264,7 +265,7 @@ class LayerFacts:
   @property
   def isAdjustment(self):
     """Whether the shot has no picture of its own and works on the frame below it."""
-    return self.source is None and self.inner is None and self.problem is None
+    return self.source is None and self.inner is None and self.title is None and self.problem is None
 
   @property
   def pixels(self):
@@ -408,9 +409,12 @@ class Layers:
       try:
         start = self.context.requireFits(self.timeline, entry, take)
         whole = (self.timeline.width, self.timeline.height)
-        box = (*whole, 0, 0) if take.isAdjustment else fittedBox(self.context.shownSize(take), whole)
+        box = fittedBox(self.context.shownSize(take), whole) if take.showsMedia else (*whole, 0, 0)
         if take.isAdjustment:
           self.known[entry.shot] = LayerFacts(None, None, start, box, False, None)
+        elif take.isTitle:
+          # A title's picture is the timeline's frame, transparent wherever nothing is drawn.
+          self.known[entry.shot] = LayerFacts(None, None, start, box, True, None, take.title)
         elif take.timeline is not None:
           self.known[entry.shot] = LayerFacts(None, self.context.timeline(take.timeline), start, box, False, None)
         else:
@@ -518,6 +522,10 @@ class Layers:
     """Whether the numbers of a shot's colour settings change over the timeline's frames first to end - 1."""
     return any(shotColour.changes(colour, first - base, end - base) for colour, base in self.colours(entry))
 
+  def titleMoves(self, entry, first, end):
+    """Whether the own numbers of the title a shot shows change over the timeline's frames first to end - 1."""
+    return entry.title is not None and shotTitles.changes(entry.title, first - entry.start, end - entry.start)
+
   def masksMove(self, entry, first, end):
     """Whether a shot's drawn masks change over the timeline's frames first to end - 1."""
     return any(len(set(shotMasks.valuesOn(mask, first - entry.start, end - entry.start))) > 1
@@ -526,11 +534,13 @@ class Layers:
   def turnsWithin(self, piece):
     """The frames inside a piece on which it is cut for its layers' sake: where a layer's source turns round, every
     so many frames of a layer that goes backwards, every so many frames of a shot whose transform moves, and
-    every so many of a shot whose masks or colour settings change. A layer that cannot be shown cuts nothing; a still has no time. The
+    every so many of a shot whose masks, colour settings or title change. A layer that cannot be shown cuts nothing;
+    a still has no time. The
     shots that are mattes of the piece's are drawn with it and cut it likewise."""
     cuts = set()
     for entry in piece.entries:
-      if self.masksMove(entry, piece.first, piece.end) or self.coloursMove(entry, piece.first, piece.end):
+      if self.masksMove(entry, piece.first, piece.end) or self.coloursMove(entry, piece.first, piece.end) or (
+          self.titleMoves(entry, piece.first, piece.end)):
         cuts.update(range(entry.start + (piece.first - entry.start) // shotMasks.maskedFrames * shotMasks.maskedFrames
           + shotMasks.maskedFrames, piece.end, shotMasks.maskedFrames))
     for entry in self.drawnWith(piece.entries, piece.first, piece.end):

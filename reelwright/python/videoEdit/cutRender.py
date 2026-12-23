@@ -50,7 +50,8 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import keyframes, mediaCache, shotColour, shotMasks, shotTime, songMap, sourceColour, sourceProbe
+from videoEdit import (keyframes, mediaCache, shotColour, shotMasks, shotTime, shotTitles, songMap, sourceColour,
+  sourceProbe)
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import (Change, Layers, Piece, coversFrame, dipColours, opaque, rounded, runsOf, softnessSteps,
   wipeSteps)
@@ -60,7 +61,7 @@ from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder,
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 12
+compilerVersion = 13
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -496,7 +497,7 @@ class Proof:
 @dataclasses.dataclass(frozen=True, eq=False)
 class Plane:
   """Levels worked out here and handed to ffmpeg as an input, 8 bits each: grey as [frame, row, column], or red,
-  green and blue as [frame, row, column, 3]."""
+  green and blue, with or without alpha, as [frame, row, column, 3 or 4]."""
   levels: object
 
 
@@ -517,9 +518,10 @@ class Graph:
 
   def planeInput(self, levels, frameRate):
     """The number of a new input that is frames of levels worked out here, at a frame rate: grey as [frame, row,
-    column], or colours as [frame, row, column, 3]."""
+    column], colours as [frame, row, column, 3], or colours with alpha as [frame, row, column, 4]."""
     height, width = levels.shape[1:3]
-    return self.input(["-f", "rawvideo", "-pixel_format", "gray" if levels.ndim == 3 else "rgb24", "-video_size",
+    return self.input(["-f", "rawvideo", "-pixel_format", "gray" if levels.ndim == 3 else {3: "rgb24", 4: "rgba"}[
+      levels.shape[3]], "-video_size",
       f"{width}x{height}", "-framerate", str(frameRate), "-i", Plane(numpy.ascontiguousarray(levels, dtype=numpy.uint8))])
 
   @contextlib.contextmanager
@@ -605,6 +607,7 @@ class CutRenderer:
     self.pathsReadWhole = set() if pathsReadWhole is None else pathsReadWhole
     self.inners = {}
     self.cubes = {}
+    self.titlesDrawn = {}
 
   def inner(self, entry):
     """The renderer of the timeline a shot shows; what it reads whole counts for this render."""
@@ -657,13 +660,15 @@ class CutRenderer:
         lattice=shotColour.latticeSide)
     if facts.isAdjustment:
       described.update(adjustment=True)
+    elif facts.title is not None:
+      described.update(title=self.titleKey(entry, first, end))
     elif facts.inner is not None:
       with self.showing(entry):
         _, pieces, size = self.innerPieces(entry, first, end, self.scaledTo(entry, size))
         described.update(timeline=[self.inner(entry).pictureKey(piece, size) for piece in pieces])
     else:
       described.update(source=facts.source.measured.identity.sha256, stream=facts.source.measured.video.stream)
-    if not facts.isStill and not facts.isAdjustment:
+    if not facts.isStill and not facts.isAdjustment and facts.title is None:
       described.update(time=self.timeKey(entry, first, end))
     if entry.inBetweens != "none":
       described.update(inBetweens=[generators[entry.inBetweens], generatorMargin, generatorSteps])
@@ -673,6 +678,48 @@ class CutRenderer:
     if entry.masks:
       described.update(masks=[self.maskKey(entry, mask, first, end, size) for mask in entry.masks])
     return described
+
+  def titleKey(self, entry, first, end):
+    """What decides the picture of the title a shot shows on the timeline's frames first to end - 1."""
+    title = entry.title
+    numbers = shotTitles.numbersOver(title, first - entry.start, end - entry.start)
+    return {"rule": shotTitles.drawingRule, "text": title.text, "font": self.context.titleFont(title.font)[1],
+      "colours": [title.colour, title.outlineColour, title.shadowColour, title.boxColour],
+      "place": [formatTime(title.x), formatTime(title.y), title.align, title.verticalAlign],
+      "numbers": [[runEnd - runFirst, [formatTime(number) for number in state]] for runFirst, runEnd, state
+        in runsOf(numbers, 0)]}
+
+  def titleFace(self, entry, readWhole):
+    """The font face of the title a shot shows, its file checked; read whole, by its whole content."""
+    face, sha256 = self.context.titleFont(entry.title.font)
+    if readWhole:
+      self.requireWhole(face.path, SimpleNamespace(sha256=sha256), "a title's font",
+        "set the font again (setTitle) or put the file back")
+    return face
+
+  def titleChain(self, graph, entry, first, end, scaled, readWhole, part):
+    """The chain of a title's picture on the timeline's frames first to end - 1: a part (left, top, width, height)
+    of the picture of the timeline's frame at a size, drawn here and handed to the graph, one picture held where
+    the title's numbers stay the same."""
+    title, rate = entry.title, self.timeline.frameRate
+    face = self.titleFace(entry, readWhole)
+    numbers = shotTitles.numbersOver(title, first - entry.start, end - entry.start)
+    states = list(dict.fromkeys(numbers))
+    left, top, wide, high = part
+    if len(states) * wide * high * 4 > shotTitles.mostTitleBytes:
+      raise ProjectError(f"shot {entry.shot}'s title changes its own numbers on {len(states)} of the frames {first} to "
+        f"{end - 1} and is drawn anew for each: {len(states)} pictures of {wide} by {high}, more than the "
+        f"{shotTitles.mostTitleBytes >> 20} MB a piece's title may take; keyframe the shot's scale and opacity in "
+        "place of the title's size, or scale it less")
+    frame = (self.timeline.width, self.timeline.height)
+    for state in states:
+      if (entry.shot, state, scaled) not in self.titlesDrawn:
+        self.titlesDrawn[(entry.shot, state, scaled)] = shotTitles.picture(self.tools, face, title, state, frame, scaled)
+    drawn = [self.titlesDrawn[(entry.shot, state, scaled)][top:top + high, left:left + wide]
+      for state in (states if len(states) == 1 else numbers)]
+    place = graph.planeInput(numpy.stack(drawn), rate)
+    held = "tpad=stop=-1:stop_mode=clone," if len(drawn) == 1 else ""
+    return f"[{place}:0]{held}fps={rate}:start_time=0,format=gbrap,setsar=1"
 
   def maskKey(self, entry, mask, first, end, size):
     """What decides the levels of one of a shot's masks on the timeline's frames first to end - 1."""
@@ -748,6 +795,9 @@ class CutRenderer:
     for entry in self.layers.drawnWith(piece.entries, piece.first, piece.end):
       self.colourStages(entry, piece.first, piece.end, readWhole)
       if self.layers.shown(entry).isAdjustment:
+        continue
+      if self.layers.shown(entry).title is not None:
+        self.titleFace(entry, readWhole)
         continue
       if self.layers.shown(entry).inner is not None:
         with self.showing(entry):
@@ -857,6 +907,8 @@ class CutRenderer:
     before they are scaled, so nothing is left to do; a still's one picture is scaled once and then held, and
     what is done to it in between is done once."""
     rate, facts = self.timeline.frameRate, self.layers.shown(entry)
+    if facts.title is not None:
+      return self.titleChain(graph, entry, first, end, tuple(scaled), readWhole, part), []
     if facts.inner is not None:
       cut = [] if part == (0, 0, *scaled) else [f"crop={part[2]}:{part[3]}:{part[0]}:{part[1]}"]
       return ",".join([self.nestedChain(graph, entry, first, end, scaled, readWhole), *cut]), []

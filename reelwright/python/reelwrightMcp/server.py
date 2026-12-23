@@ -7,8 +7,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
-from videoEdit import (colourReview, cutReview, shotColour, songMap, songPictures, sourceAnalysis, sourceFrames,
-  sourceLibrary, sourceSync, timelineChecks, timelineEdits, timelineModel)
+from videoEdit import (colourReview, cutReview, shotColour, shotTitles, songMap, songPictures, sourceAnalysis,
+  sourceFrames, sourceLibrary, sourceSync, timelineChecks, timelineEdits, timelineModel)
 from videoEdit import projectFiles
 from videoEdit.dailyLog import configureLogging
 from videoEdit.exactTime import TimeError, formatTime, parseTime
@@ -97,7 +97,12 @@ instructions = (
   "file, the four numbers keyframed values; matchColour measures a shot against another, writes the curves that "
   "bring it there and returns how far apart they were before and after, which is how clips that do not agree on "
   "colour are brought together; colourPicture shows a shot without and with its settings beside its neighbours, "
-  "with each one's mean and spread. "
+  "with each one's mean and spread. setTitle places a title, a shot whose picture is text drawn in a font of this "
+  "machine or a font file, with outline, shadow and box, at a point of the frame, and is a layer like any other "
+  "(opacity, transform, masks, transitions, keyframes of title.size and its other numbers); every character of "
+  "its text is drawn as it is. placeLyrics places every lyric line of the song as such a title over its line's "
+  "time in one call, replacing those an earlier call placed; titleStrip shows a title across its life. "
+  "grabCutFrame with grid draws labelled lines in pixels of the timeline's frame, to read a place off a picture. "
   "cutLayerSheet shows a frame's layers one by one beside the result, and "
   "shotMotionStrip follows a shot's transform over its frames. Renders are cached per piece (a stretch over which "
   "the same layers reach the screen) under a hash of everything that decides the pixels, so after an edit only "
@@ -457,6 +462,12 @@ def buildServer(environment):
     why it cannot show."""
     if entry.isAdjustment:
       return {"adjustment": True}
+    if entry.title is not None:
+      try:
+        project.requireFits(cut, entry, entry.activeTake)
+      except (ProjectError, MediaError) as error:
+        return {"title": True, "problem": str(error)}
+      return {"title": True}
     try:
       sourceIn, first, last = timelineChecks.shownBy(project, cut, entry, entry.activeTake)
       return {"sourceIn": formatTime(sourceIn), "sourceFrames": [first, last]}
@@ -670,6 +681,167 @@ def buildServer(environment):
         firstFrame, lastFrame, numbers(centreAtEnd), mirrored)
     return edited("patchShot", projectFolder, timeline, patched, lambda before: {"patchShot": before.nextShot,
       **({"mirroredPatchShot": before.nextShot + 1} if mirrored else {})})
+
+  titleNumbers = (*timelineModel.titleValues, "x", "y")
+  titleWords = (*timelineModel.titleColours, "align", "verticalAlign")
+  fontWords = ("font", "fontFile", "bold", "italic")
+
+  def titleFont(folder, held, font, fontFile, bold, italic):
+    """The font a title tool was given, or None where it names none: a family with its bold and italic, a font
+    file known by what it holds now, or the held title's family with another bold or italic."""
+    if font is not None and fontFile is not None:
+      raise ProjectError("a title's font is a family by name (font) or a font file by its path (fontFile), not both")
+    if fontFile is not None:
+      if bold or italic:
+        raise ProjectError("a font file is one face; bold and italic choose among the faces of a family")
+      if not os.path.isfile(fontFile):
+        raise ProjectError(f"{fontFile} is not a file; fontFile is the full path of a .ttf, .otf or .ttc font")
+      shotTitles.faceOf(fontFile)
+      sha256, size = tools.cache.contentOf(fontFile)
+      return timelineModel.TitleFont(family=None, bold=False, italic=False,
+        file=timelineModel.FontFile(file=roots.referenceFor(folder, fontFile), sha256=sha256, size=size))
+    if font is None and bold is None and italic is None:
+      return None
+    family = font if font is not None else "Arial" if held is None else held.font.family
+    if family is None:
+      raise ProjectError("the title's font is a font file, which is one face; name a family (font) for bold or italic")
+    was = held.font if held is not None and held.font.file is None else None
+    return timelineModel.TitleFont(family=family, file=None, bold=(was.bold if was else False) if bold is None else bold,
+      italic=(was.italic if was else False) if italic is None else italic)
+
+  def titleStyle(style):
+    """(the fields of a title as numbers and words, the font arguments) of the style a title tool was given, each
+    under the name setTitle takes it by."""
+    known = (*titleNumbers, *titleWords, *fontWords)
+    unknown = [name for name in style if name not in known]
+    if unknown:
+      raise ProjectError(f"a title's style is given by {list(known)}, got {unknown[:8]}")
+    fields = {}
+    for name, value in style.items():
+      if value is None:
+        continue
+      if name in titleNumbers:
+        if not isinstance(value, str):
+          raise ProjectError(f"a title's {name} is a number as text, such as \"64\", got {value!r:.40}")
+        fields[name] = parseTime(value)
+      elif name in titleWords or name in ("font", "fontFile"):
+        if not isinstance(value, str):
+          raise ProjectError(f"a title's {name} is text, got {value!r:.40}")
+        fields[name] = value
+      elif not isinstance(value, bool):
+        raise ProjectError(f"a title's {name} is true or false, got {value!r:.40}")
+      else:
+        fields[name] = value
+    return ({name: value for name, value in fields.items() if name not in fontWords},
+      [fields.get(name) for name in fontWords])
+
+  @server.tool()
+  def setTitle(projectFolder: str, shot: int | None = None, track: str | None = None, start: int | None = None,
+      atSongTime: str | None = None, length: int | None = None, text: str | None = None, font: str | None = None,
+      fontFile: str | None = None, bold: bool | None = None, italic: bool | None = None, size: str | None = None,
+      colour: str | None = None, outline: str | None = None, outlineColour: str | None = None,
+      shadowX: str | None = None, shadowY: str | None = None, shadowBlur: str | None = None,
+      shadowOpacity: str | None = None, shadowColour: str | None = None, boxPadding: str | None = None,
+      boxOpacity: str | None = None, boxColour: str | None = None, x: str | None = None, y: str | None = None,
+      align: str | None = None, verticalAlign: str | None = None, fadeIn: int | None = None,
+      fadeOut: int | None = None, timeline: str = "main") -> dict:
+    """Places a title, or changes one. A title is a shot whose picture is text on a transparent frame: a layer like
+    any other, with its track and slot, opacity, transform, masks, colour settings, blend mode and transitions, and
+    every edit a shot takes. Without shot: a new title on track from start (or atSongTime, the frame starting
+    nearest that time of the song) for length frames, which must be free; returns its number as shot. With shot:
+    that title is changed, and what is left out stays as it is. text: the lines, parted by line feeds; every other
+    character is drawn as it is (apostrophes, quotes, colons, percent signs, braces, backslashes, accented and
+    non-Latin letters), and a character the font has no glyph for is refused, as are tabs and other characters
+    without a picture. font: a family of this machine's fonts by name (Arial when a new title names none; every
+    Windows has Arial, Arial Black, Calibri, Cambria, Comic Sans MS, Consolas, Courier New, Georgia, Impact, Segoe
+    UI, Tahoma, Times New Roman, Trebuchet MS and Verdana; a name this machine lacks is refused with the families
+    it has), with bold and italic choosing among its faces; or fontFile: the full path of a .ttf, .otf or .ttc
+    file in the project or under a media root, known by its content from then on, which is the same on every
+    machine. size: the font's size in pixels of the timeline's frame, the height of its em square (capitals are
+    about seven tenths of it); a twelfth of the frame's height when a new title names none. colour, outlineColour,
+    shadowColour, boxColour: #RRGGBB (white letters; black outline, shadow and box). outline: the width of the
+    outline around the letters in pixels (a sixteenth of the size; 0 for none). shadowX, shadowY: how far right and
+    down the shadow of letters and outline lies (a twenty-fourth of the size each), shadowBlur: how soft it is,
+    the standard deviation of the blur in pixels (a sixteenth of the size; 0 for a hard shadow), shadowOpacity: 0
+    to 1 (0.6; 0 for none). boxPadding: how far a box behind the lines reaches beyond them on every side (a
+    quarter of the size), boxOpacity: 0 to 1 (0: no box). x, y: the point of the frame the text stands at, in its
+    pixels from the top left corner (the middle of the frame); align: left, centre or right, which of the lines'
+    ends or their middle lies on x (centre); verticalAlign: top, middle or bottom, whether the first line's top,
+    the lines' middle or the last line's bottom lies on y (middle). A line is as tall as its font says whatever
+    letters it holds, so lines of different words stand at one height. fadeIn, fadeOut: frames over which the
+    title comes in and goes out, written as keyframes of the shot's opacity in place of what it had ((j + 1) / (n
+    + 1) on frame j of n, so its first and last frame already show it); left out for a new title, it is there
+    from its first frame to its last. size, outline, shadowX, shadowY, shadowBlur, shadowOpacity, boxPadding and
+    boxOpacity are keyframed values: setKeyframe with value title.size, title.outline and so on; each is rounded
+    to a whole pixel of the drawing, so a keyframed size steps by pixels, and a title that grows evenly is the
+    shot's scale. grabCutFrame with grid shows where x and y lie; titleStrip shows a title across its life."""
+    given = {name: said for name, said in (("size", size), ("colour", colour), ("outline", outline),
+      ("outlineColour", outlineColour), ("shadowX", shadowX), ("shadowY", shadowY), ("shadowBlur", shadowBlur),
+      ("shadowOpacity", shadowOpacity), ("shadowColour", shadowColour), ("boxPadding", boxPadding),
+      ("boxOpacity", boxOpacity), ("boxColour", boxColour), ("x", x), ("y", y), ("align", align),
+      ("verticalAlign", verticalAlign), ("font", font), ("fontFile", fontFile), ("bold", bold), ("italic", italic))}
+
+    def titled(cut):
+      fields, fontGiven = titleStyle(given)
+      folder = checkedProjectFolder(projectFolder)
+      if shot is not None:
+        if track is not None or start is not None or atSongTime is not None or length is not None:
+          raise ProjectError("with shot a title is changed where it lies; track, start, atSongTime and length place "
+            "a new one (moveShot and trimShot move and trim a title like any shot)")
+        held = cut.located(shot)[1].title
+        return timelineEdits.changeTitle(cut, shot, text, titleFont(folder, held, *fontGiven), fields, fadeIn, fadeOut)
+      if track is None or length is None:
+        raise ProjectError("a new title needs its track, its first frame (start or atSongTime) and its length; "
+          "with shot an existing title is changed")
+      return timelineEdits.placeTitle(cut, track, startFrame(cut, start, atSongTime), length,
+        timelineEdits.titleWith(cut, text, titleFont(folder, None, *fontGiven), fields), fadeIn or 0, fadeOut or 0)
+    return edited("setTitle", projectFolder, timeline, titled, lambda before: {"shot": before.nextShot if shot is None
+      else shot})
+
+  @server.tool()
+  def placeLyrics(projectFolder: str, track: str, style: dict | None = None, firstLine: int | None = None,
+      lastLine: int | None = None, lead: int = 0, hold: int = 0, fadeIn: int = 3, fadeOut: int = 3,
+      timeline: str = "main") -> dict:
+    """Places the song's lyric lines (setSongLyrics) as titles on a track, each over its line's time, in one style,
+    in place of every title an earlier placeLyrics put on that track; titles placed any other way stay. A line's
+    first frame is the frame that starts nearest its start in the song (through the timeline's songStart), and it
+    ends before the frame that starts nearest its end. firstLine, lastLine: the lines to place, counted from 1 (all
+    when left out). lead, hold: frames a line shows before its start and after its end, up to where the next line
+    comes in. fadeIn, fadeOut: frames over which each line comes in and goes out, as keyframes of its shot's
+    opacity (3 each; a line too short for them takes what frames it has). style: {name: value} of the names
+    setTitle takes for a title's look, each as there: font, fontFile, bold, italic, size, colour, outline,
+    outlineColour, shadowX, shadowY, shadowBlur, shadowOpacity, shadowColour, boxPadding, boxOpacity, boxColour,
+    x, y, align, verticalAlign. What is left out is a caption: bold Arial an eighteenth of the frame's height in
+    size, white with a black outline and a soft shadow, its lines centred, the last line's bottom a tenth of the
+    frame's height above the frame's bottom edge. A line that would lie wholly before frame 0, or that leaves no
+    frame before the next comes in, is left out and named under skippedLines. The titles are ordinary shots
+    afterwards (setTitle, setKeyframe, moveShot, trimShot, removeShot); each knows the line it was placed for
+    (lyricLine), which is how the next placeLyrics finds and replaces it. checkTimeline names the titles that
+    reach an edge of the frame: a line too long for it, to be broken with a line feed in setSongLyrics or set
+    smaller."""
+    skipped = []
+
+    def placed(cut):
+      folder = checkedProjectFolder(projectFolder)
+      song = songMap.loadSong(folder)
+      first, last = 1 if firstLine is None else firstLine, len(song.lyrics) if lastLine is None else lastLine
+      if not 1 <= first <= last <= len(song.lyrics):
+        raise ProjectError(f"the song has {len(song.lyrics)} lyric lines, numbered from 1 (setSongLyrics records "
+          f"them); got lines {first} to {last}")
+      fields, fontGiven = titleStyle(style or {})
+      size = fields.get("size", Fraction(cut.height, 18))
+      caption = {"size": size, "y": Fraction(cut.height * 9, 10), "verticalAlign": "bottom", **fields}
+      font = titleFont(folder, None, fontGiven[0], fontGiven[1], True if fontGiven[2] is None and fontGiven[1] is None
+        else fontGiven[2], fontGiven[3])
+      frameOf = lambda time: cut.songStart + int((time * cut.frameRate + Fraction(1, 2)) // 1)
+      lines = [(number, frameOf(line.start), max(frameOf(line.end), frameOf(line.start) + 1), line.text)
+        for number, line in enumerate(song.lyrics, 1) if first <= number <= last]
+      skipped.clear()
+      return timelineEdits.placeLyrics(cut, track, lines, lambda text, number: timelineEdits.titleWith(cut, text, font,
+        caption, lyricLine=number), lead, hold, fadeIn, fadeOut, skipped)
+    result = edited("placeLyrics", projectFolder, timeline, placed)
+    return {**result, "placedLines": [{"line": found["title"]["lyricLine"], "shot": found["shot"],
+      "firstFrame": found["start"], "frames": found["length"]} for found in result["added"]], "skippedLines": skipped}
 
   def pointsOf(curve):
     if curve is None:
@@ -1168,6 +1340,20 @@ def buildServer(environment):
     the shot's colours are from that neighbour's, without and with its settings, as matchColour measures it."""
     return inProject("colourPicture", projectFolder, lambda folder: colourReview.colourPicture(context(folder), timeline,
       shot, optionalTime(time), frame, tileWidth, scopes))
+
+  @server.tool()
+  def titleStrip(projectFolder: str, shot: int, frames: int = 5, tileWidth: int = 320, timeline: str = "main") -> dict:
+    """Writes a title across its life, in two rows: on top the frame of the cut before its shot, frames spread
+    evenly from the shot's first to its last (frames of them, 2 to 12) with the middle of the first and of the last
+    change of its opacity, where it comes in and goes out, and the frame after the shot, each as the render has it
+    and labelled before, with its opacity level of 255, or after; under each of the shot's own frames the title
+    alone as it is laid on the stack (placed by the shot's transform, masked, faded) over a checkerboard, labelled
+    with its size there and with whether its drawing reaches an edge of the frame, where a line too long is cut
+    off. Returns the tiles, and per frame of the shot the title's numbers, its opacity level and ink: the left,
+    top, right and bottom its letters, outline, shadow and box reach to, in pixels of the timeline's frame, before
+    the shot's transform."""
+    return inProject("titleStrip", projectFolder, lambda folder: cutReview.titleStrip(context(folder), timeline, shot,
+      frames, tileWidth))
 
   @server.tool()
   def shotMotionStrip(projectFolder: str, shot: int, frames: int = 5, tileWidth: int = 320,

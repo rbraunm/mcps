@@ -2,9 +2,10 @@
 a fact with its numbers."""
 import bisect
 import statistics
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import keyframes, shotColour, shotTime, songMap, sourceColour
+from videoEdit import keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf, shownStretches
 from videoEdit.exactTime import formatTime
@@ -149,6 +150,40 @@ def maskedOf(timeline, entries):
   return found
 
 
+# A title is measured on a drawing of it this wide, or as wide as the timeline's frame where that is narrower.
+titleMeasureWidth = 480
+titlesAtOnce = 8
+
+
+def titlesOf(context, timeline, entries):
+  """Per shot of the entries that shows a title: its text and the lyric line it was placed for, and, measured on a
+  small drawing of the title as it is on the shot's first frame and before the shot's transform, where its
+  letters, outline, shadow and box reach (ink: left, top, right, bottom in pixels of the timeline's frame, each to
+  within a pixel of that drawing) and whether they reach an edge of the frame, where a line too long for the frame
+  is cut off. A title whose font cannot be used here is named with the reason."""
+  width = min(titleMeasureWidth, timeline.width)
+  size = (width, max(1, round(Fraction(timeline.height * width, timeline.width))))
+  perPixel = Fraction(timeline.width, size[0]), Fraction(timeline.height, size[1])
+
+  def measured(entry):
+    title = entry.title
+    found = {"shot": entry.shot, "text": title.text, **({} if title.lyricLine is None else {"lyricLine": title.lyricLine})}
+    try:
+      face, _ = context.titleFont(title.font)
+      shotTitles.requireGlyphs(face, title)
+      box = shotTitles.inkBox(shotTitles.picture(context.tools, face, title, shotTitles.numbersOn(title, 0),
+        (timeline.width, timeline.height), size))
+    except (ProjectError, MediaError) as error:
+      return {**found, "problem": str(error)}
+    if box is None:
+      return {**found, "ink": None, "reachesFrameEdge": False}
+    return {**found, "ink": [int(edge * perPixel[place % 2]) for place, edge in enumerate(box)],
+      "reachesFrameEdge": box[0] == 0 or box[1] == 0 or box[2] == size[0] or box[3] == size[1]}
+  titled = [entry for entry in entries if entry.title is not None]
+  with ThreadPoolExecutor(max_workers=titlesAtOnce) as pool:
+    return list(pool.map(measured, titled))
+
+
 def blendedOntoBlack(layers, pieces, first, end):
   """The stretches whose lowest layer is laid on with another blend mode than normal: it blends with the black the
   stack starts from."""
@@ -291,7 +326,7 @@ def transitionsOf(context, layers, timeline, entries):
     sides = {}
     for side, shot, stretch in (("outgoing", outgoing, (entry.start, end)), ("incoming", entry, (first, entry.start))):
       handle = {"kind": getattr(into, f"{side}Handle"), "frames": stretch[1] - stretch[0]}
-      if layers.facts(shot).problem is None:
+      if layers.facts(shot).problem is None and shot.activeTake.showsMedia:
         sides[side] = layers.framesShown(shot, first, end)
         if handle["frames"]:
           reached = sides[side][stretch[0] - first:stretch[1] - first]
@@ -359,7 +394,8 @@ def checkTimeline(context, timeline, first=None, end=None):
   problems, flagged, outsideUsable, notAnalysed, shown, nested, within = [], [], [], set(), set(), [], set()
   for track, entry in checked:
     for take in entry.takes:
-      if take.isAdjustment:
+      if not take.showsMedia:
+        # What keeps a title from being drawn (its font, a letter the font lacks) is named with the title.
         continue
       try:
         start, _, _ = shownBy(context, timeline, entry, take)
@@ -404,6 +440,7 @@ def checkTimeline(context, timeline, first=None, end=None):
     "unseen": unseenParts(layers, [entry for _, entry in checked]),
     "blendedOntoBlack": blendedOntoBlack(layers, inStretch, first, end),
     "masked": maskedOf(timeline, [entry for _, entry in checked]),
+    "titles": titlesOf(context, timeline, [entry for _, entry in checked]),
     "coloured": [{"shot": entry.shot, "track": track.name, "isAdjustment": entry.isAdjustment,
       "hasOwnColour": not isNeutral(entry.colour), "hasTrackColour": not isNeutral(track.colour)}
       for track, entry in checked if entry.isAdjustment or not isNeutral(entry.colour) or not isNeutral(track.colour)],

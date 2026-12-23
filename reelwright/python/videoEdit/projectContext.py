@@ -2,7 +2,7 @@
 clips and song it has read so far."""
 import os
 
-from videoEdit import keyframes, shotTime, songMap, sourceLibrary
+from videoEdit import keyframes, shotTime, shotTitles, songMap, sourceLibrary
 from videoEdit.cutLayers import fittedBox, largestPictureSide, rounded
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
@@ -25,6 +25,7 @@ class ProjectContext:
     self.sources = {}
     self.timelines = {}
     self.verified = {}
+    self.fonts = {}
     self.songRead = False
 
   def timeline(self, name):
@@ -66,6 +67,13 @@ class ProjectContext:
       self.verified[name] = (path, sourceLibrary.frameTimesAsLogged(self.tools, path, entry, name))
     return self.verified[name]
 
+  def titleFont(self, font):
+    """(the Face of a title's font on this machine, the SHA-256 of its file), found once a call."""
+    key = font.model_dump_json()
+    if key not in self.fonts:
+      self.fonts[key] = shotTitles.resolvedFont(self.tools, self.roots, self.folder, font)
+    return self.fonts[key]
+
   def song(self):
     """The project's song, or None for a project without one."""
     if not self.songRead:
@@ -96,6 +104,10 @@ class ProjectContext:
     shows a timeline needs that timeline's frames as a clip's are needed: it runs from 0 to its length."""
     if take.isAdjustment:
       return take.sourceIn
+    if take.isTitle:
+      shotTitles.requireGlyphs(self.titleFont(take.title.font)[0], take.title)
+      self.requireScaleFits(entry, take, timeline.width, timeline.height)
+      return take.sourceIn
     if take.timeline is not None:
       inner, what, source = self.timeline(take.timeline), f"the timeline {take.timeline}", None
       if take.timeline in self.shownWithin(take.timeline):
@@ -116,12 +128,7 @@ class ProjectContext:
       if self.source(entry.transition.pattern).kind != "still":
         raise ProjectError(f"shot {entry.shot} comes in by a wipe whose pattern, {entry.transition.pattern}, is no "
           "still; a pattern is one grey picture")
-    width, height, _, _ = fittedBox(self.shownSize(take), (timeline.width, timeline.height))
-    largest = max(keyframes.levelsOf(entry.value("scale")))
-    if max(width, height) * largest > largestPictureSide:
-      raise ProjectError(f"take {take.name} of shot {entry.shot} scaled by {formatTime(largest)} is a picture of "
-        f"{rounded(width * largest)} by {rounded(height * largest)} pixels; the largest handled is "
-        f"{largestPictureSide} a side")
+    self.requireScaleFits(entry, take, *fittedBox(self.shownSize(take), (timeline.width, timeline.height))[:2])
     if source is not None and source.kind == "still":
       if take.synced or not entry.playsAsItIs or entry.inBetweens != "none":
         raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is a still: it has one "
@@ -143,6 +150,14 @@ class ProjectContext:
           "the source as it goes on (the handle source)")
       self.requireInBetweens(entry, take, source, reached)
     return first
+
+  def requireScaleFits(self, entry, take, width, height):
+    """Stops a shot whose picture, of a fitted size, would at its largest scale be larger than is handled."""
+    largest = max(keyframes.levelsOf(entry.value("scale")))
+    if max(width, height) * largest > largestPictureSide:
+      raise ProjectError(f"take {take.name} of shot {entry.shot} scaled by {formatTime(largest)} is a picture of "
+        f"{rounded(width * largest)} by {rounded(height * largest)} pixels; the largest handled is "
+        f"{largestPictureSide} a side")
 
   def requireInBetweens(self, entry, take, source, reached):
     """Stops unless a take's pictures between source frames can be generated: the generator follows the source one
@@ -197,8 +212,9 @@ class ProjectContext:
   def frameOf(self, take, time):
     """The frame of what a take shows that is on screen at a time of it: of its source's video, or of the
     timeline it shows."""
-    if take.isAdjustment:
-      raise ProjectError(f"take {take.name} is an adjustment, which has no picture of its own and so no frames")
+    if not take.showsMedia:
+      raise ProjectError(f"take {take.name} is {'a title' if take.isTitle else 'an adjustment'}, which shows no "
+        "source and so no frames of one")
     return self.timeline(take.timeline).frameAt(time) if take.timeline is not None else self.frameAt(take.source, time)
 
   def frameAt(self, name, time):

@@ -166,10 +166,12 @@ class StallWatch:
 
 
 class MediaTools:
-  def __init__(self, ffmpegFolder, fontFolder, cache, stallLimit=stallSeconds):
+  def __init__(self, ffmpegFolder, fontFolder, cache, stallLimit=stallSeconds, userFontFolder=None):
     self.ffmpeg = os.path.join(ffmpegFolder, "ffmpeg.exe")
     self.ffprobe = os.path.join(ffmpegFolder, "ffprobe.exe")
     self.labelFont = os.path.join(fontFolder, labelFontName)
+    # Where this machine's fonts lie: those of Windows, and those a user installed for themselves.
+    self.fontFolders = [fontFolder, *([] if userFontFolder is None else [userFontFolder])]
     self.cache = cache
     self.stallLimit = stallLimit
     for program in (self.ffmpeg, self.ffprobe):
@@ -331,4 +333,6 @@ def toolsFromEnvironment(environment, cache):
   windowsFolder = environment.get("WINDIR")
   if not windowsFolder:
     raise SettingError("WINDIR is not set, so the label font cannot be found")
-  return MediaTools(folder, os.path.join(windowsFolder, "Fonts"), cache)
+  localData = environment.get("LOCALAPPDATA")
+  return MediaTools(folder, os.path.join(windowsFolder, "Fonts"), cache,
+    userFontFolder=os.path.join(localData, "Microsoft", "Windows", "Fonts") if localData else None)

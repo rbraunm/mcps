@@ -30,9 +30,14 @@ An entry and a track each have colour settings (shotColour.py): four keyframed n
 .cube file, applied to the entry's picture, the entry's own first and then its track's.
 
 An entry's masks say where its picture shows (shotMasks.py): each a shape drawn in pixels of the timeline's frame, or
-the picture of another shot of the timeline used as a matte, combined in the order they are listed."""
+the picture of another shot of the timeline used as a matte, combined in the order they are listed.
+
+A take may show a title in place of a source: text drawn in a font (shotTitles.py) on a picture of the timeline's
+frame that is transparent wherever nothing is drawn. Such a shot is a layer like any other: it has its slot, its
+opacity, transform, masks, colour settings, blend mode and transitions."""
 import os
 import re
+import unicodedata
 from fractions import Fraction
 from typing import Self
 
@@ -89,32 +94,138 @@ matteChannels = ("brightness", "alpha")
 boxValues = ("centreX", "centreY", "width", "height", "rotation")
 outlinePoints = (3, 64)
 maskValue = re.compile(r"\Amask([1-9][0-9]{0,2})\.([a-zA-Z]+)([1-9][0-9]?)?\Z")
+# A title's keyframed values, each with the range it is held to: the font size, the width of the outline and the
+# shadow's offsets in pixels of the timeline's frame, how far the shadow is blurred (the standard deviation, in
+# those pixels), how far the box reaches beyond the text, and the opacities of shadow and box.
+titleRanges = {"size": (4, 2048), "outline": (0, 256), "shadowX": (-2048, 2048), "shadowY": (-2048, 2048),
+  "shadowBlur": (0, 256), "shadowOpacity": (0, 1), "boxPadding": (0, 2048), "boxOpacity": (0, 1)}
+titleValues = tuple(titleRanges)
+titleColours = ("colour", "outlineColour", "shadowColour", "boxColour")
+titleAligns = ("left", "centre", "right")
+titleVerticalAligns = ("top", "middle", "bottom")
+longestTitle = 2000
+mostTitleLines = 40
+colourText = re.compile(r"\A#[0-9a-fA-F]{6}\Z")
+
+
+class FontFile(StrictModel):
+  """A font file of a title: where it lies, and the SHA-256 and size of what it held when it was set."""
+  file: MediaReference
+  sha256: str
+  size: int
+
+
+class TitleFont(StrictModel):
+  """The font of a title: a family of this machine's fonts by its name, with whether its bold and its italic face
+  is meant, or a font file, known by its content."""
+  family: str | None
+  bold: bool
+  italic: bool
+  file: FontFile | None
+
+  @model_validator(mode="after")
+  def isNamedOnce(self) -> Self:
+    if (self.family is None) == (self.file is None):
+      raise ValueError("a title's font is a family of this machine's fonts or a font file, one of the two")
+    if self.file is not None and (self.bold or self.italic):
+      raise ValueError("a font file is one face: bold and italic choose among the faces of a family")
+    if self.family is not None and (not self.family.strip() or len(self.family) > 100 or not self.family.isprintable()):
+      raise ValueError(f"a font family's name is 1 to 100 printable characters, got {self.family[:120]!r}")
+    return self
+
+
+class Title(StrictModel):
+  """Text as a shot's picture. text holds the lines, parted by line feeds; every other character is drawn as it
+  is. x and y are a point of the timeline's frame, in its pixels from the top left corner: the lines' left ends,
+  their middles or their right ends lie on x by align, and the top of the first line, the middle of the lines or
+  the bottom of the last lies on y by verticalAlign, a line being as tall as its font says whatever letters it
+  holds. size is the font's size in pixels of the timeline's frame: the height of the font's em square. Colours are
+  #RRGGBB, the levels of red, green and blue as layers are laid on one another. lyricLine is the number, from 1,
+  of the song's lyric line a title was placed for by placeLyrics, and null for any other."""
+  text: str
+  font: TitleFont
+  size: Animated
+  colour: str
+  outline: Animated
+  outlineColour: str
+  shadowX: Animated
+  shadowY: Animated
+  shadowBlur: Animated
+  shadowOpacity: Animated
+  shadowColour: str
+  boxPadding: Animated
+  boxOpacity: Animated
+  boxColour: str
+  x: ExactRatio
+  y: ExactRatio
+  align: str
+  verticalAlign: str
+  lyricLine: int | None
+
+  @property
+  def lines(self):
+    return self.text.split("\n")
+
+  @model_validator(mode="after")
+  def canBeDrawn(self) -> Self:
+    lines = self.lines
+    unprinted = sorted({f"U+{ord(character):04X}" for line in lines for character in line
+      if unicodedata.category(character) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")})
+    if not 1 <= len(self.text) <= longestTitle or len(lines) > mostTitleLines or not self.text.strip() or unprinted:
+      raise ValueError(f"a title's text is 1 to {longestTitle} characters in at most {mostTitleLines} lines parted by "
+        "line feeds, with at least one character that is not a space and none that has no picture (a tab, a carriage "
+        f"return, another control or format character); got {len(self.text)} characters in {len(lines)} lines"
+        + (f", among them {unprinted[:8]}" if unprinted else ""))
+    for name, (lowest, highest) in titleRanges.items():
+      requireLevels(f"a title's {name}", getattr(self, name), lowest, highest, f"from {lowest} to {highest}")
+    for name in titleColours:
+      if not colourText.match(getattr(self, name)):
+        raise ValueError(f"a title's {name} is #RRGGBB, got {getattr(self, name)[:20]!r}")
+    if self.align not in titleAligns or self.verticalAlign not in titleVerticalAligns:
+      raise ValueError(f"a title's align is one of {list(titleAligns)} and its verticalAlign one of "
+        f"{list(titleVerticalAligns)}, got {self.align!r} and {self.verticalAlign!r}")
+    if any(abs(place) > largestOffset for place in (self.x, self.y)):
+      raise ValueError(f"a title's x and y lie within {largestOffset} pixels of the frame's corner, got "
+        f"{formatTime(self.x)} and {formatTime(self.y)}")
+    if self.lyricLine is not None and not 1 <= self.lyricLine <= mostFrames:
+      raise ValueError(f"a title's lyricLine is the number of a lyric line, from 1, got {self.lyricLine}")
+    return self
 
 
 class Take(StrictModel):
   name: str
   source: str | None
   timeline: str | None
+  title: Title | None
   synced: bool
   sourceIn: ExactTime | None
   rejected: bool
   note: str
 
   @property
+  def isTitle(self):
+    return self.title is not None
+
+  @property
   def isAdjustment(self):
-    return self.source is None and self.timeline is None
+    return self.source is None and self.timeline is None and self.title is None
+
+  @property
+  def showsMedia(self):
+    """Whether the take shows a logged source or a timeline: what has frames of its own in time."""
+    return self.source is not None or self.timeline is not None
 
   @model_validator(mode="after")
   def placeIsStatedOnce(self) -> Self:
     if not isPlainName(self.name):
       raise ValueError(f"a take's name is {plainNameRule}, got {self.name!r}")
-    if self.source is not None and self.timeline is not None:
-      raise ValueError(f"take {self.name} shows a logged source or another timeline of the project, not both; one "
-        "that names neither is an adjustment, which has no picture of its own")
-    if self.isAdjustment:
+    if sum(shown is not None for shown in (self.source, self.timeline, self.title)) > 1:
+      raise ValueError(f"take {self.name} shows a logged source, another timeline of the project or a title, one of "
+        "them; one that names none is an adjustment, which has no picture of its own")
+    if not self.showsMedia:
       if self.synced or self.sourceIn != 0:
-        raise ValueError(f"take {self.name} is an adjustment, which shows no source: its sourceIn is 0 and it is "
-          "not synced")
+        raise ValueError(f"take {self.name} is {'a title' if self.isTitle else 'an adjustment'}, which shows no "
+          "source: its sourceIn is 0 and it is not synced")
       return self
     shown = self.timeline if self.source is None else self.source
     if not isPlainName(shown):
@@ -395,6 +506,11 @@ class Entry(StrictModel):
     return next(take for take in self.takes if take.name == self.active)
 
   @property
+  def title(self):
+    """The title the shot shows, or None for a shot that shows none."""
+    return self.activeTake.title
+
+  @property
   def playsAsItIs(self):
     """Whether the shot plays at the speed 1 on every frame."""
     return all(level == 1 for level in levelsOf(self.speed))
@@ -409,7 +525,7 @@ class Entry(StrictModel):
   def valueNames(self):
     """The names of the shot's keyframed values: its own, and those of its masks, as mask1.feather."""
     return (*shotValues, *colourValues, *(f"mask{number}.{name}" for number, mask in enumerate(self.masks, 1)
-      for name in mask.valueNames))
+      for name in mask.valueNames), *(f"title.{name}" for name in titleValues if self.title is not None))
 
   def owned(self, name):
     """(what holds one of the shot's keyframed values, the value's name there)."""
@@ -417,6 +533,8 @@ class Entry(StrictModel):
       return self.colour, name
     if name in shotValues:
       return (self if name in ("opacity", "speed") else self.transform), name
+    if self.title is not None and isinstance(name, str) and name.startswith("title.") and name[6:] in titleValues:
+      return self.title, name[6:]
     found = maskValue.match(name) if isinstance(name, str) else None
     if found is None or not 1 <= int(found.group(1)) <= len(self.masks):
       raise ProjectError(f"the keyframed values of shot {self.shot} are {list(self.valueNames)}, got {name!r}")
@@ -468,6 +586,10 @@ class Entry(StrictModel):
         raise ValueError(f"shot {self.shot} is an adjustment: it has no picture of its own, so it has one take, the "
           "speed 1, no pictures between frames, no transform and no transition; its colour, masks, opacity and "
           "blend mode are what it does to the frame below it")
+    if any(take.isTitle for take in self.takes) and (len(self.takes) > 1 or not self.playsAsItIs
+        or self.inBetweens != "none"):
+      raise ValueError(f"shot {self.shot} shows a title, which has no time of its own: it has one take, the speed 1 "
+        "and no pictures between frames; what changes over its frames is keyframed")
     return self
 
 

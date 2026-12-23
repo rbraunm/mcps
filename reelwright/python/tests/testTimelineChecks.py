@@ -18,7 +18,7 @@ sources = {"plain": "plain.mp4", "ntsc": "ntsc.mp4", "late": "late.mkv", "jitter
 settings = AnalysisSettings(blackLevel=32, blackShare=Fraction(98), frozenDifference=Fraction("0.1"),
   minimumFrozenFrames=3, spikeRatio=Fraction(4), spikeFloor=Fraction(2), shotChangeScore=Fraction(10))
 nothingFound = {"frames": 0, "seconds": "0", "hasSong": True, "hasBeatMap": True, "firstFrame": None, "lastFrame": None,
-  "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "masked": [], "coloured": [], "keyframesOutsideTheirShot": [], "retimed": [],
+  "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "masked": [], "titles": [], "coloured": [], "keyframesOutsideTheirShot": [], "retimed": [],
   "transitions": [], "nested": [],
   "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [],
   "outsideUsableRanges": [], "cuts": [], "reuse": [], "shotLengths": None, "conform": [], "mostCutsChecked": 60,
@@ -45,7 +45,7 @@ def tearDownModule():
 
 
 def take(source, sourceIn="0", name="a", synced=False):
-  return {"name": name, "source": source, "timeline": None, "synced": synced, "sourceIn": None if synced else sourceIn,
+  return {"name": name, "source": source, "timeline": None, "title": None, "synced": synced, "sourceIn": None if synced else sourceIn,
     "rejected": False, "note": ""}
 
 

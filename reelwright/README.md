@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -57,6 +57,8 @@ project's own folder, never a pile of trimmed clips:
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
 | `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, the numbers of its masks) or of a track (opacity): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
+| `setTitle` | Places a title, a shot whose picture is text, or changes one: text, font, size, colours, outline, shadow, box, place, alignment, fades |
+| `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed |
 | `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, warmth, curves and a `.cube` table |
 | `matchColour` | Measures a shot and the shot it is to look like, writes the curves that bring the one to the other, and returns how far apart they were before and after |
 | `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both |
@@ -88,6 +90,7 @@ project's own folder, never a pile of trimmed clips:
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
 | `colourPicture` | A shot without and with its colour settings between the shots before and after it, each with the mean and spread of its colours; optionally a scope of each |
 | `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered; with `grid`, each under the coordinate lines |
+| `titleStrip` | A title across its life: the frame before it, frames over it where it comes in, stands and goes out, and the frame after, with the title alone over a checkerboard under each |
 | `shotMotionStrip` | A shot at frames spread over its length, with the frame's outline drawn on its untransformed picture |
 | `shotTimeStrip` | A shot's own source picture at frames spread over its length, each with the source frame, source time and speed there |
 | `nestedStrip` | A shot that shows another timeline, at frames spread over it: the cut's frame over that timeline's own frame |
@@ -465,8 +468,8 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
     "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": null, "lut": null},
     "entries": [
     {"shot": 3, "start": 122, "length": 60, "speed": "1.6", "inBetweens": "none",
-      "takes": [{"name": "a", "source": "sc", "timeline": null, "synced": false, "sourceIn": "7/240", "rejected": false,
-        "note": ""}],
+      "takes": [{"name": "a", "source": "sc", "timeline": null, "title": null, "synced": false, "sourceIn": "7/240",
+        "rejected": false, "note": ""}],
       "active": "a",
       "opacity": [{"frame": 0, "value": "0", "interpolation": "easeOut", "bezier": null},
         {"frame": 12, "value": "1", "interpolation": "linear", "bezier": null}],
@@ -1012,6 +1015,104 @@ track put there (`patch1`, `patch2`). It is an ordinary shot: its mask is `mask1
 `setMask` adds a second mask (a `subtract` outline keeps the patch off something in front of the mark), and
 `removeShot` takes it away. A patch does not follow a transition of the shot it lies on: over a transition's
 frames it shows at its own opacity.
+
+### Titles
+
+**A title is a shot whose picture is text.** Its take names no source: it holds a `title`, and the shot is a layer
+like any other, with its track and slot, opacity, transform, masks, colour settings, blend mode and transitions,
+and every edit a shot takes (move, trim, split, remove). The picture is the timeline's frame, transparent wherever
+nothing is drawn, so a title hides nothing below it.
+
+```json
+{"name": "a", "source": null, "timeline": null, "synced": false, "sourceIn": "0", "rejected": false, "note": "",
+  "title": {"text": "SEIZE\nthe Eye of the World",
+    "font": {"family": "Georgia", "bold": false, "italic": false, "file": null},
+    "size": "120", "colour": "#FFFFFF", "outline": "7.5", "outlineColour": "#000000",
+    "shadowX": "5", "shadowY": "5", "shadowBlur": "7.5", "shadowOpacity": "0.6", "shadowColour": "#000000",
+    "boxPadding": "30", "boxOpacity": "0", "boxColour": "#000000",
+    "x": "960", "y": "540", "align": "centre", "verticalAlign": "middle", "lyricLine": null}}
+```
+
+**How text is drawn.** The glyphs come from ffmpeg's `drawtext` (FreeType with HarfBuzz); nothing else draws a
+letter. `drawtext` was chosen over libass for two reasons. **Nothing in a text is syntax**: the text reaches
+`drawtext` through a file read with `expansion=none`, so an apostrophe, a quote, a colon, a comma, a percent sign,
+a backslash and a brace are drawn as they are, where a subtitle script has override tags inside the text that no
+escape reliably switches off. **And placement is exact**: `drawtext` puts a text where it is told, to the pixel,
+where a subtitle renderer lays lines out by margins and rules of its own. What `drawtext` lacks, a soft shadow and
+clean edges between colours, is made here: it is asked for four grey planes, each how much of every pixel one thing
+covers (the letters; the letters with their outline, which FreeType's stroker draws; the same moved by the shadow's
+offset and blurred by `gblur`; the box), and the picture is put together from them. With `a = coverage / 255 *
+opacity`, for the box, the shadow, the outline and the letters in that order:
+
+    alpha' = alpha * (1 - a) + a        colour' = (colour * alpha * (1 - a) + own colour * a) / alpha'
+
+in double precision, rounded to the nearest level. A pixel the letters cover wholly is the letters' colour at
+alpha 255; an edge between letters and outline holds their mix and never the black of a canvas.
+
+**Which characters.** `text` is 1 to 2000 characters in at most 40 lines parted by line feeds. Every character that
+has a picture is allowed and drawn: punctuation of every kind, accented and non-Latin letters. A tab, a carriage
+return and other control or format characters are refused, having none. **A character the font has no glyph for is
+refused** with the character named: FreeType would draw an empty box in its place without a word. Text is shaped
+by HarfBuzz as `drawtext` does it; scripts that need more than that (text that runs right to left in a line of
+text that runs left to right) were not looked at.
+
+**Fonts.** `font` names a family of this machine's fonts, `bold` and `italic` choosing among its four faces; the
+machine's fonts are read from Windows' font folder and the user's own (the name table and style of each file's
+first face). Every Windows 11 has Arial, Arial Black, Bahnschrift, Calibri, Cambria, Candara, Comic Sans MS,
+Consolas, Constantia, Corbel, Courier New, Georgia, Impact, Lucida Console, Segoe UI, Tahoma, Times New Roman,
+Trebuchet MS and Verdana, among others. **A family the machine does not have is refused, with the families it
+has**; no other font is put in its place. `fontFile` names a `.ttf`, `.otf` or `.ttc` file in the project or under a
+media root instead; it is known by its content (SHA-256 and size) from then on, which is the same on every machine,
+and a file that holds other content stops a render. Of a collection (`.ttc`) the first face is used, the only one
+`drawtext` opens. The content of the font file, whichever way it was named, is part of the key of every piece the
+title is in.
+
+**Where it lies.** `x` and `y` are a point of the timeline's frame in its pixels from the top left corner. The
+lines stand under one another, each as tall as its font says (ascent plus descent at that size) **whatever letters
+it holds**, so lines of different words stand at one height. `align` (`left`, `centre`, `right`) says which of the
+lines' ends, or their middle, lies on `x`, and lines them up with one another; `verticalAlign` (`top`, `middle`,
+`bottom`) whether the first line's top, the lines' middle or the last line's bottom lies on `y`; each to the whole
+pixel at or before it. The box is the lines' rectangle grown by `boxPadding` on every side. `grabCutFrame` with
+`grid` shows where a point lies.
+
+**What size means.** `size` is the font's size in pixels of the timeline's frame: the height of its em square, of
+which capital letters fill about seven tenths, so a size of 108 on a frame 1080 high has capitals about 7 percent
+of the frame's height. `outline` is the outline's width, `shadowX`, `shadowY` the shadow's offset and `shadowBlur`
+the standard deviation of its blur, all in those pixels.
+
+**Keyframes.** `size`, `outline`, `shadowX`, `shadowY`, `shadowBlur`, `shadowOpacity`, `boxPadding` and
+`boxOpacity` are keyframed values (`setKeyframe` with `title.size` and so on), counted from the shot's first
+frame. **Each is rounded to a whole pixel of the drawing, a half upwards**, as `drawtext` takes them, so a size
+that is keyframed grows in steps of a pixel; a title that grows or moves evenly does so by its shot's `scale` and
+`position`, which place it to a 256th of a pixel like any picture, and it comes in and goes out by the shot's
+opacity. A title whose own numbers change is drawn anew for every frame on which they differ (about 0.2 to 0.4 s
+each at 1920 by 1080) and cut into pieces of at most 96 frames; one whose numbers stay is drawn once a piece.
+
+**Drafts and enlargements.** The text is drawn on a picture of the timeline's frame, or of a whole number of times
+that size where the shot's transform shows the title larger than it is, and is brought to the size a render needs
+by ffmpeg's scaler averaging areas. So a draft shows every line where the final render has it, and a title scaled
+up by its shot is drawn from letters of that size, not enlarged from small ones.
+
+`setTitle` places a title (with `track`, `start` or `atSongTime`, and `length`) or changes one (with `shot`; what
+is left out stays). Left to itself a new title is white Arial a twelfth of the frame's height in size, in the
+middle of the frame, with a black outline of a sixteenth of the size and a soft black shadow, and has no box.
+`fadeIn` and `fadeOut` write keyframes of the shot's opacity: on frame j of a fade of n frames the opacity is
+(j + 1) / (n + 1), so the shot's first and last frame already show the title.
+
+**Lyric lines in one call.** `placeLyrics` places the lines `setSongLyrics` recorded as titles on a track: a
+line's first frame is the frame that starts nearest its start in the song, through the timeline's `songStart`, and
+its last the frame before the one that starts nearest its end. `lead` and `hold` show a line earlier and longer, up
+to where the next one comes in; `fadeIn` and `fadeOut` (3 frames each unless given) fade each; `style` holds any
+of `setTitle`'s names for the look. Left to itself a caption is bold Arial an eighteenth of the frame's height in
+size, centred, its last line's bottom a tenth of the frame's height above the bottom edge. Each title records its
+line as `lyricLine`, which is how the next `placeLyrics` on that track finds the titles to replace; titles placed
+any other way stay, and the placed ones are ordinary shots to move, trim, restyle or remove. A line that would lie
+wholly before frame 0 is left out and named.
+
+`titleStrip` shows a title across its life. `checkTimeline` lists the titles under `titles`, each with where its
+drawing reaches (`ink`) and **whether it reaches an edge of the frame**, which is where a line too long for the
+frame is cut off; a title whose font this machine lacks is named there with the reason, and under
+`sourceProblems` nothing, a title having no source.
 
 ### Colour
 
