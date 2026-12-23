@@ -119,7 +119,8 @@ clip or beats out of order stop the tool with the file and field named. A file i
 same way.
 
 Names (of sources, media roots, timelines, tracks and takes) are letters, digits, dots, hyphens and underscores,
-at most 100 of them, starting with a letter or digit. A name may not end with a dot or be a device name of Windows such as `NUL`: Windows
+at most 100 of them, starting with a letter or digit. A name may not end with a dot or be a device name of Windows
+such as `NUL`: Windows
 would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### Changing a project's files
@@ -245,7 +246,6 @@ is refused. A TIFF's own orientation tag is not read by ffmpeg, so a TIFF is sho
 - Not looked at here: HEIC and AVIF, colour profiles and wide gamuts, and clips with alpha in ProRes 4444, HEVC or
   VP9.
 
-
 ### What ffmpeg reports
 
 **Anything ffmpeg or ffprobe reports at error level is a failure of the tool, with their words as the reason**, even
@@ -305,7 +305,8 @@ one asked for, or one whose pixels are not those it was logged with, stops the t
 shape: non-square pixels are scaled out and a turned or mirrored source is turned and mirrored as it was logged.
 **A source that holds transparent pixels is shown over a grey checkerboard** of 16-pixel squares at the levels 96
 and 160, each tile's own from its top left corner, merged by the source's alpha as a layer is; the result names
-those sources under `overCheckerboard`, an empty list for a picture of opaque sources. Tiles read left to right, then down; each is
+those sources under `overCheckerboard`, an empty list for a picture of opaque sources. Tiles read left to right,
+then down; each is
 labelled with its frame number and its time in seconds cut to the millisecond (`f120 5.000s`), and in a comparison
 with its clip's name above that. A picture holds up to 100 tiles.
 
@@ -342,7 +343,8 @@ in R'G'B' at full range**: each source is converted to that from the matrix and 
 finished frame once from R'G'B' to the render's matrix at limited range, both with the scaler told to work each
 pixel's colour out from that pixel's own samples and to round. So one rule decides what every source's numbers
 mean on the way in and what the render's mean on the way out, and blending happens between them on the levels a
-still or a screen holds, not on light. **Every piece of a render states one whole colour description**: that matrix and range, and the primaries
+still or a screen holds, not on light. **Every piece of a render states one whole colour description**: that matrix
+and range, and the primaries
 and transfer curve of the same standard (BT.709 for both in a BT.709 render, SMPTE 170M for both in a BT.601 one),
 so the joined stream carries one description, and one sequence parameter set, from its first frame to its last,
 whatever its sources state. Primaries and transfer curves are not converted: a source tagged with others than the
@@ -369,7 +371,8 @@ The findings follow from those numbers and the limits given, which are recorded 
   the picture stays changed. The first and last frame of a black run are shot changes too.
 - **spikes**: other frames whose difference is at least `spikeFloor` (2) and `spikeRatio` (4) times `surrounding`,
   the difference that nine in ten of the twelve frames either side stay at or under. (Not their median: animation
-  that moves on every second or third frame has most frames near zero, and a median would call every move a spike.) `returns` is true when the frames either side are closer to each
+  that moves on every second or third frame has most frames near zero, and a median would call every move a spike.)
+  `returns` is true when the frames either side are closer to each
   other than the spike is to the frame before it: one odd frame, reported once. Flicker and the jumps of generated
   clips show here; so does any sudden real movement, so a spike is a place to look with `sourceFrameStrip`, not a
   verdict.
@@ -818,7 +821,6 @@ push from 1 to 4 in one piece would cost on every frame what its first frame cos
 same over a piece costs nothing of the kind and cuts nothing. The cuts change no pixel, and `checkTimeline` and the
 contact sheet show such a shot as the one stretch it is.
 
-
 A frame on which a resampled shot's transform happens to be none shows the pixels of a shot without a transform,
 as long as its largest scale is 1.
 
@@ -838,18 +840,22 @@ encoding. A layer without a transform so costs some 40 ms a frame.
 **A resampled shot costs about as much as one more layer, and a shot that shows a part of its picture
 enlarged costs little more than the clip alone.** Each of these is a final render at 1920 by 1080 from an empty
 cache on 24 threads: the whole call, with its join and its hashing of the sources. The memory is the most that
-any one ffmpeg of the render held. A clip alone, sixty frames, came out at 45 to 64 ms a frame over the runs, in
+any one ffmpeg of the render held. A clip alone, sixty frames, came out at 44 to 64 ms a frame over the runs, in
 843 MB, nearly all of it the encoder's; where a case was run more than once, the range is given.
 
-**The two ordinary edits**, each measured twice on a machine doing nothing else:
+**The two ordinary edits**, each measured four times:
 
-- **A slow push from scale 1 to 1.3 over ten seconds (300 frames) of a still of 1920 by 1080**: 7.1 and 7.9 s for
-  the whole call, 24 and 26 ms a frame, 1038 MB. As a draft 640 wide: 3.4 and 3.6 s, 100 MB.
-- **A clip of 1920 by 1080 punched in to four times its size, 60 frames**: 3.4 s both times, 57 ms a frame, 861 MB;
-  the same clip without a transform took 3.5 and 3.9 s in 843 MB. A push from 1 to 4 over those 60 frames: 5.3
-  and 5.5 s, 964 MB; as a draft 640 wide 2.0 and 2.3 s, 253 MB.
+- **A slow push from scale 1 to 1.3 over ten seconds (300 frames) of a still of 1920 by 1080**: 6.9 to 10.2 s for
+  the whole call (6.9, 7.1, 7.9 and 10.2), 23 to 34 ms a frame, 1036 to 1044 MB. As a draft 640 wide: 2.7 to
+  3.6 s, 100 MB.
+- **A clip of 1920 by 1080 punched in to four times its size, 60 frames**: 3.1 to 3.6 s, 52 to 59 ms a frame,
+  861 MB; the same clip without a transform took 2.6 to 3.9 s in 843 MB. A push from 1 to 4 over those 60
+  frames: 5.1 to 5.5 s, 962 to 970 MB; as a draft 640 wide 2.0 to 2.5 s, 253 MB.
 
-Three seconds of that clip alone come back as a draft 640 wide in 2.0 s.
+Three seconds of that clip alone come back as a draft 640 wide in 1.5 to 2.2 s.
+
+Nothing of a render runs on a graphics card: every decode, filter and encode is ffmpeg's on the processor
+(`libx264` and `aac`; no hardware decoder, filter or encoder is asked for).
 
 The last column of this table is what is done; the two before it are the same edits by the two ways of resampling
 that were measured and given up:
@@ -891,7 +897,6 @@ a frame was found up to 0.8 to 0.9 pixels from where it belonged, against 0.011 
 and `libplacebo` moved a picture by whole pixels at its own size and turns only by quarters. A resampler written
 as an OpenCL kernel gave the same pixels as `perspective` at about its speed, and would tie the result to a
 graphics card and its driver.
-
 
 ### A timeline as a clip
 
@@ -1117,7 +1122,8 @@ key that is the hash of everything that decides its pixels: per layer the source
 source time on every frame of the piece (none for a still), what generates its in-betweens, its blend mode, its
 opacity level on every frame of the piece, and for a resampled shot the ten values of its transform on every
 frame of the piece and its largest scale; for a transition both its shots so, its kind, what it mixes by on every
-frame, its softness and its pattern's content; and frame count, frame rate, frame size, colour description, encoding, what is burned in and the font it is
+frame, its softness and its pattern's content; and frame count, frame rate, frame size, colour description,
+encoding, what is burned in and the font it is
 drawn with, the compiler's version and ffmpeg's version. A piece that is in the cache is not rendered again. An
 edit changes the keys of the pieces it touched and of no others: after a slip, one shot is rendered; after a move
 of a shot that shows the same pictures, none; **after a change of a keyframe, the pieces on whose frames a value
@@ -1218,7 +1224,8 @@ and looks into it, and for H.264 that look decodes a frame: 39 ms a piece at 192
 measured on, whatever the piece's length. Joined straight from its pieces, a ten-minute cut of 300 pieces takes
 12.6 s to join, of which 0.7 s is moving its bytes. So the pieces are first joined into groups of sixteen on
 average, kept in the cache under the hash of their pieces' keys, and the cut is joined from the groups: 4.7 s for
-that cut in 19 groups. Where a group ends is decided by its pieces' own keys (one key in sixteen ends a group, and 64 pieces do
+that cut in 19 groups. Where a group ends is decided by its pieces' own keys (one key in sixteen ends a group, and
+64 pieces do
 at the latest), not by their place in the cut, so an edit joins the one or two groups it touched again and leaves
 the others, also when it moves every later shot. Each group is proven as a join is, every frame on its own time.
 An unchanged final render of that cut, every file of the cache read whole for its proof, takes 11 to 12.5 s in
@@ -1299,7 +1306,8 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   tiles all show the same stretch of the untransformed frame, wide enough for the picture and every outline, and
   are labelled with the scale, rotation, position and opacity level; the result gives every value on each frame.
 
-The layer tiles, the lower row of a motion strip, a time strip's tiles and a match cut's are not in any render by themselves; they are made by the
+The layer tiles, the lower row of a motion strip, a time strip's tiles and a match cut's are not in any render by
+themselves; they are made by the
 compiler's own chains for that frame, every source frame proven by its checksum as in a render.
 
 A sheet holds `columns` times `rows` tiles (a cut point sheet `rows` cuts), at most 100. A stretch with more is
@@ -1350,7 +1358,8 @@ a known matrix; the clips with open groups, the stream cut between keyframes and
 broadcast makes them; the songs for sound placement are clicks over noise that repeats nowhere, so a stretch is
 found to the sample; and the stills for the layer tests hold every level across and down, so that one laid on
 another holds every pair of levels, or hold their own coordinates as colour, so that the place a pixel was taken
-from is read off it, and the composite is read before it is encoded, level for level. They write only into temporary folders, with a media cache of their own.
+from is read off it, and the composite is read before it is encoded, level for level. They write only into temporary
+folders, with a media cache of their own.
 
 ```powershell
 cd python
