@@ -288,8 +288,8 @@ def exportOTIO(context, name):
     if found != wanted:
       differing = [track["name"] for track, other in zip(found["tracks"], wanted["tracks"]) if track != other]
       os.remove(target)
-      raise MediaError(f"the file written for {name} does not read back as the timeline: its tracks {differing or 'differ in number'} "
-        "say something else, so it was removed")
+      raise MediaError(f"the file written for {name} does not read back as the timeline: its tracks "
+        f"{differing or 'differ in number'} say something else, so it was removed")
   clips = [clip for track in found["tracks"] for clip in track["clips"]]
   transitions = [transition for track in found["tracks"] for transition in track["transitions"]]
   markers = [kind for clip in clips for kind, _, _, _ in clip["markers"]]

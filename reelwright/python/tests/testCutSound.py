@@ -403,8 +403,8 @@ class SoundToolTests(ServerTestCase):
     # A shot given no length runs to its source's end: two seconds of sound from its start, the last second of a clip.
     self.assertEqual(([(found["added"][0]["length"], found["added"][0]["takes"][0]["sourceIn"]) for found in whole[:2]],
       whole[2]), ([(60, "0"), (30, "2")], "Error executing tool placeShot: length may be left out for a logged clip or "
-      "sound, which then runs to its source's end; a shot with a sourceOut, a synced take, a timeline or an adjustment "
-      "needs its length in frames"))
+      "sound, which then runs to its source's end; a shot with a sourceOut, a synced take, a timeline, a colour or an "
+      "adjustment needs its length in frames, or untilSongTime"))
     plainTrack = {"name": "voice", "opacity": "1", "blend": "normal"}
     self.assertEqual((added["soundTracks"], fade["changed"], across["changed"][0]["transition"]["after"]["kind"]),
       ({"before": [], "after": [plainTrack]}, [{"shot": 2, "sound": {"before": {"gain": "0", "fadeIn": 0, "fadeOut": 0},

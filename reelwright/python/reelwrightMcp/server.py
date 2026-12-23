@@ -504,8 +504,8 @@ def buildServer(environment):
     picture track those are the frames that each have a frame of the clip to show at the shot's speed; on a sound
     track, the whole frames the source's sound fills."""
     if source is None:
-      raise ProjectError("a shot shows a logged source (source), another timeline (nestedTimeline), or is an "
-        "adjustment: give one")
+      raise ProjectError("a shot shows a logged source (source), another timeline (nestedTimeline) or a colour "
+        "(colour), or is an adjustment: give one")
     entry, start = sourceLibrary.loadSource(folder, source), parseTime(sourceIn)
     if cut.isSoundTrack(cut.track(track)):
       if entry.measured.audio is None:
@@ -1031,7 +1031,8 @@ def buildServer(environment):
     def placed(cut):
       folder = checkedProjectFolder(projectFolder)
       if remove:
-        if style or outputs or firstLine is not None or lastLine is not None:
+        if style or outputs or firstLine is not None or lastLine is not None or (lead, hold, fadeIn, fadeOut,
+            textStyle) != (0, 0, 3, 3, textStyles.projectStyle):
           raise ProjectError("remove takes the track's lyric lines away and goes with the track alone")
         skipped.clear()
         return timelineEdits.placeLyrics(cut, track, [], None, 0, 0, 0, 0, skipped)

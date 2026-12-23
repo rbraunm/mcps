@@ -97,8 +97,8 @@ class TimeToolTests(TimelineToolTestCase):
       "inside itself"])
     self.assertIn("shot 1's inBetweens is one of ['none', 'blend', 'motion'], got 'smooth'", refusals[2])
     self.assertIn("a wipe has a softness from 0 to 1 and no other transition has one; this crossfade has 0.5", refusals[4])
-    self.assertIn("a shot shows a logged source (source), another timeline (nestedTimeline), or is an adjustment: give "
-      "one", refusals[9])
+    self.assertIn("a shot shows a logged source (source), another timeline (nestedTimeline) or a colour (colour), or "
+      "is an adjustment: give one", refusals[9])
     self.assertEqual(refusals[10:], [
       f"{error} setTransition: the kind cut takes a shot's transition off and goes with nothing else, got ['frames', "
       "'easing']", f"{error} setTransition: a crossfade lasts a number of frames: give frames"])

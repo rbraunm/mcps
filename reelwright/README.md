@@ -1148,8 +1148,8 @@ text that runs left to right) were not looked at.
 **Fonts.** `font` names a family of this machine's fonts, `bold` and `italic` choosing among its four faces; the
 machine's fonts are read from Windows' font folder and the user's own (the name table and style of each file's
 first face). Every Windows 11 has Arial, Arial Black, Bahnschrift, Calibri, Cambria, Candara, Comic Sans MS,
-Consolas, Constantia, Corbel, Courier New, Georgia, Impact, Lucida Console, Segoe UI, Tahoma, Times New Roman,
-Trebuchet MS and Verdana, among others. **A family the machine does not have is refused, with the families it
+Consolas, Constantia, Corbel, Courier New, Franklin Gothic Medium, Georgia, Impact, Lucida Console, Segoe UI,
+Tahoma, Times New Roman, Trebuchet MS and Verdana, among others. **A family the machine does not have is refused, with the families it
 has**; no other font is put in its place. `fontFile` names a `.ttf`, `.otf` or `.ttc` file in the project or under a
 media root instead; it is known by its content (SHA-256 and size) from then on, which is the same on every machine,
 and a file that holds other content stops a render. Of a collection (`.ttc`) the first face is used, the only one
