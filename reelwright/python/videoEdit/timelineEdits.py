@@ -9,16 +9,20 @@ A transition belongs to the cut between its two shots and goes where that cut go
 ripple carries it, and a split of the outgoing shot hands it to the later half. Removing either of its shots takes
 it off. An edit that would part its two shots, put another shot between them or leave it without room in them is
 refused by the timeline's own check."""
+import hashlib
+import math
 from fractions import Fraction
 
-from videoEdit import keyframes, shotTime
+from videoEdit import keyframes, shotLooks, shotTime
 from videoEdit.blendModes import normal
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import (Curves, Ducking, Entry, Loudness, Mask, MaskPoint, Sound, Take, Title, TitleFont,
-  Track, Transition, colourValues, curveNames, identityTransform, maskShapes, neutralColour, plainSound, shotValues,
-  trackKinds, straightCurve, titleColours, titleValues, transitionReach, wipeKinds)
+from videoEdit.timelineModel import (Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Sound, Take,
+  Title, TitleFont, Track, Transition, Vignette, colourValues, curveNames, identityTransform, largestOffset, lookParts,
+  maskShapes,
+  neutralColour, neutralLook, plainSound, shotValues, trackKinds, straightCurve, titleColours, titleValues,
+  transitionReach, wipeKinds)
 
 rippleScopes = ("track", "all")
 
@@ -107,7 +111,8 @@ def clearRange(timeline, track, first, end):
 
 
 def newTrack(name):
-  return Track(name=name, opacity=Fraction(1), blend=normal, colour=neutralColour(), gain=Fraction(0), entries=[])
+  return Track(name=name, opacity=Fraction(1), blend=normal, colour=neutralColour(), look=neutralLook(), gain=Fraction(0),
+    entries=[])
 
 
 def addTrack(timeline, name, kind="picture"):
@@ -161,7 +166,7 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
   track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, inBetweens="none", takes=[take],
     active=take.name, opacity=Fraction(1), blend=None, transform=identityTransform(), transition=None, masks=[],
-    colour=neutralColour(), sound=plainSound() if timeline.isSoundTrack(track) else None))
+    colour=neutralColour(), look=neutralLook(), sound=plainSound() if timeline.isSoundTrack(track) else None))
   sortTrack(track)
   return timeline
 
@@ -648,6 +653,120 @@ def setColour(timeline, shot, trackName, numbers, curves, table, reset):
   return timeline
 
 
+lookFields = {"blur": ("amount",), "sharpen": ("amount",), "glow": ("amount", "threshold", "radius", "blend"),
+  "grain": ("amount", "size", "seed"), "vignette": ("amount", "radius", "softness"),
+  "chromaKey": ("colour", "tolerance", "softness", "despill"), "lumaKey": ("colour", "tolerance", "softness")}
+# What setLook calls a part's number, where it is not the part's own name for it.
+lookAmounts = {"glow": "strength", "grain": "amount", "vignette": "amount"}
+lookModels = {"glow": Glow, "grain": Grain, "vignette": Vignette}
+
+
+def setLook(timeline, shot, trackName, kind, given, off):
+  """Sets one look of a shot or of a track. kind is blur, sharpen, glow, grain, vignette, chromaKey or lumaKey;
+  given holds, by the names lookFields lists for it, what is stated, and everything else stays as the look has it
+  or, for a look that was not there, is what makes it look like itself on this timeline (shotLooks.usual). off
+  takes the look off; the kind none takes every look off."""
+  owned, what = owner(timeline, shot, trackName)
+  look = owned.look
+  if kind == "none":
+    if given or off:
+      raise ProjectError("the look none takes every look off and goes with nothing else")
+    owned.look = neutralLook()
+    return timeline
+  if kind not in lookFields:
+    raise ProjectError(f"a look is one of {[*lookFields, 'none']}, got {kind!r}")
+  unknown = [name for name in given if name not in lookFields[kind]]
+  if unknown:
+    raise ProjectError(f"the look {kind} takes {list(lookFields[kind])}, got {unknown}")
+  if off and given:
+    raise ProjectError(f"off takes the look {kind} off and goes with no numbers, got {sorted(given)}")
+  usual = shotLooks.usual(kind, timeline)
+
+  def part(model, held, fields):
+    if held is None:
+      return model(**{**usual, **fields})
+    changed = held.model_copy(deep=True)
+    for name, value in fields.items():
+      setattr(changed, name, value)
+    return changed
+  if kind in ("blur", "sharpen"):
+    setattr(look, kind, Fraction(0) if off else given.get("amount", usual["amount"]))
+  elif kind in lookModels:
+    fields = {(lookAmounts[kind] if name == "amount" else name): value for name, value in given.items()}
+    setattr(look, kind, None if off else part(lookModels[kind], getattr(look, kind), fields))
+  else:
+    held = look.key if look.key is not None and look.key.kind == usual["kind"] else None
+    look.key = None if off else part(Key, held, given)
+  return timeline
+
+
+def unitShake(seed, axis, knot):
+  """How far a shake is out at one of its knots, from -1 to 1 in thousandths: decided by the seed, the axis (x, y
+  or turn) and the knot's number alone, through SHA-256."""
+  digest = hashlib.sha256(f"reelwright shake {seed} {axis} {knot}".encode("ascii")).digest()
+  return Fraction(int.from_bytes(digest[:4], "big") % 2001 - 1000, 1000)
+
+
+def shakeCover(timeline, amount, rotation):
+  """The factor, in thousandths rounded up, by which a picture that fills the frame is scaled so that it still
+  fills it when it is moved by up to amount pixels each way and turned by up to rotation degrees."""
+  cosine, sine = math.cos(math.radians(float(rotation))), math.sin(math.radians(float(rotation)))
+  across, down = timeline.width / 2 + float(amount), timeline.height / 2 + float(amount)
+  factor = max((across * cosine + down * sine) * 2 / timeline.width, (down * cosine + across * sine) * 2 / timeline.height)
+  return Fraction(math.ceil(factor * 1000), 1000)
+
+
+def shakeShot(timeline, shot, amount, rotation, period, seed, firstFrame, lastFrame, cover):
+  """Writes a camera shake into a shot's transform as ordinary keyframes of positionX, positionY and rotation, on
+  top of what those values held. The shake has a knot every period frames from firstFrame of the shot on, and one
+  on lastFrame; at a knot each of the three is out by its reach (amount pixels, rotation degrees) times unitShake
+  of the seed, and between two knots it goes from one to the other by easeInOut. Where the shake starts or ends
+  inside the shot it starts or ends at rest. A value that was a number gets a keyframe a knot; one that was
+  keyframed gets a keyframe on every frame, each what it held there plus the shake. With cover the shot's scale
+  is multiplied by shakeCover, so a picture that filled the frame still does."""
+  track, entry = timeline.located(shot)
+  if timeline.isSoundTrack(track) or entry.isAdjustment:
+    raise ProjectError(f"shot {shot} has no picture of its own to shake: a shake is keyframes of a shot's transform")
+  first, last = 0 if firstFrame is None else firstFrame, entry.length - 1 if lastFrame is None else lastFrame
+  if not 0 <= first < last < entry.length:
+    raise ProjectError(f"a shake runs from one frame of the shot to a later one, counted from its first; shot {shot} "
+      f"has frames 0 to {entry.length - 1}, got {first} to {last}")
+  if not 1 <= period <= keyframes.mostFrames or not 0 <= seed <= 2 ** 31 - 1:
+    raise ProjectError(f"a shake's period is 1 frame or more and its seed a whole number from 0 to {2 ** 31 - 1}, got "
+      f"{period} and {seed}")
+  if not 0 <= amount <= largestOffset or not 0 <= rotation <= 45 or (amount == 0 and rotation == 0):
+    raise ProjectError(f"a shake moves by amount pixels, 0 to {largestOffset}, and turns by rotation degrees, 0 to 45, "
+      f"and at least one of the two is above 0; got {formatTime(amount)[:40]} and {formatTime(rotation)[:40]}")
+  knots = [*range(first, last, period), last]
+  rests = {frame for frame in (first, last) if 0 < frame < entry.length - 1}
+  for axis, name, reach in (("x", "positionX", amount), ("y", "positionY", amount), ("turn", "rotation", rotation)):
+    if reach == 0:
+      continue
+    unit = [Keyframe(frame=frame, value=Fraction(0) if frame in rests else unitShake(seed, axis, knot),
+      interpolation="easeInOut", bezier=None) for knot, frame in enumerate(knots)]
+    held = entry.value(name)
+    if not keyframes.isKeyed(held):
+      entry.setValue(name, [key.model_copy(update={"value": held + reach * key.value}) for key in unit])
+      continue
+    low, high = min(first, held[0].frame), max(last, held[-1].frame)
+    entry.setValue(name, [Keyframe(frame=frame, value=keyframes.valueAt(held, frame) + (reach * keyframes.valueAt(unit, frame)
+      if first <= frame <= last else 0), interpolation="linear", bezier=None) for frame in range(low, high + 1)])
+  if cover:
+    factor, scale = shakeCover(timeline, amount, rotation), entry.value("scale")
+    entry.setValue("scale", [key.model_copy(update={"value": key.value * factor}) for key in scale]
+      if keyframes.isKeyed(scale) else scale * factor)
+  return timeline
+
+
+def describedLook(look):
+  """A look for a result: the parts it has, each number as itself or as its keyframes."""
+  parts = {part: {**{name: keyframes.described(getattr(getattr(look, part), name)) for name in ranges},
+    **{name: value for name, value in getattr(look, part).model_dump(mode="json").items() if name not in ranges}}
+    for part, ranges in lookParts.items() if getattr(look, part) is not None}
+  return {**{name: keyframes.described(getattr(look, name)) for name in ("blur", "sharpen") if getattr(look, name) != 0},
+    **parts}
+
+
 def fadeKeyframes(length, fadeIn, fadeOut):
   """The opacity of a shot of a length that comes in over its first fadeIn frames and goes out over its last
   fadeOut: on frame j of a fade of n frames, counted from the shot's edge, the level is (j + 1) / (n + 1), so the
@@ -830,6 +949,7 @@ def isNeutral(colour):
 def describedTrack(track):
   return {"name": track.name, "opacity": keyframes.described(track.opacity), "blend": track.blend,
     **({} if isNeutral(track.colour) else {"colour": describedColour(track.colour)}),
+    **({} if track.look == neutralLook() else {"look": describedLook(track.look)}),
     **({} if track.gain == 0 else {"gain": keyframes.described(track.gain)})}
 
 
@@ -848,6 +968,7 @@ def described(track, entry):
     **{name: keyframes.described(entry.value(name)) for name in shotValues},
     **({"masks": [describedMask(mask) for mask in entry.masks]} if entry.masks else {}),
     **({} if isNeutral(entry.colour) else {"colour": describedColour(entry.colour)}),
+    **({} if entry.look == neutralLook() else {"look": describedLook(entry.look)}),
     **({"title": describedTitle(take.title)} if take.isTitle else {}),
     **({} if entry.sound is None else {"sound": describedSound(entry.sound)})}
 

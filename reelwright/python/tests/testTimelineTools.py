@@ -74,7 +74,7 @@ class EveryToolTests(TimelineToolTestCase):
       steps = [await call("createTimeline", frameRate="30", width=192, height=108)]
       for tool, arguments in (
           ("addTrack", {"name": "V1"}), ("addTrack", {"name": "V2"}),
-          ("placeShot", {"track": "V1", "start": 0, "length": 30, "source": "plain", "sourceIn": "0"}),
+          ("placeShot", {"track": "V1", "start": 0, "length": 30, "source": "plain"}),
           ("placeShot", {"track": "V1", "atSongTime": "0.99", "length": 30, "source": "late", "sourceIn": "1"}),
           ("placeShot", {"track": "V1", "start": 60, "length": 24, "source": "ntsc", "sourceIn": "0.5", "sourceOut": "2.5"}),
           ("placeShot", {"track": "V1", "start": 20, "length": 20, "source": "plain", "sourceIn": "2", "mode": "overwrite"}),
@@ -267,8 +267,6 @@ class RefusalTests(TimelineToolTestCase):
       ("placeShot", {"track": "V2", "length": 30, "source": "plain", "sourceIn": "0"},
         "give exactly one of start and atSongTime"),
       ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "plain", "sourceIn": "0", "synced": True},
-        "value: Value error, take a must be synced or have a sourceIn, not both and not neither"),
-      ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "plain"},
         "value: Value error, take a must be synced or have a sourceIn, not both and not neither"),
       ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "plain", "synced": True}, "take a of shot 3 is "
         "synced, and the project has no song"),

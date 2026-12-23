@@ -42,9 +42,9 @@ def framesOf(timeline, entry, frame, count):
 
 
 def layerChain(renderer, graph, entry, frame, size, coloured):
-  """Adds the chains of a shot's picture on one frame as it is placed and masked, with its own colour settings
-  where coloured says so and never its track's or its opacity; returns the label."""
-  label = renderer.placed(graph, entry, frame, frame + 1, size, False)
+  """Adds the chains of a shot's picture on one frame as it is placed, keyed and masked, with its own colour
+  settings where coloured says so and never its track's, its looks or its opacity; returns the label."""
+  label = renderer.keyed(graph, renderer.placed(graph, entry, frame, frame + 1, size, False), entry, frame, frame + 1, size)
   if coloured:
     label = renderer.coloured(graph, label, entry, frame, frame + 1, False, [(entry.colour, entry.start)])
   if entry.masks:

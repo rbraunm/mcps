@@ -5,9 +5,11 @@ results describe them."""
 transformNames = ("positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", "cropLeft", "cropTop",
   "cropRight", "cropBottom")
 noTransform = {name: "1" if name == "scale" else "0" for name in transformNames}
+plainLook = {"blur": "0", "sharpen": "0", "glow": None, "grain": None, "vignette": None, "key": None}
 plainShot = {"inBetweens": "none", "opacity": "1", "blend": None, "transform": noTransform, "transition": None, "masks": [],
-  "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": None, "lut": None}, "sound": None}
-plainTrack = {"opacity": "1", "blend": "normal", "colour": plainShot["colour"], "gain": "0"}
+  "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": None, "lut": None},
+  "look": plainLook, "sound": None}
+plainTrack = {"opacity": "1", "blend": "normal", "colour": plainShot["colour"], "look": plainLook, "gain": "0"}
 # What a timeline file holds of its sound when it has none beyond the song.
 plainMix = {"soundTracks": [], "songGain": "0", "ducking": None, "loudness": None}
 # What an edit's result says of a shot's layer when it is plain.

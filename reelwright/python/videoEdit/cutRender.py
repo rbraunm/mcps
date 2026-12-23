@@ -51,7 +51,7 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import (cutSound, keyframes, mediaCache, shotColour, shotMasks, shotTime, shotTitles, songMap,
+from videoEdit import (cutSound, keyframes, mediaCache, shotColour, shotLooks, shotMasks, shotTime, shotTitles, songMap,
   sourceColour, sourceProbe)
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import (Change, Layers, Piece, coversFrame, dipColours, opaque, rounded, runsOf, softnessSteps,
@@ -62,7 +62,7 @@ from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder,
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 13
+compilerVersion = 14
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -173,6 +173,23 @@ def onCounter(values):
   by that count halfway between two frames'. The filter knows no time; it stands on a stream that holds exactly
   the piece's frames, so its count is the frame's number in the piece, plus 1."""
   return tableOver("on", [(literal(first + Fraction(1, 2)), literal(value)) for first, _, value in runsOf(values, 0)])
+
+
+def perFrame(name, options, frameRate, fixed=()):
+  """The filters that run one filter whose options change over a piece: options is {option: what it is on each of
+  the piece's frames}, a number or the text of an expression, and fixed the options that stay. The filter is
+  written with what the options are on the first frame, under a name of its own (as gblur@look3), and where they
+  change a sendcmd filter before it gives it those of each later frame, at a time halfway between that frame's and
+  the one before it. ffmpeg's filters take such a command before they are handed the frame that follows it."""
+  written = lambda value: value if isinstance(value, str) else literal(value)
+  frames = list(zip(*options.values()))
+  first = ":".join([*fixed, *(f"{option}={written(value)}" for option, value in zip(options, frames[0]))])
+  later = [(start, values) for start, _, values in runsOf(frames, 0)][1:]
+  if not later:
+    return [f"{name}={first}"]
+  commands = ";".join(f"{literal((start - Fraction(1, 2)) / frameRate)} "
+    + ",".join(f"{name} {option} {written(value)}" for option, value in zip(options, values)) for start, values in later)
+  return [f"sendcmd=c='{commands}'", f"{name}={first}"]
 
 
 def cornerOptions(layout, placements, plane, offset):
@@ -678,7 +695,16 @@ class CutRenderer:
         [formatTime(value) for value in values] for values in self.layers.placements(entry, first, end)])
     if entry.masks:
       described.update(masks=[self.maskKey(entry, mask, first, end, size) for mask in entry.masks])
+    looks = self.lookStages(entry)
+    if looks:
+      # A grain is another on every frame of the timeline, so a piece with one is the piece of its own frames.
+      described.update(look=[shotLooks.described(look, first - base, end - base) for look, base in looks],
+        grainFrom=first if any(look.grain is not None for look, _ in looks) else None)
     return described
+
+  def lookStages(self, entry):
+    """The looks that change a shot's picture, in their order, each with the frame its keyframes count from."""
+    return [(look, base) for look, base in self.layers.looks(entry) if not shotLooks.isNeutral(look)]
 
   def titleKey(self, entry, first, end):
     """What decides the picture of the title a shot shows on the timeline's frames first to end - 1."""
@@ -944,13 +970,122 @@ class CutRenderer:
     return self.finished(graph, self.placed(graph, entry, first, end, size, readWhole), entry, first, end, size, readWhole)
 
   def finished(self, graph, label, entry, first, end, size, readWhole):
-    """Adds the chains that give a layer's placed picture its colour settings, its masks and its opacity; returns
-    the label of the layer as it is laid on."""
+    """Adds the chains that give a layer's placed picture its key, its colour settings, its looks, its masks and
+    its opacity; returns the label of the layer as it is laid on."""
+    label = self.keyed(graph, label, entry, first, end, size)
     label = self.coloured(graph, label, entry, first, end, readWhole)
+    label = self.looked(graph, label, entry, first, end, size)
     if entry.masks:
       label = self.fadedBy(graph, label, self.maskPlane(graph, entry, first, end, size, readWhole))
     levels = self.layers.levels(entry, first, end)
     return self.levelled(graph, label, levels, size) if any(level != opaque for level in levels) else label
+
+  def keyPlane(self, graph, label, key, start, stop, size):
+    """Adds the chain that turns a layer's picture into the grey plane its key leaves of it on the frames start to
+    stop - 1 that the key's keyframes count (shotLooks.py states the rule); returns the plane's label. ffmpeg's
+    chromakey reads the neighbours of a pixel on the frame's edge from memory it never wrote, so the picture is
+    given a border of its own edge pixels first."""
+    rate, plane = self.timeline.frameRate, graph.label("key")
+    brightness, blue, red = shotLooks.keyColour(key.colour)
+    numbers = {name: shotLooks.over(key, name, start, stop) for name in ("tolerance", "softness")}
+    seen = [sourceColour.stated(composited), f"scale={sourceColour.converting(('bt709', 'pc'))}:{conversion}",
+      "format=yuva444p"]
+    if key.kind == "chroma":
+      seen += [f"pad={size[0] + 2}:{size[1] + 2}:1:1", "fillborders=left=1:right=1:top=1:bottom=1:mode=smear",
+        *perFrame(f"chromakey@{plane}", {"similarity": numbers["tolerance"], "blend": numbers["softness"]}, rate,
+          (f"color=0x{brightness:02X}{blue:02X}{red:02X}", "yuv=1")), f"crop={size[0]}:{size[1]}:1:1"]
+    else:
+      seen += perFrame(f"lumakey@{plane}", numbers, rate, (f"threshold={literal(brightness / 255)}",))
+    graph.chains.append(f"[{label}]{','.join(seen)},alphaextract,setsar=1[{plane}]")
+    return plane
+
+  def keyed(self, graph, label, entry, first, end, size):
+    """Adds the chains that take away of a layer's placed picture what its shot's key and its track's key take
+    away, on the timeline's frames first to end - 1, and take the key's colour out of what stays; returns the
+    label of the layer so keyed, or the label given for a layer without a key."""
+    if not self.layers.isKeyed(entry):
+      return label
+    rate = self.timeline.frameRate
+    for look, base in self.layers.looks(entry):
+      key = look.key
+      if key is None:
+        continue
+      name = graph.label("keyed")
+      graph.chains.append(f"[{label}]split[{name}colour][{name}seen]")
+      plane = self.keyPlane(graph, f"{name}seen", key, first - base, end - base, size)
+      colour, despill = f"{name}colour", shotLooks.over(key, "despill", first - base, end - base)
+      if any(despill):
+        channel = shotLooks.spilling(key.colour)
+        other = "blue" if channel == "green" else "green"
+        taken = perFrame(f"despill@{name}", {channel: [-level for level in despill]}, rate,
+          (f"type={channel}", "mix=0.5", "expand=0", "red=0", f"{other}=0", "brightness=0", "alpha=0"))
+        graph.chains.append(f"[{colour}]format=rgba,{','.join(taken)},format=gbrap[{name}clean]")
+        colour = f"{name}clean"
+      label = self.fadedBy(graph, colour, plane)
+    return label
+
+  def fillsFrame(self, entry):
+    """Whether a layer's picture, as its looks are handed it, is opaque on every pixel of the frame: an
+    adjustment's always is."""
+    facts = self.layers.shown(entry)
+    return facts.isAdjustment or (not facts.hasAlpha and not self.layers.isTransformed(entry)
+      and not self.layers.isKeyed(entry) and facts.box == (self.timeline.width, self.timeline.height, 0, 0))
+
+  def blended(self, graph, label, plane, mode):
+    """Adds the chains that blend a grey plane into each colour channel of a layer by one of ffmpeg's blend modes,
+    the layer's alpha staying; returns the label of the result."""
+    result = graph.label("looked")
+    graph.chains += [f"[{plane}]format=gbrap[{result}plane]",
+      f"[{label}][{result}plane]blend=c0_mode={mode}:c1_mode={mode}:c2_mode={mode}:c3_mode=normal[{result}]"]
+    return result
+
+  def looked(self, graph, label, entry, first, end, size):
+    """Adds the chains that put a layer's picture through its looks on the timeline's frames first to end - 1, its
+    shot's and then its track's (shotLooks.py states what each does); returns the label of the result, or the
+    label given where no look changes the picture."""
+    rate, across = self.timeline.frameRate, size[0] / self.timeline.width
+    colours = lambda mode: f"c0_mode={mode}:c1_mode={mode}:c2_mode={mode}:c3_mode=normal"
+    for look, base in self.lookStages(entry):
+      over = lambda part, name: shotLooks.over(part, name, first - base, end - base)
+      blur = [level * across for level in over(look, "blur")]
+      if any(blur):
+        name = graph.label("blurred")
+        blurring = perFrame(f"gblur@{name}", {"sigma": blur, "sigmaV": blur}, rate, (f"steps={shotLooks.blurSteps}",))
+        if not self.fillsFrame(entry):
+          blurring = ["premultiply=inplace=1", *blurring, "unpremultiply=inplace=1"]
+        graph.chains.append(f"[{label}]{','.join(blurring)}[{name}]")
+        label = name
+      sharpen = over(look, "sharpen")
+      if any(sharpen):
+        name = graph.label("sharpened")
+        more = [f"128.5+{literal(amount)}*(val-128)" for amount in sharpen]
+        sigma = literal(float(shotLooks.sharpenRadius * self.timeline.height) * across)
+        graph.chains += [f"[{label}]split=3[{name}whole][{name}soft][{name}kept]",
+          f"[{name}soft]gblur=sigma={sigma}:steps={shotLooks.blurSteps}:planes=7[{name}blurred]",
+          f"[{name}whole][{name}blurred]blend={colours('grainextract')},"
+          + ",".join(perFrame(f"lutrgb@{name}", {"r": more, "g": more, "b": more}, rate)) + f"[{name}detail]",
+          f"[{name}kept][{name}detail]blend={colours('grainmerge')}[{name}]"]
+        label = name
+      if look.glow is not None and any(over(look.glow, "strength")):
+        name = graph.label("glow")
+        bright = [f"0.5+{literal(strength / (1 - threshold))}*(val-{literal(255 * threshold)})"
+          for strength, threshold in zip(over(look.glow, "strength"), over(look.glow, "threshold"))]
+        sigma = [level * across for level in over(look.glow, "radius")]
+        spread = [*perFrame(f"lutrgb@{name}", {"r": bright, "g": bright, "b": bright}, rate),
+          *perFrame(f"gblur@{name}", {"sigma": sigma, "sigmaV": sigma}, rate, (f"steps={shotLooks.blurSteps}", "planes=7"))]
+        graph.chains += [f"[{label}]split[{name}under][{name}bright]", f"[{name}bright]{','.join(spread)}[{name}spread]",
+          f"[{name}under][{name}spread]blend={colours(blendModes[look.glow.blend][0])}[{name}]"]
+        label = name
+      if look.vignette is not None and any(over(look.vignette, "amount")):
+        states = list(zip(*(over(look.vignette, name) for name in ("amount", "radius", "softness"))))
+        made = {state: shotLooks.vignettePlane(*state, size) for state in dict.fromkeys(states)}
+        planes = numpy.stack([made[state] for state in (states[:1] if len(made) == 1 else states)])
+        label = self.blended(graph, label, self.handedPlane(graph, planes), "multiply")
+      if look.grain is not None and any(over(look.grain, "amount")):
+        planes = shotLooks.grainPlanes(look.grain, over(look.grain, "amount"), range(first, end), size,
+          (self.timeline.width, self.timeline.height))
+        label = self.blended(graph, label, self.handedPlane(graph, planes), "grainmerge")
+    return label
 
   def cubeOf(self, table, readWhole):
     """The table of a colour's .cube file, the file checked to hold what it held when it was set."""

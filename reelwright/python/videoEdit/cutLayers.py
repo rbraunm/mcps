@@ -40,7 +40,10 @@ its frames to be held in memory while their order is turned round.
 A shot with masks (shotMasks.py) shows where they leave it: their levels are multiplied into its alpha once it is
 placed, so it hides nothing below it. A shot that is the matte of another is drawn for that shot's frames whether
 or not it reaches the screen itself, and a shot whose masks change from frame to frame is cut into pieces like one
-whose transform moves."""
+whose transform moves.
+
+A shot that is keyed, by its own look or its track's (shotLooks.py), hides nothing below it either, and a shot
+whose look changes from frame to frame, as every grain does, is cut into pieces likewise."""
 import bisect
 import dataclasses
 import functools
@@ -49,7 +52,7 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import keyframes, shotColour, shotMasks, shotTime, shotTitles
+from videoEdit import keyframes, shotColour, shotLooks, shotMasks, shotTime, shotTitles
 from videoEdit.blendModes import normal
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
@@ -522,6 +525,20 @@ class Layers:
     """Whether the numbers of a shot's colour settings change over the timeline's frames first to end - 1."""
     return any(shotColour.changes(colour, first - base, end - base) for colour, base in self.colours(entry))
 
+  def looks(self, entry):
+    """The looks that apply to a shot's picture, in their order, each with the frame its keyframes count from:
+    the shot's own, then its track's."""
+    return [(entry.look, entry.start), (self.trackOf[entry.shot].look, 0)]
+
+  def looksMove(self, entry, first, end):
+    """Whether what a shot's looks do changes over the timeline's frames first to end - 1."""
+    return any(shotLooks.changes(look, first - base, end - base) for look, base in self.looks(entry)
+      if not shotLooks.isNeutral(look))
+
+  def isKeyed(self, entry):
+    """Whether a key takes part of a shot's picture away: its own, or its track's."""
+    return not entry.isAdjustment and any(look.key is not None for look, _ in self.looks(entry))
+
   def titleMoves(self, entry, first, end):
     """Whether the own numbers of the title a shot shows change over the timeline's frames first to end - 1."""
     return entry.title is not None and shotTitles.changes(entry.title, first - entry.start, end - entry.start)
@@ -534,13 +551,12 @@ class Layers:
   def turnsWithin(self, piece):
     """The frames inside a piece on which it is cut for its layers' sake: where a layer's source turns round, every
     so many frames of a layer that goes backwards, every so many frames of a shot whose transform moves, and
-    every so many of a shot whose masks, colour settings or title change. A layer that cannot be shown cuts nothing;
-    a still has no time. The
-    shots that are mattes of the piece's are drawn with it and cut it likewise."""
+    every so many of a shot whose masks, colour settings, look or title change. A layer that cannot be shown cuts
+    nothing; a still has no time. The shots that are mattes of the piece's are drawn with it and cut it likewise."""
     cuts = set()
     for entry in piece.entries:
       if self.masksMove(entry, piece.first, piece.end) or self.coloursMove(entry, piece.first, piece.end) or (
-          self.titleMoves(entry, piece.first, piece.end)):
+          self.titleMoves(entry, piece.first, piece.end)) or self.looksMove(entry, piece.first, piece.end):
         cuts.update(range(entry.start + (piece.first - entry.start) // shotMasks.maskedFrames * shotMasks.maskedFrames
           + shotMasks.maskedFrames, piece.end, shotMasks.maskedFrames))
     for entry in self.drawnWith(piece.entries, piece.first, piece.end):
@@ -606,7 +622,8 @@ class Layers:
   def covering(self, entry, first, end):
     """Per frame first to end - 1, whether a shot hides everything below it there."""
     facts = self.facts(entry)
-    if facts.problem is not None or facts.hasAlpha or self.blend(entry) != normal or entry.masks or facts.isAdjustment:
+    if facts.problem is not None or facts.hasAlpha or self.blend(entry) != normal or entry.masks or facts.isAdjustment or (
+        self.isKeyed(entry)):
       return [False] * (end - first)
     full = [level == opaque for level in self.levels(entry, first, end)]
     if not self.isTransformed(entry):

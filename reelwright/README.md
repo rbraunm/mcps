@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts and how text is drawn (`shotTitles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -55,7 +55,7 @@ project's own folder, never a pile of trimmed clips:
 | `addTrack`, `removeTrack` | Adds an empty picture track above the others, or an empty sound track; removes an empty one |
 | `moveTrack` | Puts a track at another place among the layers, or a sound track among the sound tracks |
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
-| `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its masks and of its title, its sound's gain), of a track (opacity, colour numbers, gain) or of the timeline (the song's gain): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
+| `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its look, of its masks and of its title, its sound's gain), of a track (opacity, colour numbers, gain) or of the timeline (the song's gain): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
 | `setTitle` | Places a title, a shot whose picture is text, or changes one: text, font, size, colours, outline, shadow, box, place, alignment, fades |
 | `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed |
@@ -63,6 +63,8 @@ project's own folder, never a pile of trimmed clips:
 | `setMix` | What the mix does with the song and its own level: the song's gain, the song ducking under the shots of chosen tracks, a loudness target |
 | `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, warmth, curves and a `.cube` table |
 | `matchColour` | Measures a shot and the shot it is to look like, writes the curves that bring the one to the other, and returns how far apart they were before and after |
+| `setLook` | Gives a shot, a track or an adjustment a look, by its name alone or with its numbers: blur, sharpen, glow, grain, vignette, or a chroma or luma key that takes a colour out of a shot's picture; takes one off |
+| `shakeShot` | Writes a seeded camera shake into a shot as ordinary keyframes of its position and rotation, on top of what they held |
 | `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both |
 | `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
 | `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
@@ -91,6 +93,7 @@ project's own folder, never a pile of trimmed clips:
 | `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number |
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
 | `colourPicture` | A shot without and with its colour settings between the shots before and after it, each with the mean and spread of its colours; optionally a scope of each |
+| `lookPicture` | A shot's looks on one frame: the frame without them beside the frame with them, labelled with their numbers; for a keyed shot also the key as black and white and the shot over a checkerboard |
 | `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered; with `grid`, each under the coordinate lines |
 | `mixPicture` | The cut's sound as waveforms: a row for each sound track, for picture tracks' own sound, for the song and for the mix, with shots, gains, fades and ducking as shapes and the mix's loudness |
 | `titleStrip` | A title across its life: the frame before it, frames over it where it comes in, stands and goes out, and the frame after, with the title alone over a checkerboard under each |
@@ -1298,6 +1301,77 @@ the shot before it on its track and the first frame of the one after, each label
 of its red, green and blue, and with `scopes` a second row of ffmpeg's `histogram`, `waveform` or `vectorscope` of
 each. Its result gives the distance to each neighbour without and with the settings.
 
+### Looks
+
+**A look is data** on a shot, on a track, and on an adjustment layer (`setLook`): a blur, a sharpening, a glow,
+film grain, a vignette, and a key that takes a colour or a brightness out of the picture. One call with the look's
+name alone sets numbers that make it look like itself on the timeline it is on (`setLook(shot, look="glow")`);
+whatever is named replaces those, and what a look already holds stays. A shot's looks change its own picture, a
+track's change the picture of every shot on it after the shot's own, and an adjustment's change the frame as the
+layers below it built it, where its masks leave it and at its opacity: grain and a vignette over a whole stretch
+of a cut are one adjustment shot above it.
+
+A layer's picture goes through **the key, the colour settings, then blur, sharpen, glow, vignette and grain** (the
+shot's looks and then its track's), and after them through its masks and its opacity. Everything works on
+R'G'B' at full range in 8 bits, where the layers are laid on one another. Lengths are **pixels of the timeline's
+frame**, scaled with a render of another size. Each number is a keyframed value (`setKeyframe` with the name in
+the table and a shot or a track; a shot's keyframes count its own frames, a track's the timeline's) and takes
+hold on its own frame: where ffmpeg's filters do the work they are given each frame's numbers by `sendcmd` at a
+time halfway between that frame and the one before, and a test holds every such filter to it. `hold` below brings
+a number into 0 to 1; `//` drops the remainder.
+
+| Look | Numbers (what `setLook` takes them by; what they are when left out) | Definition |
+|---|---|---|
+| `blur` | `blur` (`amount`; a sixtieth of the frame's height) 0 to 256 | ffmpeg's `gblur` with `sigma = sigmaV = blur` and `steps=3`: a Gaussian blur of that standard deviation to within five levels on a hard edge. Beyond the frame's edge the edge pixel goes on. A layer that does not fill the frame with opaque pixels is blurred between `premultiply` and `unpremultiply`, so its edge goes soft without a dark rim |
+| `sharpen` | `sharpen` (`amount`; 0.5) 0 to 8 | `level + d - 128` held to 0 to 255, with `d = floor(128.5 + sharpen * (level - blurred))`, the difference held to -128 to 127 before and `d` to 0 to 255 after; `blurred` is the picture through `gblur` with a sigma of a 720th of the frame's height (`blend` `grainextract`, `lutrgb`, `blend` `grainmerge`) |
+| `glow` | `glow.strength` (`amount`; 0.6) 0 to 4, `glow.threshold` (`threshold`; 0.6) 0 to 0.99, `glow.radius` (`radius`; a thirty-sixth of the frame's height) 0 to 256, `blend` screen or add (screen) | `bright = floor(0.5 + strength * (level - 255 * threshold) / (1 - threshold))` held to 0 to 255 (`lutrgb`), blurred by `gblur` with `sigma = radius` and three steps, laid back by screen, `255 - (255 - level) * (255 - glow) // 255`, or by add, `min(255, level + glow)`. A glow stays inside its layer's alpha |
+| `vignette` | `vignette.amount` (`amount`; 0.4) 0 to 1, `vignette.radius` (`radius`; 0.8) 0 to 2, `vignette.softness` (`softness`; 0.6) 0.01 to 2 | each channel is `level * v // 255`. With `d` the distance of a pixel's centre from the frame's centre, across and down each as a share of half the frame, over `sqrt(2)` (0 at the centre, 1 in the corners) and `x = hold((d - radius) / softness + 1/2)`: `v = round(255 * (1 - amount * x * x * (3 - 2 * x)))`, worked out here and multiplied in by `blend` |
+| `grain` | `grain.amount` (`amount`; 3.7) 0 to 64, `size` 1 to 64 (1 at 1080 lines), `seed` (1) | each channel is `level + g` held to 0 to 255, `g = round(amount * n)` held to -128 to 127: one field for red, green and blue, so the grain is in the brightness. The seed rule follows |
+| `chromaKey` | `colour` (#00FF00), `key.tolerance` (`tolerance`; 0.15) 0.001 to 1, `key.softness` (`softness`; 0.1) 0 to 1, `key.despill` (`despill`; 1) 0 to 1 | the picture as placed is brought to Y'CbCr by the BT.709 matrix at full range without subsampling. With `d = sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / (2 * 255^2))` meaned over the pixel and its eight neighbours, the key's level is `255 * hold((d - tolerance) / softness)` (softness 0: 255 where `d` is above tolerance, else 0): ffmpeg's `chromakey`, the picture first given a border of its own edge pixels, since that filter reads the neighbours of an edge pixel from memory it never wrote. Brightness plays no part, so an unevenly lit screen keys as one. What stays then has the key's colour taken out: for a key with more green than blue, `green - despill * max(0, green - (red + blue) / 2)`, for one with more blue the same of blue (ffmpeg's `despill`); a key with more red than either takes no despill |
+| `lumaKey` | `colour` (#000000: the dark goes; #FFFFFF takes the bright), `key.tolerance` (0.1), `key.softness` (0.1) | with `y` the pixel's Y', `k` the colour's, `b = floor(255 * max(0, k / 255 - tolerance))`, `w = floor(255 * min(1, k / 255 + tolerance))` and `s = floor(255 * softness)`: the level is 0 from `b` to `w`, `(y - w) * 255 // s` above `w` and `255 - (y - b + s) * 255 // s` below `b` within `s` of them, and 255 beyond: ffmpeg's `lumakey` |
+
+**A key becomes part of the layer's alpha**: its level is multiplied in like a mask's (`alpha * level // 255`),
+before the colour settings, so a key composes with masks, opacity, blend modes and transitions, and a keyed shot
+hides nothing below it. A track's key keys every shot on it. An adjustment has no picture of its own to key.
+
+**The grain of a frame is the same in every render, piece and picture.** The timeline's frame is divided into
+cells of `size` pixels, `ceil(width / size)` across and `ceil(height / size)` down. For frame `f` of the timeline
+and a grain of seed `s`, numpy's PCG64 generator, seeded with the two numbers `(s, f)`, puts out one number of 64
+bits a cell, row by row, and a cell's `n` is the sum of that number's four parts of 16 bits, less its mean
+(131070), over its deviation (37837.2...): mean 0, deviation 1, near a normal curve, and unrelated between
+neighbouring cells and frames. A pixel of a render takes the cell its centre lies in, so a draft shows a sample of
+the final's grain, not another grain. Nothing else enters: not where a piece starts, not the size of the render, not
+what was rendered before. A shot with grain is cut into pieces of at most 96 frames, the grain being handed to
+ffmpeg a plane a frame.
+
+The usual amount is a measurement. The old Seize test cuts carry noise that measures 3.0 levels against their
+source clips in the stored brightness of the middle of the frame, unrelated between neighbouring pixels (0.05) and
+frames. A final render of the same frames under a grain of 3.7 measures 3.05 the same way (the encoder takes about
+a fifth of a grain off), so 3.7 is what `grain` alone gives. Those cuts' noise is also in their colour planes (2.7
+levels in the stored U), which a grain in the brightness is not: the same render measures 1.05 there.
+
+**A camera shake is keyframes** (`shakeShot`), not a look: it writes a shot's `positionX`, `positionY` and
+`rotation`, on top of whatever those held, so a push-in stays a push-in and every keyframe tool works on the
+result. Knot `j` of a shake lies on frame `firstFrame + j * period` of the shot, and one on `lastFrame`; at a knot
+each of the three values is out by its reach (`amount` pixels, a 120th of the frame's height unless given, and
+`rotation` degrees, 0.25) times a number from -1 to 1: the first four bytes of the SHA-256 of the text `reelwright
+shake <seed> <x, y or turn> <j>`, as a whole number, modulo 2001, less 1000, over 1000. Between two knots a value
+goes from one to the other by `easeInOut`; a shake that starts or ends inside its shot does so at rest. A value
+that was a number gets a keyframe a knot, one that was keyframed a keyframe on every frame (what it held there
+plus the shake). With `cover`, which is taken unless refused, the shot's scale is multiplied by the factor, in
+thousandths rounded up, at which a picture that filled the frame still fills it at the far end of the shake:
+`max(2 * ((w/2 + a) * cos r + (h/2 + a) * sin r) / w, 2 * ((h/2 + a) * cos r + (w/2 + a) * sin r) / h)` for a
+frame `w` by `h`, `a` pixels and `r` degrees.
+
+`lookPicture` is the picture to judge by: the frame as it is composited without the looks of a shot and its
+track beside the frame with them, labelled with each look's numbers on that frame; for a keyed shot, between the
+two, what the key leaves of it as black and white and the shot as it is laid on over a checkerboard, the last
+tile showing it over the layers below.
+
+What looks do not do: grain is one field for the three channels, with no grain of its own in the colours; a
+sharpening's radius is fixed; a blur is the same across and down and has no direction; despill knows green and
+blue screens; a key has no garbage matte of its own (a mask does that) and no edge shrink or blur of its matte.
+
 ### A timeline as a clip
 
 A take may show **another timeline of the same project** in place of a source: `"source": null, "timeline":
@@ -1790,7 +1864,8 @@ in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their 
 `testCutColour.py` for colour settings, tables, adjustments and matches as levels, `testCutTitles.py` for titles
 and lyric lines as pixels (in Consolas, whose every character is as wide as every other, so a title's box is known
 to the pixel), `testCutSound.py` for the mix as samples (sources whose every sample is known, found on their exact
-samples of the mix),
+samples of the mix), `testCutLooks.py` for looks and keys as levels against their stated rules, the seeded
+grain and the shake's keyframes,
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,

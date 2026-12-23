@@ -367,9 +367,9 @@ class ReviewTests(ToolTestCase):
     for arguments, problem in (((1, "V1", "scale", None, None), "give exactly one of shot and track"),
         ((1, None, "zoom", None, None), "the keyframed values of shot 1 are ['opacity', 'positionX', 'positionY', 'scale', "
         "'rotation', 'anchorX', 'anchorY', 'cropLeft', 'cropTop', 'cropRight', 'cropBottom', 'speed', 'exposure', "
-        "'contrast', 'saturation', 'warmth'], got 'zoom'"),
-        ((None, "V1", "scale", None, None), "a track's keyframed values are ['opacity', 'exposure', 'contrast', "
-        "'saturation', 'warmth', 'gain'], got 'scale'"),
+        "'contrast', 'saturation', 'warmth', 'blur', 'sharpen'], got 'zoom'"),
+        ((None, "V1", "scale", None, None), "the keyframed values of track V1 are ['opacity', 'exposure', 'contrast', "
+        "'saturation', 'warmth', 'gain', 'blur', 'sharpen'], got 'scale'"),
         ((1, None, "scale", 3, 3), "a curve is read over 1 to 2000 frames, got 3 to 2")):
       self.assertEqual(self.refusal(lambda: cutReview.valueCurve(self.context(), name, *arguments)), problem)
 

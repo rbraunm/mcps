@@ -89,6 +89,7 @@ def setUpModule():
   keyed(project, "main", "scale", [(0, "1", "linear"), (9, "1.5", "linear")], shot=3)
   edit(project, lambda cut: edits.setMask(cut, 3, None, edits.newMask("ellipse", "add", False, None, Fraction(4),
     [Fraction(96), Fraction(54)], [Fraction(120), Fraction(80)], None, None, None, None, None)))
+  edit(project, lambda cut: edits.setLook(cut, 3, None, "vignette", {}, False))
   edit(project, lambda cut: edits.addTrack(edits.addTrack(cut, "T1"), "A1", "sound"))
   edit(project, lambda cut: edits.placeTitle(cut, "T1", 70, 10, edits.titleWith(cut, "A title", None,
     {"size": Fraction(16)}), 2, 2))
@@ -168,6 +169,12 @@ def calls(project, spare):
     "setColour": [{"shot": 3, "exposure": "0.5", "contrast": "1.1", "saturation": "0.9", "warmth": "0.2",
       "curves": {"master": [["0", "10"], ["255", "245"]], "red": None}, "lut": media("look.cube"), "reset": True,
       "timeline": "main"}, {"track": "V2", "exposure": "0.3"}, {"shot": 3, "lut": "none"}],
+    "setLook": [{"shot": 3, "look": "glow", "amount": "0.8", "threshold": "0.5", "radius": "4", "blend": "add",
+      "timeline": "main"}, {"track": "V2", "look": "grain", "amount": "3", "size": "2", "seed": 5},
+      {"shot": 3, "look": "vignette", "softness": "0.5"}, {"shot": 3, "look": "chromaKey", "colour": "#00FF00",
+      "tolerance": "0.2", "softness": "0.1", "despill": "0.5"}, {"shot": 3, "look": "blur", "off": True}],
+    "shakeShot": [{"shot": 3, "amount": "4", "rotation": "0.5", "period": 3, "seed": 2, "firstFrame": 1, "lastFrame": 8,
+      "cover": False, "timeline": "main"}, {"shot": 3}],
     "matchColour": [{"shot": 2, "toShot": 1, "method": "quantiles", "frames": 2, "region": ["0", "0", "96", "54"],
       "toRegion": ["0", "0", "96", "54"], "timeline": "main"}, {"shot": 2, "toShot": 1, "frame": 25, "toFrame": 5}],
     "readValueCurve": [{**curve, "firstFrame": 0, "lastFrame": 9, "timeline": "main"},
@@ -212,6 +219,7 @@ def calls(project, spare):
       {"shot": 3, "time": "0.2", "tileWidth": 96}],
     "colourPicture": [{"shot": 2, "frame": 25, "tileWidth": 96, "scopes": "waveform", "timeline": "main"},
       {"shot": 2, "time": "1", "tileWidth": 96}],
+    "lookPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "timeline": "main"}, {"shot": 3, "time": "0.2", "tileWidth": 96}],
     "mixPicture": [{"firstFrame": 0, "lastFrame": 30, "width": 400, "timeline": "main"}],
     "titleStrip": [{"shot": 6, "frames": 2, "tileWidth": 96, "timeline": "main"}],
     "shotMotionStrip": [{"shot": 3, "frames": 2, "tileWidth": 96, "timeline": "main"}],
@@ -226,7 +234,7 @@ def calls(project, spare):
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "animateFraming", "setMask", "patchShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "setMask", "patchShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setLook", "shakeShot", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")
 

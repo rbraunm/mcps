@@ -40,7 +40,11 @@ Sound (cutSound.py). Beside the tracks of pictures a timeline has sound tracks, 
 logged source and show nothing, and a shot of a picture track may have its own source's sound on. Either is the
 shot's `sound`: a gain in decibels, keyframed, and the frames over which it fades in and out. A track has a gain
 too, the song has one (songGain), the song may duck under the shots of chosen tracks, and the whole mix may be
-brought to a loudness."""
+brought to a loudness.
+
+Looks (shotLooks.py). An entry and a track each have a look: a blur, a sharpening, a glow, film grain, a vignette
+and a key, each with keyframed numbers, applied to the entry's picture after its colour settings, the entry's own
+and then its track's; an adjustment's look works on the frame below it."""
 import os
 import re
 import unicodedata
@@ -115,6 +119,18 @@ titleVerticalAligns = ("top", "middle", "bottom")
 longestTitle = 2000
 mostTitleLines = 40
 colourText = re.compile(r"\A#[0-9a-fA-F]{6}\Z")
+# The keyframed numbers of a look's parts, each with the range it is held to. Lengths are pixels of the timeline's
+# frame: a blur's and a glow's radius are the standard deviation of a Gaussian blur.
+lookRanges = {"blur": (0, 256), "sharpen": (0, 8)}
+glowRanges = {"strength": (0, 4), "threshold": (0, Fraction(99, 100)), "radius": (0, 256)}
+grainRanges = {"amount": (0, 64)}
+vignetteRanges = {"amount": (0, 1), "radius": (0, 2), "softness": (Fraction(1, 100), 2)}
+keyRanges = {"tolerance": (Fraction(1, 1000), 1), "softness": (0, 1), "despill": (0, 1)}
+lookParts = {"glow": glowRanges, "grain": grainRanges, "vignette": vignetteRanges, "key": keyRanges}
+glowBlends = ("screen", "add")
+keyKinds = ("chroma", "luma")
+grainSizes = (1, 64)
+largestSeed = 2 ** 31 - 1
 
 
 class FontFile(StrictModel):
@@ -342,6 +358,118 @@ def neutralColour():
   return Colour(**{name: Fraction(colourRanges[name][0]) for name in colourValues}, curves=None, lut=None)
 
 
+def requireRanges(what, part, ranges):
+  for name, (lowest, highest) in ranges.items():
+    requireLevels(f"{what} {name}", getattr(part, name), lowest, highest,
+      f"from {formatTime(Fraction(lowest))} to {formatTime(Fraction(highest))}")
+
+
+class Glow(StrictModel):
+  """The bright parts of a picture spread and laid back on it: what of each channel lies above threshold, of
+  full scale, times strength, blurred by radius, laid on by screen or add."""
+  strength: Animated
+  threshold: Animated
+  radius: Animated
+  blend: str
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    requireRanges("a glow's", self, glowRanges)
+    if self.blend not in glowBlends:
+      raise ValueError(f"a glow is laid back by one of {list(glowBlends)}, got {self.blend!r}")
+    return self
+
+
+class Grain(StrictModel):
+  """Film grain: on every frame another field of numbers about 0, added to red, green and blue alike. amount is
+  their standard deviation in levels of 255, size the side of one grain in pixels of the timeline's frame, and
+  seed, with the timeline's frame number, decides the field."""
+  amount: Animated
+  size: ExactRatio
+  seed: int
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    requireRanges("a grain's", self, grainRanges)
+    if not grainSizes[0] <= self.size <= grainSizes[1] or not 0 <= self.seed <= largestSeed:
+      raise ValueError(f"a grain's size is {grainSizes[0]} to {grainSizes[1]} pixels and its seed a whole number from 0 "
+        f"to {largestSeed}, got {formatTime(self.size)} and {self.seed}")
+    return self
+
+
+class Vignette(StrictModel):
+  """A darkening towards the frame's corners: by amount of the level where it is full, half way there at radius
+  (0 the frame's centre, 1 its corners), over softness of that distance."""
+  amount: Animated
+  radius: Animated
+  softness: Animated
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    requireRanges("a vignette's", self, vignetteRanges)
+    return self
+
+
+class Key(StrictModel):
+  """What of a picture is taken away by its colour (chroma) or by its brightness (luma): colour is what goes,
+  tolerance how far from it a pixel is still taken away whole, softness the further distance over which it comes
+  back, and despill how much of the key colour is taken out of what stays."""
+  kind: str
+  colour: str
+  tolerance: Animated
+  softness: Animated
+  despill: Animated
+
+  @model_validator(mode="after")
+  def partsAgree(self) -> Self:
+    if self.kind not in keyKinds or not colourText.match(self.colour):
+      raise ValueError(f"a key's kind is one of {list(keyKinds)} and its colour #RRGGBB, got {self.kind!r} and "
+        f"{self.colour[:20]!r}")
+    requireRanges("a key's", self, keyRanges)
+    red, green, blue = (int(self.colour[place:place + 2], 16) for place in (1, 3, 5))
+    if any(level != 0 for level in levelsOf(self.despill)) and (self.kind == "luma" or red >= max(green, blue)):
+      raise ValueError("despill takes green out of what a green key leaves, or blue out of what a blue key leaves: it "
+        f"goes with a chroma key whose colour holds more green or more blue than red, got a {self.kind} key of "
+        f"{self.colour}")
+    return self
+
+
+class Look(StrictModel):
+  """What is done to a picture after its colour settings, in this order: blur (the standard deviation of a Gaussian
+  blur, in pixels of the timeline's frame), sharpen (how many times the difference from a slightly blurred picture
+  is added back), glow, vignette and grain. key is applied before all of them, and before the colour settings."""
+  blur: Animated
+  sharpen: Animated
+  glow: Glow | None
+  grain: Grain | None
+  vignette: Vignette | None
+  key: Key | None
+
+  @property
+  def valueNames(self):
+    """The names of the look's keyframed numbers: blur, sharpen, and those of the parts it has, as glow.radius."""
+    return (*lookRanges, *(f"{part}.{name}" for part, ranges in lookParts.items() if getattr(self, part) is not None
+      for name in ranges))
+
+  def owned(self, name):
+    """(what holds one of the look's keyframed numbers, its name there), or None for a name that is none of them."""
+    if name in lookRanges:
+      return self, name
+    part, _, own = name.partition(".") if isinstance(name, str) else ("", "", "")
+    if part in lookParts and own in lookParts[part] and getattr(self, part) is not None:
+      return getattr(self, part), own
+    return None
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    requireRanges("a look's", self, lookRanges)
+    return self
+
+
+def neutralLook():
+  return Look(blur=Fraction(0), sharpen=Fraction(0), glow=None, grain=None, vignette=None, key=None)
+
+
 class MaskPoint(StrictModel):
   x: Animated
   y: Animated
@@ -552,6 +680,7 @@ class Entry(StrictModel):
   transition: Transition | None
   masks: list[Mask]
   colour: Colour
+  look: Look
   sound: Sound | None
 
   @property
@@ -585,9 +714,9 @@ class Entry(StrictModel):
   @property
   def valueNames(self):
     """The names of the shot's keyframed values: its own, and those of its masks, as mask1.feather."""
-    return (*shotValues, *colourValues, *(f"mask{number}.{name}" for number, mask in enumerate(self.masks, 1)
-      for name in mask.valueNames), *(f"title.{name}" for name in titleValues if self.title is not None),
-      *(("gain",) if self.sound is not None else ()))
+    return (*shotValues, *colourValues, *self.look.valueNames, *(f"mask{number}.{name}"
+      for number, mask in enumerate(self.masks, 1) for name in mask.valueNames),
+      *(f"title.{name}" for name in titleValues if self.title is not None), *(("gain",) if self.sound is not None else ()))
 
   def owned(self, name):
     """(what holds one of the shot's keyframed values, the value's name there)."""
@@ -599,6 +728,8 @@ class Entry(StrictModel):
       return self.sound, name
     if name in shotValues:
       return (self if name in ("opacity", "speed") else self.transform), name
+    if self.look.owned(name) is not None:
+      return self.look.owned(name)
     if self.title is not None and isinstance(name, str) and name.startswith("title.") and name[6:] in titleValues:
       return self.title, name[6:]
     found = maskValue.match(name) if isinstance(name, str) else None
@@ -650,8 +781,11 @@ class Entry(StrictModel):
           isKeyed(getattr(self.transform, name)) or getattr(self.transform, name) != getattr(plain, name)
           for name in Transform.model_fields):
         raise ValueError(f"shot {self.shot} is an adjustment: it has no picture of its own, so it has one take, the "
-          "speed 1, no pictures between frames, no transform and no transition; its colour, masks, opacity and "
+          "speed 1, no pictures between frames, no transform and no transition; its colour, look, masks, opacity and "
           "blend mode are what it does to the frame below it")
+      if self.look.key is not None:
+        raise ValueError(f"shot {self.shot} is an adjustment: it has no picture of its own to key; a key goes on the "
+          "shot or the track whose picture is to be taken away by its colour")
     if self.sound is not None:
       if self.sound.fadeIn + self.sound.fadeOut > self.length:
         raise ValueError(f"shot {self.shot} is {self.length} frames long, and its sound fades in over "
@@ -676,20 +810,30 @@ class Track(StrictModel):
   opacity: Animated
   blend: str
   colour: Colour
+  look: Look
   gain: Animated
   entries: list[Entry]
 
+  @property
+  def valueNames(self):
+    return (*trackValues, *self.look.valueNames)
+
+  def owned(self, name):
+    if name in ("opacity", "gain"):
+      return self, name
+    if name in colourValues:
+      return self.colour, name
+    if self.look.owned(name) is None:
+      raise ProjectError(f"the keyframed values of track {self.name} are {list(self.valueNames)}, got {name!r}")
+    return self.look.owned(name)
+
   def value(self, name):
-    if name not in trackValues:
-      raise ProjectError(f"a track's keyframed values are {list(trackValues)}, got {name!r}")
-    return getattr(self, name) if name in ("opacity", "gain") else getattr(self.colour, name)
+    holder, own = self.owned(name)
+    return getattr(holder, own)
 
   def setValue(self, name, keyframes):
-    self.value(name)
-    if name in ("opacity", "gain"):
-      setattr(self, name, keyframes)
-    else:
-      setattr(self.colour, name, keyframes)
+    holder, own = self.owned(name)
+    setattr(holder, own, keyframes)
 
   @model_validator(mode="after")
   def layerIsValid(self) -> Self:
@@ -829,15 +973,16 @@ class Timeline(StrictModel):
         "setMix names other tracks or takes the ducking off")
     plain = identityTransform()
     for track in self.soundTracks:
-      if track.opacity != 1 or track.blend != "normal" or track.colour != neutralColour():
+      if track.opacity != 1 or track.blend != "normal" or track.colour != neutralColour() or track.look != neutralLook():
         raise ValueError(f"track {track.name} is a sound track: it shows nothing, so it has the opacity 1, the blend "
-          "mode normal and no colour settings; its gain is what it has")
+          "mode normal, no colour settings and no look; its gain is what it has")
       for entry in track.entries:
         if entry.sound is None or entry.opacity != 1 or entry.blend is not None or entry.masks or (
-            entry.colour != neutralColour()) or entry.transform != plain or any(take.source is None for take in entry.takes):
+            entry.colour != neutralColour()) or entry.look != neutralLook() or entry.transform != plain or any(
+            take.source is None for take in entry.takes):
           raise ValueError(f"shot {entry.shot} lies on the sound track {track.name}: it plays the sound of a logged "
             "source and shows nothing, so it has its sound, takes that each name a source, and no opacity, blend "
-            "mode, transform, masks or colour settings of its own")
+            "mode, transform, masks, colour settings or look of its own")
         into = entry.transition
         if into is not None and (into.kind != "crossfade" or "hold" in (into.outgoingHandle, into.incomingHandle)):
           raise ValueError(f"shot {entry.shot} lies on the sound track {track.name}: it comes in from the shot before "

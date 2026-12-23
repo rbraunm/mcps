@@ -7,8 +7,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
-from videoEdit import (colourReview, cutReview, shotColour, shotTitles, songMap, songPictures, sourceAnalysis,
-  sourceFrames, sourceLibrary, sourceSync, timelineChecks, timelineEdits, timelineModel)
+from videoEdit import (colourReview, cutReview, lookReview, shotColour, shotTitles, songMap, songPictures,
+  sourceAnalysis, sourceFrames, sourceLibrary, sourceSync, timelineChecks, timelineEdits, timelineModel)
 from videoEdit import projectFiles
 from videoEdit.dailyLog import configureLogging
 from videoEdit.exactTime import TimeError, formatTime, parseTime
@@ -97,7 +97,12 @@ instructions = (
   "file, the four numbers keyframed values; matchColour measures a shot against another, writes the curves that "
   "bring it there and returns how far apart they were before and after, which is how clips that do not agree on "
   "colour are brought together; colourPicture shows a shot without and with its settings beside its neighbours, "
-  "with each one's mean and spread. setTitle places a title, a shot whose picture is text drawn in a font of this "
+  "with each one's mean and spread. setLook gives a shot, a track or an adjustment a look by its name alone, "
+  "with numbers that make it look like itself: blur, sharpen, glow, grain (seeded: a frame has the same grain in "
+  "every render), vignette, and chromaKey or lumaKey, which take a colour or a brightness out of a shot's picture "
+  "as part of its alpha; every number is a keyframed value (glow.strength, key.tolerance ...); shakeShot writes a "
+  "seeded camera shake as ordinary keyframes of a shot's position and rotation; lookPicture shows a shot without "
+  "and with its looks, and a key as a matte. setTitle places a title, a shot whose picture is text drawn in a font of this "
   "machine or a font file, with outline, shadow and box, at a point of the frame, and is a layer like any other "
   "(opacity, transform, masks, transitions, keyframes of title.size and its other numbers); every character of "
   "its text is drawn as it is. placeLyrics places every lyric line of the song as such a title over its line's "
@@ -596,6 +601,9 @@ def buildServer(environment):
     positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight, cropBottom, speed
     (source seconds per timeline second on that frame: keyframes of it are a speed ramp, 0 holds the picture, below
     0 runs backwards), exposure, contrast, saturation or warmth (its colour settings, as setColour states them),
+    a number of its look as setLook states them (blur, sharpen, glow.strength, glow.threshold, glow.radius,
+    grain.amount, vignette.amount, vignette.radius, vignette.softness, key.tolerance, key.softness, key.despill;
+    a track has the same of its own look),
     a value of one of its masks as setMask names them (mask1.centreX, mask1.feather, mask2.x3), of its title
     (title.size, title.outline, title.shadowX, title.shadowY, title.shadowBlur, title.shadowOpacity,
     title.boxPadding, title.boxOpacity), or gain (its sound's, in decibels, as setSound states it); for a track
@@ -1022,6 +1030,77 @@ def buildServer(environment):
     return inProject("matchColour", projectFolder, matched)
 
   @server.tool()
+  def setLook(projectFolder: str, look: str, shot: int | None = None, track: str | None = None, amount: str | None = None,
+      threshold: str | None = None, radius: str | None = None, blend: str | None = None, size: str | None = None,
+      seed: int | None = None, softness: str | None = None, colour: str | None = None, tolerance: str | None = None,
+      despill: str | None = None, off: bool = False, timeline: str = "main") -> dict:
+    """Gives a shot or a whole track a look (give exactly one of shot and track), or changes one it has: what is
+    left out stays as it is, and for a look that was not there is what makes it look like itself on this timeline,
+    so look alone is enough. A shot's looks change its own picture; a track's change the picture of every shot on
+    it, after the shot's own; those of an adjustment (placeShot with adjustment true) change the frame as the
+    layers below it built it, where its masks leave it and at its opacity, which is how a look is laid over a
+    whole stretch of a cut. Lengths are pixels of the timeline's frame. look, with the numbers it takes:
+    blur: amount, the standard deviation of a Gaussian blur (a sixtieth of the frame's height).
+    sharpen: amount, how many times the difference from a slightly blurred picture is added back (0.5).
+    glow: what lies above threshold of full scale (0.6) in each channel, times amount (0.6, up to 4), blurred by
+    radius (a thirty-sixth of the frame's height) and laid back on the picture by blend, screen (taken) or add.
+    grain: film grain of amount levels standard deviation (3.7) added to red, green and blue alike, in grains of
+    size pixels (1 at 1080 lines), another on every frame, decided by seed (1) and the timeline's frame number
+    alone, so a frame has the same grain in every render, piece and picture.
+    vignette: darkens towards the corners by amount (0.4) of the level, half of that at radius (0.8: 0 is the
+    frame's centre, 1 its corners), over softness (0.6) of that distance.
+    chromaKey: takes away what is of colour (#RRGGBB, #00FF00) by its hue and saturation whatever its brightness:
+    wholly within tolerance (0.15) of it, coming back over softness (0.1) beyond, and takes the key's green or blue
+    out of what stays by despill (1; 0 for none). lumaKey: takes away what is as bright as colour (#000000, so the
+    dark; #FFFFFF takes the bright), within tolerance (0.1) and softness (0.1) of full scale. A key becomes part of
+    the layer's alpha before its colour settings, like a mask, so a keyed shot hides nothing below it; an
+    adjustment has no picture to key. The order is key, colour settings, blur, sharpen, glow, vignette, grain,
+    then masks and opacity. off true takes the named look off; the look none takes every look off. Each number is
+    a keyframed value: setKeyframe with value blur, sharpen, glow.strength, glow.threshold, glow.radius,
+    grain.amount, vignette.amount, vignette.radius, vignette.softness, key.tolerance, key.softness or key.despill
+    and a shot or a track (a shot's on its own frames, a track's on the timeline's). The README states each look
+    as the ffmpeg filters and formulas that make it. lookPicture shows a shot without and with its looks, and a
+    key as a matte; shakeShot writes a camera shake."""
+    def looked(cut):
+      given = {name: parseTime(number) for name, number in (("amount", amount), ("threshold", threshold),
+        ("radius", radius), ("size", size), ("softness", softness), ("tolerance", tolerance), ("despill", despill))
+        if number is not None}
+      given.update({name: said for name, said in (("blend", blend), ("seed", seed), ("colour", colour)) if said is not None})
+      return timelineEdits.setLook(cut, shot, track, look, given, off)
+    return edited("setLook", projectFolder, timeline, looked)
+
+  @server.tool()
+  def shakeShot(projectFolder: str, shot: int, amount: str | None = None, rotation: str | None = None,
+      period: int | None = None, seed: int = 1, firstFrame: int | None = None, lastFrame: int | None = None,
+      cover: bool = True, timeline: str = "main") -> dict:
+    """Writes a camera shake into a shot as ordinary keyframes of its positionX, positionY and rotation, on top of
+    whatever those held (a push-in stays a push-in), so every tool that reads or edits keyframes works on it.
+    amount: how far the picture moves each way, in pixels of the timeline's frame (a 120th of the frame's height
+    when left out). rotation: how far it turns each way, in degrees (0.25; 0 for none). period: the frames from one
+    knot of the shake to the next (a sixth of a second): a short period is a fast shake. At knot j, on frame
+    firstFrame + j * period of the shot and on lastFrame, each of the three is out by its reach times a number
+    from -1 to 1 in thousandths that seed, the axis and j decide (the first four bytes of the SHA-256 of
+    "reelwright shake <seed> <x, y or turn> <j>" as a whole number, modulo 2001, less 1000, over 1000), and
+    between two knots it goes from one to the other by easeInOut; the same seed gives the same shake. firstFrame,
+    lastFrame: the frames of the shot it runs over, the whole shot when left out; where it starts or ends inside
+    the shot it does so at rest. A value that was a number gets a keyframe a knot; one that was keyframed gets a
+    keyframe on every frame, each what it held there plus the shake. cover (taken): the shot's scale is multiplied
+    by the factor, returned as scaledBy, at which a picture that filled the frame still fills it however the shake
+    moves and turns it; without it the frame's edges show black. setKeyframe without a frame makes a value a
+    number again, which takes its shake off. shotMotionStrip shows the result."""
+    factor = []
+
+    def shaken(cut):
+      reach = Fraction(cut.height, 120) if amount is None else parseTime(amount)
+      turn = Fraction(1, 4) if rotation is None else parseTime(rotation)
+      shaking = timelineEdits.shakeShot(cut, shot, reach, turn, max(1, int(cut.frameRate / 6 + Fraction(1, 2)))
+        if period is None else period, seed, firstFrame, lastFrame, cover)
+      factor[:] = [timelineEdits.shakeCover(cut, reach, turn) if cover else Fraction(1)]
+      return shaking
+    result = edited("shakeShot", projectFolder, timeline, shaken)
+    return {**result, "scaledBy": formatTime(factor[0])}
+
+  @server.tool()
   def readValueCurve(projectFolder: str, value: str, shot: int | None = None, track: str | None = None,
       firstFrame: int | None = None, lastFrame: int | None = None, timeline: str = "main") -> dict:
     """A keyframed value of a shot or a track (or, with neither, songGain) as numbers: its keyframes, and under values its exact value on every
@@ -1060,8 +1139,8 @@ def buildServer(environment):
     through others, is refused. Or adjustment: true, in place of both: a shot with no picture of its own, whose
     colour settings (setColour) are applied to the frame as the layers below it have built it, where its masks
     leave it, at its opacity and by its blend mode; it goes without sourceIn, speed and transform. sourceIn: the
-    source time shown on the shot's first frame; or synced: true for a
-    take that follows the song by the clip's measured sync offset (give exactly one). speed: source seconds per
+    source time shown on the shot's first frame, the source's start (0) when left out; or synced: true for a
+    take that follows the song by the clip's measured sync offset (not both). speed: source seconds per
     timeline second, such as "0.5" or "8/5", 1 when left out, 0 for a held picture, below 0 for backwards; or
     sourceOut: the source time the shot stops short of, which sets the speed that fits sourceIn to sourceOut into
     the shot's frames. Frame k of the shot shows the source frame on screen at sourceIn + k * speed / frameRate.
@@ -1074,8 +1153,8 @@ def buildServer(environment):
       if length is None and (sourceOut is not None or synced or nestedTimeline is not None or adjustment):
         raise ProjectError("length may be left out for a logged clip or sound, which then runs to its source's end; "
           "a shot with a sourceOut, a synced take, a timeline or an adjustment needs its length in frames")
-      # A shot given neither a length nor a place in its source is the whole source, from its start.
-      startsAt = "0" if length is None and sourceIn is None else sourceIn
+      # A shot given no place in its source starts at the source's start.
+      startsAt = "0" if sourceIn is None and not synced and not adjustment else sourceIn
       frames = length if length is not None else wholeLength(checkedProjectFolder(projectFolder), cut, track, source,
         startsAt, speed)
       return timelineEdits.placeShot(cut, track, startFrame(cut, start, atSongTime), frames, takeFrom(take, source,
@@ -1450,6 +1529,19 @@ def buildServer(environment):
     the shot's colours are from that neighbour's, without and with its settings, as matchColour measures it."""
     return inProject("colourPicture", projectFolder, lambda folder: colourReview.colourPicture(context(folder), timeline,
       shot, optionalTime(time), frame, tileWidth, scopes))
+
+  @server.tool()
+  def lookPicture(projectFolder: str, shot: int, time: str | None = None, frame: int | None = None,
+      tileWidth: int = 480, timeline: str = "main") -> dict:
+    """Writes a shot's looks on one frame of the cut as tiles in a row: the frame as the render composites it
+    without the looks of the shot and of its track, and the frame with them, labelled with what each look is on
+    that frame (for an adjustment, the frame below it without and with what it does). For a keyed shot two tiles
+    stand between them: what the key leaves of the shot as black and white, white staying, and the shot as it is
+    laid on the stack, keyed, coloured, masked and faded, over a checkerboard; the last tile then shows it over
+    the layers below. frame or time: a frame of the timeline inside the shot; left out, its middle frame. Returns
+    the tiles' columns and each look with its numbers on that frame."""
+    return inProject("lookPicture", projectFolder, lambda folder: lookReview.lookPicture(context(folder), timeline, shot,
+      optionalTime(time), frame, tileWidth))
 
   @server.tool()
   def mixPicture(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, width: int = 1600,
