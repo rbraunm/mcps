@@ -7,7 +7,8 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import cutOutputs, cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour
+from videoEdit import (cutOutputs, cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour,
+  sourceMotion)
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf, shownStretches
 from videoEdit.exactTime import formatTime
@@ -446,12 +447,44 @@ def textProblems(context, timeline, output, pieces):
   return list(dict.fromkeys(problems))
 
 
-def outputsOf(context, timeline, first, end, pieces):
+def trackedOutside(layers, timeline, first, end, pieces, tracks, windows):
+  """Per shot on screen and motion track of its clip, the frames first to end - 1 on which the track's middle lies
+  inside the timeline's frame and outside an output's window, the window of each frame being windows[frame - first]:
+  what the wide frame shows of a tracked thing and the output does not."""
+  found = []
+  onScreen = {}
+  for piece in pieces:
+    for entry in piece.entries:
+      if entry.shot in tracks:
+        onScreen.setdefault(entry.shot, (entry, []))[1].append((max(piece.first, first), min(piece.end, end)))
+  for shot, (entry, stretches) in sorted(onScreen.items()):
+    for name, track in tracks[shot].items():
+      frames, lost = [], []
+      for low, high in stretches:
+        for frame in range(low, high):
+          centre = sourceMotion.centreIn(layers, entry, track, frame)
+          if centre is None or not (0 <= centre[0] < timeline.width and 0 <= centre[1] < timeline.height):
+            continue
+          left, top, width, height = windows[frame - first]
+          frames.append(frame)
+          if not (left <= centre[0] < left + width and top <= centre[1] < top + height):
+            lost.append(frame)
+      if lost:
+        held = set(lost)
+        found.append({"shot": shot, "motion": name, "framesTrackedInTheFrame": len(frames),
+          "framesOutsideTheWindow": [[runFirst, runEnd - 1] for runFirst, runEnd, outside in runsOf(
+            [frame in held for frame in range(frames[0], frames[-1] + 1)], frames[0]) if outside]})
+  return found
+
+
+def outputsOf(context, layers, timeline, first, end, pieces):
   """Per output of the timeline, over the frames first to end - 1: the shots there that have a reframe for it, the
   frames on which its window reaches beyond the timeline's frame, where the output is black, the most pixels
-  of the output that one pixel of the frame becomes, which above 1 is an enlargement, and textProblems, what a
-  render of the output would stop at because its titles cannot be laid on its frame."""
+  of the output that one pixel of the frame becomes, which above 1 is an enlargement, textProblems, what a
+  render of the output would stop at because its titles cannot be laid on its frame, and trackedOutsideTheWindow,
+  the motion tracks of the shots on screen whose middle the timeline's frame holds and the window does not."""
   found = []
+  tracks = sourceMotion.tracksAmong(context, {entry.shot: entry for piece in pieces for entry in piece.entries}.values())     if timeline.outputs else {}
   for output in timeline.outputs:
     framings = cutOutputs.framingOver(timeline, output, first, end)
     windows = {framing[:3]: cutOutputs.window(timeline, output, framing) for framing in dict.fromkeys(
@@ -464,7 +497,9 @@ def outputsOf(context, timeline, first, end, pieces):
         if reaches],
       "mostPixelsOfTheOutputPerPixelOfTheFrame": round(float(cutOutputs.scales(timeline, output)[1]
         * max(framing[2] for framing in framings)), 4),
-      "textProblems": textProblems(context, timeline, output, pieces)})
+      "textProblems": textProblems(context, timeline, output, pieces),
+      "trackedOutsideTheWindow": trackedOutside(layers, timeline, first, end, pieces, tracks,
+        [windows[framing[:3]] for framing in framings])})
   return found
 
 
@@ -553,7 +588,7 @@ def checkTimeline(context, timeline, first=None, end=None):
     "coloured": [{"shot": entry.shot, "track": track.name, "isAdjustment": entry.isAdjustment,
       "hasOwnColour": not isNeutral(entry.colour), "hasTrackColour": not isNeutral(track.colour)}
       for track, entry in checked if entry.isAdjustment or not isNeutral(entry.colour) or not isNeutral(track.colour)],
-    "looks": looksOf(timeline, checked), "outputs": [] if first is None else outputsOf(context, timeline, first, end, inStretch),
+    "looks": looksOf(timeline, checked), "outputs": [] if first is None else outputsOf(context, layers, timeline, first, end, inStretch),
     "keyframesOutsideTheirShot": strayKeyframes([entry for _, entry in checked]), "sourceProblems": problems,
     "nested": nested,
     "mediaProblems": mediaProblems(context, within | {take.source for _, entry in checked for take in entry.takes}

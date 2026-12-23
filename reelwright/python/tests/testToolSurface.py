@@ -267,7 +267,7 @@ def calls(project, spare):
       {"frame": 8, "region": [32, 16, 96, 64]}],
     "cutFrameStrip": [{"frame": 8, "before": 1, "after": 1, "tileWidth": 96, "step": 2, "columns": 2, "grid": 64,
       "region": [0, 0, 128, 96], "timeline": "main"},
-      {"time": "0.2", "before": 0, "after": 0, "tileWidth": 96}],
+      {"time": "0.2", "before": 0, "after": 0, "tileWidth": 96}, {"shot": 2, "step": 4, "tileWidth": 64, "output": "square"}],
     "cutPointStrip": [{"shot": 2, "frames": 1, "tileWidth": 96, "timeline": "main"}],
     "cutPointSheet": [{"firstFrame": 0, "lastFrame": 30, "frames": 1, "rows": 2, "tileWidth": 96, "timeline": "main"}],
     "cutContactSheet": [{"columns": 2, "rows": 1, "firstFrame": 0, "lastFrame": 30, "tileWidth": 96, "grid": 64,

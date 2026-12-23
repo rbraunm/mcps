@@ -187,6 +187,17 @@ class StripTests(PictureTestCase):
     self.assertEqual(self.refusal(lambda: self.strip(frame=45, tileWidth=192, region=[96, 54, 96, 54])),
       "a region 96 pixels wide is shown 16 to 96 pixels wide (it is not enlarged), got 192")
 
+  def testAStripThroughAShotRunsFromItsFirstFrameToItsLastAtTheStepOrAtTheStepThatGivesTwelveTiles(self):
+    # Shot 2 lies on frames 15 to 44.
+    result = cutReview.cutFrameStrip(context(), "main", None, None, None, None, 192, step=10, shot=2)
+    self.assertEqual((os.path.basename(result["file"]), [found["frame"] for found in result["tiles"]], self.shown(result)),
+      ("shot0002000015-000044w192step10.png", [15, 25, 35, 44], [expected[frame] for frame in (15, 25, 35, 44)]))
+    usual = cutReview.cutFrameStrip(context(), "main", None, None, None, None, 96, shot=2)
+    self.assertEqual([found["frame"] for found in usual["tiles"]], [*range(15, 45, 3), 44])
+    self.assertEqual(self.refusal(lambda: cutReview.cutFrameStrip(context(), "main", None, 20, None, None, 96, shot=2)),
+      "a strip through a shot runs from the shot's first frame to its last: shot goes with step and without time, "
+      "frame, before and after")
+
   def testAStripIsAFrameWithItsNeighboursInARowEachShowingTheFrameItNames(self):
     result = self.strip(frame=45, before=3, after=2)
     self.assertEqual(result, {"file": os.path.join(project, "review", "cut", "main", "strip000042-000047w192.png"),

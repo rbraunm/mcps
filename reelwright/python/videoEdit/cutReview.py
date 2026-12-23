@@ -11,7 +11,8 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import cutOutputs, cutRender, cutSound, keyframes, shotTitles, sourceColour, sourceFrames, sourceProbe
+from videoEdit import (cutOutputs, cutRender, cutSound, keyframes, shotTitles, sourceColour, sourceFrames, sourceMotion,
+  sourceProbe)
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Change, cutsAmong, opaque, shownStretches, transformValues, wipeSteps
 from videoEdit.cutRender import CutRenderer, Graph, Profile, literal, renderSize
@@ -153,21 +154,56 @@ def grabCutFrame(context, name, time, frame, width, grid=None, region=None):
     "width": shown.shown[0], "height": shown.shown[1], **gridOf(timeline, grid), **regionOf(region)}
 
 
-def cutFrameStrip(context, name, time, frame, before, after, tileWidth, step=1, columns=None, grid=None, region=None):
-  timeline = loadTimeline(context.folder, name)
+usualFramesEitherSide = 4
+usualShotTiles = 12
+widestPairedStrip = 3840
+
+
+def stripFrames(timeline, time, frame, shot, before, after, step):
+  """(the frames a strip shows, the step between them, what its file's name starts with): the frames either side
+  of a frame or a time, or with a shot the shot's frames from its first to its last, the last always among them."""
+  if step is not None and not 1 <= step <= keyframes.mostFrames:
+    raise ProjectError(f"a strip's step is 1 to {keyframes.mostFrames} frames from tile to tile, got {step}")
+  if shot is not None:
+    if time is not None or frame is not None or before is not None or after is not None:
+      raise ProjectError("a strip through a shot runs from the shot's first frame to its last: shot goes with step "
+        "and without time, frame, before and after")
+    _, entry = timeline.located(shot)
+    step = max(1, -(-(entry.length - 1) // (usualShotTiles - 1))) if step is None else step
+    frames = list(dict.fromkeys([*range(entry.start, entry.end, step), entry.end - 1]))
+    requireTileCount(len(frames), f"shot {shot}'s {entry.length} frames at every {step}")
+    return frames, step, f"shot{shot:04d}"
   centre = cutFrame(timeline, time, frame)
+  before, after = (usualFramesEitherSide if count is None else count for count in (before, after))
   if before < 0 or after < 0:
     raise ProjectError(f"a strip shows 0 or more frames before and after, got {before} and {after}")
-  if not 1 <= step <= keyframes.mostFrames:
-    raise ProjectError(f"a strip's step is 1 to {keyframes.mostFrames} frames from tile to tile, got {step}")
-  if columns is not None and columns < 1:
-    raise ProjectError(f"a strip has at least 1 tile a row, got {columns}")
+  step = 1 if step is None else step
   requireTileCount(before + after + 1, f"{before} before and {after} after one frame")
   # A strip near either end of the cut shows the frames there are.
   frames = [centre + step * place for place in range(-before, after + 1) if 0 <= centre + step * place < timeline.length]
-  return cutPicture(context, timeline, name, frames, tileWidth, inRows(len(frames), columns or len(frames)),
-    f"strip{frames[0]:06d}-{frames[-1]:06d}{regionName(region)}w{tileWidth}{'' if step == 1 else f'step{step}'}"
-    f"{'' if columns is None else f'in{columns}'}{'' if grid is None else f'grid{grid}'}.png", grid=grid, region=region)
+  return frames, step, "strip"
+
+
+def cutFrameStrip(context, name, time, frame, before, after, tileWidth, step=None, columns=None, grid=None, region=None,
+    shot=None, output=None):
+  timeline = loadTimeline(context.folder, name)
+  requireShots(timeline)
+  frames, step, start = stripFrames(timeline, time, frame, shot, before, after, step)
+  if columns is not None and columns < 1:
+    raise ProjectError(f"a strip has at least 1 tile a row, got {columns}")
+  fileName = (f"{start}{frames[0]:06d}-{frames[-1]:06d}{regionName(region)}w{tileWidth}{'' if step == 1 else f'step{step}'}"
+    f"{'' if columns is None else f'in{columns}'}{'' if grid is None else f'grid{grid}'}"
+    f"{'' if output is None else f'-{output}'}.png")
+  if output is None:
+    return cutPicture(context, timeline, name, frames, tileWidth, inRows(len(frames), columns or len(frames)), fileName,
+      grid=grid, region=region)
+  if region is not None:
+    raise ProjectError("a region is a part of the timeline's frame shown close; with output every frame is the "
+      "timeline's whole frame beside the output's, so the two do not go together")
+  stated = timeline.output(output)
+  pairWidth = tileWidth + besideWidth(timeline, renderSize(timeline, Profile(tileWidth, False, "draft", False, output))[1])
+  return outputSheet(context, timeline, name, frames, tileWidth, columns or max(1, widestPairedStrip // pairWidth),
+    fileName, grid, stated)
 
 
 def requireFramesEitherSide(frames):
@@ -255,32 +291,72 @@ def besideWidth(timeline, height):
   return min(timeline.width, max(cutRender.smallestRenderWidth, 2 * round(Fraction(timeline.width * height, 2 * timeline.height))))
 
 
+trackedColour = "0x00E5FF"
+trackedMark = 9
+
+
+def trackedOn(renderer, frames, windows):
+  """Per frame of the cut, the motion tracks of the shots on screen there: each with its shot, its name, the middle
+  of its points in the timeline's frame and whether the frame's window, [left, top, width, height], holds it.
+  Tracks whose middle lies outside the timeline's frame are left out."""
+  timeline, layers = renderer.timeline, renderer.layers
+  found = []
+  tracks = {}
+  for frame, (left, top, width, height) in zip(frames, windows):
+    piece, = renderer.stretchPieces(frame, frame + 1)
+    for entry in piece.entries:
+      if entry.shot not in tracks:
+        tracks.update(sourceMotion.tracksAmong(renderer.context, [entry]) or {entry.shot: {}})
+    marks = []
+    for entry in piece.entries:
+      for motion, track in tracks[entry.shot].items():
+        centre = sourceMotion.centreIn(layers, entry, track, frame)
+        if centre is not None and 0 <= centre[0] < timeline.width and 0 <= centre[1] < timeline.height:
+          marks.append({"shot": entry.shot, "motion": motion, "x": round(centre[0], 1), "y": round(centre[1], 1),
+            "inTheWindow": left <= centre[0] < left + width and top <= centre[1] < top + height})
+    found.append(marks)
+  return found
+
+
+def markOn(timeline, size, mark):
+  """The box drawn on a picture of a size that shows the timeline's whole frame about a tracked thing's middle."""
+  x, y = int(mark["x"] * size[0] / timeline.width), int(mark["y"] * size[1] / timeline.height)
+  left, top = max(0, x - trackedMark // 2), max(0, y - trackedMark // 2)
+  return left, top, min(trackedMark, size[0] - left), min(trackedMark, size[1] - top), trackedColour
+
+
 def outputSheet(context, timeline, name, frames, tileWidth, columns, fileName, grid, output):
   """Frames of the cut as one of its outputs shows them, each as a pair of tiles at one height: the timeline's own
   frame, bright where the output's window on that frame keeps it and dimmed where the window crops it away, with
   the window's line drawn and, where a step is given, under a grid in the frame's pixels; and beside it that frame
-  of the output, its titles laid out in its own frame. So what a reframing loses stands next to what it shows."""
+  of the output, its titles laid out in its own frame. So what a reframing loses stands next to what it shows. The
+  middle of every motion track of the shots on screen is boxed on the timeline's frame, and named under it where
+  the window does not hold it."""
   requireTileCount(2 * len(frames), f"{len(frames)} frames, each as the timeline's frame and the output's")
   size = renderSize(timeline, Profile(tileWidth, False, "draft", False, output.name))
   own = besideWidth(timeline, size[1])
   ownSize = renderSize(timeline, Profile(own, False, "draft", False))
   lines = frameGrid(timeline, grid, ownSize)
-  facts = [cutOutputs.shown(timeline, output, cutOutputs.framingOver(timeline, output, frame, frame + 1)[0])
-    for frame in frames]
+  framings = [cutOutputs.framingOver(timeline, output, frame, frame + 1)[0] for frame in frames]
+  facts = [cutOutputs.shown(timeline, output, framing) for framing in framings]
   picture = os.path.join(reviewFolder(context.folder, "cut", name), fileName)
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as inside:
     renderer = CutRenderer(context, timeline)
+    tracked = trackedOn(renderer, frames, [cutOutputs.window(timeline, output, framing) for framing in framings])
     whole, shots = cutTiles(renderer, frames, own, folder)
     framed, _ = cutTiles(renderer, frames, tileWidth, inside, None, output.name)
     kept = [dataclasses.replace(tile, grid=lines, kept=windowOn(timeline, ownSize, fact["window"]),
-      labels=(*tile.labels, f"{output.name} keeps {100 * fact['shareOfTheFrameShown']:.0f} percent"))
-      for tile, fact in zip(whole, facts)]
+      boxes=tuple(markOn(timeline, ownSize, mark) for mark in marks),
+      labels=(*tile.labels, f"{output.name} keeps {100 * fact['shareOfTheFrameShown']:.0f} percent"
+        + "".join(f", not {mark['motion']}" for mark in marks if not mark["inTheWindow"])))
+      for tile, fact, marks in zip(whole, facts, tracked)]
     cells = [(2 * column + side, row) for side in (0, 1) for column, row in inRows(len(frames), columns)]
     widths, heights = writeSnug(context.tools, [*kept, *framed], cells, picture)
   return {**gridOf(timeline, grid), "file": picture, "output": output.name, "width": sum(widths), "height": sum(heights),
     "timelineTile": list(ownSize), "tileWidth": size[0], "tileHeight": size[1],
     "tiles": [{"row": row, "column": column, "frame": frame, "time": formatTime(timeline.timeOf(frame)), "shots": found,
-      **fact} for (column, row), frame, found, fact in zip(inRows(len(frames), columns), frames, shots, facts)]}
+      **fact, "tracked": marks} for (column, row), frame, found, fact, marks in zip(inRows(len(frames), columns), frames,
+      shots, facts, tracked)]}
 
 
 outline = (255, 220, 0)

@@ -8,7 +8,7 @@ from fractions import Fraction
 
 import movingMedia
 from syntheticMedia import readPicture, roots, tools
-from videoEdit import projectFiles, sourceLibrary, sourceMotion
+from videoEdit import cutReview, projectFiles, sourceLibrary, sourceMotion, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.cutLayers import Layers
 from videoEdit.projectContext import ProjectContext
@@ -171,6 +171,27 @@ class FollowTests(unittest.TestCase):
     start, end = movingMedia.squarePath(4), movingMedia.squarePath(12)
     self.assertLess(math.hypot(float(reframe.centreX[-1].value) - (60 + 2 * (end[0] - start[0])),
       float(reframe.centreY[-1].value) - (80 + 2 * (end[1] - start[1]))), 4 * pointTolerance)
+
+  def testTheCheckAndTheStripOfAnOutputNameTheFramesOnWhichItsWindowDoesNotHoldATrackTheFrameHolds(self):
+    name = self.built("square")
+    changeTimeline(holder.name, name, lambda cut: edits.setOutput(cut, "tall", None, None, 90, 160, {}, None, None))
+    # The window is the frame's columns 75 to 164; the square's middle lies at 50 + 2.25 a frame, inside from frame 12.
+    checked = timelineChecks.checkTimeline(context, loadTimeline(holder.name, name))
+    self.assertEqual(checked["outputs"][0]["trackedOutsideTheWindow"], [{"shot": 1, "motion": "mark",
+      "framesTrackedInTheFrame": 30, "framesOutsideTheWindow": [[0, 11]]}])
+    result = cutReview.cutFrameStrip(context, name, None, None, None, None, 90, shot=1, output="tall")
+    self.assertEqual(([found["frame"] for found in result["tiles"]], [[(mark["shot"], mark["motion"], mark["inTheWindow"])
+      for mark in found["tracked"]] for found in result["tiles"]], result["timelineTile"], result["tileHeight"]),
+      ([*range(0, 30, 3), 29], [[(1, "mark", frame >= 12)] for frame in [*range(0, 30, 3), 29]], [240, 160], 160))
+    first = result["tiles"][0]["tracked"][0]
+    self.assertLess(math.hypot(first["x"] - movingMedia.squarePath(0)[0], first["y"] - movingMedia.squarePath(0)[1]), 0.2)
+    width, _, pixels = readPicture(result["file"])
+    # The box about the square's middle on the first pair's frame: nine pixels a side, its corner four up and left.
+    at = lambda x, y: tuple(pixels[3 * (y * width + x):][:3])
+    self.assertEqual((at(int(first["x"]) - 4, int(first["y"]) - 4), at(int(first["x"]) + 4, int(first["y"]) + 4)),
+      ((0, 229, 255), (0, 229, 255)))
+    with self.assertRaisesRegex(ProjectError, "a region is a part of the timeline's frame shown close; with output"):
+      cutReview.cutFrameStrip(context, name, None, None, None, None, 90, shot=1, output="tall", region=[0, 0, 64, 64])
 
   def testFramesTheTrackDoesNotReachAreRefusedWithTheFramesItDoesReach(self):
     name = self.built("gone", sourceInFrames=10)

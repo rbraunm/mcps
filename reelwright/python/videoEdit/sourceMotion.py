@@ -577,6 +577,26 @@ def inFrame(layers, entry, track, frame):
   return points
 
 
+def tracksAmong(context, entries):
+  """{shot: {name: track}} for the shots among entries whose clip has motion tracks that can be mapped into the
+  frame: shots that show a logged clip and are not stabilized."""
+  found = {}
+  for entry in entries:
+    source = entry.activeTake.source
+    if source is not None and entry.stabilize is None:
+      tracks = tracksOf(context, source)
+      if tracks:
+        found[entry.shot] = tracks
+  return found
+
+
+def centreIn(layers, entry, track, frame):
+  """The middle of a track's points in the timeline's frame on a frame of the timeline, through the shot that shows
+  its clip; None where the shot shows a frame the track does not reach."""
+  points = inFrame(layers, entry, track, frame)
+  return None if points is None else (sum(x for x, _ in points) / len(points), sum(y for _, y in points) / len(points))
+
+
 def keyed(numbers, first):
   """Keyframes that hold a number a frame from a first frame on, each to a thousandth."""
   return [Keyframe(frame=first + place, value=kept(number), interpolation="linear", bezier=None)

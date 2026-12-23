@@ -126,7 +126,8 @@ class FramingTests(OutputTestCase):
     self.assertEqual(edits.describedReframe(level)["centreY"], "32")
     checked = timelineChecks.checkTimeline(self.context(), cut)["outputs"]
     self.assertEqual(checked, [{"output": "square", "width": 64, "height": 64, "reframedShots": [1, 2],
-      "framesReachingBeyondTheFrame": [[1, 2]], "mostPixelsOfTheOutputPerPixelOfTheFrame": 1.0, "textProblems": []}])
+      "framesReachingBeyondTheFrame": [[1, 2]], "mostPixelsOfTheOutputPerPixelOfTheFrame": 1.0, "textProblems": [],
+      "trackedOutsideTheWindow": []}])
     self.edit(name, lambda cut: edits.removeOutput(cut, "square"))
     self.assertEqual([entry.reframes for entry in loadTimeline(self.project, name).entries], [[], []])
 

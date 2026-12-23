@@ -90,9 +90,9 @@ project's own folder, never a pile of trimmed clips:
 | `setTransition` | Makes a shot come in from the shot before it by a crossfade, a dip or a wipe, or by a cut again |
 | `addTake`, `setActiveTake`, `markTake`, `removeTake` | A shot's alternates: add one, choose which shows, record a verdict, take one off |
 | `listShots` | The timeline as it stands, or the shots starting in a stretch of it, with what each shot's active take shows |
-| `checkTimeline` | Measures the cut or a stretch of it: its sound (clipping, silent shots, sound shots past their source), titles that reach the frame's edge, shots with looks and keyed shots, outputs whose window leaves the frame, gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
+| `checkTimeline` | Measures the cut or a stretch of it: its sound (clipping, silent shots, sound shots past their source), titles that reach the frame's edge, shots with looks and keyed shots, outputs whose window leaves the frame or does not hold a motion track that the frame holds, gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
 | `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG; with `grid`, under labelled lines every so many pixels of the timeline's frame, to read a place off as numbers; with `region`, that part of the frame alone, close |
-| `cutFrameStrip` | A frame of the cut with the frames before and after it, consecutive or every so many frames, in one labelled row or several, optionally under coordinate lines and cut to a region of the frame |
+| `cutFrameStrip` | A frame of the cut with the frames before and after it, or one shot from its first frame to its last, consecutive or every so many frames, in one labelled row or several, optionally under coordinate lines and cut to a region of the frame; or for one of the timeline's outputs each frame as a pair: the timeline's frame with what the output's window keeps bright, beside the output's frame, with the motion tracks of the shots on screen marked |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
 | `cutPointSheet` | Every cut of a stretch as a row of frames, the cuts running down the middle |
 | `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number; or one per shot of one track; of the timeline's frame, optionally under coordinate lines; or for one of its outputs each frame as a pair: the timeline's frame with what the output's window keeps bright and the rest dimmed, beside the output's frame |
@@ -2154,7 +2154,13 @@ cut loses lies outside its rectangle, and where one output alone is shown that p
 dimmed; with `grid` the timeline's frame is ruled in its pixels, to read a centre off. Every column is as wide as
 its own tile. For every shot of a cut at once, see `cutContactSheet` with `output`. The titles of the frame stand in each output's tile as that output lays them out. `checkTimeline` lists, per
 output, the shots whose reframe decides, the frames on which its window reaches beyond the frame, how far it
-enlarges, and what of its titles a render would stop at. Its result gives each window in pixels of the timeline's frame, whether it
+enlarges, what of its titles a render would stop at, and `trackedOutsideTheWindow`: **for every shot on screen
+whose clip has a motion track (`trackMotion`), the frames on which the track's middle lies inside the timeline's
+frame and outside the output's window**, with the number of frames the track was followed in the frame. A track
+is the one way the check knows where a thing is; a subject that was tracked and that a reframe loses is named
+there without a picture being looked at, and a track of something that is no subject (a mark to paint out) is
+named the same way, to be read past. A stabilized shot's tracks are left out (its picture is moved by a transform
+that vidstab keeps to itself). Its result gives each window in pixels of the timeline's frame, whether it
 reaches beyond the frame (black in the output), and how many of the output's pixels one of the frame's is: above
 1, an enlargement.
 
@@ -2275,11 +2281,20 @@ without a width shows the frame at the timeline's size and final quality. Each t
 the cut shows the composite**: what the layers, blends, opacities and transforms make of the frame.
 
 - `grabCutFrame`: one frame, by frame number or by a time of the timeline.
-- `cutFrameStrip`: a frame with the frames before and after it in a row; with `step` every so many frames, with
+- `cutFrameStrip`: a frame with the frames before and after it in a row, or with `shot` that shot from its first
+  frame to its last (every `step`-th frame, the last always shown; without a step, the step that gives at most
+  twelve tiles); with `step` every so many frames, with
   `columns` in several rows, with `grid` each under coordinate lines: one picture that follows a mark, a move or a
   light through a shot and gives its place on each frame as numbers. With `region` (`[left, top, width, height]`
   in pixels of the timeline's frame, also on `grabCutFrame`) every tile shows that part of the frame alone, up to
   the frame's own pixels: the close look a paint-out or a mask's edge is judged by, on many frames at once.
+  With `output` every frame is the pair that `cutContactSheet` with `output` shows: the timeline's frame, bright
+  where the output's window keeps it, beside the output's frame. **With `shot`, `step` and `output` this is the
+  picture a moving reframe is timed by**: a window that is empty for some frames, and a thing the shot is about
+  that happens outside the window, stand in it frame by frame (`columns` then counts pairs; left out, a row holds
+  the pairs that lie within 3840 pixels). The middle of every motion track of the shots on screen is boxed in
+  cyan on the timeline's frame, and a track the window does not hold is named under the tile (`not rand`); each
+  tile of the result lists them under `tracked` with `inTheWindow`.
 - `cutPointStrip`: the cut at a shot's first frame: the frames before it and the shot's own first frames.
 - `cutPointSheet`: every cut of a stretch, one row each, the frames before the cut on the left and from it on on the
   right, so the cuts run down the middle of the picture. A cut is where what shows changes, to another shot or to
@@ -2296,7 +2311,9 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   reframing is judged shot by shot: a face the window cuts through stands half bright and half dimmed, next to
   the frame that shows half of it. `grid` then rules the timeline's tiles, so the centre that would hold the
   subject is read off the same picture; each tile of the result has its window, centre and zoom, the shot whose
-  reframe decides and the share of the frame shown.
+  reframe decides, the share of the frame shown and the motion tracks on screen (`tracked`, as in a strip of an
+  output). A sheet shows each shot's middle frame: a reframe that moves is judged with `cutFrameStrip` with
+  `shot` and `output`.
 - `transitionStrip`: the transition a shot comes in by, in rows: the frame before it, every one of its frames and
   the frame after it, each labelled with its layers (the transition as `3>4`), its frame, and what the transition
   mixes by there: `in 109/255` for a crossfade, `dip 128/255` and then `in 64/255` for a dip, `wipe 0.250` (the

@@ -1919,20 +1919,31 @@ def buildServer(environment):
       optionalTime(time), frame, width, grid, region))
 
   @server.tool()
-  def cutFrameStrip(projectFolder: str, time: str | None = None, frame: int | None = None, before: int = 4,
-      after: int = 4, tileWidth: int = 320, step: int = 1, columns: int | None = None, grid: int | None = None,
-      region: list[int] | None = None, timeline: str = "main") -> dict:
-    """Writes frames of the cut around a frame or time as one picture, each labelled with its shot number, frame
-    number and time: before frames before it and after frames after it, consecutive, or with step every step-th
-    frame, which follows something through a shot in one picture (a mark that drifts, a move, a change of light).
-    They lie in one row, or columns to a row. grid: lines every so many pixels of the timeline's frame on every
-    tile, each labelled with its coordinate, to read off as numbers where a thing is on each frame (the centre of a
-    mask or a patch and where it ends, a region). region: [left, top, width, height] in pixels of the timeline's
-    frame: every tile shows that part of the frame alone, tileWidth wide (at most the region's own width), so a
-    small thing is seen close on many frames at once. Near either end of the cut the strip shows the frames
-    there are."""
+  def cutFrameStrip(projectFolder: str, time: str | None = None, frame: int | None = None, before: int | None = None,
+      after: int | None = None, tileWidth: int = 320, step: int | None = None, columns: int | None = None,
+      grid: int | None = None, region: list[int] | None = None, shot: int | None = None, output: str | None = None,
+      timeline: str = "main") -> dict:
+    """Writes frames of the cut as one picture, each labelled with its shot number, frame number and time. Around a
+    frame or time: before frames before it and after frames after it (4 each when left out), consecutive, or with
+    step every step-th frame. Or through one shot: with shot, from the shot's first frame to its last at every
+    step-th frame, the last always shown (left out, the step that gives at most twelve tiles); shot goes without
+    time, frame, before and after. Either follows something through a shot in one picture (a mark that drifts, a
+    move, a change of light). The tiles lie in one row, or columns to a row. grid: lines every so many pixels of
+    the timeline's frame on every tile, each labelled with its coordinate, to read off as numbers where a thing is
+    on each frame (the centre of a mask or a patch and where it ends, a region). region: [left, top, width, height]
+    in pixels of the timeline's frame: every tile shows that part of the frame alone, tileWidth wide (at most the
+    region's own width), so a small thing is seen close on many frames at once. output: the name of one of the
+    timeline's outputs; every frame is then a pair of tiles at one height, as in cutContactSheet with output: the
+    timeline's own frame, bright where that output's window keeps it and dimmed where the window crops it away,
+    with the window's line drawn, and beside it that frame of the output (tileWidth is then the width of the
+    output's tile, columns counts pairs and, left out, is as many pairs as lie within 3840 pixels). With shot and
+    step this is the picture by which a reframe that moves is timed: where the window is empty, and where what
+    the shot is about happens outside it, shows frame by frame. The middle of every motion track (trackMotion) of
+    the shots on screen is boxed in cyan on the timeline's frame and named under it where the window does not hold
+    it; each tile of the result lists them under tracked, with inTheWindow. grid then rules the timeline's tile;
+    region does not go with output. Near either end of the cut a strip about a frame shows the frames there are."""
     return inProject("cutFrameStrip", projectFolder, lambda folder: cutReview.cutFrameStrip(context(folder), timeline,
-      optionalTime(time), frame, before, after, tileWidth, step, columns, grid, region))
+      optionalTime(time), frame, before, after, tileWidth, step, columns, grid, region, shot, output))
 
   @server.tool()
   def cutPointStrip(projectFolder: str, shot: int, frames: int = 3, tileWidth: int = 320,
