@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -68,6 +68,7 @@ project's own folder, never a pile of trimmed clips:
 | `setLook` | Gives a shot, a track or an adjustment a look, by its name alone or with its numbers: blur, sharpen, glow, grain, vignette, or a chroma or luma key that takes a colour out of a shot's picture; takes one off |
 | `shakeShot` | Writes a seeded camera shake into a shot as ordinary keyframes of its position and rotation, on top of what they held |
 | `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both; the shape stays, drifts evenly or follows a motion track |
+| `stabilizeShot` | Steadies a shot's camera with ffmpeg's vidstab as data on the shot (a run of the clip's frames and settings), measures its motion before and after, or only measures it, and draws the camera's path and frames under a fixed grid; takes it off |
 | `followMotion` | Writes a motion track into a shot as keyframes, one a frame: the shot's position (and for a plane its scale and rotation), a mask's place, or a reframe's centre, mapped through the shot that shows the tracked clip |
 | `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
 | `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
@@ -116,7 +117,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Path | Holds |
 |---|---|
-| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 6}` |
+| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 7}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
 | `motion/<source>.json` | The motion tracks measured on one logged clip, with the content they were measured on |
 | `textStyles.json` | The project's text styles by name, once one was set: each a font, colours, and outline, shadow and box as shares of a text's size |
@@ -124,7 +125,7 @@ project's own folder, never a pile of trimmed clips:
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks, what its mix does and its outputs |
 | `review/` | Pictures made for review |
 | `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch; the same of each of its outputs under `outputs/<output>/` |
-| `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/` |
+| `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/`, what vidstab measured of stabilized clips in `stabilize/` |
 | `locks/` | The lock file of each project file that has been changed, and `derived.lock`, which every maker of pictures and renders holds |
 
 `review/`, `renders/`, `cache/` and `locks/` are derived, so each holds a `.gitignore` that keeps it out of git; all
@@ -149,7 +150,7 @@ would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### The format of a project's files
 
-**A project has one format number**, in its marker: `{"format": 6}`. It speaks for every file of the project. A
+**A project has one format number**, in its marker: `{"format": 7}`. It speaks for every file of the project. A
 project's files are read together (a render reads the timeline, the sources it names and the song) and by one
 version of this code, so they change shape together; one number is checked at the door of every tool, and git
 shows the marker change in the same commit as the files it speaks for. A number in each file would allow a
@@ -1151,6 +1152,65 @@ replaced; results tell long keyframe lists in short, and `readValueCurve` has ev
 
 `patchShot` with `motion` is the first user: the patch's shape follows the mark it covers, where `centreAtEnd` could
 only go evenly from one place to another.
+
+### Stabilizing
+
+**A stabilized shot is data**: `stabilizeShot` writes onto the shot the run of its clip's frames that is steadied
+and the settings, and every render steadies the clip's own frames again with ffmpeg's vidstab. No steadied file is
+ever made, and the added camera shake (`shakeShot`) is a different thing, keyframes of a shot's transform.
+
+```json
+"stabilize": {"firstFrame": 8, "lastFrame": 96, "shakiness": 5, "accuracy": 15, "smoothing": 10, "edges": "zoom",
+"zoom": "0"}
+```
+
+- **The run** is the frames of the clip, `firstFrame` to `lastFrame`, that are steadied as one: the camera's path is
+  smoothed over exactly those frames, and the one zoom that hides the edges is found over them. `stabilizeShot`
+  takes the frames the shot shows (those its transitions show of it among them) unless a run is given. The shot
+  shows the steadied frame wherever it showed the clip's: at any speed, backwards, held, split, trimmed inwards,
+  slipped within the run, or as a patch of itself. **An edit that would have the shot show a frame outside its run
+  is refused** until `stabilizeShot` sets the run again (with the shot alone it keeps the settings).
+- **Detection is derived data, kept in the cache.** `vidstabdetect` measures how each frame of the whole clip moved
+  against the one before (`shakiness` 5 and `accuracy` 15 unless given; its stepsize 6 and contrast 0.25). The
+  result is a text file in `cache/stabilize/`, named by a hash of the clip's content, its stream, the two settings,
+  the rule's number and ffmpeg's version: one for all shots of the clip, measured again whenever it is missing,
+  never a source. A test holds that two detections of one clip are the same file byte for byte.
+- **The frame proof comes before the transform**, as before every effect. Detection reads the whole clip with every
+  frame proven by its logged checksum. For a piece, the clip's frames from the run's first to the last the piece
+  needs are handed to `vidstabtransform` in the clip's order, each proven by its checksum before it is moved; the
+  frames the piece shows are picked from what comes out and held to their timestamps, since a moved picture has no
+  checksum to hold. The filter smooths the path and finds the zoom over the whole run before its first frame, so **a
+  steadied frame is the same picture whichever piece shows it** (a test compares them level for level, and across a
+  split).
+- **Smoothing** is a Gaussian kernel over `smoothing` frames either side (10 unless given); 0 holds the camera where
+  it was on the run's first frame. Each frame is moved, turned and scaled by the difference between the camera's
+  path and the smoothed one, sampled bicubic.
+- **The edges.** A moved frame does not cover its own frame. `edges` `zoom`, the usual one, enlarges the picture
+  once for the whole run, by the least that hides the missing edge on all but the most extreme frames (vidstab's
+  optimal static zoom): **no border moves in the picture and none is black**. `keep` leaves the picture its size and
+  has vidstab fill what is uncovered from the picture's own edge and the frames before, which smears where the
+  camera moves. `zoom` (a number, -50 to 50) is a further enlargement in percent. vidstab's black border is not
+  offered: on ffmpeg 9.1 it gave the same pictures as keep for moves of a few pixels, not a black edge.
+- **Pixels.** vidstab works on the clip's stored pixels before anything is converted: a clip in a format it takes
+  (`yuv420p`, `yuv422p`, `yuv444p`, `yuv410p`, `yuv411p`, `yuv440p`, `gray`, `rgb24`, `bgr24`) is handed over as it
+  is, another R'G'B' format of 8 bits without alpha is repacked as `rgb24`, which moves no level, and any other is
+  refused, since ffmpeg would convert it by assumptions of its own.
+- A stabilized shot has one take and no generated in-betweens; a still is refused; and no motion track is followed
+  through a stabilized shot, since the transform vidstab applies stays inside it.
+
+**What it measures and shows.** `stabilizeShot` returns the shot's motion before and after, measured apart from
+vidstab: up to 300 corner features of each of the shot's frames are followed into the next by optical flow (OpenCV),
+and the median of where they went is the frame's move, in pixels of the timeline's frame. `meanMove` and
+`largestMove` are how far a frame lies from the one before, and `meanJolt` how much that move changes from frame to
+frame, which is the shake itself (an even pan moves and does not jolt). With `measure` nothing is written: the shot
+is measured as it is, and as the settings given would make it, which is how a clip is judged before it is touched.
+The picture has the camera's path across and down on top, as the clip has it in red and steadied in green, and under
+it frames spread over the shot as they are and steadied, every tile under the same fixed grid.
+
+On a still scene drawn jumping by up to 3 pixels either way on every frame (a mean of 2.96 pixels from frame to
+frame), encoded as a camera's H.264 file, the measure reads 2.97 pixels before and 0.35 after, the largest move
+0.54: **under half a pixel in the mean and under one at most**, which a test holds. vidstab measures a frame's move
+in whole pixels, so about a third of a pixel stays.
 
 ### A shot of one colour
 
@@ -2298,6 +2358,7 @@ cache, encodings),
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,
 `testSourceMotion.py` for motion tracks against clips drawn with a known motion and what follows them,
+`testCutStabilizing.py` for a stabilized shot as pixels and its motion measured,
 `testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
 palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
 the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the

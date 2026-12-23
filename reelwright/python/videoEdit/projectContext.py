@@ -2,7 +2,7 @@
 clips and song it has read so far."""
 import os
 
-from videoEdit import cutSound, keyframes, shotTime, shotTitles, songMap, sourceLibrary, textStyles
+from videoEdit import cutSound, keyframes, shotStabilizing, shotTime, shotTitles, songMap, sourceLibrary, textStyles
 from videoEdit.cutLayers import fittedBox, largestPictureSide, rounded
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
@@ -155,6 +155,8 @@ class ProjectContext:
           "still; a pattern is one grey picture")
     self.requireScaleFits(entry, take, *fittedBox(self.shownSize(take), (timeline.width, timeline.height))[:2])
     if source is not None and source.kind == "still":
+      if entry.stabilize is not None:
+        shotStabilizing.requireRun(self, entry, source, [0])
       if take.synced or not entry.playsAsItIs or entry.inBetweens != "none":
         raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is a still: it has one "
           "frame, so it is not synced to the song, its shot plays at speed 1 and nothing lies between its frames")
@@ -174,6 +176,8 @@ class ProjectContext:
           f"{entry.inBetweens}), and a transition holds its edge frame; with generated pictures a transition takes "
           "the source as it goes on (the handle source)")
       self.requireInBetweens(entry, take, source, reached)
+    if entry.stabilize is not None:
+      shotStabilizing.requireRun(self, entry, source, [self.frameAt(take.source, time) for time in times])
     return first
 
   def soundStart(self, name):

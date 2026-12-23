@@ -8,8 +8,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
 from videoEdit import (colourReview, cutOutputs, cutReview, lookReview, otioExport, shotColour, shotTitles, songMap, songPictures,
-  sourceAnalysis, sourceFrames, sourceLibrary, sourceMotion, sourceSync, textStyles, timelineChecks, timelineEdits,
-  timelineModel)
+  sourceAnalysis, sourceFrames, sourceLibrary, sourceMotion, sourceSync, shotStabilizing, stabilizeReview, textStyles,
+  timelineChecks, timelineEdits, timelineModel)
 from videoEdit import projectFiles
 from videoEdit.cutLayers import Layers
 from videoEdit.dailyLog import configureLogging
@@ -141,7 +141,9 @@ instructions = (
   "trackMotion follows a point or a flat thing through a logged clip and keeps where it lies on each frame as a "
   "motion track of the source, with each frame's error and confidence, ending where it is lost; followMotion "
   "writes a track into a shot as keyframes (its position, a mask's place, a reframe's centre), and patchShot "
-  "with motion lays a patch that follows a mark. "
+  "with motion lays a patch that follows a mark. stabilizeShot steadies a shot's camera with ffmpeg's vidstab as "
+  "data on the shot, never a new file, and returns the shot's motion measured before and after with a picture "
+  "of the camera's path; with measure it only measures. "
   "exportOTIO writes a timeline as an OpenTimelineIO file for another editor (tracks, cuts with source ranges, "
   "takes, dissolves, constant speed, the song and its map as markers) and says what that format cannot carry.")
 
@@ -862,6 +864,55 @@ def buildServer(environment):
     result = edited("patchShot", projectFolder, timeline, patched, lambda before: {"patchShot": before.nextShot,
       **({"mirroredPatchShot": before.nextShot + 1} if mirrored else {})})
     return result if motion is None else shortened({**result, **said})
+
+  @server.tool()
+  def stabilizeShot(projectFolder: str, shot: int, smoothing: int | None = None, shakiness: int | None = None,
+      accuracy: int | None = None, edges: str | None = None, zoom: str | None = None, firstFrame: int | None = None,
+      lastFrame: int | None = None, off: bool = False, measure: bool = False, tiles: int = 6, tileWidth: int = 320,
+      timeline: str = "main") -> dict:
+    """Steadies a shot's camera with ffmpeg's vidstab, as data on the shot: with shot alone, at settings that suit
+    most hand-held and generated wobble. Nothing is baked: every render steadies the clip's own frames again, each
+    proven by its logged checksum before it is moved, and the measure of the clip's motion is kept in the project's
+    cache, never as a source. smoothing: over how many frames either side the camera's path is smoothed, 10 when
+    left out; more follows only the slowest moves, and 0 holds the camera where it was on the run's first frame.
+    shakiness (1 to 10, 5) and accuracy (shakiness to 15, 15): how large the shake is taken to be and how closely
+    the clip is looked at. edges: what shows where a moved frame leaves its own frame uncovered. zoom (taken): the
+    picture is enlarged once for the whole run, by the least that hides the edge on all but the most extreme
+    frames, so no border moves in the picture and none is black; keep: no zoom, the edge filled by vidstab from
+    the picture's own edge and the frames before. zoom: a further enlargement in
+    percent, -50 to 50. firstFrame, lastFrame: the run, frames of the clip that are steadied as one (the path is
+    smoothed and the zoom found over exactly these); when left out, the frames the shot shows now, or the run it
+    had. The shot shows the steadied frame wherever it showed the clip's, at any speed, split, trimmed inwards or
+    as a patch; an edit that would have it show a frame outside its run is refused until the run is set again
+    (stabilizeShot with the shot alone keeps the settings). off: takes the stabilizing off. measure: writes
+    nothing, and measures the shot as it is and as the settings given would make it. A stabilized shot has one
+    take, no generated in-betweens, and no motion track is followed through it. Returns the shot's motion
+    measured before and after, apart from vidstab (corner features followed from each frame to the next by optical
+    flow, in pixels of the timeline's frame: meanMove and largestMove, how far a frame lies from the one before,
+    and meanJolt, how much that move changes from frame to frame, which is the shake itself), and one picture: the
+    camera's path across and down, as the clip has it in red and steadied in green, over frames of the shot as
+    they are and steadied, every tile under the same fixed grid."""
+    given = {name: value for name, value in (("smoothing", smoothing), ("shakiness", shakiness), ("accuracy", accuracy),
+      ("edges", edges), ("zoom", optionalTime(zoom))) if value is not None}
+
+    def steadied(cut):
+      if measure and not (given or off or firstFrame is not None or lastFrame is not None):
+        return cut
+      return shotStabilizing.stabilized(Layers(context(checkedProjectFolder(projectFolder)), cut), cut, shot, given,
+        firstFrame, lastFrame, off)
+
+    def measured(folder):
+      stabilizeReview.requirePicture(tiles, tileWidth)
+      cut = steadied(timelineModel.loadTimeline(folder, timeline))
+      return {"timeline": timeline, "written": False, "stabilize": None if cut.located(shot)[1].stabilize is None
+        else cut.located(shot)[1].stabilize.model_dump(mode="json"),
+        **stabilizeReview.stabilizePicture(context(folder), cut, timeline, shot, tiles, tileWidth)}
+    if measure:
+      return inProject("stabilizeShot", projectFolder, measured)
+    inProject("stabilizeShot", projectFolder, lambda folder: stabilizeReview.requirePicture(tiles, tileWidth))
+    result = edited("stabilizeShot", projectFolder, timeline, steadied)
+    return {**result, **inProject("stabilizeShot", projectFolder, lambda folder: stabilizeReview.stabilizePicture(
+      context(folder), timelineModel.loadTimeline(folder, timeline), timeline, shot, tiles, tileWidth))}
 
   @server.tool()
   def followMotion(projectFolder: str, shot: int, motion: str, value: str = "transform", ofShot: int | None = None,

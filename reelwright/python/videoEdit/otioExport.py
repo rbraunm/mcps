@@ -35,7 +35,7 @@ markerColours = {"beat": "WHITE", "bar": "RED", "section": "GREEN", "lyric": "YE
 neverCarried = ("masks and mattes", "colour settings and colour matches", "looks (blur, sharpen, glow, grain, vignette, "
   "keys)", "titles and text styles", "adjustments and shots of one colour", "keyframes of any value (opacity, transforms, "
   "gains, framings)", "blend modes, opacity and transforms", "the mix (gains, fades, crossfades of sound, ducking, "
-  "loudness, a picture shot's own sound)", "outputs and reframes", "speed ramps and generated pictures between frames",
+  "loudness, a picture shot's own sound)", "outputs and reframes", "stabilizing", "speed ramps and generated pictures between frames",
   "what a timeline shown as a clip holds, beyond a reference to its file", "how a transition other than a crossfade looks")
 
 

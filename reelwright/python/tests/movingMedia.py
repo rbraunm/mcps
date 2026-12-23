@@ -3,6 +3,7 @@ picture that jitters by known amounts, a shape of known outline. Each is written
 what a decode gives is what was drawn."""
 import math
 import os
+import tempfile
 
 import cv2
 import numpy
@@ -94,3 +95,34 @@ def movingProject(holder, **clips):
   """Writes the named clips, {name: frames}, into the media folder of a project folder."""
   os.makedirs(os.path.join(holder, "media"), exist_ok=True)
   return {name: writeClip(os.path.join(holder, "media", f"{name}.mkv"), frames) for name, frames in clips.items()}
+
+
+jitterSize = (320, 240)
+
+
+def jitterOffsets(count, reach=3.0, seed=5):
+  """How far, across and down, the picture of each frame of the jittering clip lies from where it rests: frame 0
+  at rest, the others anywhere within reach pixels, between pixels."""
+  offsets = numpy.random.default_rng(seed).uniform(-reach, reach, (count, 2))
+  offsets[0] = 0
+  return offsets
+
+
+def jitterFrames(count, reach=3.0, seed=5):
+  """Frames of one still scene, blocks of two sizes laid on one another, that jumps about by jitterOffsets."""
+  across, down = jitterSize[0] + 32, jitterSize[1] + 32
+  scene = (blocks(21, across // 16 + 1, down // 16 + 1, 16, 40, 200)[:down, :across].astype(numpy.float32) * 0.7
+    + blocks(22, across // 4 + 1, down // 4 + 1, 4, 0, 70)[:down, :across])
+  frames = []
+  for x, y in jitterOffsets(count, reach, seed):
+    matrix = numpy.array([[1, 0, x - 16], [0, 1, y - 16]], dtype=numpy.float64)
+    frames.append(numpy.clip(numpy.round(cv2.warpAffine(scene, matrix, jitterSize, flags=cv2.INTER_LINEAR)), 0, 255).astype(numpy.uint8))
+  return frames
+
+
+def writeCameraClip(path, frames, frameRate="24"):
+  """Writes grey frames as a camera's file has them: H.264 in yuv420p, close to what was drawn and not it."""
+  with tempfile.TemporaryDirectory() as folder:
+    runFFmpeg(["-i", writeClip(os.path.join(folder, "drawn.mkv"), frames, frameRate), "-c:v", "libx264", "-pix_fmt",
+      "yuv420p", "-crf", "10", "-g", "12", path])
+  return path

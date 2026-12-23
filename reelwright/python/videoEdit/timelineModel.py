@@ -830,6 +830,38 @@ class Loudness(StrictModel):
     return self
 
 
+stabilizeEdges = ("zoom", "keep")
+# The longest run of a clip's frames that is stabilized as one.
+mostStabilizedFrames = 20000
+
+
+class Stabilize(StrictModel):
+  """A shot whose camera is steadied by ffmpeg's vidstab (shotStabilizing.py): the run of its clip's frames,
+  firstFrame to lastFrame, that is steadied as one, how shaky the detection takes the clip to be and how closely it
+  looks, over how many frames either side the camera's path is smoothed (0 holds the camera still), what is done at
+  the edges, and a zoom in percent on top."""
+  firstFrame: int
+  lastFrame: int
+  shakiness: int
+  accuracy: int
+  smoothing: int
+  edges: str
+  zoom: ExactRatio
+
+  @model_validator(mode="after")
+  def settingsAreInRange(self) -> Self:
+    if not 0 <= self.firstFrame < self.lastFrame < self.firstFrame + mostStabilizedFrames or self.lastFrame > mostFrames:
+      raise ValueError(f"a stabilized run is two to {mostStabilizedFrames} frames of a clip, from firstFrame to "
+        f"lastFrame, got {self.firstFrame} to {self.lastFrame}")
+    if not 1 <= self.shakiness <= 10 or not self.shakiness <= self.accuracy <= 15 or not 0 <= self.smoothing <= 1000:
+      raise ValueError("a stabilizing's shakiness is 1 to 10, its accuracy from its shakiness to 15 and its smoothing "
+        f"0 to 1000 frames, got {self.shakiness}, {self.accuracy} and {self.smoothing}")
+    if self.edges not in stabilizeEdges or not -50 <= self.zoom <= 50:
+      raise ValueError(f"a stabilizing's edges is one of {list(stabilizeEdges)} and its zoom -50 to 50 percent, got "
+        f"{self.edges!r:.60} and {formatTime(self.zoom)[:40]}")
+    return self
+
+
 class Entry(StrictModel):
   shot: int
   start: int
@@ -847,6 +879,7 @@ class Entry(StrictModel):
   look: Look
   sound: Sound | None
   reframes: list[Reframe]
+  stabilize: Stabilize | None
 
   @property
   def end(self):
@@ -976,6 +1009,9 @@ class Entry(StrictModel):
           "picture sample for sample, and at another speed it would change its pitch or have to be stretched, "
           "backwards it would play backwards, and a held picture has none; turn the sound off (setSound), or place "
           "the clip's sound as a shot of its own on a sound track")
+    if self.stabilize is not None and (len(self.takes) > 1 or self.activeTake.source is None or self.inBetweens != "none"):
+      raise ValueError(f"shot {self.shot} is stabilized: it is the run of one clip's frames steadied as one, so it has "
+        "one take, of a logged clip, and no pictures generated between its frames")
     named = [reframe.output for reframe in self.reframes]
     if len(set(named)) != len(named):
       raise ValueError(f"shot {self.shot} has one reframe an output, got {[output[:100] for output in named]}")
@@ -1198,6 +1234,8 @@ class Timeline(StrictModel):
           raise ValueError(f"shot {entry.shot} lies on the sound track {track.name}: it plays the sound of a logged "
             "source and shows nothing, so it has its sound, takes that each name a source, and no opacity, blend "
             "mode, transform, masks, colour settings or look of its own")
+        if entry.stabilize is not None:
+          raise ValueError(f"shot {entry.shot} lies on the sound track {track.name}: it shows no picture to stabilize")
         into = entry.transition
         if into is not None and (into.kind != "crossfade" or "hold" in (into.outgoingHandle, into.incomingHandle)):
           raise ValueError(f"shot {entry.shot} lies on the sound track {track.name}: it comes in from the shot before "

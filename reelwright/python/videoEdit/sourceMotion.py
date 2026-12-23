@@ -63,7 +63,10 @@ usualSquare = 41
 usualErrorLimit = Fraction(1)
 usualConfidence = {"point": Fraction(6, 10), "plane": Fraction(1, 2)}
 mostTrackedFrames = 20000
-flowLevels = 4
+# Halvings of the picture a flow without a guess starts from. Each doubles the motion it can find and the part of the
+# picture its square takes in: with more, a square of 81 pixels took in a quarter of a 1920 by 1080 frame at the
+# top, and what lay around the thing decided where the flow went. A flow from a guess starts at the picture itself.
+flowLevels = 2
 flowSteps = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 50, 0.001)
 planeFeatures = 400
 fewestFeatures = 12
@@ -170,12 +173,13 @@ def brightness(pixels):
 
 
 def flow(before, after, points, size, guesses=None):
-  """(where points of one picture lie in another, whether each was found): pyramidal Lucas-Kanade over squares of
-  size pixels, from the guesses where given. Points are [n, 2] in OpenCV's coordinates."""
+  """(where points of one picture lie in another, whether each was found): Lucas-Kanade over squares of size
+  pixels, pyramidal without guesses and from the guesses where given. Points are [n, 2] in OpenCV's coordinates."""
   given = numpy.ascontiguousarray(points, dtype=numpy.float32).reshape(-1, 1, 2)
   started = None if guesses is None else numpy.ascontiguousarray(guesses, dtype=numpy.float32).reshape(-1, 1, 2).copy()
-  found, status, _ = cv2.calcOpticalFlowPyrLK(before, after, given, started, winSize=(size, size), maxLevel=flowLevels,
-    criteria=flowSteps, flags=0 if guesses is None else cv2.OPTFLOW_USE_INITIAL_FLOW)
+  found, status, _ = cv2.calcOpticalFlowPyrLK(before, after, given, started, winSize=(size, size),
+    maxLevel=flowLevels if guesses is None else 0, criteria=flowSteps,
+    flags=0 if guesses is None else cv2.OPTFLOW_USE_INITIAL_FLOW)
   return found.reshape(-1, 2).astype(numpy.float64), status.reshape(-1).astype(bool)
 
 
@@ -552,6 +556,10 @@ def inFrame(layers, entry, track, frame):
   track's clip: its source frame there, the fitted picture's place and the shot's transform. None where the shot
   shows a frame the track does not reach."""
   timeline = layers.timeline
+  if entry.stabilize is not None:
+    raise ProjectError(f"shot {entry.shot} is stabilized: its picture is its clip's moved frame by frame by a "
+      "transform that vidstab keeps to itself, so where a track of the clip lies in it is not known; follow a "
+      "track through a shot of the clip that is not stabilized")
   shown = track.on(layers.framesShown(entry, frame, frame + 1)[0])
   if shown is None:
     return None

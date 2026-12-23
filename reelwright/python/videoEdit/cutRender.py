@@ -57,8 +57,8 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import (cutOutputs, cutSound, keyframes, mediaCache, shotColour, shotLooks, shotMasks, shotTime,
-  shotTitles, songMap, sourceColour, sourceProbe)
+from videoEdit import (cutOutputs, cutSound, keyframes, mediaCache, shotColour, shotLooks, shotMasks, shotStabilizing,
+  shotTime, shotTitles, songMap, sourceColour, sourceProbe)
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import (Change, Layers, Piece, coversFrame, dipColours, opaque, rounded, runsOf, softnessSteps,
   wipeSteps)
@@ -68,7 +68,7 @@ from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder,
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 14
+compilerVersion = 15
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -521,7 +521,9 @@ class Proof:
   the frames are: those the shot shows frame by frame (shown), those handed to the generator of its pictures
   between frames (handed), or the pattern of the wipe the shot comes in by (pattern). For the frames picked out of
   a timeline a shot shows (nested) there are no checksums: frameTimes is None and wanted holds the timestamp each
-  picked frame has to carry, which is its number among the frames composited."""
+  picked frame has to carry, which is its number among the frames composited. A stabilized shot has two: the
+  clip's frames handed to the stabilizer, each proven by its checksum (steadied), and the frames picked from what
+  it puts out, which are moved pictures that no checksum proves and are held to their timestamps (steady)."""
   entry: object
   frameTimes: object
   wanted: list
@@ -618,6 +620,8 @@ def checkShownFrames(report, proofs):
       what = {"shown": f"frame {proof.first + k} of the cut (shot {proof.entry.shot}) should show",
         "handed": f"the generator of shot {proof.entry.shot}'s pictures between frames should be handed",
         "pattern": f"the wipe into shot {proof.entry.shot} should take its pattern from",
+        "steadied": f"the stabilizer of shot {proof.entry.shot} should be handed",
+        "steady": f"shot {proof.entry.shot} should pick from its stabilized frames",
         "nested": f"shot {proof.entry.shot} should pick from the timeline it shows"}[proof.role]
       if k not in shown:
         # The generator is ended once the piece's last picture is made, and may not have taken the last frames
@@ -625,7 +629,7 @@ def checkShownFrames(report, proofs):
         if proof.role == "handed" and k > 0:
           break
         raise MediaError(f"{what} a frame, and ffmpeg put out none there" + decoderComplaints(report))
-      if proof.role == "nested":
+      if proof.role in ("nested", "steady"):
         if stamps[k] != index:
           raise MediaError(f"{what} the frame stamped {index}, and ffmpeg picked the one stamped {stamps[k]}")
       elif index is not None and shown[k] != proof.frameTimes.checksums[index]:
@@ -719,6 +723,8 @@ class CutRenderer:
       described.update(time=self.timeKey(entry, first, end))
     if entry.inBetweens != "none":
       described.update(inBetweens=[generators[entry.inBetweens], generatorMargin, generatorSteps])
+    if entry.stabilize is not None:
+      described.update(stabilize=shotStabilizing.described(entry.stabilize))
     if self.layers.isTransformed(entry):
       described.update(largestScale=formatTime(self.layers.largestScale(entry)), transform=[
         [formatTime(value) for value in values] for values in self.layers.placements(entry, first, end)])
@@ -1042,6 +1048,17 @@ class CutRenderer:
       decoded, proofs, held = [0], [Proof(entry, frameTimes, [0], first, "shown")], slotFilters(Ticks.of(frameTimes, rate),
         [0], rate)
       filters = ["showinfo", *scaling]
+    elif entry.stabilize is not None:
+      # The clip's frames from the run's first on are handed to the stabilizer in the clip's order, each proven
+      # before it is moved; the frames the piece shows are picked from what comes out, by their timestamps.
+      decoded = [frameTimes.indexAt(time) for time in self.layers.times(entry, first, end)]
+      handed, shown, ticks = list(range(entry.stabilize.firstFrame, max(decoded) + 1)), sorted(set(decoded)), Ticks.of(frameTimes, rate)
+      placing, picked = slotFilters(ticks, decoded, rate), ticks.picked(handed, False)
+      proofs, held = [Proof(entry, frameTimes, handed, first, "steadied"),
+        Proof(entry, None, [ticks.timestamps[frame] for frame in shown], first, "steady")], []
+      filters = [*picked, "showinfo", *shotStabilizing.steadying(self.context, source, path, frameTimes, entry.stabilize),
+        *placing[:len(picked)], "showinfo", *placing[len(picked):], *scaling]
+      decoded = handed
     elif entry.inBetweens == "none":
       decoded = [frameTimes.indexAt(time) for time in self.layers.times(entry, first, end)]
       proofs, held = [Proof(entry, frameTimes, decoded, first, "shown")], []

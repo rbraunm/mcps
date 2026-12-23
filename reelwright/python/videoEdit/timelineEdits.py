@@ -169,7 +169,7 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
   track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, inBetweens="none", takes=[take],
     active=take.name, opacity=Fraction(1), blend=None, transform=identityTransform(), transition=None, masks=[],
     colour=neutralColour(), look=neutralLook(), sound=plainSound() if timeline.isSoundTrack(track) else None,
-    reframes=[]))
+    reframes=[], stabilize=None))
   sortTrack(track)
   return timeline
 
@@ -1120,7 +1120,8 @@ def described(track, entry):
     **({} if entry.look == neutralLook() else {"look": describedLook(entry.look)}),
     **({"title": describedTitle(take.title)} if take.isTitle else {}),
     **({} if entry.sound is None else {"sound": describedSound(entry.sound)}),
-    **({"reframes": [describedReframe(reframe) for reframe in entry.reframes]} if entry.reframes else {})}
+    **({"reframes": [describedReframe(reframe) for reframe in entry.reframes]} if entry.reframes else {}),
+    **({} if entry.stabilize is None else {"stabilize": entry.stabilize.model_dump(mode="json")})}
 
 
 def describedMask(mask):

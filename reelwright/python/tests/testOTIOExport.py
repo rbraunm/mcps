@@ -103,7 +103,7 @@ class ExportTests(unittest.TestCase):
         {"name": "V1", "kind": "Video", "clips": 3, "transitions": 1}, {"name": "V2", "kind": "Video", "clips": 2, "transitions": 1},
         {"name": "A1", "kind": "Audio", "clips": 1, "transitions": 0}, {"name": "song", "kind": "Audio", "clips": 1, "transitions": 0}]})
     self.assertEqual((result["notCarried"]["byShot"], len(result["notCarried"]["never"])), ({"titles": [6], "colourShots": [7],
-      "otherTransitions": [5]}, 12))
+      "otherTransitions": [5]}, 13))
 
   def testTheFileIsPlainJSONOfTheSchemasOpenTimelineIONamesWithGapsForWhatItCannotCarry(self):
     name = self.cut()
