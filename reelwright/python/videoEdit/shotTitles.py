@@ -36,7 +36,7 @@ words, each with the space before it, for as long as their letters' advance widt
 (its hmtx table, at the size the letters are drawn at, without kerning and before hinting), add up to no more than
 the width; the space at a break is not drawn, and a word that is wider than the width by itself stands on a line of
 its own, which the check then names. A size that is keyframed breaks the lines as its largest keyframe needs. A line
-feed in the text always starts a line.
+feed in the text always starts a line, and a no-break space (U+00A0) is drawn as a space and is no place to break.
 
 The frame a title is laid out in. A render of the timeline as itself lays a title out in the timeline's frame, by
 the title's own numbers. A render of one of the timeline's outputs lays it out again in that output's frame, after

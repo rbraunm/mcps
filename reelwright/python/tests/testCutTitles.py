@@ -234,6 +234,10 @@ class LayoutTests(TitleTestCase):
     self.assertEqual((self.context().laidOutTitle(cut, title).text, self.context().laidOutTitle(cut, title, cut.outputs[0]).text),
       ("aa bb\ncc dd", "aa\nbb\ncc\ndd"))
     self.assertEqual(self.boxes(name, 0), ((20, 6, 75, 52), (11, 11, 51, 179)))
+    # A no-break space is drawn as a space and is no place to break at; a line feed always is one.
+    face = self.context().titleFont(consolas)[0]
+    self.assertEqual([shotTitles.broken(face, text, Fraction(20), Fraction(55)) for text in ("aa\u00a0bb cc", "a\nb c")],
+      ["aa\u00a0bb\ncc", "a\nb c"])
 
   def testATitleKeepsItsShareOfTheFrameInAnOutputAndNoWindowCropsIt(self):
     # The output's window is the middle 60.75 columns of the frame: the title at the left edge lies outside it and
@@ -257,6 +261,13 @@ class LayoutTests(TitleTestCase):
     self.assertEqual((self.boxes(name, 0)[1], loadTimeline(self.project, name).entries[0].title.layouts), ((11, 11, 51, 53), []))
     self.assertEqual(self.refusal(lambda: self.context().editTimeline(name, lambda cut: edits.setTitleLayout(cut, 1, "wide",
       {"x": Fraction(1)}))), "the timeline has no output named 'wide'; it has ['tall'], and setOutput makes one")
+
+  def testATitleShotsMoveTakesTheSameShareOfTheOutputsFrame(self):
+    # 32 across and 9 down the timeline's frame are a sixth and a twelfth of it: 18 and 16 pixels of the output.
+    name = self.laid(("MM", {"x": Fraction(20), "y": Fraction(6)}))
+    for value, level in (("positionX", 32), ("positionY", 9)):
+      self.context().editTimeline(name, lambda cut: edits.clearKeyframes(cut, 1, None, value, Fraction(level)))
+    self.assertEqual(self.boxes(name, 0), ((52, 15, 74, 38), (29, 27, 69, 69)))
 
   def testAnOutputIsRefusedWhereAPictureLiesAboveATitleAndTheCheckSaysSo(self):
     name = self.laid(("MM", {"x": Fraction(20), "y": Fraction(6)}), picture=1)

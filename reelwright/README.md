@@ -1171,7 +1171,8 @@ long as their letters' advance widths add up to no more than the width. The widt
 states (its `hmtx` table) at the size the letters are drawn at, without kerning and before hinting, so the rule
 can be worked out from the file alone; a line as `drawtext` then draws it differs from that sum by a pixel or two.
 The space at a break is not drawn. A word wider than the width by itself stands on a line of its own. A line feed
-in the text always starts a line, and a size that is keyframed breaks the lines as its largest keyframe needs.
+in the text always starts a line, a no-break space (U+00A0) is drawn as a space and is no place to break, and a
+size that is keyframed breaks the lines as its largest keyframe needs.
 
 **Text is laid out again in every output.** A render of the timeline as itself lays a title out in the timeline's
 frame, by the numbers above. A render of one of the timeline's outputs (see "Outputs") lays the same title out
