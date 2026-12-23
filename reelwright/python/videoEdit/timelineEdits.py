@@ -560,7 +560,7 @@ def trackAbove(timeline, track, first, last, trackName):
 
 
 def patchShot(timeline, shot, mask, takenFrom, heldFrame, trackName, firstFrame=None, lastFrame=None, centreAtEnd=None,
-    mirrored=False):
+    mirrored=False, replaces=()):
   """Lays a patch over a part of a shot, to paint something out of it: a new shot over the same frames, or over
   those from firstFrame to lastFrame of the timeline, a copy of the shot with its takes, speed, transform and
   opacity, that shows only inside the mask given, which stays in the frame. What the patch shows there is the
@@ -570,11 +570,20 @@ def patchShot(timeline, shot, mask, takenFrom, heldFrame, trackName, firstFrame=
   its last, for a mark that drifts. Mirrored, a second patch taken from the point opposite takenFrom across the
   centre is laid over the first at half its opacity, so that what fills the place is the mean of the two sides. A
   patch goes on the track named, or on the track just above the one below it where that has the frames free, or
-  on a new track put there. Returns the timeline; the patch takes the next shot number and a mirrored one the
-  number after it."""
+  on a new track put there. replaces: patches of this shot that this one is laid in place of, removed first: a
+  patch tried again with another shape. Returns the timeline; the patch takes the next shot number and a
+  mirrored one the number after it."""
   track, entry = timeline.located(shot)
   if timeline.isSoundTrack(track):
     raise ProjectError(f"shot {shot} lies on the sound track {track.name}: it shows nothing to patch")
+  for replaced in replaces:
+    onTrack, former = timeline.located(replaced)
+    if replaced == shot or not former.masks or timeline.tracks.index(onTrack) <= timeline.tracks.index(track) or not (
+        entry.start <= former.start and former.end <= entry.end) or [take.source for take in former.takes] != [
+        take.source for take in entry.takes]:
+      raise ProjectError(f"replaces names patches of shot {shot}: masked shots of its source on its frames, on tracks "
+        f"above its own; shot {replaced} is not one")
+    removeShot(timeline, replaced, False, "track")
   first, last = entry.start if firstFrame is None else firstFrame, entry.end - 1 if lastFrame is None else lastFrame
   if not entry.start <= first <= last < entry.end:
     raise ProjectError(f"a patch lies on frames of its shot, which are {entry.start} to {entry.end - 1}, got {first} "

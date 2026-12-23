@@ -86,8 +86,8 @@ project's own folder, never a pile of trimmed clips:
 | `addTake`, `setActiveTake`, `markTake`, `removeTake` | A shot's alternates: add one, choose which shows, record a verdict, take one off |
 | `listShots` | The timeline as it stands, or the shots starting in a stretch of it, with what each shot's active take shows |
 | `checkTimeline` | Measures the cut or a stretch of it: its sound (clipping, silent shots, sound shots past their source), titles that reach the frame's edge, shots with looks and keyed shots, outputs whose window leaves the frame, gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
-| `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG; with `grid`, under labelled lines every so many pixels of the timeline's frame, to read a place off as numbers |
-| `cutFrameStrip` | A frame of the cut with the frames before and after it, consecutive or every so many frames, in one labelled row or several, optionally under coordinate lines |
+| `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG; with `grid`, under labelled lines every so many pixels of the timeline's frame, to read a place off as numbers; with `region`, that part of the frame alone, close |
+| `cutFrameStrip` | A frame of the cut with the frames before and after it, consecutive or every so many frames, in one labelled row or several, optionally under coordinate lines and cut to a region of the frame |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
 | `cutPointSheet` | Every cut of a stretch as a row of frames, the cuts running down the middle |
 | `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number |
@@ -1901,7 +1901,9 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
 - `grabCutFrame`: one frame, by frame number or by a time of the timeline.
 - `cutFrameStrip`: a frame with the frames before and after it in a row; with `step` every so many frames, with
   `columns` in several rows, with `grid` each under coordinate lines: one picture that follows a mark, a move or a
-  light through a shot and gives its place on each frame as numbers.
+  light through a shot and gives its place on each frame as numbers. With `region` (`[left, top, width, height]`
+  in pixels of the timeline's frame, also on `grabCutFrame`) every tile shows that part of the frame alone, up to
+  the frame's own pixels: the close look a paint-out or a mask's edge is judged by, on many frames at once.
 - `cutPointStrip`: the cut at a shot's first frame: the frames before it and the shot's own first frames.
 - `cutPointSheet`: every cut of a stretch, one row each, the frames before the cut on the left and from it on on the
   right, so the cuts run down the middle of the picture. A cut is where what shows changes, to another shot or to

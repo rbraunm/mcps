@@ -47,13 +47,19 @@ class Clip:
 class Tile:
   """A frame of a clip at a size, with the lines of text under it; grid is None or (step, (width, height)): lines
   every step units across a picture that is width by height of those units, each labelled with its coordinate;
-  boxes are rectangles drawn on the picture, each (left, top, width, height, colour) in the tile's own pixels."""
+  boxes are rectangles drawn on the picture, each (left, top, width, height, colour) in the tile's own pixels;
+  part is None or the (left, top, width, height) of the picture, in its own pixels, that alone is shown."""
   clip: Clip
   index: int
   size: tuple
   labels: tuple
   grid: tuple | None = None
   boxes: tuple = ()
+  part: tuple | None = None
+
+  @property
+  def shown(self):
+    return self.size if self.part is None else self.part[2:]
 
   @property
   def overCheckerboard(self):
@@ -120,10 +126,11 @@ def requireGrid(step, units, size):
   return step, tuple(units)
 
 
-def gridFilters(tools, size, grid):
+def gridFilters(tools, size, grid, corner=(0, 0)):
   """Filters that draw a grid over a picture of a size: a line at every multiple of the step, across and down, each
   labelled with its coordinate, in the units the picture shows (pixels of a timeline's frame, or of a source's
-  picture), which need not be the picture's own pixels. Unit c lies on the picture's pixel floor(c * size / units)."""
+  picture), which need not be the picture's own pixels. Unit c lies on the picture's pixel floor(c * size / units).
+  The labels stand along the top and the left of the part of the picture whose corner is given."""
   if grid is None:
     return []
   step, units = grid
@@ -133,7 +140,7 @@ def gridFilters(tools, size, grid):
     for coordinate in range(step, units[axis], step):
       place = coordinate * size[axis] // units[axis]
       line = f"x={place}:y=0:w=1:h={size[1]}" if axis == 0 else f"x=0:y={place}:w={size[0]}:h=1"
-      at = f"x={place + 2}:y=1" if axis == 0 else f"x=1:y={place + 2}"
+      at = f"x={place + 2}:y={corner[1] + 1}" if axis == 0 else f"x={corner[0] + 1}:y={place + 2}"
       filters += [f"drawbox={line}:color={gridColour}@0.7:t=fill",
         f"drawtext=fontfile='{fontFile}':text='{coordinate}':{at}:fontsize={gridFontSize}:fontcolor={gridColour}:"
         "box=1:boxcolor=black@0.6:boxborderw=1"]
@@ -185,8 +192,8 @@ def writePicture(tools, tiles, cells, picture):
   clip is one input decoded once from its earliest tile on; select hands each wanted frame, found by its timestamp,
   to the chain of each tile that shows it. The picture appears under its name only once its frames are proven."""
   clips = list(dict.fromkeys(tile.clip for tile in tiles))
-  cellWidth = max(tile.size[0] for tile in tiles)
-  cellHeight = max(tile.size[1] + len(tile.labels) * labelLineHeight for tile in tiles)
+  cellWidth = max(tile.shown[0] for tile in tiles)
+  cellHeight = max(tile.shown[1] + len(tile.labels) * labelLineHeight for tile in tiles)
   arguments = ["-copyts"]
   chains = []
   for inputNumber, clip in enumerate(clips):
@@ -215,8 +222,9 @@ def writePicture(tools, tiles, cells, picture):
       upright = f"[frame{number}]" + ",".join([*scaled, "format=rgb24", *turn])
     drawn = [f"drawbox=x={left}:y={top}:w={width}:h={height}:color={colour}:t=2"
       for left, top, width, height, colour in tile.boxes]
-    filters = [upright, *gridFilters(tools, tile.size, tile.grid), *drawn, f"pad={cellWidth}:{cellHeight}:0:0:black",
-      *labelFilters(tools, tile.size, tile.labels)]
+    cut = [] if tile.part is None else ["crop={2}:{3}:{0}:{1}".format(*tile.part)]
+    filters = [upright, *gridFilters(tools, tile.size, tile.grid, (0, 0) if tile.part is None else tile.part[:2]),
+      *drawn, *cut, f"pad={cellWidth}:{cellHeight}:0:0:black", *labelFilters(tools, tile.shown, tile.labels)]
     chains.append(f"{','.join(filters)}[{'tile' + str(number) if len(tiles) > 1 else 'picture'}]")
   if len(tiles) > 1:
     layout = "|".join(f"{column * cellWidth}_{row * cellHeight}" for column, row in cells)

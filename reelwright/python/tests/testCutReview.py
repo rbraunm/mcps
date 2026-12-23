@@ -169,6 +169,24 @@ class StripTests(PictureTestCase):
     self.assertEqual(self.refusal(lambda: self.strip(frame=45, step=0)), "a strip's step is 1 to 20736000 frames from "
       "tile to tile, got 0")
 
+  def testARegionShowsThatPartOfTheFrameAloneOnEveryTileWithTheGridsLabelsAtItsEdges(self):
+    whole = self.strip(frame=45, before=1, after=1, tileWidth=192)
+    close = self.strip(frame=45, before=1, after=1, tileWidth=96, region=[96, 54, 96, 54], grid=64)
+    self.assertEqual((os.path.basename(close["file"]), close["region"], close["tileWidth"], close["tileHeight"],
+      close["tiles"]), ("strip000044-000046at96_54_96_54w96grid64.png", [96, 54, 96, 54], 96, 54 + 2 * lineHeight,
+      whole["tiles"]))
+    full, part = readPicture(whole["file"]), readPicture(close["file"])
+    # Off the grid's lines and labels, a tile's pixel (x, y) is the frame's pixel (96 + x, 54 + y); the line of
+    # unit 128 runs down the tile's pixel 32.
+    self.assertEqual([pixelAt(part, tileLeft + x, y) == pixelAt(full, 2 * tileLeft + 96 + x, 54 + y)
+      for tileLeft in (0, 96, 192) for x, y in ((50, 40), (90, 50), (32, 40))], [True, True, False] * 3)
+    for region, reason in (([96, 54, 97, 54], "a region lies inside the timeline's frame of 192 by 108 and is at least "
+        "16 pixels each way, got [96, 54, 97, 54]"), ([0, 0, 96], "a region is [left, top, width, height] in pixels of "
+        "the timeline's frame, got [0, 0, 96]")):
+      self.assertEqual(self.refusal(lambda: self.strip(frame=45, tileWidth=96, region=region)), reason)
+    self.assertEqual(self.refusal(lambda: self.strip(frame=45, tileWidth=192, region=[96, 54, 96, 54])),
+      "a region 96 pixels wide is shown 16 to 96 pixels wide (it is not enlarged), got 192")
+
   def testAStripIsAFrameWithItsNeighboursInARowEachShowingTheFrameItNames(self):
     result = self.strip(frame=45, before=3, after=2)
     self.assertEqual(result, {"file": os.path.join(project, "review", "cut", "main", "strip000042-000047w192.png"),

@@ -270,6 +270,25 @@ class PatchTests(MaskTestCase):
       inside = lambda x, y: left is not None and left <= x < left + 8 and 28 <= y < 36
       self.assertEqual(found[frame, 0].tolist(), expected(lambda x, y: 4 * (x - 20) if inside(x, y) else 4 * x), frame)
 
+  def testAPatchLaidInPlaceOfEarlierOnesTakesThemAwayAndTheirTrack(self):
+    name = timelineOf(self)
+    build(self.project, [("V1", 0, 2, "ramp"), ("V2", 0, 2, "blue")], name)
+    self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "opacity", Fraction(0)))
+    place = lambda **more: self.edit(name, lambda cut: edits.patchShot(cut, 1, box("rectangle", (32, 32), (8, 8),
+      space="frame"), [Fraction(22), Fraction(32)], None, None, **more))
+    place(mirrored=True)
+    place(replaces=(3, 4))
+    cut = loadTimeline(self.project, name)
+    self.assertEqual([(track.name, [entry.shot for entry in track.entries]) for track in cut.tracks],
+      [("V1", [1]), ("patch1", [5]), ("patch2", []), ("V2", [2])])
+    self.assertEqual(composite(self.context(), name)[0, 0].tolist(),
+      expected(lambda x, y: 4 * (x - 10) if 28 <= x < 36 and 28 <= y < 36 else 4 * x))
+    for other in (1, 2):
+      with self.assertRaises(ProjectError) as raised:
+        place(replaces=(other,))
+      self.assertEqual(str(raised.exception), "replaces names patches of shot 1: masked shots of its source on its "
+        f"frames, on tracks above its own; shot {other} is not one")
+
   def testAMirroredPatchFillsThePlaceWithTheMeanOfItsTwoSides(self):
     name = timelineOf(self)
     build(self.project, [("V1", 0, 2, "ramp")], name)

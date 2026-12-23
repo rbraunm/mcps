@@ -79,17 +79,44 @@ def cutTiles(renderer, frames, tileWidth, folder, notes=None, output=None):
     for frame, piece, note in zip(frames, holding, [()] * len(frames) if notes is None else [(note,) for note in notes])], shots
 
 
-def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName, notes=None, grid=None):
+def regionView(timeline, region, width):
+  """How a region of the timeline's frame, [left, top, width, height] in its pixels, is shown width pixels wide (its
+  own width when None): (the width to render the frame at, None for the timeline's own; the part of that render).
+  A region is never enlarged beyond the frame's own pixels."""
+  if len(region) != 4:
+    raise ProjectError(f"a region is [left, top, width, height] in pixels of the timeline's frame, got {region}")
+  left, top, across, down = region
+  if not (0 <= left and 0 <= top and 16 <= across and 16 <= down and left + across <= timeline.width
+      and top + down <= timeline.height):
+    raise ProjectError(f"a region lies inside the timeline's frame of {timeline.width} by {timeline.height} and is at "
+      f"least 16 pixels each way, got {region}")
+  wanted = across if width is None else width
+  if not 16 <= wanted <= across:
+    raise ProjectError(f"a region {across} pixels wide is shown 16 to {across} pixels wide (it is not enlarged), got "
+      f"{wanted}")
+  whole = min(timeline.width, max(cutRender.smallestRenderWidth, 2 * math.ceil(Fraction(wanted * timeline.width, 2 * across))))
+  scaled = lambda length: length * whole // timeline.width
+  return (None if whole == timeline.width else whole,
+    (scaled(left), scaled(top), max(1, scaled(across)), max(1, scaled(down))))
+
+
+def regionOf(region):
+  """What a result says of the region a picture shows."""
+  return {} if region is None else {"region": list(region)}
+
+
+def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName, notes=None, grid=None, region=None):
   """Writes frames of the cut as one labelled picture, each tile in its (column, row) cell, under the lines of a
-  grid in pixels of the timeline's frame where a step is given."""
+  grid in pixels of the timeline's frame where a step is given, and cut to a region of the frame where one is."""
   requireTileCount(len(frames), f"{len(frames)} frames")
   picture = os.path.join(reviewFolder(context.folder, "cut", name), fileName)
-  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(tileWidth, False, "draft", False)))
+  renderWidth, part = (tileWidth, None) if region is None else regionView(timeline, region, tileWidth)
+  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(renderWidth, False, "draft", False)))
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
-    tiles, shots = cutTiles(CutRenderer(context, timeline), frames, tileWidth, folder, notes)
-    cellWidth, cellHeight = writePicture(context.tools, [dataclasses.replace(tile, grid=lines) for tile in tiles], cells,
-      picture)
-  return {**gridOf(timeline, grid), "file": picture, "width": (max(column for column, _ in cells) + 1) * cellWidth,
+    tiles, shots = cutTiles(CutRenderer(context, timeline), frames, renderWidth, folder, notes)
+    cellWidth, cellHeight = writePicture(context.tools, [dataclasses.replace(tile, grid=lines, part=part)
+      for tile in tiles], cells, picture)
+  return {**gridOf(timeline, grid), **regionOf(region), "file": picture, "width": (max(column for column, _ in cells) + 1) * cellWidth,
     "height": (max(row for _, row in cells) + 1) * cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
     "tiles": [{"row": row, "column": column, "frame": frame, "time": formatTime(timeline.timeOf(frame)), "shots": found}
       for (column, row), frame, found in zip(cells, frames, shots)]}
@@ -106,20 +133,26 @@ def gridOf(timeline, step):
     "unit": "pixels of the timeline's frame"}}
 
 
-def grabCutFrame(context, name, time, frame, width, grid=None):
+def regionName(region):
+  return "" if region is None else "at" + "_".join(str(number) for number in region)
+
+
+def grabCutFrame(context, name, time, frame, width, grid=None, region=None):
   timeline = loadTimeline(context.folder, name)
   found = cutFrame(timeline, time, frame)
-  picture = os.path.join(reviewFolder(context.folder, "cut", name),
-    f"frame{found:06d}{'' if width is None else f'w{width}'}{'' if grid is None else f'grid{grid}'}.png")
-  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(width, False, "draft", False)))
+  picture = os.path.join(reviewFolder(context.folder, "cut", name), f"frame{found:06d}{regionName(region)}"
+    f"{'' if width is None else f'w{width}'}{'' if grid is None else f'grid{grid}'}.png")
+  renderWidth, part = (width, None) if region is None else regionView(timeline, region, width)
+  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(renderWidth, False, "draft", False)))
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
-    (tile,), (shots,) = cutTiles(CutRenderer(context, timeline), [found], width, folder)
-    writePicture(context.tools, [Tile(tile.clip, tile.index, tile.size, (), lines)], [(0, 0)], picture)
+    (tile,), (shots,) = cutTiles(CutRenderer(context, timeline), [found], renderWidth, folder)
+    shown = Tile(tile.clip, tile.index, tile.size, (), lines, part=part)
+    writePicture(context.tools, [shown], [(0, 0)], picture)
   return {"file": picture, "frame": found, "time": formatTime(timeline.timeOf(found)), "shots": shots,
-    "width": tile.size[0], "height": tile.size[1], **gridOf(timeline, grid)}
+    "width": shown.shown[0], "height": shown.shown[1], **gridOf(timeline, grid), **regionOf(region)}
 
 
-def cutFrameStrip(context, name, time, frame, before, after, tileWidth, step=1, columns=None, grid=None):
+def cutFrameStrip(context, name, time, frame, before, after, tileWidth, step=1, columns=None, grid=None, region=None):
   timeline = loadTimeline(context.folder, name)
   centre = cutFrame(timeline, time, frame)
   if before < 0 or after < 0:
@@ -132,8 +165,8 @@ def cutFrameStrip(context, name, time, frame, before, after, tileWidth, step=1, 
   # A strip near either end of the cut shows the frames there are.
   frames = [centre + step * place for place in range(-before, after + 1) if 0 <= centre + step * place < timeline.length]
   return cutPicture(context, timeline, name, frames, tileWidth, inRows(len(frames), columns or len(frames)),
-    f"strip{frames[0]:06d}-{frames[-1]:06d}w{tileWidth}{'' if step == 1 else f'step{step}'}"
-    f"{'' if columns is None else f'in{columns}'}{'' if grid is None else f'grid{grid}'}.png", grid=grid)
+    f"strip{frames[0]:06d}-{frames[-1]:06d}{regionName(region)}w{tileWidth}{'' if step == 1 else f'step{step}'}"
+    f"{'' if columns is None else f'in{columns}'}{'' if grid is None else f'grid{grid}'}.png", grid=grid, region=region)
 
 
 def requireFramesEitherSide(frames):

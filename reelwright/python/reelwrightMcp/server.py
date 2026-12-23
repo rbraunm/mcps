@@ -732,7 +732,7 @@ def buildServer(environment):
       heldFrame: int | None = None, firstFrame: int | None = None, lastFrame: int | None = None,
       centreAtEnd: list[str] | None = None, mirrored: bool = False, shape: str = "ellipse",
       feather: str | None = None, rotation: str | None = None, track: str | None = None,
-      timeline: str = "main") -> dict:
+      replaces: list[int] | None = None, timeline: str = "main") -> dict:
     """Paints something out of a shot by laying a patch over it: a new shot on the same frames, a copy of the shot
     (its takes, speed, transform, opacity), that shows only inside a soft shape, an ellipse or a rectangle with
     centre [x, y], size [width, height] and rotation in pixels of the timeline's frame, which stays in the frame.
@@ -751,13 +751,16 @@ def buildServer(environment):
     out. The patch goes on track, which must lie above the shot's, or when left out on the track just above the
     shot's where that has the frames free, else on a new track put there. Returns its number as patchShot; it is
     an ordinary shot with one mask (mask1), so setKeyframe moves the mask (mask1.centreX ...) or the patch
-    (positionX ...) over time, setMask reshapes it, and maskPicture shows it."""
+    (positionX ...) over time, setMask reshapes it, and maskPicture shows it. replaces: the numbers of patches of
+    this shot (from earlier calls, a mirrored one included) that this call lays its patch in place of: they are
+    removed in the same edit, which is how a patch is tried again with another size, feather, source or path
+    (grabCutFrame and cutFrameStrip with region show the place close up)."""
     def patched(cut):
       width, height = numbers(size) if len(size) == 2 else (None, None)
       soft = min(width, height) / 4 if feather is None and width is not None else optionalTime(feather)
       return timelineEdits.patchShot(cut, shot, maskFrom(shape, "add", False, "frame", None if soft is None else
         formatTime(soft), centre, size, rotation, None, None, None, None), numbers(takenFrom), heldFrame, track,
-        firstFrame, lastFrame, numbers(centreAtEnd), mirrored)
+        firstFrame, lastFrame, numbers(centreAtEnd), mirrored, replaces or ())
     return edited("patchShot", projectFolder, timeline, patched, lambda before: {"patchShot": before.nextShot,
       **({"mirroredPatchShot": before.nextShot + 1} if mirrored else {})})
 
@@ -1491,29 +1494,34 @@ def buildServer(environment):
 
   @server.tool()
   def grabCutFrame(projectFolder: str, time: str | None = None, frame: int | None = None, width: int | None = None,
-      grid: int | None = None, timeline: str = "main") -> dict:
+      grid: int | None = None, region: list[int] | None = None, timeline: str = "main") -> dict:
     """Writes one frame of the cut as a PNG in the project's review folder: the frame numbered frame, or on screen at
     time of the timeline (give exactly one). width: a smaller picture from a draft render; left out, the frame comes
     from the final-quality render at the timeline's size. grid: draws a line every so many pixels of the timeline's
     frame, across and down, each labelled with its coordinate (x from the left, y from the top) whatever the
     picture's own width, so that the place for a mask, a patch, a title or a framing can be read off the picture
-    as the numbers those tools take; the lines lie at least 32 pixels of the picture apart."""
+    as the numbers those tools take; the lines lie at least 32 pixels of the picture apart. region: [left, top,
+    width, height] in pixels of the timeline's frame: the picture shows that part of the frame alone, at the frame's
+    own pixels or, with width, that many pixels wide: the close look by which a paint-out, a mask's edge, a
+    title's outline or a key is judged."""
     return inProject("grabCutFrame", projectFolder, lambda folder: cutReview.grabCutFrame(context(folder), timeline,
-      optionalTime(time), frame, width, grid))
+      optionalTime(time), frame, width, grid, region))
 
   @server.tool()
   def cutFrameStrip(projectFolder: str, time: str | None = None, frame: int | None = None, before: int = 4,
       after: int = 4, tileWidth: int = 320, step: int = 1, columns: int | None = None, grid: int | None = None,
-      timeline: str = "main") -> dict:
+      region: list[int] | None = None, timeline: str = "main") -> dict:
     """Writes frames of the cut around a frame or time as one picture, each labelled with its shot number, frame
     number and time: before frames before it and after frames after it, consecutive, or with step every step-th
     frame, which follows something through a shot in one picture (a mark that drifts, a move, a change of light).
     They lie in one row, or columns to a row. grid: lines every so many pixels of the timeline's frame on every
     tile, each labelled with its coordinate, to read off as numbers where a thing is on each frame (the centre of a
-    mask or a patch and where it ends, a region). Near either end of the cut the strip shows the frames there
-    are."""
+    mask or a patch and where it ends, a region). region: [left, top, width, height] in pixels of the timeline's
+    frame: every tile shows that part of the frame alone, tileWidth wide (at most the region's own width), so a
+    small thing is seen close on many frames at once. Near either end of the cut the strip shows the frames
+    there are."""
     return inProject("cutFrameStrip", projectFolder, lambda folder: cutReview.cutFrameStrip(context(folder), timeline,
-      optionalTime(time), frame, before, after, tileWidth, step, columns, grid))
+      optionalTime(time), frame, before, after, tileWidth, step, columns, grid, region))
 
   @server.tool()
   def cutPointStrip(projectFolder: str, shot: int, frames: int = 3, tileWidth: int = 320,
