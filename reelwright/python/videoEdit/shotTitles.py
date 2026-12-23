@@ -31,6 +31,26 @@ steps of a pixel; the shot's transform scales a title evenly. That picture is th
 number of times it where the shot's transform shows the title larger, and is brought to the size a render needs by
 ffmpeg's scaler averaging areas: a draft shows the lines where the final render has them.
 
+Lines that break themselves. A title with a width has every line that is wider broken between words: a line takes
+words, each with the space before it, for as long as their letters' advance widths, as the font's file states them
+(its hmtx table, at the size the letters are drawn at, without kerning and before hinting), add up to no more than
+the width; the space at a break is not drawn, and a word that is wider than the width by itself stands on a line of
+its own, which the check then names. A size that is keyframed breaks the lines as its largest keyframe needs. A line
+feed in the text always starts a line.
+
+The frame a title is laid out in. A render of the timeline as itself lays a title out in the timeline's frame, by
+the title's own numbers. A render of one of the timeline's outputs lays it out again in that output's frame, after
+the output's window has been taken out of the picture, so no window crops or shrinks a text. With W by H the
+timeline's frame and w by h the output's:
+
+  the point (x, y) lies at (x * w / W, y * h / H): the same share of the way across and down the frame;
+  the width that lines are broken to is width * w / W: the same share of the frame's width;
+  size, outline, the shadow's offsets and blur, and the box's padding are multiplied by h / H, so the letters keep
+  their share of the frame's height, and the lines are broken again for the new size and width.
+
+A title's layout for an output states any of x, y and width, in that output's pixels, in place of what the rule
+gives, and a scale that multiplies the lengths further.
+
 A font is a family of this machine's fonts by name, with bold and italic choosing among its faces, or a font file
 named through the media roots and known by its content. A family this machine does not have is refused, and so is
 a character the font has no glyph for: FreeType would draw an empty box in its place without a word. Of a font
@@ -69,15 +89,28 @@ class Face:
   italic: bool
   groups: tuple
   segments: tuple
+  unitsPerEm: int
+  advances: tuple
 
-  def hasGlyph(self, code):
+  def glyphOf(self, code):
+    """The number of the glyph a character is drawn with; 0, the glyph for a missing one, where the font has
+    none."""
     for first, last, glyph in self.groups:
       if first <= code <= last:
-        return glyph + code - first != 0
+        return glyph + code - first
     for first, last, delta, glyphs in self.segments:
       if first <= code <= last:
-        return ((code + delta) & 0xFFFF if glyphs is None else glyphs[code - first]) != 0
-    return False
+        return (code + delta) & 0xFFFF if glyphs is None else glyphs[code - first]
+    return 0
+
+  def hasGlyph(self, code):
+    return self.glyphOf(code) != 0
+
+  def advance(self, text):
+    """How wide a run of characters is, in ems: the advance widths of its glyphs as the font's file states them,
+    one after another. The glyphs beyond the last the file gives a width share that one's."""
+    return Fraction(sum(self.advances[min(self.glyphOf(ord(character)), len(self.advances) - 1)] for character in text),
+      self.unitsPerEm)
 
 
 def tablesOf(fontFile, path):
@@ -157,11 +190,19 @@ def readFace(path, size, modified, withMap):
   with open(path, "rb") as fontFile:
     tables = tablesOf(fontFile, path)
     names = namesOf(tableOf(fontFile, tables, b"name", path))
-    style = struct.unpack(">H", tableOf(fontFile, tables, b"head", path)[44:46])[0]
-    groups, segments = characterMap(tableOf(fontFile, tables, b"cmap", path), path) if withMap else ((), ())
+    head = tableOf(fontFile, tables, b"head", path)
+    style, unitsPerEm = struct.unpack(">H", head[44:46])[0], struct.unpack(">H", head[18:20])[0]
+    groups, segments, advances = (), (), ()
+    if withMap:
+      groups, segments = characterMap(tableOf(fontFile, tables, b"cmap", path), path)
+      measured = struct.unpack(">H", tableOf(fontFile, tables, b"hhea", path)[34:36])[0]
+      widths = tableOf(fontFile, tables, b"hmtx", path)
+      advances = tuple(struct.unpack(">H", widths[place:place + 2])[0] for place in range(0, 4 * measured, 4))
+      if not advances or unitsPerEm == 0:
+        raise ProjectError(f"{path} states no widths for its glyphs, so no line of it can be measured")
   if 1 not in names:
     raise ProjectError(f"{path} does not name its family")
-  return Face(path, names[1], names.get(2, ""), bool(style & 1), bool(style & 2), groups, segments)
+  return Face(path, names[1], names.get(2, ""), bool(style & 1), bool(style & 2), groups, segments, unitsPerEm, advances)
 
 
 def faceOf(path, withMap=True):
@@ -231,6 +272,46 @@ def requireGlyphs(face, title):
       + ", ".join(f"{character!r} (U+{ord(character):04X})" for character in missing[:12])
       + (f" and {len(missing) - 12} more" if len(missing) > 12 else "")
       + "; it would draw an empty box there, so the title is refused: choose a font that holds them")
+
+
+def broken(face, text, size, width):
+  """A text with every line that is wider than a width, at a font size, broken between words, by the rule in this
+  module's docstring; the text itself where width is None."""
+  if width is None:
+    return text
+  drawn = max(1, rounded(size))
+  lines = []
+  for line in text.split("\n"):
+    words = line.split(" ")
+    held = [words[0]]
+    for word in words[1:]:
+      if face.advance(" ".join([*held, word])) * drawn <= width:
+        held.append(word)
+      else:
+        lines.append(" ".join(held))
+        held = [word]
+    lines.append(" ".join(held))
+  return "\n".join(lines)
+
+
+lengths = ("size", "outline", "shadowX", "shadowY", "shadowBlur", "boxPadding")
+
+
+def laidOut(title, face, frame, into=None, output=None):
+  """A title as it is drawn in a frame: its lines broken to its width, and every number in that frame's pixels.
+  frame is the timeline's frame, whose pixels the title's numbers count; into the frame it is laid out in, the
+  timeline's own unless given, and output the name of the output whose frame that is, for the layout the title
+  may have of its own there. The rule is in this module's docstring. What comes back has no width and no layouts
+  left: laid out again in its own frame it stays as it is."""
+  into = frame if into is None else into
+  own = None if output is None else title.layout(output)
+  across, down = Fraction(into[0], frame[0]), Fraction(into[1], frame[1])
+  scale = down * (1 if own is None or own.scale is None else own.scale)
+  placed = lambda name, ruled: ruled if own is None or getattr(own, name) is None else getattr(own, name)
+  numbers = {name: keyframes.scaled(getattr(title, name), scale) for name in lengths}
+  width = placed("width", None if title.width is None else title.width * across)
+  return title.model_copy(update={**numbers, "x": placed("x", title.x * across), "y": placed("y", title.y * down),
+    "text": broken(face, title.text, max(keyframes.levelsOf(numbers["size"])), width), "width": None, "layouts": []})
 
 
 def numbersOn(title, frame):

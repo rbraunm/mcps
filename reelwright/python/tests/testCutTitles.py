@@ -10,7 +10,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import composite, composites, keyed, timelineOf
+from layerCut import composite, composites, keyed, plain, timelineOf
 from syntheticMedia import layerProject, makeClickTrack, roots, tools
 from testServer import ServerTestCase
 from videoEdit import cutReview, shotTitles, songMap, timelineChecks
@@ -205,6 +205,82 @@ class CheckTests(TitleTestCase):
       {"shot": 2, "text": "MMMMMMMMMM", "ink": [16, 2, 192, 57], "reachesFrameEdge": True}])
 
 
+class LayoutTests(TitleTestCase):
+  """A title in the timeline's frame, 192 by 108, and in the frame of an output 108 by 192: across the frame a
+  place takes 9/16 of its number there, down the frame 16/9, and the size 20 is 35 5/9 there, drawn at 36, where
+  a character of Consolas is 20 wide and a line 42 tall (11 and 23 at the size 20)."""
+  tall = Profile(None, False, "final", False, "tall")
+
+  def laid(self, *titles, picture=None):
+    name = self.timeline()
+    if picture is not None:
+      changeTimeline(self.project, name, lambda cut: edits.moveTrack(edits.addTrack(cut, "V1"), "V1", picture))
+      changeTimeline(self.project, name, lambda cut: edits.placeShot(cut, "V1", 0, 4 * len(titles),
+        edits.newTake("a", "blue", Fraction(0), False), Fraction(1), "place", "track"))
+    for place, (text, given) in enumerate(titles):
+      self.place(name, text, start=4 * place, size=Fraction(20), boxPadding=Fraction(0), **given)
+    changeTimeline(self.project, name, lambda cut: edits.setOutput(cut, "tall", None, None, 108, 192, {}, None, None))
+    return name
+
+  def boxes(self, name, first):
+    return tuple(boxOf(composite(self.context(), name, first, first + 1, profile)[0]) for profile in (plain, self.tall))
+
+  def testALineWiderThanTheWidthIsBrokenBetweenWordsAndAWordWiderThanItStandsAlone(self):
+    # Five characters are 54.98 pixels at the size 20: two words fit a width of 55, three do not. In the output the
+    # width is 30.9 and a word of two characters 39.6 wide, so every word stands on a line of its own.
+    name = self.laid(("aa bb cc dd", {"x": Fraction(20), "y": Fraction(6), "width": Fraction(55)}))
+    cut = loadTimeline(self.project, name)
+    title = cut.entries[0].title
+    self.assertEqual((self.context().laidOutTitle(cut, title).text, self.context().laidOutTitle(cut, title, cut.outputs[0]).text),
+      ("aa bb\ncc dd", "aa\nbb\ncc\ndd"))
+    self.assertEqual(self.boxes(name, 0), ((20, 6, 75, 52), (11, 11, 51, 179)))
+
+  def testATitleKeepsItsShareOfTheFrameInAnOutputAndNoWindowCropsIt(self):
+    # The output's window is the middle 60.75 columns of the frame: the title at the left edge lies outside it and
+    # is all there in the output, at the same share of the way across. The still below, 108 pixels square in the
+    # frame's middle, is cropped by the window and fills the output.
+    name = self.laid(("MM", {"x": Fraction(96), "y": Fraction(54), "align": "centre", "verticalAlign": "middle"}),
+      ("MM", {"x": Fraction(20), "y": Fraction(6)}), picture=0)
+    blueOnly = lambda levels: boxOf(numpy.where(levels[1:2] > 0, 1, 0))
+    own, tall = (composite(self.context(), name, None, None, profile) for profile in (plain, self.tall))
+    self.assertEqual((blueOnly(own[0]), blueOnly(tall[0]), blueOnly(own[4]), blueOnly(tall[4])),
+      ((85, 42, 107, 65), (34, 75, 74, 117), (20, 6, 42, 29), (11, 11, 51, 53)))
+    self.assertEqual(([int(own[4, 2, 54, column]) for column in (41, 42, 149, 150)],
+      [int(tall[4, 2, row, column]) for row in (0, 191) for column in (0, 107)]), ([0, 255, 255, 0], [255] * 4))
+
+  def testALayoutOfItsOwnPlacesAndScalesATitleInOneOutputAlone(self):
+    name = self.laid(("MM", {"x": Fraction(20), "y": Fraction(6)}))
+    self.context().editTimeline(name, lambda cut: edits.setTitleLayout(cut, 1, "tall", {"x": Fraction(54),
+      "scale": Fraction(1, 2)}))
+    self.assertEqual(self.boxes(name, 0), ((20, 6, 42, 29), (54, 11, 74, 32)))
+    self.context().editTimeline(name, lambda cut: edits.setTitleLayout(cut, 1, "tall", {}))
+    self.assertEqual((self.boxes(name, 0)[1], loadTimeline(self.project, name).entries[0].title.layouts), ((11, 11, 51, 53), []))
+    self.assertEqual(self.refusal(lambda: self.context().editTimeline(name, lambda cut: edits.setTitleLayout(cut, 1, "wide",
+      {"x": Fraction(1)}))), "the timeline has no output named 'wide'; it has ['tall'], and setOutput makes one")
+
+  def testAnOutputIsRefusedWhereAPictureLiesAboveATitleAndTheCheckSaysSo(self):
+    name = self.laid(("MM", {"x": Fraction(20), "y": Fraction(6)}), picture=1)
+    reason = (f"on frames 0 to 3 shot 1, which is no title, lies above the title of shot 2: in the output tall titles "
+      "are laid out in the output's own frame and laid on after its window is taken out of the picture, so they are "
+      "the top layers there; move the title's track above the others (moveTrack), or keep the text inside the "
+      "picture by showing this timeline as a clip of another (placeShot with nestedTimeline)")
+    self.assertEqual(self.refusal(lambda: composite(self.context(), name, None, None, self.tall)), reason)
+    checked = timelineChecks.checkTimeline(self.context(), loadTimeline(self.project, name))
+    # The timeline as itself keeps its order of layers: the still covers what of the title lies under it.
+    self.assertEqual((checked["outputs"][0]["textProblems"], boxOf(composite(self.context(), name)[0])), ([reason],
+      (20, 0, 150, 108)))
+
+  def testTheCheckTellsATitlesLinesAndReachInEveryOutput(self):
+    # Ten characters are 110 pixels in the frame and fit it; in the output they are 200 wide in a frame of 108.
+    name = self.laid(("MMMMMMMMMM", {"x": Fraction(20), "y": Fraction(6)}), ("aa bb", {"x": Fraction(20), "y": Fraction(6),
+      "width": Fraction(80)}))
+    self.assertEqual(timelineChecks.checkTimeline(self.context(), loadTimeline(self.project, name))["titles"], [
+      {"shot": 1, "text": "MMMMMMMMMM", "ink": [20, 6, 130, 29], "reachesFrameEdge": False,
+       "outputs": [{"output": "tall", "ink": [11, 11, 108, 53], "reachesFrameEdge": True}]},
+      {"shot": 2, "text": "aa bb", "ink": [20, 6, 75, 29], "reachesFrameEdge": False,
+       "outputs": [{"output": "tall", "lines": ["aa", "bb"], "ink": [11, 11, 51, 95], "reachesFrameEdge": False}]}])
+
+
 class TitleToolTests(ServerTestCase):
   def setUp(self):
     super().setUp()
@@ -257,6 +333,49 @@ class TitleToolTests(ServerTestCase):
     self.assertEqual((wrong, unknown[:80], unknown[-16:]), ("Error executing tool placeLyrics: value: Value error, a "
       "title's colour is #RRGGBB, got 'red'", "Error executing tool placeLyrics: a title's style is given by ['size', "
       "'outline'", ", got ['weight']"))
+
+  def testATitleTakesItsWidthAndItsLayoutInAnOutputThroughTheTools(self):
+    async def work(session):
+      async def call(tool, **arguments):
+        result = await session.call_tool(tool, {"projectFolder": self.project, **arguments})
+        if result.is_error:
+          return result.content[0].text
+        return result.structured_content["result"] if result.structured_content else json.loads(result.content[0].text)
+      await call("createTimeline", frameRate="24", width=192, height=108)
+      await call("addTrack", name="words")
+      await call("setSongLyrics", lyrics=[{"start": "1", "end": "2", "text": "aa bb cc"}])
+      await call("setOutput", output="tall", width=108, height=192)
+      placed = await call("setTitle", track="words", start=0, length=6, text="aa bb cc dd", font="Consolas", size="20",
+        width="55")
+      laid = await call("setTitle", shot=1, output="tall", y="100", scale="0.5")
+      lines = await call("placeLyrics", track="words", style={"font": "Consolas", "bold": False, "size": "20", "width": "0"},
+        outputs={"tall": {"width": "50", "scale": "0.5"}})
+      strip = await call("titleStrip", shot=1, frames=2, tileWidth=64, output="tall")
+      checked = await call("checkTimeline", only=["titles"])
+      mixed = await call("setTitle", shot=1, output="tall", text="other")
+      unknown = await call("placeLyrics", track="words", outputs={"wide": {"x": "4"}})
+      off = await call("setTitle", shot=1, output="tall")
+      return placed, laid, lines, strip, checked, mixed, unknown, off
+    placed, laid, lines, strip, checked, mixed, unknown, off = self.withServer(work)
+    self.assertEqual((placed["added"][0]["title"]["width"], "layouts" in placed["added"][0]["title"],
+      laid["changed"][0]["title"]["after"]["layouts"], off["changed"][0]["title"]["after"].get("layouts")),
+      ("55", False, [{"output": "tall", "y": "100", "scale": "0.5"}], None))
+    # In the output a title's width is the same share of the frame's width: 30.9 for 55. At half the output's
+    # scale the size is 17 7/9, drawn at 18, and a character 9.9 wide: no two words fit 30.9, and two fit the 50
+    # that the lyric line's own layout states. With no width in the timeline's frame that line stays whole there.
+    self.assertEqual([{name: found[name] for name in ("shot", "ink", "outputs") if name in found} | {"lines": found.get("lines")}
+      for found in checked["titles"]], [
+      {"shot": 1, "lines": ["aa bb", "cc dd"], "ink": [64, 27, 129, 76], "outputs": [{"output": "tall",
+        "lines": ["aa", "bb", "cc", "dd"], "ink": [41, 59, 69, 141], "reachesFrameEdge": False}]},
+      {"shot": 2, "lines": None, "ink": [48, 70, 145, 96], "outputs": [{"output": "tall", "lines": ["aa bb", "cc"],
+        "ink": [26, 128, 84, 172], "reachesFrameEdge": False}]}])
+    self.assertEqual((strip["output"], strip["text"], strip["title"][0]["ink"], strip["tileWidth"], os.path.isfile(strip["file"])),
+      ("tall", chr(10).join(["aa", "bb", "cc", "dd"]), [40, 58, 69, 141], 64, True))
+    self.assertEqual((mixed, unknown), ("Error executing tool setTitle: with output a title's layout in that output is "
+      "set: it goes with shot and with x, y, width and scale, in pixels of the output's frame, and with nothing else; "
+      "got ['text']", "Error executing tool placeLyrics: the timeline has no output named 'wide'; it has ['tall'], and "
+      "setOutput makes one"))
+
 
 if __name__ == "__main__":
   unittest.main()

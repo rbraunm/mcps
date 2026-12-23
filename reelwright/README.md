@@ -57,8 +57,8 @@ project's own folder, never a pile of trimmed clips:
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
 | `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its look, of its masks and of its title, its sound's gain, its reframes), of a track (opacity, colour numbers, the numbers of its look, gain) or of the timeline (the song's gain, each output's framing): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
-| `setTitle` | Places a title, a shot whose picture is text, or changes one: text, font, size, colours, outline, shadow, box, place, alignment, fades |
-| `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed, and tells them in short |
+| `setTitle` | Places a title, a shot whose picture is text, or changes one: text, font, size, colours, outline, shadow, box, place, alignment, the width its lines break at, fades; or gives it a layout of its own in one output |
+| `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed, with a layout of their own per output where wanted, and tells them in short |
 | `setSound` | A shot's sound: turns a picture shot's own sound on or off, sets a gain in decibels and fades; or a track's gain |
 | `setMix` | What the mix does with the song and its own level: the song's gain, the song ducking under the shots of chosen tracks, a loudness target |
 | `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, warmth, curves and a `.cube` table |
@@ -96,14 +96,14 @@ project's own folder, never a pile of trimmed clips:
 | `lookPicture` | A shot's looks on one frame: the frame without them beside the frame with them, labelled with their numbers; for a keyed shot also the key as black and white and the shot over a checkerboard |
 | `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered; with `grid`, each under the coordinate lines |
 | `mixPicture` | The cut's sound as waveforms: a row for each sound track, for picture tracks' own sound, for the song and for the mix, with shots, gains, fades and ducking as shapes and the mix's loudness |
-| `titleStrip` | A title across its life: the frame before it, frames over it where it comes in, stands and goes out, and the frame after, with the title alone over a checkerboard under each |
+| `titleStrip` | A title across its life: the frame before it, frames over it where it comes in, stands and goes out, and the frame after, with the title alone over a checkerboard under each; in the timeline's frame or in an output's |
 | `shotMotionStrip` | A shot at frames spread over its length, with the frame's outline drawn on its untransformed picture |
 | `shotTimeStrip` | A shot's own source picture at frames spread over its length, each with the source frame, source time and speed there |
 | `nestedStrip` | A shot that shows another timeline, at frames spread over it: the cut's frame over that timeline's own frame |
 | `transitionStrip` | Every frame of a transition, with the frame before and after it, each with what the transition mixes by |
 | `matchCutPicture` | The last frame before a cut and the first after it: side by side, half and half, and their difference |
 | `setOutput` | Makes or changes a named output of a timeline: a frame of another size or shape (vertical, square, smaller, larger) with its window on the timeline's frame, fit or filled, a keyframed centre and zoom, a shot's reframe, its encoding and its loudness; removes one |
-| `outputPicture` | One frame of the timeline with every output's window drawn on it, beside that frame of each output |
+| `outputPicture` | One frame of the timeline with every output's window drawn on it, beside that frame of each output, its titles laid out in each output's own frame |
 | `previewCut` | A small draft of the cut, or of one of its outputs, with its sound, the shot number and timecode burned into every frame |
 | `renderCut` | The cut with its sound at final quality: as the timeline itself, or as one of its outputs at that output's size, framing, encoding and loudness |
 | `pruneCache` | Removes from the render cache what no timeline is joined from any more, and what a stopped process left half made |
@@ -112,7 +112,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Path | Holds |
 |---|---|
-| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 3}` |
+| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 4}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats`, `bars`, `note` and `confirmed`, or null while the beats are not mapped), `sections` and `lyrics` |
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks, what its mix does and its outputs |
@@ -143,7 +143,7 @@ would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### The format of a project's files
 
-**A project has one format number**, in its marker: `{"format": 3}`. It speaks for every file of the project. A
+**A project has one format number**, in its marker: `{"format": 4}`. It speaks for every file of the project. A
 project's files are read together (a render reads the timeline, the sources it names and the song) and by one
 version of this code, so they change shape together; one number is checked at the door of every tool, and git
 shows the marker change in the same commit as the files it speaks for. A number in each file would allow a
@@ -1076,7 +1076,8 @@ nothing is drawn, so a title hides nothing below it.
     "size": "120", "colour": "#FFFFFF", "outline": "7.5", "outlineColour": "#000000",
     "shadowX": "5", "shadowY": "5", "shadowBlur": "7.5", "shadowOpacity": "0.6", "shadowColour": "#000000",
     "boxPadding": "30", "boxOpacity": "0", "boxColour": "#000000",
-    "x": "960", "y": "540", "align": "centre", "verticalAlign": "middle", "lyricLine": null}}
+    "x": "960", "y": "540", "width": "1728", "align": "centre", "verticalAlign": "middle",
+    "layouts": [{"output": "vertical", "x": null, "y": "700", "width": null, "scale": "0.8"}], "lyricLine": null}}
 ```
 
 **How text is drawn.** The glyphs come from ffmpeg's `drawtext` (FreeType with HarfBuzz); nothing else draws a
@@ -1121,6 +1122,57 @@ lines' ends, or their middle, lies on `x`, and lines them up with one another; `
 pixel at or before it. The box is the lines' rectangle grown by `boxPadding` on every side. `grabCutFrame` with
 `grid` shows where a point lies.
 
+**Lines that break themselves.** `width` is the widest a line may be, in pixels of the timeline's frame (nine
+tenths of the frame's width for a new title; null, which `setTitle` takes as `"0"`, for lines that are never
+broken). A line that is wider is broken between words: a line takes words, each with the space before it, for as
+long as their letters' advance widths add up to no more than the width. The widths are those the font's file
+states (its `hmtx` table) at the size the letters are drawn at, without kerning and before hinting, so the rule
+can be worked out from the file alone; a line as `drawtext` then draws it differs from that sum by a pixel or two.
+The space at a break is not drawn. A word wider than the width by itself stands on a line of its own. A line feed
+in the text always starts a line, and a size that is keyframed breaks the lines as its largest keyframe needs.
+
+**Text is laid out again in every output.** A render of the timeline as itself lays a title out in the timeline's
+frame, by the numbers above. A render of one of the timeline's outputs (see "Outputs") lays the same title out
+again in **that output's own frame, after the output's window has been taken out of the picture**: no window ever
+crops or shrinks a text, and one timeline carries the text of every output. With W by H the timeline's frame and
+w by h the output's:
+
+| Of the title | In the output |
+|---|---|
+| the point `x`, `y` | `x * w / W`, `y * h / H`: the same share of the way across and down the frame |
+| `width` | `width * w / W`: the same share of the frame's width |
+| `size`, `outline`, `shadowX`, `shadowY`, `shadowBlur`, `boxPadding` | times `h / H`: the letters keep their share of the frame's height |
+| the line breaks | made again, for that size and that width |
+
+So a caption whose last line stands a tenth of the height above the bottom edge of a 1920 by 1080 frame stands a
+tenth above the bottom edge of a 1080 by 1920 output, 1.78 times as large, in as many lines as nine tenths of that
+frame's width hold. **A title may have a layout of its own for an output** (`layouts`; `setTitle` with `shot` and
+`output`): `x`, `y` and `width` there are pixels of the output's frame and stand in for what the rule gives, and
+`scale` multiplies the size and the other lengths there; what a layout leaves null follows the rule. `placeLyrics`
+takes `outputs`, one such layout per output for every line it places. Removing an output takes the layouts for it
+along.
+
+Since the text comes after the window, **in an output the titles are the top layers**: they are laid on the
+output's frame in the order of their tracks, and a render of an output is refused, with the shots and frames named,
+where a shot that is no title lies above a title, or where a title is masked by or comes in by a transition from a
+picture. The timeline's own render keeps its order of layers whatever it is. A text that has to lie inside the
+picture (under a grade's grain, behind a foreground) is a timeline shown as a clip of another (see "A timeline as
+a clip"): there it is picture, and a window crops it. A title used as another shot's matte is drawn as the
+timeline's frame has it, being part of that shot's picture. What else a title's shot holds follows the title into
+the output's frame: every place and distance along the frame takes the same share of the output's frame, across
+by `w / W` and down by `h / H` (the shot's position, anchor and crop, where its masks lie and how wide and high
+they are), and the sizes of what is drawn are multiplied by `h / H` like the title's own (a mask's feather, a
+blur's and a glow's radius, a grain's size, for the shot and for its track); scale, rotation, opacity, colour
+settings and blend mode are no lengths and stay.
+
+**A text that does not fit is named, never dropped.** `checkTimeline` lists every title under `titles` with where
+its drawing reaches in the timeline's frame (`ink`), whether it reaches an edge of the frame
+(`reachesFrameEdge`, which is where a text too large for the frame is cut off), its `lines` where its width broke
+them, and under `outputs` the same for each output, in that output's pixels and with the lines as they break
+there. Under `outputs` of the check itself, `textProblems` holds what a render of an output would stop at.
+`outputPicture` shows one frame in every output's frame side by side, and `titleStrip` with `output` a title
+across its life in one output's frame.
+
 **What size means.** `size` is the font's size in pixels of the timeline's frame: the height of its em square, of
 which capital letters fill about seven tenths, so a size of 108 on a frame 1080 high has capitals about 7 percent
 of the frame's height. `outline` is the outline's width, `shadowX`, `shadowY` the shadow's offset and `shadowBlur`
@@ -1141,7 +1193,8 @@ up by its shot is drawn from letters of that size, not enlarged from small ones.
 
 `setTitle` places a title (with `track`, `start` or `atSongTime`, and `length`) or changes one (with `shot`; what
 is left out stays). Left to itself a new title is white Arial a twelfth of the frame's height in size, in the
-middle of the frame, with a black outline of a sixteenth of the size and a soft black shadow, and has no box.
+middle of the frame, with a black outline of a sixteenth of the size and a soft black shadow, has no box, and
+breaks its lines at nine tenths of the frame's width.
 `fadeIn` and `fadeOut` write keyframes of the shot's opacity: on frame j of a fade of n frames the opacity is
 (j + 1) / (n + 1), so the shot's first and last frame already show the title.
 
@@ -1149,17 +1202,16 @@ middle of the frame, with a black outline of a sixteenth of the size and a soft 
 line's first frame is the frame that starts nearest its start in the song, through the timeline's `songStart`, and
 its last the frame before the one that starts nearest its end. `lead` and `hold` show a line earlier and longer, up
 to where the next one comes in; `fadeIn` and `fadeOut` (3 frames each unless given) fade each; `style` holds any
-of `setTitle`'s names for the look. Left to itself a caption is bold Arial an eighteenth of the frame's height in
-size, centred, its last line's bottom a tenth of the frame's height above the bottom edge. Each title records its
+of `setTitle`'s names for the look, and `outputs` a layout of their own per output for all the lines. Left to
+itself a caption is bold Arial an eighteenth of the frame's height in size, centred, its lines broken at nine
+tenths of the frame's width, its last line's bottom a tenth of the frame's height above the bottom edge. Each title records its
 line as `lyricLine`, which is how the next `placeLyrics` on that track finds the titles to replace; titles placed
 any other way stay, and the placed ones are ordinary shots to move, trim, restyle or remove. A line that would lie
 wholly before frame 0 is left out and named. The result tells the titles in short, as `placedLines` (line, shot,
 first frame, frames) and `replacedShots`: each in full is over a thousand characters, and `listShots` has that.
 
-`titleStrip` shows a title across its life. `checkTimeline` lists the titles under `titles`, each with where its
-drawing reaches (`ink`) and **whether it reaches an edge of the frame**, which is where a line too long for the
-frame is cut off; a title whose font this machine lacks is named there with the reason, and under
-`sourceProblems` nothing, a title having no source.
+`titleStrip` shows a title across its life. A title whose font this machine lacks is named under `titles` of
+`checkTimeline` with the reason, and under `sourceProblems` nothing, a title having no source.
 
 ### Sound
 
@@ -1824,7 +1876,7 @@ detail**: the enlarged picture holds what the timeline's frame held, softer. ffm
 `gauss`, `sinc`, `neighbor` and others, and this build has `zscale`, `libplacebo` (on the graphics card) and the
 pixel-art enlargers `xbr`, `hqx` and `super2xsai`; it has no learned upscaler (no `sr`, no `dnn_processing`), and
 none is used here. Where the size matters, the timeline itself is made at the delivery size, so that sources are
-scaled once and titles, masks and looks are drawn at full size.
+scaled once and masks and looks are drawn at full size. (Titles are drawn at the output's own size in any case.)
 
 **The cache keeps outputs apart.** A piece's key holds the output's frame, the render's size, the scaler and the
 framing of every frame of the piece, beside everything that decides the composite, and its encoding; the sound's
@@ -1836,14 +1888,20 @@ timeline is joined from. Renders go to `renders/<timeline>/outputs/<output>/`.
 each in a colour of its own, and beside it that frame of each output at the same height, labelled with its size,
 its framing and zoom there, the shot whose reframe decides, and the share of the frame it shows. What a vertical
 cut loses lies outside its rectangle; with `grid` the timeline's frame is ruled in its pixels, to read a centre
-off. `checkTimeline` lists, per output, the shots whose reframe decides, the frames on which its window reaches
-beyond the frame, and how far it enlarges. Its result gives each window in pixels of the timeline's frame, whether it
+off. The titles of the frame stand in each output's tile as that output lays them out. `checkTimeline` lists, per
+output, the shots whose reframe decides, the frames on which its window reaches beyond the frame, how far it
+enlarges, and what of its titles a render would stop at. Its result gives each window in pixels of the timeline's frame, whether it
 reaches beyond the frame (black in the output), and how many of the output's pixels one of the frame's is: above
 1, an enlargement.
 
-What outputs do not do: an output is one window, with no second layout of the layers (a title placed for the wide
-frame may fall outside a vertical one; titles for a vertical cut belong on a timeline of that shape, or inside the
-window); a window does not turn; a framing that stays is placed on whole pixels, so where a moving framing comes to
+**Text is no part of the window.** Every title is laid out again in the output's own frame and laid on after the
+window is taken ("Titles" has the rule): its place and the width its lines break at keep their share of the frame,
+its size keeps its share of the frame's height, and a title may have a layout of its own per output. One timeline
+so carries the wide and the vertical version, text and all.
+
+What outputs do not do: an output is one window on the picture, with no second layout of the picture's layers (a
+picture-in-picture placed for the wide frame may fall outside a vertical one; only titles are laid out again); a
+window does not turn; a framing that stays is placed on whole pixels, so where a moving framing comes to
 rest the picture may settle by up to half a pixel; grain and a vignette are those of the timeline's frame, cropped
 with it.
 

@@ -551,15 +551,15 @@ def matchCutPicture(context, name, shot, fromShot, tileWidth):
     "columns": ["outgoing", "incoming", "halfAndHalf", "difference"]}
 
 
-def titleStrip(context, name, shot, count, tileWidth):
+def titleStrip(context, name, shot, count, tileWidth, output=None):
   """A title across its life, in two rows. On top the frame of the cut before the shot, frames spread over the shot
   (and the middle of the first and of the last change of its opacity, where it comes in and goes out), and the
   frame after it, each as the render has it. Under each of the shot's own frames the title alone, as it is laid on
-  the stack (placed, masked, faded), over a checkerboard."""
+  the stack (placed, masked, faded), over a checkerboard. With an output, named, both rows are of that output's
+  frame, in which the title is laid out again."""
   timeline = loadTimeline(context.folder, name)
   _, entry = timeline.located(shot)
-  title = entry.title
-  if title is None:
+  if entry.title is None:
     raise ProjectError(f"shot {shot} shows no title; setTitle places one")
   keyed = [(keyframe.frame, keyframe.value) for keyframe in entry.opacity] if keyframes.isKeyed(entry.opacity) else []
   ramps = [entry.start + (first + last) // 2 for (first, was), (last, now) in zip(keyed, keyed[1:]) if was != now]
@@ -569,12 +569,16 @@ def titleStrip(context, name, shot, count, tileWidth):
   frames = [*before, *own, *after]
   requireTileCount(len(frames) + len(own), f"{len(frames)} frames of the cut and the title alone on {len(own)} of them")
   renderer = CutRenderer(context, timeline)
-  layers = renderer.layers
-  face = renderer.titleFace(entry, False)
-  size = renderSize(timeline, Profile(tileWidth, False, "draft", False))
+  # The renderer of the frame the title is laid out in, and the shot as it is there.
+  laying = renderer if output is None else renderer.text(timeline.output(output))
+  entry = laying.timeline.located(shot)[1]
+  layers = laying.layers
+  title = layers.shown(entry).title
+  face = laying.titleFace(entry, False)
+  size = renderSize(timeline, Profile(tileWidth, False, "draft", False, output))
   levels = [layers.levels(entry, found, found + 1)[0] for found in own]
   numbers = [shotTitles.numbersOn(title, found - entry.start) for found in own]
-  whole = (timeline.width, timeline.height)
+  whole = (laying.timeline.width, laying.timeline.height)
   drawn = {state: shotTitles.inkBox(shotTitles.picture(context.tools, face, title, state, whole, size))
     for state in dict.fromkeys(numbers)}
   perPixel = Fraction(whole[0], size[0]), Fraction(whole[1], size[1])
@@ -582,24 +586,26 @@ def titleStrip(context, name, shot, count, tileWidth):
     for state in numbers]
   reaching = [drawn[state] is not None and (drawn[state][0] == 0 or drawn[state][1] == 0 or drawn[state][2] == size[0]
     or drawn[state][3] == size[1]) for state in numbers]
-  picture = os.path.join(reviewFolder(context.folder, "cut", name), f"title{shot:04d}-{len(own)}w{tileWidth}.png")
+  picture = os.path.join(reviewFolder(context.folder, "cut", name), f"title{shot:04d}-{len(own)}w{tileWidth}"
+    f"{'' if output is None else f'-{output}'}.png")
   notes = [*["before"] * len(before), *(f"level {level}/{opaque}" for level in levels), *["after"] * len(after)]
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
     graph = Graph()
     graph.chains += [checkerboard(renderer, size, "checker"),
       f"[checker]split={len(own)}" + "".join(f"[checker{place}]" for place in range(len(own)))]
     for place, found in enumerate(own):
-      alone = renderer.layer(graph, entry, found, found + 1, size, False)
+      alone = laying.layer(graph, entry, found, found + 1, size, False)
       graph.chains.append(f"[checker{place}][{alone}]overlay=format=gbrp:alpha=straight[alone{place}]")
     clip = ownPictures(context, graph, [f"alone{place}" for place in range(len(own))], folder)
-    rendered, shots = cutTiles(renderer, frames, tileWidth, folder, notes)
+    rendered, shots = cutTiles(renderer, frames, tileWidth, folder, notes, output)
     alone = [Tile(clip, place, size, ("the title alone", f"size {float(state[0]):.1f}",
       "reaches the frame's edge" if reaches else "inside the frame"))
       for place, (state, reaches) in enumerate(zip(numbers, reaching))]
     cells = [*((place, 0) for place in range(len(frames))), *((len(before) + place, 1) for place in range(len(own)))]
     cellWidth, cellHeight = writePicture(context.tools, [*rendered, *alone], cells, picture)
   where = [*["before"] * len(before), *["inside"] * len(own), *["after"] * len(after)]
-  return {"file": picture, "shot": shot, "text": title.text, "width": len(frames) * cellWidth, "height": 2 * cellHeight,
+  return {"file": picture, "shot": shot, **({} if output is None else {"output": output}), "text": title.text,
+    "width": len(frames) * cellWidth, "height": 2 * cellHeight,
     "tileWidth": cellWidth, "tileHeight": cellHeight,
     "tiles": [{"column": place, "frame": found, "time": formatTime(timeline.timeOf(found)), "shots": seen, "where": lies}
       for place, (found, seen, lies) in enumerate(zip(frames, shots, where))],

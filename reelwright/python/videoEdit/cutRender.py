@@ -35,9 +35,10 @@ a cut of many pieces is joined in two steps: its pieces into groups of about six
 pieces, and the groups into the cut. An edit then joins the group it touched again and no other.
 
 A render of one of a timeline's outputs (cutOutputs.py) is made of the same pieces: each is composited as for the
-timeline's own render, and the output's frame is then taken out of the composite, by the framing of each of the
-piece's frames, before it is encoded as the output states. What decides that goes into the piece's key, so the
-cache keeps the pieces of every output, and of the timeline itself, apart."""
+timeline's own render but without its titles, the output's frame is then taken out of the composite, by the framing
+of each of the piece's frames, and the titles, laid out in the output's own frame, are laid on that, before it is
+encoded as the output states. What decides that goes into the piece's key, so the cache keeps the pieces of every
+output, and of the timeline itself, apart."""
 import bisect
 import contextlib
 import dataclasses
@@ -640,6 +641,7 @@ class CutRenderer:
     self.layers = Layers(context, timeline)
     self.pathsReadWhole = set() if pathsReadWhole is None else pathsReadWhole
     self.inners = {}
+    self.texts = {}
     self.cubes = {}
     self.titlesDrawn = {}
     self.mix = cutSound.Mix(context, timeline)
@@ -649,6 +651,14 @@ class CutRenderer:
     if entry.shot not in self.inners:
       self.inners[entry.shot] = CutRenderer(self.context, self.layers.shown(entry).inner, self.pathsReadWhole)
     return self.inners[entry.shot]
+
+  def text(self, output):
+    """The renderer of an output's titles: of the timeline of the output's frame that holds them as they are laid
+    out there (cutOutputs.textTimeline)."""
+    if output.name not in self.texts:
+      self.texts[output.name] = CutRenderer(self.context, cutOutputs.textTimeline(self.context, self.timeline, output),
+        self.pathsReadWhole)
+    return self.texts[output.name]
 
   @contextlib.contextmanager
   def showing(self, entry):
@@ -725,7 +735,7 @@ class CutRenderer:
 
   def titleKey(self, entry, first, end):
     """What decides the picture of the title a shot shows on the timeline's frames first to end - 1."""
-    title = entry.title
+    title = self.layers.shown(entry).title
     numbers = shotTitles.numbersOver(title, first - entry.start, end - entry.start)
     return {"rule": shotTitles.drawingRule, "text": title.text, "font": self.context.titleFont(title.font)[1],
       "colours": [title.colour, title.outlineColour, title.shadowColour, title.boxColour],
@@ -735,7 +745,7 @@ class CutRenderer:
 
   def titleFace(self, entry, readWhole):
     """The font face of the title a shot shows, its file checked; read whole, by its whole content."""
-    face, sha256 = self.context.titleFont(entry.title.font)
+    face, sha256 = self.context.titleFont(self.layers.shown(entry).title.font)
     if readWhole:
       self.requireWhole(face.path, SimpleNamespace(sha256=sha256), "a title's font",
         "set the font again (setTitle) or put the file back")
@@ -745,7 +755,7 @@ class CutRenderer:
     """The chain of a title's picture on the timeline's frames first to end - 1: a part (left, top, width, height)
     of the picture of the timeline's frame at a size, drawn here and handed to the graph, one picture held where
     the title's numbers stay the same."""
-    title, rate = entry.title, self.timeline.frameRate
+    title, rate = self.layers.shown(entry).title, self.timeline.frameRate
     face = self.titleFace(entry, readWhole)
     numbers = shotTitles.numbersOver(title, first - entry.start, end - entry.start)
     states = list(dict.fromkeys(numbers))
@@ -817,9 +827,11 @@ class CutRenderer:
   def framedKey(self, piece, output, size):
     """What decides the pixels of a piece of an output's render at a size, before it is encoded."""
     layout, placements, inner = self.framing(piece, output, size)
-    return {**self.pictureKey(piece, inner), "output": {"frame": [output.width, output.height], "render": size,
+    picture, text = cutOutputs.parted(piece, self.text(output).timeline, output)
+    return {**self.pictureKey(picture, inner), "output": {"frame": [output.width, output.height], "render": size,
       "picture": layout.picture, "scaler": output.scaler, "placements": [[runEnd - runFirst, [formatTime(value)
-        for value in values[:3]]] for runFirst, runEnd, values in runsOf(placements, 0)]}}
+        for value in values[:3]]] for runFirst, runEnd, values in runsOf(placements, 0)]},
+      "text": self.text(output).pictureKey(text, size)["layers"]}
 
   def framed(self, graph, stack, layout, placements, inner, output):
     """Adds the chains that take an output's frame out of a piece's composite, which is of the size inner:
@@ -1448,10 +1460,10 @@ class CutRenderer:
       return self.mixedBy(graph, dipped, incoming, self.levelPlane(graph, [level for _, level in weights], size))
     return self.mixedBy(graph, outgoing, incoming, self.wipePlane(graph, change, weights, size, readWhole, first))
 
-  def stacked(self, graph, piece, size, readWhole):
-    """Adds the chains of a piece's picture, its layers laid onto black from the bottom, and returns the label of
-    the result, in planar R'G'B'."""
-    stack = self.black(graph, size)
+  def stacked(self, graph, piece, size, readWhole, stack=None):
+    """Adds the chains of a piece's picture, its layers laid from the bottom onto black, or onto a stack that is
+    given, and returns the label of the result, in planar R'G'B'."""
+    stack = self.black(graph, size) if stack is None else stack
     for layer in piece.layers:
       if isinstance(layer, Change):
         stack = self.changed(graph, stack, layer, piece.first, piece.end, size, readWhole)
@@ -1477,7 +1489,9 @@ class CutRenderer:
       picture = self.stacked(graph, piece, size, profile.readWhole)
     else:
       layout, placements, inner = self.framing(piece, output, size)
-      picture = self.framed(graph, self.stacked(graph, piece, inner, profile.readWhole), layout, placements, inner, output)
+      shown, text = cutOutputs.parted(piece, self.text(output).timeline, output)
+      picture = self.framed(graph, self.stacked(graph, shown, inner, profile.readWhole), layout, placements, inner, output)
+      picture = self.text(output).stacked(graph, text, size, profile.readWhole, picture)
     graph.chains.append(f"[{picture}]null[composite]")
     burnIn = burnInFilters(self.tools, timeline, size, piece.names, piece.first) if profile.burnIn else []
     ending = [sourceColour.stated(composited), f"scale={sourceColour.converting(colour)}:{conversion}",

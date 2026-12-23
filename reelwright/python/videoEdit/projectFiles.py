@@ -25,7 +25,7 @@ from videoEdit.strictModel import StrictModel
 markerFileName = "reelwright.json"
 # The shape of every file of a project. Whoever changes what a project file holds raises it: a project of any
 # other format is refused, never read in an older shape or brought up to this one.
-projectFormat = 3
+projectFormat = 4
 reviewFolderName = "review"
 rendersFolderName = "renders"
 cacheFolderName = "cache"

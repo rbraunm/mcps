@@ -74,6 +74,13 @@ class ProjectContext:
       self.fonts[key] = shotTitles.resolvedFont(self.tools, self.roots, self.folder, font)
     return self.fonts[key]
 
+  def laidOutTitle(self, timeline, title, output=None):
+    """A title as it is drawn in the timeline's own frame, or in the frame of one of the timeline's outputs
+    (shotTitles.laidOut)."""
+    frame = (timeline.width, timeline.height)
+    return shotTitles.laidOut(title, self.titleFont(title.font)[0], frame,
+      frame if output is None else (output.width, output.height), None if output is None else output.name)
+
   def song(self):
     """The project's song, or None for a project without one."""
     if not self.songRead:

@@ -160,31 +160,39 @@ titlesAtOnce = 8
 
 def titlesOf(context, timeline, entries):
   """Per shot of the entries that shows a title: its text and the lyric line it was placed for, and, measured on a
-  small drawing of the title as it is on the shot's first frame and before the shot's transform, where its
-  letters, outline, shadow and box reach (ink: left, top, right, bottom in pixels of the timeline's frame, each to
-  within a pixel of that drawing) and whether they reach an edge of the frame, where a line too long for the frame
-  is cut off. A title whose font cannot be used here is named with the reason."""
-  width = min(titleMeasureWidth, timeline.width)
-  size = (width, max(1, round(Fraction(timeline.height * width, timeline.width))))
-  perPixel = Fraction(timeline.width, size[0]), Fraction(timeline.height, size[1])
+  small drawing of the title as it is laid out on the shot's first frame and before the shot's transform, where
+  its letters, outline, shadow and box reach (ink: left, top, right, bottom in pixels of the frame, each to within
+  a pixel of that drawing) and whether they reach an edge of the frame, where a text that does not fit is cut
+  off; lines, where its width broke its lines, as they then stand. Where the timeline has outputs the same is
+  told for each, under outputs, of the title as it is laid out in that output's frame and in its pixels. A title
+  whose font cannot be used here is named with the reason."""
+  def measured(title, written, frame):
+    width = min(titleMeasureWidth, frame[0])
+    size = (width, max(1, round(Fraction(frame[1] * width, frame[0]))))
+    perPixel = Fraction(frame[0], size[0]), Fraction(frame[1], size[1])
+    lines = {} if title.text == written else {"lines": title.lines}
+    box = shotTitles.inkBox(shotTitles.picture(context.tools, context.titleFont(title.font)[0], title,
+      shotTitles.numbersOn(title, 0), frame, size))
+    if box is None:
+      return {**lines, "ink": None, "reachesFrameEdge": False}
+    return {**lines, "ink": [int(edge * perPixel[place % 2]) for place, edge in enumerate(box)],
+      "reachesFrameEdge": box[0] == 0 or box[1] == 0 or box[2] == size[0] or box[3] == size[1]}
 
-  def measured(entry):
+  def checked(entry):
     title = entry.title
     found = {"shot": entry.shot, "text": title.text, **({} if title.lyricLine is None else {"lyricLine": title.lyricLine})}
     try:
-      face, _ = context.titleFont(title.font)
-      shotTitles.requireGlyphs(face, title)
-      box = shotTitles.inkBox(shotTitles.picture(context.tools, face, title, shotTitles.numbersOn(title, 0),
-        (timeline.width, timeline.height), size))
+      shotTitles.requireGlyphs(context.titleFont(title.font)[0], title)
+      found.update(measured(context.laidOutTitle(timeline, title), title.text, (timeline.width, timeline.height)))
+      if timeline.outputs:
+        found["outputs"] = [{"output": output.name, **measured(context.laidOutTitle(timeline, title, output), title.text,
+          (output.width, output.height))} for output in timeline.outputs]
     except (ProjectError, MediaError) as error:
       return {**found, "problem": str(error)}
-    if box is None:
-      return {**found, "ink": None, "reachesFrameEdge": False}
-    return {**found, "ink": [int(edge * perPixel[place % 2]) for place, edge in enumerate(box)],
-      "reachesFrameEdge": box[0] == 0 or box[1] == 0 or box[2] == size[0] or box[3] == size[1]}
+    return found
   titled = [entry for entry in entries if entry.title is not None]
   with ThreadPoolExecutor(max_workers=titlesAtOnce) as pool:
-    return list(pool.map(measured, titled))
+    return list(pool.map(checked, titled))
 
 
 def soundOf(context, timeline, first, end):
@@ -422,10 +430,27 @@ def looksOf(timeline, checked):
     for track, entry in checked if not timeline.isSoundTrack(track) and (named(entry.look) or named(track.look))]
 
 
-def outputsOf(timeline, first, end):
+def textProblems(context, timeline, output, pieces):
+  """What keeps the titles of the pieces from being laid on an output's frame, each reason once: a shot that is no
+  title above one, or a title that is masked by or comes in from a picture."""
+  problems = []
+  try:
+    text = cutOutputs.textTimeline(context, timeline, output)
+  except ProjectError as error:
+    return [str(error)]
+  for piece in pieces:
+    try:
+      cutOutputs.parted(piece, text, output)
+    except ProjectError as error:
+      problems.append(str(error))
+  return list(dict.fromkeys(problems))
+
+
+def outputsOf(context, timeline, first, end, pieces):
   """Per output of the timeline, over the frames first to end - 1: the shots there that have a reframe for it, the
-  frames on which its window reaches beyond the timeline's frame, where the output is black, and the most pixels
-  of the output that one pixel of the frame becomes, which above 1 is an enlargement."""
+  frames on which its window reaches beyond the timeline's frame, where the output is black, the most pixels
+  of the output that one pixel of the frame becomes, which above 1 is an enlargement, and textProblems, what a
+  render of the output would stop at because its titles cannot be laid on its frame."""
   found = []
   for output in timeline.outputs:
     framings = cutOutputs.framingOver(timeline, output, first, end)
@@ -438,7 +463,8 @@ def outputsOf(timeline, first, end):
       "framesReachingBeyondTheFrame": [[runFirst, runEnd - 1] for runFirst, runEnd, reaches in runsOf(beyond, first)
         if reaches],
       "mostPixelsOfTheOutputPerPixelOfTheFrame": round(float(cutOutputs.scales(timeline, output)[1]
-        * max(framing[2] for framing in framings)), 4)})
+        * max(framing[2] for framing in framings)), 4),
+      "textProblems": textProblems(context, timeline, output, pieces)})
   return found
 
 
@@ -527,7 +553,7 @@ def checkTimeline(context, timeline, first=None, end=None):
     "coloured": [{"shot": entry.shot, "track": track.name, "isAdjustment": entry.isAdjustment,
       "hasOwnColour": not isNeutral(entry.colour), "hasTrackColour": not isNeutral(track.colour)}
       for track, entry in checked if entry.isAdjustment or not isNeutral(entry.colour) or not isNeutral(track.colour)],
-    "looks": looksOf(timeline, checked), "outputs": [] if first is None else outputsOf(timeline, first, end),
+    "looks": looksOf(timeline, checked), "outputs": [] if first is None else outputsOf(context, timeline, first, end, inStretch),
     "keyframesOutsideTheirShot": strayKeyframes([entry for _, entry in checked]), "sourceProblems": problems,
     "nested": nested,
     "mediaProblems": mediaProblems(context, within | {take.source for _, entry in checked for take in entry.takes}

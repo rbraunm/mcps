@@ -19,12 +19,13 @@ from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineModel import (Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Reframe, Sound,
-  Take, Title, TitleFont, Track, Transition, Vignette, colourValues, curveNames, framingValues, identityTransform,
+  Take, Title, TitleFont, TitleLayout, Track, Transition, Vignette, colourValues, curveNames, framingValues, identityTransform,
   largestOffset, lookParts, maskShapes,
   neutralColour, neutralLook, plainSound, shotValues, trackKinds, straightCurve, titleColours, titleValues,
   transitionReach, wipeKinds)
 
 rippleScopes = ("track", "all")
+layoutValues = ("x", "y", "width", "scale")
 
 
 def requireScope(ripple):
@@ -814,10 +815,13 @@ def setOutput(timeline, name, shape, size, width, height, given, loudness, trueP
 
 
 def removeOutput(timeline, name):
-  """Takes an output off a timeline, and with it every shot's reframe for it."""
+  """Takes an output off a timeline, and with it every shot's reframe and every title's layout for it."""
   timeline.outputs.remove(timeline.output(name))
   for entry in timeline.allEntries:
     entry.reframes = [reframe for reframe in entry.reframes if reframe.output != name]
+    for take in entry.takes:
+      if take.title is not None:
+        take.title.layouts = [layout for layout in take.title.layouts if layout.output != name]
   return timeline
 
 
@@ -889,7 +893,9 @@ def titleWith(timeline, text, font, given, held=None, lyricLine=None):
   """A title from what a tool was given: its text, its font, and given, {field: value} for the fields stated.
   What is not stated stays as the title held has it; without one, a title stands in the middle of the frame in
   white Arial a twelfth of the frame's height in size, with a black outline of a sixteenth of that size and a
-  soft black shadow, and has no box."""
+  soft black shadow, has no box, and breaks its lines at nine tenths of the frame's width. A width of 0 is no
+  width: the lines stay as they are written."""
+  given = {name: None if name == "width" and value == 0 else value for name, value in given.items()}
   if held is not None:
     changed = held.model_copy(deep=True)
     for name, value in {**given, **({} if text is None else {"text": text}), **({} if font is None else {"font": font})}.items():
@@ -901,9 +907,37 @@ def titleWith(timeline, text, font, given, held=None, lyricLine=None):
   stated = {"size": size, "colour": "#FFFFFF", "outline": size / 16, "outlineColour": "#000000", "shadowX": size / 24,
     "shadowY": size / 24, "shadowBlur": size / 16, "shadowOpacity": Fraction(3, 5), "shadowColour": "#000000",
     "boxPadding": size / 4, "boxOpacity": Fraction(0), "boxColour": "#000000", "x": Fraction(timeline.width, 2),
-    "y": Fraction(timeline.height, 2), "align": "centre", "verticalAlign": "middle", **given}
+    "y": Fraction(timeline.height, 2), "width": Fraction(timeline.width * 9, 10), "align": "centre",
+    "verticalAlign": "middle", **given}
   return Title(text=text, font=TitleFont(family="Arial", bold=False, italic=False, file=None) if font is None else font,
-    lyricLine=lyricLine, **stated)
+    lyricLine=lyricLine, layouts=[], **stated)
+
+
+def titleLayouts(timeline, layouts):
+  """The layouts of a title from {output: {name: number}}, each for an output the timeline has."""
+  for output in layouts:
+    timeline.output(output)
+  return [TitleLayout(output=output, **{name: stated.get(name) for name in layoutValues})
+    for output, stated in layouts.items()]
+
+
+def setTitleLayout(timeline, shot, output, given):
+  """Gives the title a shot shows a layout of its own for an output, or changes the one it has: given is {name:
+  number} of x, y, width and scale, each in place of what the layout held. With nothing given the title's layout
+  for that output is taken off, and the title follows the rule there again."""
+  _, entry = timeline.located(shot)
+  timeline.output(output)
+  if entry.title is None:
+    raise ProjectError(f"shot {shot} shows no title to lay out in the output {output}")
+  title = entry.activeTake.title
+  held = title.layout(output)
+  if not given and held is None:
+    raise ProjectError(f"shot {shot}'s title has no layout of its own for the output {output} to take off")
+  title.layouts = [layout for layout in title.layouts if layout.output != output]
+  if given:
+    title.layouts.append(TitleLayout(output=output, **{name: given.get(name, None if held is None else getattr(held, name))
+      for name in layoutValues}))
+  return timeline
 
 
 def placeTitle(timeline, trackName, start, length, title, fadeIn, fadeOut):
@@ -960,7 +994,10 @@ def describedTitle(title):
     if font.file is None else {"file": font.file.model_dump(mode="json")},
     **{name: keyframes.described(getattr(title, name)) for name in titleValues},
     **{name: getattr(title, name) for name in titleColours}, "x": formatTime(title.x), "y": formatTime(title.y),
+    "width": None if title.width is None else formatTime(title.width),
     "align": title.align, "verticalAlign": title.verticalAlign,
+    **({"layouts": [{"output": layout.output, **{name: formatTime(getattr(layout, name)) for name in layoutValues
+      if getattr(layout, name) is not None}} for layout in title.layouts]} if title.layouts else {}),
     **({} if title.lyricLine is None else {"lyricLine": title.lyricLine})}
 
 

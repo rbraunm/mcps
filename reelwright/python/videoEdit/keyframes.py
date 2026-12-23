@@ -152,6 +152,13 @@ def shifted(value, frames):
   return [keyframe.model_copy(update={"frame": keyframe.frame + frames}) for keyframe in value]
 
 
+def scaled(value, factor):
+  """The value times a factor on every frame."""
+  if not isKeyed(value):
+    return value * factor
+  return [keyframe.model_copy(update={"value": keyframe.value * factor}) for keyframe in value]
+
+
 def described(keyframes):
   """A value for a result: its number, or its keyframes."""
   if not isKeyed(keyframes):

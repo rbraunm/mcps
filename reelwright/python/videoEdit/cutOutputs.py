@@ -23,12 +23,22 @@ output's frame is taken out of it: on whole pixels where the framing stays the s
 corner rounded to the nearest pixel), and by the resampling a transformed shot gets, to a 256th of a pixel, where
 it moves. A piece is also cut every placedFrames frames, counted from the timeline's first, where the framing
 moves. An output larger than the timeline shows is an enlargement by that scaler: bicubic, lanczos, spline or
-bilinear weigh the pixels around each place and invent no detail."""
+bilinear weigh the pixels around each place and invent no detail.
+
+Text. The titles of a timeline are no part of that window: each is laid out again in the output's own frame
+(shotTitles.py states where and how large) and laid on the output's frame after the window is taken, in the order
+of the tracks. So on every frame of an output's render the titles are the top layers: a render of an output is
+refused where a shot that is no title lies above one. What else a title's shot holds follows its title into the
+output's frame. With W by H the timeline's frame and w by h the output's, every place and distance along the frame
+takes the same share of the output's frame, across by w / W and down by h / H: the shot's position, anchor and
+crop, and where its masks lie and how wide and high they are. The sizes of what is drawn are multiplied by h / H
+like the title's own: a mask's feather, a blur's and a glow's radius, a grain's size, for the shot and for its
+track. Scale, rotation, opacity, colour settings and blend mode are no lengths and stay."""
 import re
 from fractions import Fraction
 
 from videoEdit import keyframes
-from videoEdit.cutLayers import Layout, placedFrames, rounded
+from videoEdit.cutLayers import Change, Layout, Piece, placedFrames, rounded
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineModel import Output, frameSides, framingValues
@@ -124,6 +134,87 @@ def movedCuts(first, end):
   """The frames inside first to end - 1 on which a piece whose framing moves is cut: every placedFrames frames
   counted from the timeline's first."""
   return list(range((first // placedFrames + 1) * placedFrames, end, placedFrames))
+
+
+acrossValues = ("positionX", "anchorX", "cropLeft", "cropRight")
+downValues = ("positionY", "anchorY", "cropTop", "cropBottom")
+
+
+def lookFor(look, down):
+  """A look with its lengths as an output's frame has them."""
+  parts = {"glow": None if look.glow is None else look.glow.model_copy(update={
+    "radius": keyframes.scaled(look.glow.radius, down)}),
+    "grain": None if look.grain is None else look.grain.model_copy(update={"size": look.grain.size * down})}
+  return look.model_copy(update={"blur": keyframes.scaled(look.blur, down), **parts})
+
+
+def maskFor(mask, across, down):
+  """A drawn mask with its places and sizes as an output's frame has them."""
+  if mask.shape == "outline":
+    return mask.model_copy(update={"feather": keyframes.scaled(mask.feather, down), "points": [point.model_copy(update={
+      "x": keyframes.scaled(point.x, across), "y": keyframes.scaled(point.y, down)}) for point in mask.points]})
+  return mask.model_copy(update={"feather": keyframes.scaled(mask.feather, down),
+    **{name: keyframes.scaled(getattr(mask, name), across) for name in ("centreX", "width")},
+    **{name: keyframes.scaled(getattr(mask, name), down) for name in ("centreY", "height")}})
+
+
+def textTimeline(context, timeline, output):
+  """The titles of a timeline as one of its outputs shows them: a timeline of the output's frame that holds, track
+  by track, the shots that show titles and nothing else, each title laid out in that frame and each shot's and
+  track's own numbers brought into it by the rule in this module's docstring. The shots keep their numbers and
+  their frames."""
+  across, down = Fraction(output.width, timeline.width), Fraction(output.height, timeline.height)
+  titled = {entry.shot for entry in timeline.entries if entry.title is not None}
+  tracks = []
+  for track in timeline.tracks:
+    shots = []
+    for entry in track.entries:
+      if entry.shot not in titled:
+        continue
+      strangers = [shot for shot in entry.matteShots if shot not in titled]
+      if strangers or (entry.transition is not None and entry.transition.fromShot not in titled):
+        raise ProjectError(f"shot {entry.shot} is a title that " + (f"has the picture of shot {strangers[0]} as a matte"
+          if strangers else f"comes in from shot {entry.transition.fromShot}, a picture, by a transition")
+          + f": in the output {output.name} a title is laid out in the output's own frame, where no picture of the "
+          "timeline's frame lies; a title is masked by and comes in from other titles there")
+      take = entry.activeTake
+      transform = entry.transform.model_copy(update={
+        **{name: keyframes.scaled(getattr(entry.transform, name), across) for name in acrossValues},
+        **{name: keyframes.scaled(getattr(entry.transform, name), down) for name in downValues}})
+      shots.append(entry.model_copy(update={"transform": transform, "reframes": [], "look": lookFor(entry.look, down),
+        "masks": [mask if mask.shape == "matte" else maskFor(mask, across, down) for mask in entry.masks],
+        "takes": [take.model_copy(update={"title": context.laidOutTitle(timeline, take.title, output)})]}))
+    if shots:
+      tracks.append(track.model_copy(update={"entries": shots, "look": lookFor(track.look, down)}))
+  return timeline.model_copy(update={"width": output.width, "height": output.height, "tracks": tracks, "soundTracks": [],
+    "ducking": None, "outputs": []})
+
+
+def parted(piece, text, output):
+  """(a piece's layers without its titles, as a piece; its titles as layers of the output's text timeline): the
+  picture an output's window is taken out of, and what is laid on the output's frame after. Stops where a layer
+  that is no title lies above one."""
+  shots = lambda layer: layer.entries if isinstance(layer, Change) else (layer,)
+  named = lambda layer: " and ".join(str(entry.shot) for entry in shots(layer))
+  for layer in piece.layers:
+    if len({entry.title is None for entry in shots(layer)}) > 1:
+      raise ProjectError(f"shots {named(layer)} are a title and a picture with a transition between them: in the "
+        f"output {output.name} a title is laid out in the output's own frame, where the picture does not lie, so the "
+        "two cannot be mixed; let the title come in and go out by its opacity (setTitle with fadeIn and fadeOut)")
+  isTitle = [shots(layer)[0].title is not None for layer in piece.layers]
+  count = sum(isTitle)
+  if any(isTitle[:len(isTitle) - count]):
+    above = next(layer for layer, titled in reversed(list(zip(piece.layers, isTitle))) if not titled)
+    under = next(layer for layer, titled in zip(piece.layers, isTitle) if titled)
+    raise ProjectError(f"on frames {piece.first} to {piece.end - 1} shot {named(above)}, which is no title, lies above "
+      f"the title of shot {named(under)}: in the output {output.name} titles are laid out in the output's own frame "
+      "and laid on after its window is taken out of the picture, so they are the top layers there; move the title's "
+      "track above the others (moveTrack), or keep the text inside the picture by showing this timeline as a clip "
+      "of another (placeShot with nestedTimeline)")
+  own = lambda entry: text.located(entry.shot)[1]
+  layers = tuple(Change(own(layer.outgoing), own(layer.incoming)) if isinstance(layer, Change) else own(layer)
+    for layer in piece.layers[len(isTitle) - count:])
+  return Piece(piece.first, piece.end, piece.layers[:len(isTitle) - count]), Piece(piece.first, piece.end, layers)
 
 
 def described(output):

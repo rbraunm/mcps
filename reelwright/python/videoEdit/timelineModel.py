@@ -177,14 +177,41 @@ class TitleFont(StrictModel):
     return self
 
 
+class TitleLayout(StrictModel):
+  """Where a title stands in one output's frame, in place of what the rule gives it there (shotTitles.py): the
+  point x, y and the widest a line may be, width, each in pixels of that output's frame, and scale, by which the
+  title's size and its other lengths are multiplied there. What is null follows the rule."""
+  output: str
+  x: ExactRatio | None
+  y: ExactRatio | None
+  width: ExactRatio | None
+  scale: ExactRatio | None
+
+  @model_validator(mode="after")
+  def statesSomething(self) -> Self:
+    stated = (self.x, self.y, self.width, self.scale)
+    if all(number is None for number in stated):
+      raise ValueError(f"a title's layout for the output {self.output[:100]} states at least one of x, y, width and "
+        "scale; one that states none is no layout")
+    if any(place is not None and abs(place) > largestOffset for place in (self.x, self.y)) or (
+        self.width is not None and not 0 < self.width <= largestOffset) or (self.scale is not None
+        and not Fraction(1, largestScale) <= self.scale <= largestScale):
+      raise ValueError(f"a title's layout for an output has x and y within {largestOffset} pixels of the frame's "
+        f"corner, a width above 0 and up to {largestOffset} pixels, and a scale from 1/{largestScale} to "
+        f"{largestScale}; got {[None if number is None else formatTime(number) for number in stated]}")
+    return self
+
+
 class Title(StrictModel):
   """Text as a shot's picture. text holds the lines, parted by line feeds; every other character is drawn as it
   is. x and y are a point of the timeline's frame, in its pixels from the top left corner: the lines' left ends,
   their middles or their right ends lie on x by align, and the top of the first line, the middle of the lines or
   the bottom of the last lies on y by verticalAlign, a line being as tall as its font says whatever letters it
   holds. size is the font's size in pixels of the timeline's frame: the height of the font's em square. Colours are
-  #RRGGBB, the levels of red, green and blue as layers are laid on one another. lyricLine is the number, from 1,
-  of the song's lyric line a title was placed for by placeLyrics, and null for any other."""
+  #RRGGBB, the levels of red, green and blue as layers are laid on one another. width is the widest a line may be,
+  in pixels of the timeline's frame: a line that is wider is broken between words (shotTitles.py), and null leaves
+  every line as it is written. layouts holds what the title has of its own in single outputs. lyricLine is the
+  number, from 1, of the song's lyric line a title was placed for by placeLyrics, and null for any other."""
   text: str
   font: TitleFont
   size: Animated
@@ -201,13 +228,19 @@ class Title(StrictModel):
   boxColour: str
   x: ExactRatio
   y: ExactRatio
+  width: ExactRatio | None
   align: str
   verticalAlign: str
+  layouts: list[TitleLayout]
   lyricLine: int | None
 
   @property
   def lines(self):
     return self.text.split("\n")
+
+  def layout(self, output):
+    """The title's layout of its own for an output, by the output's name, or None."""
+    return next((layout for layout in self.layouts if layout.output == output), None)
 
   @model_validator(mode="after")
   def canBeDrawn(self) -> Self:
@@ -230,6 +263,12 @@ class Title(StrictModel):
     if any(abs(place) > largestOffset for place in (self.x, self.y)):
       raise ValueError(f"a title's x and y lie within {largestOffset} pixels of the frame's corner, got "
         f"{formatTime(self.x)} and {formatTime(self.y)}")
+    if self.width is not None and not 0 < self.width <= largestOffset:
+      raise ValueError(f"a title's width is the widest a line may be, above 0 and up to {largestOffset} pixels, or "
+        f"null for lines that are never broken; got {formatTime(self.width)}")
+    named = [layout.output for layout in self.layouts]
+    if len(set(named)) != len(named):
+      raise ValueError(f"a title has one layout an output, got {[output[:100] for output in named]}")
     if self.lyricLine is not None and not 1 <= self.lyricLine <= mostFrames:
       raise ValueError(f"a title's lyricLine is the number of a lyric line, from 1, got {self.lyricLine}")
     return self
@@ -1099,6 +1138,11 @@ class Timeline(StrictModel):
       if strays or (entry.reframes and entry.shot in self.soundShots):
         raise ValueError(f"shot {entry.shot} has reframes for {[output[:100] for output in strays] or 'outputs'}: a "
           f"reframe is for one of the timeline's outputs, which are {outputs}, and a shot of a sound track has none")
+      strays = [layout.output for take in entry.takes if take.title is not None for layout in take.title.layouts
+        if layout.output not in outputs]
+      if strays:
+        raise ValueError(f"shot {entry.shot}'s title has layouts for {[output[:100] for output in strays]}: a layout "
+          f"is for one of the timeline's outputs, which are {outputs}")
     everyShot = [entry.shot for entry in self.allEntries]
     if len(set(everyShot)) != len(everyShot) or any(not 1 <= shot < self.nextShot for shot in everyShot):
       raise ValueError(f"shot numbers are used once each and lie below nextShot ({self.nextShot}), got "

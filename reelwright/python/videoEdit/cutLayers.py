@@ -251,8 +251,8 @@ def betweenPixels(layout, values):
 @dataclasses.dataclass(frozen=True)
 class LayerFacts:
   """What a shot's active take puts on the screen: its library entry, or the timeline it shows where it shows
-  one, the source time on the shot's first frame, and its picture's fitted box in the timeline's frame; or the
-  problem that keeps it from showing."""
+  one, or its title as it is laid out in the timeline's frame; the source time on the shot's first frame, and its
+  picture's fitted box in the timeline's frame; or the problem that keeps it from showing."""
   source: object
   inner: object
   start: Fraction
@@ -417,7 +417,8 @@ class Layers:
           self.known[entry.shot] = LayerFacts(None, None, start, box, False, None)
         elif take.isTitle:
           # A title's picture is the timeline's frame, transparent wherever nothing is drawn.
-          self.known[entry.shot] = LayerFacts(None, None, start, box, True, None, take.title)
+          self.known[entry.shot] = LayerFacts(None, None, start, box, True, None,
+            self.context.laidOutTitle(self.timeline, take.title))
         elif take.timeline is not None:
           self.known[entry.shot] = LayerFacts(None, self.context.timeline(take.timeline), start, box, False, None)
         else:
