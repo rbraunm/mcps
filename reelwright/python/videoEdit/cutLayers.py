@@ -25,6 +25,11 @@ crossfade is one level a frame, for a dip two (to the colour and from it) and fo
 Layers above are laid on the result. On the transition's frames each of its two shots is shown beyond its own
 frames by its handle: its source going on at its speed, or its edge frame held.
 
+The resampling is done by ffmpeg's perspective filter, which keeps a place to a 256th of a pixel and means the four
+pixels by weights of 256ths, so a level is within one of the exact mean; the picture is given a border one pixel
+wide, transparent and of the edge's colour, for the fall of the alpha, and what crop takes off is taken off the
+picture's alpha pixel by pixel before it is resampled.
+
 A piece also ends where a layer's source turns round in time (a speed that changes sign), so that within a piece
 every layer goes through its source one way; and a layer that goes backwards is cut into pieces short enough for
 its frames to be held in memory while their order is turned round."""
@@ -53,6 +58,9 @@ nowhere = -1e9
 # The frames of a layer that plays backwards are held in memory, as decoded, while their order is turned round: at
 # most this many bytes of them a piece, at four bytes a pixel.
 reversedBytes = 1 << 29
+# A shot whose transform changes is cut into pieces of at most this many frames, counted from its first: the
+# filter that resamples it reads the whole table of a piece's frames again on every frame.
+placedFrames = 96
 dipColours = {"dipToBlack": "black", "dipToWhite": "white"}
 # A wipe's progress is taken in this many steps, and its softness in that many.
 wipeSteps = 65536
@@ -374,13 +382,17 @@ class Layers:
     return max(1, reversedBytes // (4 * width * height))
 
   def turnsWithin(self, piece):
-    """The frames inside a piece on which it is cut for its layers' time: where a layer's source turns round, and
-    every so many frames of a layer that goes backwards. A layer that cannot be shown cuts nothing; a still has no
-    time."""
+    """The frames inside a piece on which it is cut for its layers' sake: where a layer's source turns round, every
+    so many frames of a layer that goes backwards, and every so many frames of a shot whose transform moves. A
+    layer that cannot be shown cuts nothing; a still has no time."""
     cuts = set()
     for entry in piece.entries:
       facts = self.facts(entry)
-      if facts.problem is not None or facts.isStill or not any(level < 0 for level in keyframes.levelsOf(entry.speed)):
+      if facts.problem is not None:
+        continue
+      if self.isTransformed(entry) and len(set(self.placements(entry, piece.first, piece.end))) > 1:
+        cuts.update(frame for frame in range(piece.first + 1, piece.end) if (frame - entry.start) % placedFrames == 0)
+      if facts.isStill or not any(level < 0 for level in keyframes.levelsOf(entry.speed)):
         continue
       times = self.times(entry, piece.first, piece.end)
       bounds = [0, *shotTime.turns(times), piece.frames]

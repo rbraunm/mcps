@@ -330,6 +330,32 @@ class TrapTests(unittest.TestCase):
       (16, 4), 3, inputs)
     self.assertEqual([[x for x in range(16) if frame[0, x] > 128] for frame in byTime], [[0, 1], [2, 3], [4, 5]])
 
+  def testPerspectiveCountsItsFramesFromOneAndTakesItsMapAsCornersInWholePixelsWithTheFarOnesAtTheSize(self):
+    # The transform's map is picked by this count, which the compiler takes to be 1 on a piece's first frame.
+    counted = self.levels("format=gray,geq=lum='8*X',perspective=x0='on':y0=0:x1='W+on':y1=0:x2='on':y2=H:x3='W+on':y3=H:"
+      "sense=source:eval=frame", (16, 4), 4)
+    self.assertEqual((counted[:, 0, 0] // 8).tolist(), [1, 2, 3, 4])
+    # Pixel X takes the plane at x0 + (x1 - x0) * X / W: with the far corners at half the width, at X / 2.
+    self.assertEqual(self.levels("format=gray,geq=lum='10*X+Y',perspective=x0=0:y0=0:x1=W/2:y1=0:x2=0:y2=H:x3=W/2:y3=H:"
+      "sense=source", (16, 4))[0, 0, :6].tolist(), [0, 5, 10, 15, 20, 25])
+
+  def testPerspectiveMeansFourPixelsByTwoHundredFiftySixthsRoundsAHalfUpAndHoldsTheEdgeBeyondIt(self):
+    moved = lambda shift, lum: self.levels(f"format=gray,geq=lum='{lum}',perspective=x0={shift}:y0=0:x1=W+{shift}:y1=0:"
+      f"x2={shift}:y2=H:x3=W+{shift}:y3=H:sense=source", (16, 4))[0, 0].tolist()
+    self.assertEqual((moved("0.5", "X")[:4], moved("-3.5", "10*X")[:6], moved("3.5", "10*X")[10:]),
+      ([1, 2, 3, 4], [0, 0, 0, 0, 5, 15], [135, 145, 150, 150, 150, 150]))
+    # A place is kept to a 256th of a pixel: of a step from 0 to 255, pixel X at X / 1024 takes round(256 * X /
+    # 1024) / 256 of it.
+    fine = self.levels("format=gray,geq=lum='255*gte(X,1)',perspective=x0=0:y0=0:x1=W/1024:y1=0:x2=0:y2=H:x3=W/1024:y3=H:"
+      "sense=source", (16, 4))[0, 0].tolist()
+    self.assertEqual(fine, [(255 * round(256 * x / 1024) * 256 + 32768) >> 16 for x in range(16)])
+
+  def testFillbordersSmearsAPicturesEdgeOutwardsAndPadPutsNothingAroundAnAlpha(self):
+    smeared = self.levels("format=gray,geq=lum='10*X+Y',crop=4:2:0:0,pad=8:4:2:1:color=black,fillborders=left=2:right=2:"
+      "top=1:bottom=1:mode=smear", (8, 4))[0]
+    self.assertEqual(smeared.tolist(), [[0, 0, 0, 10, 20, 30, 30, 30], [0, 0, 0, 10, 20, 30, 30, 30],
+      [1, 1, 1, 11, 21, 31, 31, 31], [1, 1, 1, 11, 21, 31, 31, 31]])
+
   def testOverlayMergesByAlphaAsTheRoundedMeanForEveryTripleOfLevels(self):
     side = 4096
     x = numpy.tile(numpy.arange(side, dtype=numpy.int32), (side, 1))

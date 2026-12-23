@@ -66,7 +66,8 @@ half = Fraction(1, 2)
 def setUpModule():
   global holder, template
   holder, template = layerProject(roots, across="across.png", down="down.png", ramp="ramp.png", blue="blue.png",
-    white="white.png", window="window.png", narrow="narrow.png", alpha="alpha.mov", plain="plain.mp4", late="late.mkv",
+    white="white.png", window="window.png", narrow="narrow.png", mark="mark.png", alpha="alpha.mov", plain="plain.mp4",
+    late="late.mkv",
     coarse="coarse.avi", ntsc="ntsc.mp4", turned="turned.mp4")
 
 
@@ -367,6 +368,8 @@ class TransformTests(LayerTestCase):
     self.assertTrue((found == overBlue((half, Fraction(-1, 4), 1, 0, 0, 0, 0, 0, 0))).all())
 
   def testAKeyframedMoveIsOnEveryFrameWhereTheKeyframesPutIt(self):
+    # The place is kept to a 256th of a pixel, so a level is within one of the exact mean; on the frames whose
+    # place is a whole number of 256ths the pixels are the exact ones.
     name = self.placed(length=13)
     keyed(self.project, name, "positionX", [(0, 0, "easeInOut"), (12, "10.5", "linear")], shot=2)
     keyed(self.project, name, "positionY", [(2, -3, "linear"), (8, "4.5", "hold"), (10, 0, "linear")], shot=2)
@@ -374,7 +377,34 @@ class TransformTests(LayerTestCase):
     self.assertEqual([self.valuesOn(name, frame)[:2] for frame in (0, 6, 9, 12)],
       [(0, -3), (Fraction(21, 4), 2), (Fraction(567, 64), Fraction(9, 2)), (Fraction(21, 2), 0)])
     for frame in range(13):
+      self.assertLessEqual(abs(found[frame] - overBlue(self.valuesOn(name, frame))).max(), 1, frame)
+    for frame in (0, 6, 9, 12):
       self.assertTrue((found[frame] == overBlue(self.valuesOn(name, frame))).all(), frame)
+
+  def testASlowMoveAndAPushInPlaceAMarkWhereTheKeyframesHaveItOnEveryFrameWithoutSteps(self):
+    # The mark moves a tenth of a pixel a frame; its place, the middle of its brightness, is measured on every
+    # frame of the composite against the keyframes' line.
+    def middles(name):
+      found = composite(self.context(), name)[:, 0].astype(float)
+      across, down = numpy.meshgrid(numpy.arange(64), numpy.arange(64))
+      return [((frame * across).sum() / frame.sum(), (frame * down).sum() / frame.sum()) for frame in found]
+    name = self.built([("V1", 0, 25, "mark")], suffix="moved")
+    keyed(self.project, name, "positionX", [(0, 0, "linear"), (24, "2.4", "linear")], shot=1)
+    keyed(self.project, name, "positionY", [(0, 0, "linear"), (24, "-1.2", "linear")], shot=1)
+    found = middles(name)
+    self.assertLessEqual(max(abs(x - found[0][0] - 0.1 * k) for k, (x, _) in enumerate(found)), 0.02)
+    self.assertLessEqual(max(abs(y - found[0][1] + 0.05 * k) for k, (_, y) in enumerate(found)), 0.02)
+    self.assertLessEqual(max(abs(later[0] - earlier[0] - 0.1) for earlier, later in zip(found, found[1:])), 0.02)
+    # Pushed in from 1 to 1.25 about the frame's centre, which lies between pixels 31 and 32, the mark moves away
+    # from the centre in proportion.
+    name = self.built([("V1", 0, 25, "mark")], suffix="pushed")
+    keyed(self.project, name, "scale", [(0, 1, "linear"), (24, "1.25", "linear")], shot=1)
+    found = middles(name)
+    for axis in (0, 1):
+      wanted = [31.5 + (1 + k / 96) * (found[0][axis] - 31.5) for k in range(25)]
+      self.assertLessEqual(max(abs(middle[axis] - place) for middle, place in zip(found, wanted)), 0.05, axis)
+      steps = [later[axis] - earlier[axis] for earlier, later in zip(found, found[1:])]
+      self.assertLessEqual(max(steps) - min(steps), 0.05, axis)
 
   def testScaleIsAboutTheAnchorAndPositionMovesTheAnchor(self):
     # Half size about the picture's centre: the 64 pixels lie in the 32 in the middle of the frame, each the mean
@@ -397,11 +427,29 @@ class TransformTests(LayerTestCase):
     name = self.placed()
     self.set(name, cropLeft=10, cropTop=3, cropRight="5.5", cropBottom=60)
     found = composite(self.context(), name)[0]
-    # Row 3 is all that the top and bottom leave. Column 58 is half inside what the right leaves.
+    # Row 3 is all that the top and bottom leave. Column 58 lies half a pixel beyond what the right leaves: it
+    # keeps half of its alpha, 128 of 255, and its own colour.
     self.assertEqual((found[2, 3, 8:12].tolist(), found[0, 3, 9:12].tolist(), found[2, 3, 56:60].tolist(),
       found[0, 3, 56:60].tolist(), found[2, 2:5, 20].tolist()),
-      ([255, 255, 0, 0], [0, 40, 44], [0, 0, 127, 255], [224, 228, 115, 0], [255, 0, 255]))
-    self.assertTrue((found == overBlue((0, 0, 1, 0, 0, 10, 3, Fraction(11, 2), 60))).all())
+      ([255, 255, 0, 0], [0, 40, 44], [0, 0, 127, 255], [224, 228, 116, 0], [255, 0, 255]))
+    alpha = numpy.zeros((64, 64), dtype=numpy.int64)
+    alpha[3, 10:58], alpha[3, 58] = 255, 128
+    self.assertTrue((found == numpy.array([merged(0, ramp, alpha), merged(0, ramp.T, alpha), 255 - alpha])).all())
+
+  def testAKeyframedCropUncoversThePictureAndIsResampledWithIt(self):
+    # The right side's crop goes from the whole picture to nothing, eight columns a frame, while the picture lies
+    # half a pixel to the right: column x of the frame is the mean of the picture's columns x - 1 and x, of their
+    # colour and of what crop leaves of their alpha.
+    name = self.placed(length=9)
+    keyed(self.project, name, "cropRight", [(0, 64, "linear"), (8, 0, "linear")], shot=2)
+    self.set(name, positionX="0.5")
+    found = composite(self.context(), name)
+    colour = numpy.array([[(4 * max(x - 1, 0) + 4 * x + 1) // 2 for x in range(64)]] * 64)
+    for frame in range(9):
+      left = numpy.array([255 if 0 <= x < 8 * frame else 0 for x in range(-1, 64)])
+      alpha = numpy.array([(left[:-1] + left[1:] + 1) // 2] * 64)
+      self.assertTrue((found[frame, 0] == merged(0, colour, alpha)).all() and (found[frame, 2] == 255 - alpha).all(), frame)
+    self.assertTrue((found[0, 2] == 255).all() and (found[8, 2, :, 1:] == 0).all())
 
   def testCropThatLeavesNothingShowsNothing(self):
     name = self.placed()
@@ -484,6 +532,12 @@ class TransformTests(LayerTestCase):
 class CacheTests(LayerTestCase):
   def render(self, name):
     return cutReview.renderCut(self.context(), name, None, None, None)
+
+  def testAShotWhoseTransformMovesIsCutIntoPiecesOfNinetySixFramesCountedFromItsFirstAndOneThatStaysPutIsNot(self):
+    name = self.built([("V1", 10, 200, "ramp"), ("V1", 210, 200, "ramp")])
+    keyed(self.project, name, "positionX", [(0, 0, "linear"), (199, 5, "linear")], shot=1)
+    self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "scale", Fraction(3, 2)))
+    self.assertEqual(self.pieces(name), [(0, 10, []), (10, 106, [1]), (106, 202, [1]), (202, 210, [1]), (210, 410, [2])])
 
   def testAChangedKeyframeRendersThePiecesWhoseFramesItChangesAndNoOthers(self):
     # Shot 3 lies over the second half of shots 1 and 2, so the cut is two pieces.

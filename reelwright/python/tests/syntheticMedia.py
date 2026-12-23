@@ -418,7 +418,8 @@ def layerSources():
   said: ramp.png holds its own coordinates, red 4 * x and green 4 * y, without blue, so the place a pixel was taken
   from can be read off its colour; blue.png is pure blue, so that under a layer without blue the result's blue is
   255 less the layer's alpha; white.png; window.png is the ramp with alpha 255 in its left half and 4 * y in its
-  right; narrow.png is orange, 32 by 64; alpha.mov is 192 by 108, 30 identified frames a second whose upper half
+  right; narrow.png is orange, 32 by 64; mark.png is a soft white mark on black about column 40 and row 28, whose
+  place can be measured to a fraction of a pixel; alpha.mov is 192 by 108, 30 identified frames a second whose upper half
   is opaque and whose lower half is transparent."""
   global layerFolder
   if layerFolder is None:
@@ -433,6 +434,8 @@ def layerSources():
     makeStill(os.path.join(folder, "window.png"), layerSide, layerSide,
       lambda x, y: (4 * x, 4 * y, 0, 255 if x < layerSide // 2 else 4 * y))
     makeStill(os.path.join(folder, "narrow.png"), layerSide // 2, layerSide, lambda x, y: (255, 128, 0))
+    makeStill(os.path.join(folder, "mark.png"), layerSide, layerSide,
+      lambda x, y: (round(255 * math.exp(-((x - 40) ** 2 + (y - 28) ** 2) / 18)),) * 3)
     runFFmpeg(["-i", os.path.join(folder, "ramp.png"), "-q:v", "2", os.path.join(folder, "ramp.jpg")])
     frames = b"".join(bytes(level for row in range(frameHeight) for offset in range(0, frameWidth * 3, 3)
       for level in (*picture[offset:offset + 3], 255 if row < frameHeight // 2 else 0))

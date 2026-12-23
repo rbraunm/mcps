@@ -11,7 +11,9 @@ and no others. The cut is the pieces joined without re-encoding, with the song l
 A piece is composited in planar R'G'B' at full range, 8 bits, with alpha: each layer's source is converted to that
 from the matrix and range the colour rule gives it, the layers are laid onto opaque black from the bottom, and the
 result is converted once to the render's matrix at limited range. A value that changes over a piece (an opacity
-level, a transform) is handed to ffmpeg as the numbers it has on the piece's frames, picked by each frame's time.
+level, what a transition mixes by, what crop leaves) is handed to ffmpeg as the numbers it has on the piece's
+frames, picked by each frame's time. A transform's map is the one exception: the filter that resamples by it,
+perspective, knows no time, and picks by its own count of frames, on a stream that holds exactly the piece's.
 
 Which source frame shows on each frame of each layer is checked on every render: ffmpeg reports a checksum of every
 frame a layer's chain puts out, before anything is done to its pixels, and each must be the checksum the source
@@ -55,7 +57,7 @@ from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder,
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 7
+compilerVersion = 8
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -150,38 +152,32 @@ def onTime(values, frameRate):
     for first, _, value in runsOf(values, 0)])
 
 
-def resampleFilters(layout, placements, hasAlpha, frameRate):
-  """Filters that turn a shot's scaled picture into the frame as its transform places it on each frame of a piece.
-  Per frame the numbers of Layout.sampling are picked by time, once a frame: geq works an expression out for every
-  pixel, and keeps what the expression stores from one pixel to the next, so variable 0 holds the time the stored
-  numbers are of. geq takes as long as its expressions are, so they hold no more than the piece needs: no terms of
-  a turn for a picture that is not turned on any of its frames, and neither the hold inside what crop leaves nor
-  the fall of the alpha at the picture's edge for one that covers the frame on every one of them."""
-  width, height = layout.size
-  sampled = [layout.sampling(values) for values in placements]
+def onCounter(values):
+  """An expression that is values[k] on frame k of a piece for ffmpeg's perspective filter, which counts the frames
+  it has put out in `on` and has 1 there on its first frame: the numbers a value has on the piece's frames, picked
+  by that count halfway between two frames'. The filter knows no time; it stands on a stream that holds exactly
+  the piece's frames, so its count is the frame's number in the piece, plus 1."""
+  return tableOver("on", [(literal(first + Fraction(1, 2)), literal(value)) for first, _, value in runsOf(values, 0)])
+
+
+def cornerOptions(layout, placements, plane, offset):
+  """The options with which perspective resamples a plane of a size so that pixel (X, Y) of what it puts out takes
+  the plane at the place the shot's transform maps the pixel's centre back to, on each frame of a piece; the
+  shot's picture lies in the plane at an offset. perspective takes the map as the places in the plane that go to
+  the four corners of what it puts out, counted in whole pixels with the far corners at the plane's width and
+  height, and means the four pixels around a place by weights of 256ths."""
   rowPerColumn, rowPerRow = layout.downFactors
-  if any(frame[1] != 0 for frame in sampled):
-    stored = [frame[:4] for frame in sampled]
-    column, row = "ld(1)*X+ld(2)*Y+ld(3)", f"({literal(rowPerColumn)})*ld(2)*X+({literal(rowPerRow)})*ld(1)*Y+ld(4)"
-  else:
-    stored = [(frame[0], frame[2], rowPerRow * frame[0], frame[3]) for frame in sampled]
-    column, row = "ld(1)*X+ld(2)", "ld(3)*Y+ld(4)"
-  covers = all(coversFrame(layout, values) for values in placements)
-  if not covers:
-    stored = [(*numbers, *frame[4:]) for numbers, frame in zip(stored, sampled)]
-  numbers = ";".join(f"st({place + 1},{onTime([frame[place] for frame in stored], frameRate)})"
-    for place in range(len(stored[0])))
-  kept = f"ifnot(eq(ld(0),T+1),{numbers};st(0,T+1))"
-  taken = f"{column},{row}" if covers else f"clip({column},ld(5),ld(6)),clip({row},ld(7),ld(8))"
-  colour = f"{kept};0.5+p({taken})"
-  if covers:
-    alpha = f"{kept};0.5+alpha({taken})" if hasAlpha else str(opaque)
-  else:
-    own = f"alpha({taken})" if hasAlpha else str(opaque)
-    alpha = (f"{kept};st(9,{column});st(9,clip(ld(9)-ld(5)+1,0,1)*clip(ld(6)-ld(9)+1,0,1));"
-      f"0.5+{own}*ld(9)*clip({row}-ld(7)+1,0,1)*clip(ld(8)-({row})+1,0,1)")
-  return [f"pad={max(width, layout.picture[0])}:{max(height, layout.picture[1])}:0:0:color=black@0",
-    f"geq=r='{colour}':g='{colour}':b='{colour}':a='{alpha}':interpolation=bilinear", f"crop={width}:{height}:0:0"]
+  corners = []
+  for values in placements:
+    perColumn, perRow, column, row = layout.sampling(values)[:4]
+    downColumn, downRow = rowPerColumn * perRow, rowPerRow * perColumn
+    left, top = column + offset[0], row + offset[1]
+    corners.append((left, top, left + perColumn * plane[0], top + downColumn * plane[0], left + perRow * plane[1],
+      top + downRow * plane[1], left + perColumn * plane[0] + perRow * plane[1],
+      top + downColumn * plane[0] + downRow * plane[1]))
+  named = ":".join(f"{name}='{onCounter([frame[place] for frame in corners])}'"
+    for place, name in enumerate(("x0", "y0", "x1", "y1", "x2", "y2", "x3", "y3")))
+  return f"{named}:interpolation=linear:sense=source:eval={'init' if len(set(corners)) == 1 else 'frame'}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -734,22 +730,31 @@ class CutRenderer:
     """The chain that turns a shot's source into the pictures it shows on the timeline's frames first to end - 1,
     scaled to a size in planar R'G'B' with alpha. Its input and what proves its frames are added to the graph, and
     the chain is to be added to it next."""
+    chain, held = self.sourceParts(graph, entry, first, end, scaled, readWhole)
+    return ",".join([chain, *held])
+
+  def sourceParts(self, graph, entry, first, end, scaled, readWhole):
+    """sourceChain in two parts: (the chain up to the scaled picture, the filters that then put it on the piece's
+    frames). A clip's pictures are on the piece's frames before they are scaled, so nothing is left to do; a
+    still's one picture is scaled once and then held, and what is done to it in between is done once."""
     rate, facts = self.timeline.frameRate, self.layers.shown(entry)
     if facts.inner is not None:
-      return self.nestedChain(graph, entry, first, end, scaled, readWhole)
+      return self.nestedChain(graph, entry, first, end, scaled, readWhole), []
     source, path, frameTimes = self.checkedSource(entry, readWhole)
     video = source.measured.video
     scaling = [sourceColour.stated(sourceColour.colourOf(self.tools, video)),
       f"scale={scaled[0]}:{scaled[1]}:out_range=pc:{conversion}", "format=gbrap", "setsar=1"]
     if facts.isStill:
       # A still's one frame is proven and scaled once and then held; a clip's frames are each proven where they show.
-      decoded, proofs = [0], [Proof(entry, frameTimes, [0], first, "shown")]
-      filters = ["showinfo", *scaling, *slotFilters(Ticks.of(frameTimes, rate), [0], rate)]
+      decoded, proofs, held = [0], [Proof(entry, frameTimes, [0], first, "shown")], slotFilters(Ticks.of(frameTimes, rate),
+        [0], rate)
+      filters = ["showinfo", *scaling]
     elif entry.inBetweens == "none":
       decoded = [frameTimes.indexAt(time) for time in self.layers.times(entry, first, end)]
-      proofs = [Proof(entry, frameTimes, decoded, first, "shown")]
+      proofs, held = [Proof(entry, frameTimes, decoded, first, "shown")], []
       filters = [*slotFilters(Ticks.of(frameTimes, rate), decoded, rate), "showinfo", *scaling]
     else:
+      held = []
       generating, decoded, wanted = self.generatedFilters(entry, frameTimes, first, end)
       proofs = [Proof(entry, frameTimes, decoded, first, "handed"), Proof(entry, frameTimes, wanted, first, "shown")]
       filters = [*generating, "showinfo", *scaling]
@@ -759,7 +764,7 @@ class CutRenderer:
     seek = frameTimes.seekPoint(min(decoded))
     place = graph.input([*([] if seek is None else ["-ss", f"{float(seek):.6f}"]), "-i", path])
     graph.proofs += proofs
-    return f"[{place}:{video.stream}]" + ",".join(filters)
+    return f"[{place}:{video.stream}]" + ",".join(filters), held
 
   def layer(self, graph, entry, first, end, size, readWhole):
     """Adds the chains of a layer as it lies in the frame on each of the timeline's frames first to end - 1, with
@@ -771,17 +776,64 @@ class CutRenderer:
   def placed(self, graph, entry, first, end, size, readWhole):
     """Adds the chain of a shot's picture as its transform places it in the frame on each of the timeline's frames
     first to end - 1, with its own alpha and before its opacity, and returns its label."""
-    facts, layout = self.layers.shown(entry), self.layers.layout(entry, size)
-    if self.layers.isTransformed(entry):
-      scaled = layout.picture
-      placing = resampleFilters(layout, self.layers.placements(entry, first, end), facts.hasAlpha, self.timeline.frameRate)
-    else:
+    layout, label = self.layers.layout(entry, size), graph.label("layer")
+    if not self.layers.isTransformed(entry):
       width, height, left, top = layout.placed
-      scaled, placing = (width, height), [f"pad={size[0]}:{size[1]}:{left}:{top}:color=black@0"]
-    chain = self.sourceChain(graph, entry, first, end, scaled, readWhole)
-    label = graph.label("layer")
-    graph.chains.append(",".join([chain, *placing]) + f"[{label}]")
+      chain = self.sourceChain(graph, entry, first, end, (width, height), readWhole)
+      graph.chains.append(f"{chain},pad={size[0]}:{size[1]}:{left}:{top}:color=black@0[{label}]")
+      return label
+    chain, held = self.sourceParts(graph, entry, first, end, layout.picture, readWhole)
+    graph.chains.append(f"{chain}[{label}picture]")
+    resampled = self.resampled(graph, f"{label}picture", held, layout, self.layers.placements(entry, first, end))
+    graph.chains.append(f"{resampled}[{label}]")
     return label
+
+  def cropMask(self, graph, layout, kept, across):
+    """Adds the chain of a grey plane of the size of a shot's scaled picture that holds, on each frame, how much of
+    each pixel crop leaves, across or down: 255 for a pixel whose centre lies inside what crop leaves, falling to
+    0 over one pixel beyond it, rounded. kept is (first, last) of what crop leaves on each frame, in pixels of the
+    picture. Returns its label."""
+    (width, height), rate, label = layout.picture, self.timeline.frameRate, graph.label("crop")
+    along, plane = ("X", f"{width}x2") if across else ("Y", f"2x{height}")
+    numbers = ";".join(f"st({place + 1},{onTime([frame[place] for frame in kept], rate)})" for place in (0, 1))
+    graph.chains.append(f"color=c=black:s={plane}:r={rate},format=gray,geq=lum='ifnot(eq(ld(0),T+1),{numbers};st(0,T+1));"
+      f"floor(255*clip({along}-ld(1)+1,0,1)*clip(ld(2)-{along}+1,0,1)+0.5)',scale={width}:{height}:flags=neighbor[{label}]")
+    return label
+
+  def resampled(self, graph, picture, held, layout, placements):
+    """Adds the chains that turn a shot's scaled picture into the frame as its transform places it on each frame
+    of a piece, and returns the last of them, to be given its label. held are the filters that put a still's one
+    picture on the piece's frames. The picture is set into a plane at least as large as the frame, with a border
+    around it where the frame may take from beyond it: the border's alpha is 0 and its colour the picture's edge
+    going on, so that the mean of four pixels across the edge lets the alpha fall to 0 over one pixel and keeps
+    the colour. What crop takes off is taken off the picture's alpha, frame by frame. perspective then resamples
+    the plane by the frame's map, and the frame is cut out of what it puts out."""
+    (width, height), (wide, high) = layout.size, layout.picture
+    sampled = [layout.sampling(values) for values in placements]
+    holding = "".join(f"{step}," for step in held)
+    if all(coversFrame(layout, values) for values in placements):
+      plane = (max(wide, width), max(height, high))
+      padded = "" if plane == (wide, high) else f"pad={plane[0]}:{plane[1]}:0:0:color=black@0,"
+      return (f"[{picture}]{holding}{padded}perspective={cornerOptions(layout, placements, plane, (0, 0))},"
+        f"crop={width}:{height}:0:0")
+    plane = (max(wide + 2, width), max(high + 2, height))
+    left, top = (plane[0] - wide) // 2, (plane[1] - high) // 2
+    around = f"pad={plane[0]}:{plane[1]}:{left}:{top}"
+    cropped = any(any(values[6:]) for values in placements)
+    # A still's border is made once, before the still is held on the piece's frames; what crop takes off changes
+    # from frame to frame, and so does a clip.
+    graph.chains.append(f"[{picture}]{holding if cropped else ''}split[{picture}colour][{picture}own]")
+    alpha = f"[{picture}own]alphaextract"
+    if cropped:
+      masks = [self.cropMask(graph, layout, [frame[4 + 2 * place:6 + 2 * place] for frame in sampled], place == 0)
+        for place in (0, 1)]
+      graph.chains += [f"{alpha}[{picture}whole]", f"[{picture}whole][{masks[0]}]blend=all_mode=multiply[{picture}part]"]
+      alpha = f"[{picture}part][{masks[1]}]blend=all_mode=multiply"
+    graph.chains += [f"{alpha},{around}:color=black[{picture}around]",
+      f"[{picture}colour]{around}:color=black@0,fillborders=left={left}:right={plane[0] - wide - left}:top={top}:"
+      f"bottom={plane[1] - high - top}:mode=smear[{picture}smeared]"]
+    return (f"[{picture}smeared][{picture}around]alphamerge,{'' if cropped else holding}"
+      f"perspective={cornerOptions(layout, placements, plane, (left, top))},crop={width}:{height}:0:0")
 
   def levelPlane(self, graph, levels, size):
     """Adds the chain of a grey plane of the frame's size that holds, on each frame, that frame's level of the
