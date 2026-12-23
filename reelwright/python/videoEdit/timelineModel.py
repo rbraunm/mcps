@@ -91,7 +91,7 @@ curvePoints = (2, 64)
 trackValues = ("opacity", *colourValues, "gain")
 # A gain in decibels: 96 down is under the last bit of 16-bit sound, 24 up is sixteen times the level.
 gainRange = (-96, 24)
-soundKinds = ("picture", "sound")
+trackKinds = ("picture", "sound")
 maskShapes = ("rectangle", "ellipse", "outline", "matte")
 # How a mask changes what the masks before it left of the picture; the levels are 0 to 255, m the mask's own and M
 # what was left: add max(M, m), subtract min(M, 255 - m), intersect min(M, m).

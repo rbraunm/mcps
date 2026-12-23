@@ -1139,7 +1139,8 @@ kept in the cache under a hash of everything that decides its samples.
   generated in-betweens**: at another speed sound changes its pitch or has to be stretched, and nothing here does
   either; place the clip's sound as a shot of its own on a sound track instead. `freezeFrame` leaves the held
   frames silent, the sound stopping before them and going on after. A title, an adjustment and a shot that shows a
-  timeline have no sound. A patch (`patchShot`) is picture only.
+  timeline have no sound. A patch (`patchShot`) is picture only. A shot's sound plays whether or not its picture
+  reaches the screen: a layer above that hides the picture does not silence it.
 - **The mix's clock.** The mix runs at the song's sample rate (48000 Hz in a project without a song), in two
   channels, and counts its samples from the song's first: **frame f starts on sample floor((f - songStart) * rate /
   frameRate)**, a whole sample, rounded down. A stretch of the cut is the samples from its first frame's to its
@@ -1796,7 +1797,7 @@ what the compiler leans on in ffmpeg and the layer tools through the server, `te
 `testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
 palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
 the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the
-server's tools through the protocol some nine thousand times, each time with one argument replaced by a number far
+server's tools through the protocol some eleven thousand times, each time with one argument replaced by a number far
 too large or too small, a text that is no time, no name or four hundred digits long, a list of the wrong length or
 the wrong things, a value of another kind, or nothing, and holds that every refusal says why; what a tool accepts
 of such values and writes into a timeline is then checked and rendered. A tool the server gains fails that test

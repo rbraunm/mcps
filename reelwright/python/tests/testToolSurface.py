@@ -328,16 +328,21 @@ class ToolSurfaceTests(ServerTestCase):
     self.assertEqual((failedAsGiven, unexplained, unanswered), ([], [], []))
     # How many calls were made with one argument wrong, and which of them wrote a value no cut needs into a
     # timeline, which was then checked and rendered: a time of one part in ten to the 401, which is carried exactly
-    # wherever a time of its size belongs (a mask's feather and rotation and a colour's four numbers among them); a
-    # note of any length; and a shift from a frame beyond every shot, which moves nothing.
+    # wherever a time of its size belongs (a mask's feather and rotation, a colour's four numbers, a title's numbers
+    # that may be 0, a gain and the decibels the song ducks by among them); a note and a title's text of any length
+    # up to the title's 2000 characters; and a shift from a frame beyond every shot, which moves nothing.
     smallest = shortened("0." + "0" * 400 + "1")
-    self.assertEqual((tried, sorted(written)), (8776, sorted([*[("addTake", "sourceIn", smallest)] * 2,
+    self.assertEqual((tried, sorted(written)), (11039, sorted([*[("addTake", "sourceIn", smallest)] * 2,
       *[("markTake", "note", shortened(text)) for text in wrongTexts if isExtreme(text)],
       ("moveShot", "atSongTime", smallest), *[("patchShot", name, smallest) for name in ("feather", "rotation")] * 2,
-      *[("placeShot", "sourceIn", smallest)] * 2,
+      *[("placeShot", "sourceIn", smallest)] * 3,
       ("placeShot", "sourceOut", smallest), ("placeShot", "speed", smallest),
       *[("setColour", name, smallest) for name in ("contrast", "exposure", "saturation", "warmth")] * 3,
-      *[("setKeyframe", "level", smallest)] * 4, *[("setMask", "feather", smallest)] * 2, ("setMask", "rotation", smallest),
+      *[("setKeyframe", "level", smallest)] * 6, *[("setMask", "feather", smallest)] * 2, ("setMask", "rotation", smallest),
+      ("setMix", "duckBy", smallest), ("setMix", "songGain", smallest), *[("setSound", "gain", smallest)] * 2,
+      ("setTitle", "atSongTime", smallest), *[("setTitle", name, smallest) for name in ("boxOpacity", "boxPadding",
+        "outline", "shadowBlur", "shadowOpacity", "shadowX", "shadowY", "x", "y")] * 3,
+      *[("setTitle", "text", shortened(text)) for text in wrongTexts if isExtreme(text)] * 3,
       ("setShotSpeed", "sourceOut", smallest), ("setShotSpeed", "speed", smallest),
       ("setTransition", "softness", smallest),
       *[("shiftShotsAfter", "frame", shortened(number)) for number in wrongIntegers if isExtreme(number)],

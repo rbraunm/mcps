@@ -127,10 +127,10 @@ class DrawingTests(TitleTestCase):
 
   def testLettersBeyondASCIIAreDrawnAndALetterTheFontLacksIsRefused(self):
     name = self.timeline()
-    self.place(name, "café Ñ’Жx", x=Fraction(10), y=Fraction(6), size=Fraction(20), boxPadding=Fraction(0))
+    self.place(name, "caf\u00e9 \u00d1\u2019\u0416x", x=Fraction(10), y=Fraction(6), size=Fraction(20), boxPadding=Fraction(0))
     self.assertEqual(boxOf(composite(self.context(), name)[0])[::2], (10, 10 + 9 * 11))
-    self.assertEqual(self.refusal(lambda: self.place(name, "a漢b", start=10)), "the font Consolas Regular "
-      "(consola.ttf) has no glyph for '漢' (U+6F22); it would draw an empty box there, so the title is refused: "
+    self.assertEqual(self.refusal(lambda: self.place(name, "a\u6f22b", start=10)), "the font Consolas Regular "
+      "(consola.ttf) has no glyph for '\u6f22' (U+6F22); it would draw an empty box there, so the title is refused: "
       "choose a font that holds them")
 
   def testAFamilyThisMachineLacksIsRefusedWithTheFamiliesItHas(self):
@@ -176,6 +176,14 @@ class LayerTests(TitleTestCase):
     # Two characters at the sizes 20, 30 and 40: twice 1126/2048 of the size, to the nearest pixel.
     self.assertEqual([boxOf(shown)[2] - 10 for shown in levels], [22, 33, 44])
 
+  def testATitleScaledUpByItsShotIsDrawnFromLettersOfThatSize(self):
+    # At twice the size the title is drawn on a picture twice the frame's, at the font size 40: one character is
+    # 22 by 47 there, at 180, 88, which the shot's scale about the frame's middle puts at 84, 34 of the frame.
+    name = self.timeline()
+    self.place(name, "M", x=Fraction(90), y=Fraction(44), size=Fraction(20), boxPadding=Fraction(0), boxColour="#FFFFFF")
+    self.context().editTimeline(name, lambda cut: edits.clearKeyframes(cut, 1, None, "scale", Fraction(2)))
+    self.assertEqual(boxOf(composite(self.context(), name)[0]), (84, 34, 106, 81))
+
   def testOneTitleGivesWayToTheNextByATransition(self):
     name = self.timeline()
     self.place(name, "M", length=4, x=Fraction(10), y=Fraction(6), boxColour="#FFFFFF", boxPadding=Fraction(0))
@@ -220,7 +228,7 @@ class TitleToolTests(ServerTestCase):
       await call("addTrack", name="words")
       await call("setSongLyrics", lyrics=[{"start": "0.1", "end": "0.2", "text": "before the cut"},
         {"start": "1", "end": "2.5", "text": "It's the first line,"}, {"start": "2.5", "end": "2.75", "text": "short"},
-        {"start": "4", "end": "6", "text": "café: \"two\"\nlines"}])
+        {"start": "4", "end": "6", "text": "caf\u00e9: \"two\"\nlines"}])
       own = await call("setTitle", track="words", start=150, length=10, text="A TITLE", font="Consolas", size="20",
         fadeIn=2, fadeOut=2)
       first = await call("placeLyrics", track="words", style={"font": "Consolas", "size": "8"}, hold=6)
@@ -241,7 +249,7 @@ class TitleToolTests(ServerTestCase):
     titles = {found["shot"]: found["title"] for found in listed["shots"]}
     self.assertEqual((sorted(titles), titles[1]["text"], "lyricLine" in titles[1], titles[7]["text"], titles[7]["lyricLine"],
       titles[7]["font"], titles[7]["size"], titles[7]["y"], titles[7]["verticalAlign"]), ([1, 5, 6, 7], "A TITLE", False,
-      "café: \"two\"\nlines", 4, {"family": "Arial", "bold": True, "italic": False}, "6", "97.2", "bottom"))
+      "caf\u00e9: \"two\"\nlines", 4, {"family": "Arial", "bold": True, "italic": False}, "6", "97.2", "bottom"))
     self.assertEqual(([tile["where"] for tile in strip["tiles"]], [found["frame"] for found in strip["title"]],
       os.path.isfile(strip["file"])), (["before", "inside", "inside", "inside", "after"], [10, 27, 45], True))
     self.assertEqual((wrong, unknown[:80], unknown[-16:]), ("Error executing tool placeLyrics: value: Value error, a "

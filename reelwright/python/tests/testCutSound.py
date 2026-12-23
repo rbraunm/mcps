@@ -201,6 +201,21 @@ class LevelTests(SoundTestCase):
     share = numpy.arange(6400) / 6400
     self.assertLevels(whole.total[12800:19200, 0], 0.5 * numpy.sqrt(1 - share) + 0.25 * numpy.sqrt(share))
 
+  def testTheSoundsKeyChangesWithWhatIsHeardAndNotWithThePicture(self):
+    self.timeline()
+    self.place("V1", 0, 20, "sung", "1/3")
+    self.place("A1", 0, 10, "half")
+    key = lambda: CutRenderer(self.context(), loadTimeline(self.project, self.name)).soundKey(0, 20)
+    first = key()
+    self.edit(lambda cut: edits.slipShot(cut, 1, None, Fraction(1, 30)))
+    slipped = key()
+    self.edit(lambda cut: edits.setSound(cut, 2, None, None, Fraction(-1), None, None))
+    quieter = key()
+    self.edit(lambda cut: edits.setSound(cut, 1, None, True, None, None, None))
+    withOwn = key()
+    self.edit(lambda cut: edits.slipShot(cut, 1, None, Fraction(1, 30)))
+    self.assertEqual((first == slipped, slipped == quieter, quieter == withOwn, withOwn == key()), (True, False, False, False))
+
   def testAPictureShotsOwnSoundIsOffUntilTurnedOnAndThenFollowsItsPicture(self):
     self.timeline()
     self.place("V1", 5, 20, "sung", "1/3")

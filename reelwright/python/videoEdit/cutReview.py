@@ -672,7 +672,7 @@ mixColours = {"wave": (64, 192, 255), "over": (255, 48, 48), "level": (255, 220,
   "end": (120, 120, 120), "lane": (28, 28, 28)}
 
 
-def mixRow(width, samples, start, rate, levels, marks, levelTop):
+def mixRow(width, samples, levels, marks, levelTop):
   """One row of the mix's picture as levels [height, width, 3]: the peak of the samples under each column as a bar
   about the row's middle, red where it lies beyond full scale, and nothing where every sample is zero; the level line, the factor each sample was multiplied
   by, with levelTop at the row's top and 0 at its bottom; and a line down the row where each shot starts and where
@@ -743,8 +743,7 @@ def mixPicture(context, name, first, end, width):
       if kind == "song":
         levels = [(0, mixed.songLevel)]
       bands += [numpy.full((mixLabelHeight, width, 3), mixColours["lane"], dtype=numpy.uint8), mixRow(width, samples,
-        mixed.start, mixed.rate, levels, [(voice.first - mixed.start, voice.end - mixed.start) for voice in voices],
-        levelTop)]
+        levels, [(voice.first - mixed.start, voice.end - mixed.start) for voice in voices], levelTop)]
       peak = cutSound.decibels(float(numpy.abs(samples).max(initial=0)))
       loud = "silent" if peak is None else f"peak {peak:+.1f} dBFS"
       if kind == "mix":

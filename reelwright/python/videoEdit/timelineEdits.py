@@ -18,7 +18,7 @@ from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineModel import (Curves, Ducking, Entry, Loudness, Mask, MaskPoint, Sound, Take, Title, TitleFont,
   Track, Transition, colourValues, curveNames, identityTransform, maskShapes, neutralColour, plainSound, shotValues,
-  soundKinds, straightCurve, titleColours, titleValues, transitionReach, wipeKinds)
+  trackKinds, straightCurve, titleColours, titleValues, transitionReach, wipeKinds)
 
 rippleScopes = ("track", "all")
 
@@ -113,8 +113,8 @@ def newTrack(name):
 def addTrack(timeline, name, kind="picture"):
   """Adds an empty track: a picture track above the other picture tracks, or a sound track after the other sound
   tracks."""
-  if kind not in soundKinds:
-    raise ProjectError(f"a track's kind is one of {list(soundKinds)}, got {kind!r}")
+  if kind not in trackKinds:
+    raise ProjectError(f"a track's kind is one of {list(trackKinds)}, got {kind!r}")
   (timeline.soundTracks if kind == "sound" else timeline.tracks).append(newTrack(name))
   return timeline
 
