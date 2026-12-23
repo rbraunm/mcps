@@ -63,7 +63,7 @@ def setUpModule():
   song = numpy.array(soundOf(clicks), dtype=numpy.float64) / 32768 * 0.6 + numpy.array(noise(7, 12 * sampleRate)) * 0.03
   os.remove(clicks)
   songMap.setSong(tools, roots, project, writeWave(os.path.join(project, "song.wav"), sampleRate, song.tolist()), False)
-  songMap.mapSong(tools, roots, project, 4, Fraction(120))
+  songMap.mapSong(tools, roots, project, 4, Fraction(120), "", False)
   makeSoundVideo(os.path.join(media, "sung.mkv"), 26, 60, "30", song[3 * sampleRate:5 * sampleRate].tolist())
   for name, folder, fileName in (("plain", standardSources(), "plain.mp4"), ("ramp", layerSources(), "ramp.png"),
       ("across", layerSources(), "across.png"), ("sung", media, "sung.mkv")):
@@ -126,9 +126,10 @@ def calls(project, spare):
     "compareSourceFrames": [{"sources": ["plain", "sung"], "frame": 3, "columns": 2, "tileWidth": 96},
       {"sources": ["plain", "sung"], "time": "0.5", "tileWidth": 96}],
     "setSong": [{"file": os.path.join(project, "song.wav"), "replace": False, "audioStream": 0}],
-    "mapSong": [{"beatsPerBar": 4, "tempo": "120"}],
-    "trackSongRange": [{"start": "2", "beatsPerBar": 4, "tempo": "120", "end": "8"}],
-    "setSongBars": [{"bars": [{"start": "0.5", "beatsPerBar": 4}]}],
+    "mapSong": [{"beatsPerBar": 4, "tempo": "120", "note": "counted by ear", "confirmed": True}],
+    "trackSongRange": [{"start": "2", "beatsPerBar": 4, "tempo": "120", "end": "8", "note": "counted again",
+      "confirmed": False}],
+    "setSongBars": [{"bars": [{"start": "0.5", "beatsPerBar": 4}], "note": "bars by ear", "confirmed": True}],
     "setSongSections": [{"sections": [{"name": "intro", "start": "0", "end": "4"}]}],
     "setSongLyrics": [{"lyrics": [{"start": "1", "end": "2", "text": "a line"}]}],
     "songStrip": [{"start": "0", "end": "6", "width": 400, "rows": 2}],

@@ -201,9 +201,10 @@ class ServerProcessTests(ServerTestCase):
         unmapped = await session.call_tool("setSongBars", {"projectFolder": project, "bars": [
           {"start": "1", "beatsPerBar": 3}]})
         bare = await session.call_tool("songStrip", {"projectFolder": project, "end": "10", "width": 1000})
-        mapped = await session.call_tool("mapSong", {"projectFolder": project, "beatsPerBar": 4})
+        mapped = await session.call_tool("mapSong", {"projectFolder": project, "beatsPerBar": 4,
+          "note": "counted by the editor"})
         bars = await session.call_tool("setSongBars", {"projectFolder": project, "bars": [
-          {"start": "1", "beatsPerBar": 3}, {"start": "7", "beatsPerBar": 4}]})
+          {"start": "1", "beatsPerBar": 3}, {"start": "7", "beatsPerBar": 4}], "confirmed": True})
         offBeat = await session.call_tool("setSongBars", {"projectFolder": project, "bars": [
           {"start": "1.2", "beatsPerBar": 3}]})
         await session.call_tool("setSongSections", {"projectFolder": project, "sections": [
@@ -218,26 +219,28 @@ class ServerProcessTests(ServerTestCase):
       self.assertEqual(json.loads(named.content[0].text), {"file": {"root": "project", "path": "song.wav"},
         "duration": "20", "audioStream": 0, "beatMap": None, "sectionCount": 0, "lyricLineCount": 0})
       withoutBeats = json.loads(bare.content[0].text)
-      self.assertEqual((withoutBeats["hasBeatMap"], withoutBeats["rows"][0]["markers"]), (False, []))
+      self.assertEqual((withoutBeats["beatMap"], withoutBeats["rows"][0]["markers"]), (None, []))
       summary = json.loads(mapped.content[0].text)
       self.assertEqual((summary["file"], summary["beatMap"], summary["tempoCandidates"][0]["beatsPerMinute"]),
-        ({"root": "project", "path": "song.wav"}, {"tempos": [{"start": "0", "beatsPerMinute": "120"}], "beatCount": 39,
-        "firstBeat": "0.5", "lastBeat": "19.5", "bars": [{"start": "1.5", "beatsPerBar": 4}], "barCount": 10,
-        "firstDownbeat": "1.5"}, 120.0))
+        ({"root": "project", "path": "song.wav"}, {"tempos": [{"start": "0", "beatsPerMinute": "120"}],
+        "bars": [{"start": "1.5", "beatsPerBar": 4}], "note": "counted by the editor", "confirmed": False,
+        "beatCount": 39, "firstBeat": "0.5", "lastBeat": "19.5", "barCount": 10, "firstDownbeat": "1.5"}, 120.0))
       changed = json.loads(bars.content[0].text)["beatMap"]
       self.assertEqual((changed["bars"], changed["barCount"]), ([{"start": "1", "beatsPerBar": 3},
         {"start": "7", "beatsPerBar": 4}], 11))
       self.assertEqual((offBeat.is_error, offBeat.content[0].text), (True, "Error executing tool setSongBars: value: "
         "Value error, a bar stretch starts on a beat; there is no beat at 1.2"))
       drawn = json.loads(strip.content[0].text)
-      self.assertTrue(drawn["hasBeatMap"])
+      self.assertEqual(drawn["beatMap"], {"tempos": [{"start": "0", "beatsPerMinute": "120"}], "bars": [
+        {"start": "1", "beatsPerBar": 3}, {"start": "7", "beatsPerBar": 4}], "note": "counted by the editor",
+        "confirmed": True})
       self.assertEqual([marker for marker in drawn["rows"][0]["markers"] if marker["kind"] != "beat"], [
         {"kind": "bar", "time": "1", "x": 100}, {"kind": "bar", "time": "2.5", "x": 250},
         {"kind": "bar", "time": "4", "x": 400}, {"kind": "bar", "time": "5.5", "x": 550},
         {"kind": "bar", "time": "7", "x": 700}, {"kind": "bar", "time": "9", "x": 900},
         {"kind": "section", "time": "0", "x": 0}])
       picture = readPicture(drawn["file"])
-      self.assertEqual((picture[0], picture[1]), (1000, drawn["rowHeight"]))
+      self.assertEqual((picture[0], picture[1]), (1000, drawn["rowHeight"] + 20))
       # The labels are compared with the same texts drawn here from their literals: the section's name at its
       # line, and the time labels the strip's own step of one second gives.
       font = tools.labelFont.replace("\\", "/").replace(":", "\\:")
@@ -293,7 +296,7 @@ class ServerProcessTests(ServerTestCase):
       self.assertEqual((json.loads(created.content[0].text), listed.structured_content),
         ({"projectFolder": folder, "marker": "reelwright.json"}, {"result": []}))
       with open(os.path.join(folder, "reelwright.json"), encoding="utf-8") as marker:
-        self.assertEqual(json.load(marker), {"format": 2})
+        self.assertEqual(json.load(marker), {"format": 3})
       self.assertEqual((again.is_error, again.content[0].text), (True, "Error executing tool createProject: "
         f"{folder} is already a reelwright project"))
 

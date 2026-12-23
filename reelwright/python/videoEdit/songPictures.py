@@ -1,6 +1,6 @@
 """The song as a picture for review: its waveform over a stretch of time with the song map drawn on it. Each row
 has a lane of section names over time labels, the waveform, and a lane of beat and bar ticks; section boundaries
-cross all three. The sound drawn in each row is checked to be the samples of the stretch asked for."""
+cross all three. Under the last row of a song with a beat map a line says whose beats the ticks are. The sound drawn in each row is checked to be the samples of the stretch asked for."""
 import os
 import re
 import tempfile
@@ -14,12 +14,14 @@ from videoEdit.songMap import verifiedSong
 labelLaneHeight = 36
 waveformHeight = 96
 markerLaneHeight = 20
+standingLaneHeight = 20
 beatTickHeight = 8
 labelFontSize = 14
 waveformColour = "0x40c0ff"
 beatColour = "0x808080"
 barColour = "0xffffff"
 sectionColour = "0xffd000"
+standingColour = "0xc0c0c0"
 labelSpacing = 90
 tickSteps = [Fraction(1, 2), Fraction(1), Fraction(2), Fraction(5), Fraction(10), Fraction(15), Fraction(30),
   Fraction(60)]
@@ -48,6 +50,15 @@ def rowMarkers(song, rowStart, rowEnd, width):
     markers += [("bar" if beat in downbeats else "beat", beat) for beat in song.beatMap.beats if inside(beat)]
   markers += [("section", section.start) for section in song.sections if inside(section.start)]
   return [(kind, time, columnOf(time, rowStart, rowEnd, width)) for kind, time in markers]
+
+
+def standingLine(beatMap, time):
+  """Whose beats a strip's ticks are, written under its rows: the tempo and bar length at its start, the map's
+  note and whether it is confirmed."""
+  bars = [stretch.beatsPerBar for stretch in beatMap.bars if stretch.start <= time] or [
+    stretch.beatsPerBar for stretch in beatMap.bars[:1]]
+  return (f"{formatTime(beatMap.tempoAt(time))} beats a minute, " + (f"bars of {bars[-1]}" if bars else "no bars")
+    + (f": {beatMap.note}" if beatMap.note else "") + ("; confirmed" if beatMap.confirmed else "; not confirmed"))
 
 
 def rowChain(tools, song, number, rowStart, rowEnd, width, sampleRate, textFolder):
@@ -118,8 +129,15 @@ def songStrip(tools, roots, projectFolder, start, end, width, rows):
     # Samples are numbered from the first one decoded, which is the song's time 0 whatever its start in the file.
     split = f"[0:{song.measured.audio.stream}]asetpts=N/SR/TB," + (f"asplit={rows}" if rows > 1 else "anull") + "".join(
       f"[row{number}in]" for number in range(rows))
-    stack = "".join(f"[row{number}]" for number in range(rows)) + (
-      f"vstack=inputs={rows}[picture]" if rows > 1 else "null[picture]")
+    stack = "".join(f"[row{number}]" for number in range(rows)) + (f"vstack=inputs={rows}" if rows > 1 else "null")
+    if song.beatMap is not None:
+      textFile = os.path.join(textFolder, "standing.txt")
+      with open(textFile, "w", encoding="utf-8") as text:
+        text.write(standingLine(song.beatMap, stripStart))
+      stack += (f",pad=iw:ih+{standingLaneHeight}:0:0:black,drawtext=fontfile='{tools.labelFont.replace(chr(92), '/').replace(':', chr(92) + ':')}'"
+        f":textfile='{textFile.replace(chr(92), '/').replace(':', chr(92) + ':')}':expansion=none:x=4"
+        f":y=h-{standingLaneHeight - 3}:fontsize={labelFontSize}:fontcolor={standingColour}")
+    stack += "[picture]"
     # A strip with many beats has a graph longer than the 32,767 characters Windows allows a command line, so
     # ffmpeg reads it from a file.
     graph = os.path.join(textFolder, "graph.txt")
@@ -130,7 +148,8 @@ def songStrip(tools, roots, projectFolder, start, end, width, rows):
         partial])
       checkShownSamples(report, sampleRanges)
   rowHeight = labelLaneHeight + waveformHeight + markerLaneHeight
-  return {"file": picture, "hasBeatMap": song.beatMap is not None, "width": width, "height": rows * rowHeight,
+  return {"file": picture, "beatMap": None if song.beatMap is None else song.beatMap.standing, "width": width,
+    "height": rows * rowHeight + (0 if song.beatMap is None else standingLaneHeight),
     "rowHeight": rowHeight,
     "lanes": {"labels": [0, labelLaneHeight], "waveform": [labelLaneHeight, labelLaneHeight + waveformHeight],
       "ticks": [labelLaneHeight + waveformHeight, rowHeight]}, "rows": described}

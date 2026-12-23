@@ -41,9 +41,9 @@ project's own folder, never a pile of trimmed clips:
 | `sourceFrameStrip` | A frame with the frames before and after it, in one labelled row |
 | `compareSourceFrames` | The same moment of several clips side by side, each labelled with its name, for comparing takes |
 | `setSong` | Makes a file the project's song: all that the sound of a cut needs |
-| `mapSong` | Tracks the song's beats into its beat map: the beats, the tempo they were tracked at, and where bars run, with the evidence for both |
+| `mapSong` | Tracks the song's beats into its beat map: the beats, the tempo they were tracked at, and where bars run, with the evidence for both, and with a note of whose count the tempo is and whether it is confirmed |
 | `trackSongRange` | Tracks one stretch of the beat map again at its own tempo and bar length |
-| `setSongBars` | Records where bars of which length run, as a listener judged it |
+| `setSongBars` | Records a listener's judgement of the beat map: where bars of which length run, whose count the tempo and bars are, and whether the song's owner confirmed them |
 | `setSongSections` | Records the song's named sections |
 | `setSongLyrics` | Records the song's lyric lines with their times |
 | `songStrip` | The song's waveform over a stretch of time, with beats, bars, sections and time labels |
@@ -112,9 +112,9 @@ project's own folder, never a pile of trimmed clips:
 
 | Path | Holds |
 |---|---|
-| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 2}` |
+| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 3}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
-| `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats` and `bars`, or null while the beats are not mapped), `sections` and `lyrics` |
+| `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats`, `bars`, `note` and `confirmed`, or null while the beats are not mapped), `sections` and `lyrics` |
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks, what its mix does and its outputs |
 | `review/` | Pictures made for review |
 | `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch; the same of each of its outputs under `outputs/<output>/` |
@@ -143,7 +143,7 @@ would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### The format of a project's files
 
-**A project has one format number**, in its marker: `{"format": 2}`. It speaks for every file of the project. A
+**A project has one format number**, in its marker: `{"format": 3}`. It speaks for every file of the project. A
 project's files are read together (a render reads the timeline, the sources it names and the song) and by one
 version of this code, so they change shape together; one number is checked at the door of every tool, and git
 shows the marker change in the same commit as the files it speaks for. A number in each file would allow a
@@ -431,7 +431,7 @@ set, and then starts without the beat map, sections and lyrics, which were of th
 ### The beat map
 
 The beat map is a layer on top of the song, and nothing needs it but what reads beats: `checkTimeline` measures
-each cut against the nearest beat and bar when the song has one and says `hasBeatMap: false` when it has not,
+each cut against the nearest beat and bar when the song has one and says `beatMap: null` when it has not,
 `songStrip` draws its ticks or none, and `trackSongRange` and `setSongBars` refuse a song without one, naming
 `mapSong`.
 
@@ -455,6 +455,15 @@ Tempo and bar length may change along a song, so both are lists of stretches:
 
 A song with one tempo and one bar length has one entry in each. Sections and lyric lines are entered, not detected,
 and need no beats.
+
+**Whose beats they are is part of the map.** `note` says whose count the tempo and bars are or how they were
+settled, and `confirmed` whether the one whose song it is has confirmed them; `mapSong` writes both (no note and
+not confirmed unless told: a tracker's reading is nobody's judgement), `trackSongRange` and `setSongBars` change
+them when given them, and `setSongBars` with `confirmed` alone records a confirmation without tracking again.
+Every reader of beats tells them with the beats: each song tool's result, `checkTimeline` in `beatMap` beside
+its cuts (tempos, bars, note, confirmed), and `songStrip` in its result and as a line under its last
+row, such as "120 beats a minute, bars of 4: counted by the editor; not confirmed". A cut's distance from a beat
+is a fact about that reading of the song; no tool moves a cut to a beat.
 
 A tracker given a stretch alone loses or misplaces the beat next to its ends: it has no run-in there. So a stretch
 is tracked inside a window three seconds wider at each end, holding the song's own sound there and silence beyond
@@ -1615,8 +1624,10 @@ there, and the cuts, gaps and flagged frames inside it.
 | `shotLengths` | The shortest and the longest length with their shots, and the median |
 | `conform` | Per used source, how it differs from the timeline: frame rate, a varying rate, picture size, shape, pixel shape, and whether it is mirrored or turned, which the render makes up for; and primaries or a transfer curve tagged otherwise than the render states, which nothing converts |
 
-`hasSong` and `hasBeatMap` say what the cuts could be measured against: a cut has its `songTime` when the project
-has a song, and its `nearestBeat` and `nearestBar` when the song has a beat map with beats and bars.
+`hasSong` and `beatMap` say what the cuts could be measured against: a cut has its `songTime` when the project
+has a song, and its `nearestBeat` and `nearestBar` when the song has a beat map with beats and bars; `beatMap` is
+then that map's tempos and bars with its `note` and `confirmed` (whose count they are and whether the song's owner
+confirmed them), and null without a map.
 
 A long cut is read a stretch at a time, so that no result outgrows what a tool call can hand back. `checkTimeline`
 checks at most 60 cuts at once (`mostCutsChecked` in its result): its `lastFrame` is then the frame before the next

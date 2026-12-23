@@ -506,7 +506,8 @@ def checkTimeline(context, timeline, first=None, end=None):
   conform = [(source, conformOf(timeline, context.source(source))) for source in sorted(shown)]
   song = context.song()
   return {"frames": timeline.length, "seconds": formatTime(timeline.timeOf(timeline.length)),
-    "hasSong": song is not None, "hasBeatMap": song is not None and song.beatMap is not None,
+    "hasSong": song is not None,
+    "beatMap": song.beatMap.standing if song is not None and song.beatMap is not None else None,
     "firstFrame": first, "lastFrame": None if end is None else end - 1,
     "gaps": [{"firstFrame": max(piece.first, first), "lastFrame": min(piece.end, end) - 1,
       "frames": min(piece.end, end) - max(piece.first, first)} for piece in inStretch if not piece.layers],

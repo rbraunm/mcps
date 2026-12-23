@@ -173,9 +173,8 @@ def songSummary(song):
   beatMap = song.beatMap
   if beatMap is not None:
     downbeats = beatMap.downbeats
-    mapped = beatMap.model_dump(mode="json")
-    beatMap = {"tempos": mapped["tempos"], "beatCount": len(beatMap.beats), "firstBeat": formatTime(beatMap.beats[0]),
-      "lastBeat": formatTime(beatMap.beats[-1]), "bars": mapped["bars"], "barCount": len(downbeats),
+    beatMap = {**beatMap.standing, "beatCount": len(beatMap.beats), "firstBeat": formatTime(beatMap.beats[0]),
+      "lastBeat": formatTime(beatMap.beats[-1]), "barCount": len(downbeats),
       "firstDownbeat": formatTime(downbeats[0]) if downbeats else None}
   return {"file": song.file.model_dump(), "duration": formatTime(song.duration),
     "audioStream": song.measured.audio.stream, "beatMap": beatMap, "sectionCount": len(song.sections),
@@ -361,7 +360,8 @@ def buildServer(environment):
       replace, audioStream)))
 
   @server.tool()
-  def mapSong(projectFolder: str, beatsPerBar: int, tempo: str | None = None) -> dict:
+  def mapSong(projectFolder: str, beatsPerBar: int, tempo: str | None = None, note: str = "",
+      confirmed: bool = False) -> dict:
     """Tracks the beats of the project's song and writes them into song.json as its beat map: the beats (seconds on
     a 10 ms grid), the tempo they were tracked at and where bars run. The beat map is a layer on top of the song:
     checkTimeline measures cuts against it and songStrip draws it when it is there, and both say so when it is
@@ -371,36 +371,51 @@ def buildServer(environment):
     barPhaseAccents: for each of the first beatsPerBar beats, the mean low-frequency accent if bars started there.
     Bars are written as starting at the strongest; near-equal accents mean the bar start is a guess for a listener
     to settle with setSongBars. A song whose beats the tracker cannot follow is refused with how many it found,
-    and stays the song. Mapping again replaces beats, tempo and bars and keeps the sections and lyrics."""
+    and stays the song. note: whose count the tempo and bars are, or how they were settled, as "counted by ear by
+    the editor"; confirmed: whether the one whose song it is has confirmed them (a tracker's own reading is not).
+    Both are kept in the beat map and told wherever beats are read: by every song tool's result, by checkTimeline
+    beside its cuts and by songStrip in its picture, so a cut is never held to a beat without it being known whose
+    beat that is. Mapping again replaces beats, tempo, bars, note and confirmed and keeps the sections and
+    lyrics."""
     def mapped(folder):
-      song, tempoCandidates, accents = songMap.mapSong(tools, roots, folder, beatsPerBar, optionalTime(tempo))
+      song, tempoCandidates, accents = songMap.mapSong(tools, roots, folder, beatsPerBar, optionalTime(tempo), note,
+        confirmed)
       return {**songSummary(song), "tempoCandidates": tempoCandidates, "barPhaseAccents": accents}
     return inProject("mapSong", projectFolder, mapped)
 
   @server.tool()
   def trackSongRange(projectFolder: str, start: str, beatsPerBar: int, tempo: str | None = None,
-      end: str | None = None) -> dict:
+      end: str | None = None, note: str | None = None, confirmed: bool | None = None) -> dict:
     """Tracks one stretch of the song's beat map again, for a song whose tempo or bar length changes: the beats from
     start to end (the song's end when left out; both on the 10 ms grid) are replaced by beats tracked at tempo
     (estimated from the stretch when left out), with bars of beatsPerBar from the strongest accent in the stretch.
     Beats and bars outside the stretch stay exactly as they were. The stretch is tracked together with three seconds
     of the song either side of it, so the beats at its ends are placed as surely as those inside. A change of bar
-    length alone needs no tracking: setSongBars records it. Returns the tempo candidates and bar accents of the
-    stretch."""
+    length alone needs no tracking: setSongBars records it. note, confirmed: the beat map's, as for mapSong; left
+    out, each stays as it was. Returns the tempo candidates and bar accents of the stretch."""
     def tracked(folder):
       song, tempoCandidates, accents = songMap.trackSongRange(tools, roots, folder, parseTime(start),
-        optionalTime(end), beatsPerBar, optionalTime(tempo))
+        optionalTime(end), beatsPerBar, optionalTime(tempo), note, confirmed)
       return {**songSummary(song), "tempoCandidates": tempoCandidates, "barPhaseAccents": accents}
     return inProject("trackSongRange", projectFolder, tracked)
 
   @server.tool()
-  def setSongBars(projectFolder: str, bars: list[dict]) -> dict:
-    """Records where the song's bars run, as a listener judged it, replacing what was recorded before: each
-    {"start": time, "beatsPerBar": count} says that from the beat at that time bars have that many beats, until the
-    next entry's start. One entry describes a song with one bar length; a bar of another length is one more entry
-    at its first beat and another where the usual length resumes. Each start must be the time of a beat of the
-    song's beat map, which mapSong tracks."""
-    return inProject("setSongBars", projectFolder, lambda folder: songSummary(songMap.changeBeatMap(folder, bars=bars)))
+  def setSongBars(projectFolder: str, bars: list[dict] | None = None, note: str | None = None,
+      confirmed: bool | None = None) -> dict:
+    """Records a listener's judgement of the song's beat map; what is left out stays as it was. bars: where the
+    song's bars run, replacing what was recorded before: each {"start": time, "beatsPerBar": count} says that
+    from the beat at that time bars have that many beats, until the next entry's start. One entry describes a song
+    with one bar length; a bar of another length is one more entry at its first beat and another where the usual
+    length resumes. Each start must be the time of a beat of the song's beat map, which mapSong tracks. note:
+    whose count the tempo and bars are, or how they were settled; confirmed: whether the one whose song it is has
+    confirmed them (as for mapSong): this is how a confirmation is recorded without tracking again."""
+    def judged(folder):
+      changes = {name: value for name, value in (("bars", bars), ("note", note), ("confirmed", confirmed))
+        if value is not None}
+      if not changes:
+        raise ProjectError("setSongBars takes at least one of bars, note and confirmed")
+      return songSummary(songMap.changeBeatMap(folder, **changes))
+    return inProject("setSongBars", projectFolder, judged)
 
   @server.tool()
   def setSongSections(projectFolder: str, sections: list[dict]) -> dict:
@@ -423,7 +438,8 @@ def buildServer(environment):
     folder, cut into rows of equal time stacked top to bottom. Each row has time labels in seconds and section
     names on top, the waveform, and below it a grey tick at every beat and a taller white tick at every beat that
     starts a bar; a yellow line crosses the row where a section starts. A song without a beat map is drawn without
-    ticks, and hasBeatMap is false. Returns the path and, per row, its stretch of time and every marker with its
+    ticks, and beatMap is null; with one, beatMap holds its tempos, bars, note and confirmed, and a line
+    under the last row says the same: the tempo and bar length there, whose count they are and whether confirmed. Returns the path and, per row, its stretch of time and every marker with its
     pixel column."""
     return inProject("songStrip", projectFolder, lambda folder: songPictures.songStrip(tools, roots, folder,
       optionalTime(start), optionalTime(end), width, rows))
@@ -1450,7 +1466,8 @@ def buildServer(environment):
     shots whose frames, on screen or hidden, show source time outside every usable range annotated on their clip.
     cuts: every change of what shows, with its time in the song, the shots on screen before and after it from the
     bottom layer up (a cut is where a layer that reaches the screen starts or ends), and, where the song has a beat
-    map (hasBeatMap), its distance from the nearest beat and the nearest bar start (after it when positive) in
+    map (beatMap: its tempos and bars with its note, whose count they are, and confirmed, whether the song's
+    owner has confirmed them; null without one), its distance from the nearest beat and the nearest bar start (after it when positive) in
     seconds and in frames; isNearestFrame is true when no frame starts nearer that beat or bar. reuse: sources shown
     by more than one shot of the whole cut, and the pairs of shots that show source frames in common, with how many.
     shotLengths: the shortest and the longest with their shots, and the median. conform: how each used source

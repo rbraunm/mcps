@@ -28,7 +28,7 @@ def setUpModule():
   clicks = makeClickTrack(os.path.join(media.name, "steady.wav"), 48000, 20, beats, set(range(2, 39, 4)))
   mapped = tempfile.TemporaryDirectory()
   songMap.setSong(tools, roots, mapped.name, clicks, False)
-  songMap.mapSong(tools, roots, mapped.name, 4, None)
+  songMap.mapSong(tools, roots, mapped.name, 4, None, "", False)
   songMap.changeSong(mapped.name, sections=[{"name": "intro", "start": "0", "end": "6"},
     {"name": "verse: it's 100% 'fine'", "start": "6", "end": "13.5"}])
 
@@ -66,6 +66,22 @@ class SongStripTests(unittest.TestCase):
     self.assertEqual([pixelAt(picture, x, rowHeight - 2) for x in (98, 99, 100, 101, 102, 3998)],
       [background, background, beatGrey, background, beatGrey, beatGrey])
 
+  def testTheFirstRowSaysWhoseBeatsItsTicksAre(self):
+    songMap.changeBeatMap(self.project, note="counted by the editor")
+    result = self.strip("0", "10", rows=2)
+    standing = {"tempos": [{"start": "0", "beatsPerMinute": "120"}], "bars": [{"start": "1.5", "beatsPerBar": 4}],
+      "note": "counted by the editor", "confirmed": False}
+    self.assertEqual((result["beatMap"], songPictures.standingLine(songMap.loadSong(self.project).beatMap, Fraction(0))),
+      (standing, "120 beats a minute, bars of 4: counted by the editor; not confirmed"))
+    picture = readPicture(result["file"])
+    self.assertEqual((result["height"], picture[1]), (2 * rowHeight + 20, 2 * rowHeight + 20))
+    written = sum(pixelAt(picture, x, y) == (192, 192, 192) for x in range(4, 560) for y in range(2 * rowHeight,
+      2 * rowHeight + 20))
+    self.assertGreater(written, 100)
+    songMap.changeSong(self.project, beatMap=None)
+    bare = self.strip("0", "10", rows=2)
+    self.assertEqual((bare["beatMap"], bare["height"]), (None, 2 * rowHeight))
+
   def testEveryBeatAndBarInTheStretchIsMarkedAtItsOwnColumn(self):
     result = self.strip("0", "10")
     self.assertEqual(result["rows"][0]["markers"][:5], [
@@ -102,7 +118,7 @@ class SongStripTests(unittest.TestCase):
     result = self.strip("0", "20", rows=4)
     picture = readPicture(result["file"])
     self.assertEqual((picture[0], picture[1], result["height"], result["rowHeight"]),
-      (1000, 4 * rowHeight, 4 * rowHeight, rowHeight))
+      (1000, 4 * rowHeight + 20, 4 * rowHeight + 20, rowHeight))
     self.assertEqual([(row["start"], row["end"]) for row in result["rows"]],
       [("0", "5"), ("5", "10"), ("10", "15"), ("15", "20")])
     self.assertEqual([marker for marker in result["rows"][2]["markers"] if marker["kind"] != "beat"],

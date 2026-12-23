@@ -56,11 +56,11 @@ class SongTestCase(unittest.TestCase):
   def mapped(self, file, beatsPerBar, tempo=None, audioStream=None):
     """Makes a file the project's song and maps its beats."""
     songMap.setSong(tools, roots, self.project, file, False, audioStream)
-    return songMap.mapSong(tools, roots, self.project, beatsPerBar, None if tempo is None else Fraction(tempo))
+    return songMap.mapSong(tools, roots, self.project, beatsPerBar, None if tempo is None else Fraction(tempo), "", False)
 
   def tracked(self, start, end, beatsPerBar, tempo):
     return songMap.trackSongRange(tools, roots, self.project, Fraction(start), None if end is None else Fraction(end),
-      beatsPerBar, None if tempo is None else Fraction(tempo))[0]
+      beatsPerBar, None if tempo is None else Fraction(tempo), None, None)[0]
 
 
 class MapSongTests(SongTestCase):
@@ -112,7 +112,7 @@ class MapSongTests(SongTestCase):
     self.mapped(steady, 4)
     written = self.songFile()
     self.assertEqual((list(written), list(written["beatMap"])), (["file", "measured", "beatMap", "sections", "lyrics"],
-      ["tempos", "beats", "bars"]))
+      ["tempos", "beats", "bars", "note", "confirmed"]))
     beatMap = written["beatMap"]
     self.assertEqual((written["file"], beatMap["tempos"], beatMap["bars"], beatMap["beats"][:4], beatMap["beats"][-1],
       written["sections"], written["lyrics"]),
@@ -164,7 +164,7 @@ class MapSongTests(SongTestCase):
         needsBeats()
       self.assertEqual(str(raised.exception), "the song has no beat map; mapSong tracks its beats")
     strip = songPictures.songStrip(tools, roots, self.project, None, Fraction(10), 1000, 1)
-    self.assertEqual((strip["hasBeatMap"], strip["rows"][0]["markers"]), (False, [{"kind": "section", "time": "0",
+    self.assertEqual((strip["beatMap"], strip["rows"][0]["markers"]), (None, [{"kind": "section", "time": "0",
       "x": 0}]))
 
   def testTheSameSoundSetAgainFromAnotherPlaceKeepsEverythingAndNamesTheNewPlace(self):
@@ -177,7 +177,7 @@ class MapSongTests(SongTestCase):
       "path": "steadyMoved.wav"}}))
 
   def testWithoutASongThereIsNothingToMapOrChange(self):
-    for needsASong in (lambda: songMap.mapSong(tools, roots, self.project, 4, None),
+    for needsASong in (lambda: songMap.mapSong(tools, roots, self.project, 4, None, "", False),
         lambda: songMap.changeSong(self.project, sections=[]), lambda: songMap.changeBeatMap(self.project, bars=[]),
         lambda: songPictures.songStrip(tools, roots, self.project, None, None, 1000, 1)):
       with self.assertRaises(ProjectError) as raised:
@@ -268,8 +268,8 @@ class TempoChangeTests(SongTestCase):
         shiftAccents)
       with tempfile.TemporaryDirectory() as project:
         songMap.setSong(tools, roots, project, song, False)
-        songMap.mapSong(tools, roots, project, 4, Fraction(120))
-        tracked = songMap.trackSongRange(tools, roots, project, Fraction(59, 4), None, 3, Fraction(80))[0]
+        songMap.mapSong(tools, roots, project, 4, Fraction(120), "", False)
+        tracked = songMap.trackSongRange(tools, roots, project, Fraction(59, 4), None, 3, Fraction(80), None, None)[0]
         self.assertEqual((tracked.measured.audio.sampleRate, tracked.beatMap.beats), (rate, shiftFirst + shiftSecond))
 
   def testWhatAnotherCallRecordedWhileAStretchWasTrackedIsKept(self):
@@ -278,8 +278,23 @@ class TempoChangeTests(SongTestCase):
       if "-af" in arguments and "atrim" in arguments[arguments.index("-af") + 1]:
         songMap.changeSong(self.project, sections=sections)
     song = songMap.trackSongRange(watchedTools([], meanwhile), roots, self.project, Fraction(59, 4), None, 3,
-      Fraction(80))[0]
+      Fraction(80), None, None)[0]
     self.assertEqual((song.beatMap.beats, self.songFile()["sections"]), (shiftFirst + shiftSecond, sections))
+
+  def testWhoseCountTheBeatsAreIsWrittenKeptByALaterStretchAndChangedWithoutTracking(self):
+    told = lambda: (self.songFile()["beatMap"]["note"], self.songFile()["beatMap"]["confirmed"])
+    self.assertEqual(told(), ("", False))
+    songMap.changeBeatMap(self.project, note="counted by the editor")
+    self.tracked("14.75", None, 3, "80")
+    self.assertEqual(told(), ("counted by the editor", False))
+    songMap.trackSongRange(tools, roots, self.project, Fraction(59, 4), None, 3, Fraction(80), "counted again", True)
+    self.assertEqual(told(), ("counted again", True))
+    songMap.changeBeatMap(self.project, confirmed=False)
+    self.assertEqual(told(), ("counted again", False))
+    with self.assertRaises(ValidationError) as raised:
+      songMap.changeBeatMap(self.project, note="n" * 501)
+    self.assertEqual(problemsOf(raised.exception), "value: Value error, a beat map's note is at most 500 characters, "
+      "got 501")
 
   def testTheChangedMapIsWrittenWithBothTempos(self):
     self.tracked("14.75", None, 3, "80")
@@ -301,7 +316,7 @@ class TempoChangeTests(SongTestCase):
     shutil.copyfile(shift, copy)
     with tempfile.TemporaryDirectory() as project:
       songMap.setSong(tools, roots, project, copy, False)
-      songMap.mapSong(tools, roots, project, 4, Fraction(120))
+      songMap.mapSong(tools, roots, project, 4, Fraction(120), "", False)
       songMap.changeBeatMap(project, bars=[{"start": "1", "beatsPerBar": 3}, {"start": "7", "beatsPerBar": 4}])
       before = mediaCache.stampOf(copy)
       with open(copy, "rb") as song:
@@ -310,7 +325,7 @@ class TempoChangeTests(SongTestCase):
         with open(copy, "wb") as song:
           song.write(content)
       strip = songPictures.songStrip(tools, roots, project, None, Fraction(10), 1000, 1)
-      tracked = songMap.trackSongRange(tools, roots, project, Fraction(59, 4), None, 3, Fraction(80))[0]
+      tracked = songMap.trackSongRange(tools, roots, project, Fraction(59, 4), None, 3, Fraction(80), None, None)[0]
     self.assertEqual([marker["time"] for marker in strip["rows"][0]["markers"] if marker["kind"] == "bar"],
       ["1", "2.5", "4", "5.5", "7", "9"])
     self.assertEqual(stretches(tracked.beatMap.bars), [(Fraction(1), 3), (Fraction(7), 4), (Fraction(15), 3)])
@@ -320,12 +335,12 @@ class TempoChangeTests(SongTestCase):
     shutil.copyfile(shift, copy)
     with tempfile.TemporaryDirectory() as project:
       mapped = songMap.setSong(tools, roots, project, copy, False).measured.identity
-      songMap.mapSong(tools, roots, project, 4, Fraction(120))
+      songMap.mapSong(tools, roots, project, 4, Fraction(120), "", False)
       shutil.copyfile(steady, copy)
       with open(steady, "rb") as song:
         other = song.read()
       with self.assertRaises(ProjectError) as raised:
-        songMap.trackSongRange(tools, roots, project, Fraction(59, 4), None, 3, Fraction(80))
+        songMap.trackSongRange(tools, roots, project, Fraction(59, 4), None, 3, Fraction(80), None, None)
     self.assertEqual(str(raised.exception), f"{copy} does not hold what was logged as the song: that had the SHA-256 "
       f"{mapped.sha256} and {mapped.size} bytes, and this has {hashlib.sha256(other).hexdigest()} and {len(other)} "
       "bytes; put the song's file back, or make this file the song with setSong and replace")
@@ -389,7 +404,7 @@ class ChangeSongTests(SongTestCase):
   def setUpClass(cls):
     cls.mappedProject = tempfile.TemporaryDirectory()
     songMap.setSong(tools, roots, cls.mappedProject.name, steady, False)
-    songMap.mapSong(tools, roots, cls.mappedProject.name, 4, None)
+    songMap.mapSong(tools, roots, cls.mappedProject.name, 4, None, "", False)
 
   @classmethod
   def tearDownClass(cls):
@@ -468,7 +483,8 @@ class ChangeSongTests(SongTestCase):
     with self.assertRaises(ProjectError) as raised:
       songMap.loadSong(self.project)
     self.assertEqual(str(raised.exception), f"{path} is not valid: tempos: Extra inputs are not permitted; beats: "
-      "Extra inputs are not permitted; bars: Extra inputs are not permitted; beatMap: Field required")
+      "Extra inputs are not permitted; bars: Extra inputs are not permitted; note: Extra inputs are not permitted; "
+      "confirmed: Extra inputs are not permitted; beatMap: Field required")
 
 
 if __name__ == "__main__":

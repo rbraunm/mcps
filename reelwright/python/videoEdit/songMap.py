@@ -22,6 +22,7 @@ songFileName = "song.json"
 putBack = "put the song's file back, or make this file the song with setSong and replace"
 noSong = "the project has no song; setSong names its file"
 noBeatMap = "the song has no beat map; mapSong tracks its beats"
+longestNote = 500
 
 
 class TempoStretch(StrictModel):
@@ -63,9 +64,19 @@ def requireRising(times, kind):
 
 
 class BeatMap(StrictModel):
+  """note says whose count the tempo and the bars are, or how they were settled; confirmed, whether the one whose
+  song it is has confirmed them. A tracker's own reading is unconfirmed."""
   tempos: list[TempoStretch]
   beats: list[ExactTime]
   bars: list[BarStretch]
+  note: str
+  confirmed: bool
+
+  @property
+  def standing(self):
+    """What a reader of beats is told with them: the tempos and bars, whose reading they are and whether confirmed."""
+    told = self.model_dump(mode="json")
+    return {name: told[name] for name in ("tempos", "bars", "note", "confirmed")}
 
   @property
   def downbeats(self):
@@ -88,6 +99,8 @@ class BeatMap(StrictModel):
         f"{len(self.beats)}" + (f", from {formatTime(self.beats[0])} to {formatTime(self.beats[-1])}" if self.beats
         else ""))
     requireRising(self.beats, "beats")
+    if len(self.note) > longestNote:
+      raise ValueError(f"a beat map's note is at most {longestNote} characters, got {len(self.note)}")
     if not self.tempos or self.tempos[0].start != 0 or self.tempos[-1].start >= duration:
       raise ValueError("tempos are the stretches the beats were tracked in: the first starts at 0 and all start "
         "inside the song")
@@ -195,7 +208,7 @@ def unchanged(song, measuredSong, what):
   return song
 
 
-def mapSong(tools, roots, projectFolder, beatsPerBar, tempo):
+def mapSong(tools, roots, projectFolder, beatsPerBar, tempo, note, confirmed):
   """Tracks the beats of the project's song and writes them as its beat map, replacing the one it had. The tracking
   comes first; the song is then read, checked to be the sound that was tracked, and written under its lock."""
   requireBarLength(beatsPerBar)
@@ -209,7 +222,8 @@ def mapSong(tools, roots, projectFolder, beatsPerBar, tempo):
   def mapped(song):
     song = unchanged(song, measuredSong, "its beats were being tracked")
     song.beatMap = BeatMap(tempos=[TempoStretch(start=Fraction(0), beatsPerMinute=analysis["tempo"])], beats=beats,
-      bars=[BarStretch(start=beats[accents.index(max(accents))], beatsPerBar=beatsPerBar)])
+      bars=[BarStretch(start=beats[accents.index(max(accents))], beatsPerBar=beatsPerBar)], note=note,
+      confirmed=confirmed)
     return song
   song = changeModel(projectFolder, songPath(projectFolder), SongMap, mapped)[1]
   return song, analysis["tempoCandidates"], accents
@@ -224,9 +238,9 @@ def withoutRepeats(stretches, value):
   return kept
 
 
-def trackSongRange(tools, roots, projectFolder, start, end, beatsPerBar, tempo):
+def trackSongRange(tools, roots, projectFolder, start, end, beatsPerBar, tempo, note, confirmed):
   """Tracks the beats of one stretch of the song again at its own tempo and bar length, leaving every beat and bar
-  outside the stretch as it was."""
+  outside the stretch as it was; the map's note and confirmed stay where they are given as None."""
   requireBarLength(beatsPerBar)
   requireTempo(tempo)
   measuredSong, path = verifiedSong(tools, roots, projectFolder)
@@ -260,7 +274,8 @@ def trackSongRange(tools, roots, projectFolder, start, end, beatsPerBar, tempo):
       if resumed:
         bars.append(BarStretch(start=resumed[0], beatsPerBar=beatMap.barLengthAt(resumed[0])))
     song.beatMap = BeatMap(tempos=withoutRepeats(tempos, lambda stretch: stretch.beatsPerMinute), beats=beats,
-      bars=sorted({stretch.start: stretch for stretch in bars}.values(), key=lambda stretch: stretch.start))
+      bars=sorted({stretch.start: stretch for stretch in bars}.values(), key=lambda stretch: stretch.start),
+      note=beatMap.note if note is None else note, confirmed=beatMap.confirmed if confirmed is None else confirmed)
     return song
   changed = changeModel(projectFolder, songPath(projectFolder), SongMap, retracked)[1]
   return changed, analysis["tempoCandidates"], accents

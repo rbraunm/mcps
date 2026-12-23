@@ -17,7 +17,9 @@ sources = {"plain": "plain.mp4", "ntsc": "ntsc.mp4", "late": "late.mkv", "jitter
   "turned": "turned.mp4", "still": "still.png", "tone": "tone.wav", "tagged": "tagged.mp4"}
 settings = AnalysisSettings(blackLevel=32, blackShare=Fraction(98), frozenDifference=Fraction("0.1"),
   minimumFrozenFrames=3, spikeRatio=Fraction(4), spikeFloor=Fraction(2), shotChangeScore=Fraction(10))
-nothingFound = {"frames": 0, "seconds": "0", "hasSong": True, "hasBeatMap": True, "firstFrame": None, "lastFrame": None,
+standing = {"tempos": [{"start": "0", "beatsPerMinute": "120"}], "bars": [{"start": "1.5", "beatsPerBar": 4}], "note": "",
+  "confirmed": False}
+nothingFound = {"frames": 0, "seconds": "0", "hasSong": True, "beatMap": standing, "firstFrame": None, "lastFrame": None,
   "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "masked": [], "titles": [],
   "sound": {"hasSound": True, "sampleRate": 48000, "shots": [], "problems": [], "peak": None, "framesOverFullScale": []}, "coloured": [], "looks": [], "outputs": [], "keyframesOutsideTheirShot": [], "retimed": [],
   "transitions": [], "nested": [],
@@ -38,7 +40,7 @@ def setUpModule():
   song = makeClickTrack(os.path.join(template.name, "song.wav"), 48000, 20, [0.5 + 0.5 * beat for beat in range(39)],
     set(range(2, 39, 4)))
   songMap.setSong(tools, roots, template.name, song, False)
-  songMap.mapSong(tools, roots, template.name, 4, None)
+  songMap.mapSong(tools, roots, template.name, 4, None, "", False)
 
 
 def tearDownModule():
@@ -352,15 +354,15 @@ class CutTests(CheckTestCase):
 
   def testACutIsMeasuredAgainstWhatTheSongHasAndTheResultSaysWhatThatIs(self):
     found = lambda: self.check([shot(1, 0, 45), shot(2, 45, 12)])
-    told = lambda result: (result["hasSong"], result["hasBeatMap"], result["cuts"])
-    songMap.changeBeatMap(self.project, bars=[])
-    self.assertEqual(told(found()), (True, True, [{"frame": 45, "time": "1.5", "from": [1], "to": [2], "songTime": "1.5",
+    told = lambda result: (result["hasSong"], result["beatMap"], result["cuts"])
+    songMap.changeBeatMap(self.project, bars=[], note="counted by the editor", confirmed=True)
+    self.assertEqual(told(found()), (True, {**standing, "bars": [], "note": "counted by the editor", "confirmed": True}, [{"frame": 45, "time": "1.5", "from": [1], "to": [2], "songTime": "1.5",
       "nearestBeat": {"time": "1.5", "secondsAfter": "0", "framesAfter": "0", "isNearestFrame": True}}]))
     # A song without a beat map still gives every cut its time in the song.
     songMap.changeSong(self.project, beatMap=None)
-    self.assertEqual(told(found()), (True, False, [{"frame": 45, "time": "1.5", "from": [1], "to": [2], "songTime": "1.5"}]))
+    self.assertEqual(told(found()), (True, None, [{"frame": 45, "time": "1.5", "from": [1], "to": [2], "songTime": "1.5"}]))
     os.remove(os.path.join(self.project, "song.json"))
-    self.assertEqual(told(found()), (False, False, [{"frame": 45, "time": "1.5", "from": [1], "to": [2]}]))
+    self.assertEqual(told(found()), (False, None, [{"frame": 45, "time": "1.5", "from": [1], "to": [2]}]))
 
   def testACutIsWhereWhatShowsChangesNotWhereAHiddenShotStarts(self):
     found = self.check([shot(1, 0, 30), shot(2, 30, 30, sourceIn="1")], [shot(3, 20, 20, "late")])

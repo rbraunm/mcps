@@ -65,7 +65,7 @@ class EveryToolTests(TimelineToolTestCase):
     song = numpy.array(soundOf(clicks), dtype=numpy.float64) / 32768 * 0.6 + numpy.array(noise(7, 20 * 48000)) * 0.03
     songMap.setSong(tools, roots, self.project, writeWave(os.path.join(self.project, "song.wav"), 48000, song.tolist()),
       False)
-    mapped = songMap.mapSong(tools, roots, self.project, 4, Fraction(120))[0]
+    mapped = songMap.mapSong(tools, roots, self.project, 4, Fraction(120), "", False)[0]
     sourceLibrary.logSource(tools, roots, self.project, makeSoundVideo(os.path.join(self.project, "media", "sung.mkv"), 20,
       72, "24", song[4 * 48000:7 * 48000].tolist()), "sung", False)
 
@@ -174,7 +174,7 @@ class EveryToolTests(TimelineToolTestCase):
 
     checked = looks["checkTimeline"]
     self.assertEqual((checked["firstFrame"], checked["lastFrame"], checked["mostCutsChecked"], checked["cutsFollowing"],
-      checked["nextFirstFrame"], checked["hasSong"], checked["hasBeatMap"]), (0, 79, 60, 0, None, True, True))
+      checked["nextFirstFrame"], checked["hasSong"], checked["beatMap"]["confirmed"]), (0, 79, 60, 0, None, True, False))
     self.assertEqual((checked["frames"], checked["gaps"], checked["hidden"], checked["sourceProblems"],
       checked["mediaProblems"], checked["reuse"], checked["shotLengths"], checked["conform"]), (80,
       [{"firstFrame": 10, "lastFrame": 14, "frames": 5}, {"firstFrame": 30, "lastFrame": 35, "frames": 6},
