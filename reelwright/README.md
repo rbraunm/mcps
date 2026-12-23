@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -107,6 +107,7 @@ project's own folder, never a pile of trimmed clips:
 | `outputPicture` | One frame of the timeline with every output's window drawn on it, beside that frame of each output, its titles laid out in each output's own frame |
 | `previewCut` | A small draft of the cut, or of one of its outputs, with its sound, the shot number and timecode burned into every frame |
 | `renderCut` | The cut with its sound at final quality: as the timeline itself, or as one of its outputs at that output's size, framing, encoding and loudness |
+| `exportOTIO` | Writes a timeline as an OpenTimelineIO file for another editor: tracks, cuts with source ranges, takes as media references, dissolves, constant speed, the song and its map as markers; lists what the format cannot carry and checks the file by reading it back |
 | `pruneCache` | Removes from the render cache what no timeline is joined from any more, and what a stopped process left half made |
 
 ## The project folder
@@ -2005,6 +2006,44 @@ any call is making pictures or renders, which holds `locks/derived.lock`, so not
 join is ever removed. The whole `cache/` folder can also be deleted while no call is running; everything is
 rendered again when asked for.
 
+## OpenTimelineIO
+
+`exportOTIO` writes a timeline as `renders/<timeline>/<timeline>.otio`, for an editor that reads OpenTimelineIO
+(DaVinci Resolve imports `.otio`). The `opentimelineio` package has no build for this Python, and the file is plain
+JSON, so it is written directly, in the schema OpenTimelineIO 0.18 documents: `Timeline.1`, `Stack.1`, `Track.1`,
+`Clip.2` with `media_references` and `active_media_reference_key`, `Gap.1`, `Transition.1`, `Marker.2`,
+`ExternalReference.1`, `RationalTime.1`, `TimeRange.1`, `LinearTimeWarp.1` and `FreezeFrame.1`.
+
+| Of the timeline | In the file |
+|---|---|
+| Picture tracks, sound tracks, the song | Tracks of the stack, in that order, the picture tracks from the bottom; `Video` or `Audio` |
+| A shot that shows a logged source | A clip named `shot <number>`: its frames as the duration and the source time of its first frame as the start of its source range, both in frames of the timeline's rate |
+| A shot's takes | The clip's media references, each under the take's name, with its `sourceIn` in the reference's metadata; the active take's name is the active key |
+| Frames no shot covers | A gap |
+| A constant speed, a held picture | `LinearTimeWarp` with the speed as `time_scalar` (below 0 for backwards); `FreezeFrame` |
+| A crossfade | A `Transition` of the type `SMPTE_Dissolve` before the incoming clip: `in_offset` the frames it lies before the cut, `out_offset` those after |
+| Any other transition | A `Transition` of the type `Custom`, named by its kind (`dipToWhite`, `wipeRight`) |
+| A shot that shows another timeline | A clip whose reference is that timeline's file in the project |
+| The song | A clip over the cut's frames from `songStart`, with the song map as markers at their times of the song: `beat`, `bar`, `section` (named in its comment) and `lyric` (its text in its comment) |
+
+**Media is named by this machine's resolved paths**, as `file:` URLs: a file for another program can name no media
+root, so the file belongs to the machine it was written on.
+
+**Not carried**, there being no place for it in the format: masks and mattes; colour settings and matches; looks;
+titles and text styles; adjustments and shots of one colour (titles, adjustments and colours are gaps named by
+their shot, so the tracks keep their length); keyframes of any value; blend modes, opacity and transforms; the mix
+(gains, fades, crossfades of sound, ducking, loudness, a picture shot's own sound); outputs and reframes; speed
+ramps, which are written at their mean speed so that the clip covers the same stretch of its source, and generated
+in-betweens; what a nested timeline holds; and how a transition other than a crossfade looks. Every result lists
+this under `notCarried`, with the shots of this timeline it concerns by number.
+
+**The file is checked by reading it back**: a reader of its own goes through the written JSON, adds up each
+track's durations into frames, and every clip's frames, source start, speed, references and markers and every
+transition have to be what the timeline says, worked out from the timeline and not from what was written;
+otherwise the file is removed and the call refused. The file was also loaded with the real `opentimelineio` 0.18.1
+once, outside this repository's tests. **Nobody has opened one in DaVinci Resolve**: what Resolve makes of the
+references, the time warps, a negative `time_scalar` and the `Custom` transitions is not known.
+
 ## Pictures of the cut
 
 Claude reviews the cut as stills. A picture's frames come out of the same pieces a render is joined from: the pieces
@@ -2140,7 +2179,8 @@ in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their 
 `testCutNested.py` for a timeline shown in another, `testCutMasks.py` for masks, mattes and patches as pixels,
 `testCutColour.py` for colour settings, tables, adjustments and matches as levels, `testCutTitles.py` for titles
 and lyric lines as pixels (in Consolas, whose every character is as wide as every other, so a title's box is known
-to the pixel), `testCutSound.py` for the mix as samples (sources whose every sample is known, found on their exact
+to the pixel), their lines and layout in an output's frame and the project's text styles, `testOTIOExport.py` for
+the OpenTimelineIO file read back, `testCutSound.py` for the mix as samples (sources whose every sample is known, found on their exact
 samples of the mix), `testCutLooks.py` for looks and keys as levels against their stated rules, the seeded
 grain and the shake's keyframes, `testCutOutputs.py` for outputs as pixels and files (windows, reframes, keys of the
 cache, encodings),

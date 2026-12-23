@@ -7,7 +7,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
-from videoEdit import (colourReview, cutOutputs, cutReview, lookReview, shotColour, shotTitles, songMap, songPictures,
+from videoEdit import (colourReview, cutOutputs, cutReview, lookReview, otioExport, shotColour, shotTitles, songMap, songPictures,
   sourceAnalysis, sourceFrames, sourceLibrary, sourceSync, textStyles, timelineChecks, timelineEdits, timelineModel)
 from videoEdit import projectFiles
 from videoEdit.dailyLog import configureLogging
@@ -135,7 +135,9 @@ instructions = (
   "transform is placed to a 256th of a pixel, so slow moves and push-ins do not step, and costs about as much as "
   "one more layer: only the part of its picture that the frame shows is resampled. A source's picture is shown "
   "turned and mirrored as its file says (a phone's display matrix, a JPEG's EXIF orientation), and a source with "
-  "transparent pixels over a checkerboard. pruneCache removes from the cache what no timeline uses any more.")
+  "transparent pixels over a checkerboard. pruneCache removes from the cache what no timeline uses any more. "
+  "exportOTIO writes a timeline as an OpenTimelineIO file for another editor (tracks, cuts with source ranges, "
+  "takes, dissolves, constant speed, the song and its map as markers) and says what that format cannot carry.")
 
 
 def optionalTime(text):
@@ -2009,6 +2011,27 @@ def buildServer(environment):
     now. framesWithoutAShot counts the frames no shot covers, which are black."""
     return inProject("renderCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline,
       firstFrame, None if lastFrame is None else lastFrame + 1, None, output))
+
+  @server.tool()
+  def exportOTIO(projectFolder: str, timeline: str = "main") -> dict:
+    """Writes a timeline as an OpenTimelineIO file, renders/<timeline>/<timeline>.otio, for an editor that reads
+    one (DaVinci Resolve imports .otio): plain JSON in the schema OpenTimelineIO 0.18 documents. It carries what
+    that format has a place for: the picture tracks from the bottom, the sound tracks and the song as tracks, in
+    frames of the timeline's rate; every shot that shows a logged source as a clip on its frames with the source
+    time of its first frame, and its takes as the clip's media references under their names, the active one named
+    as active; a shot that shows another timeline as a clip that refers to that timeline's file; a constant speed
+    as a LinearTimeWarp and a held picture as a FreezeFrame; a crossfade as a dissolve between its two clips, and
+    any other transition as one of the type Custom named by its kind; the song's beats, bars, sections and lyric
+    lines as markers on the song's clip, at their times of the song. Media is named by this machine's resolved
+    paths, as file URLs, not by media roots, so the file is this machine's. NOT carried, there being no place for
+    it: masks and mattes; colour settings and looks; titles, adjustments and shots of one colour, which are gaps
+    named by their shot; keyframes of any value; blend modes, opacity and transforms; the mix (gains, fades,
+    ducking, loudness, a picture shot's own sound); outputs and reframes; speed ramps (written at their mean
+    speed) and generated in-betweens; what a nested timeline holds; how a transition other than a crossfade
+    looks. The result lists these under notCarried, by shot number where the timeline has such shots. The file is
+    read back from its JSON after it is written and has to say what the timeline says, clip by clip, or it is
+    removed and the call refused. Nothing here has opened the file in DaVinci Resolve."""
+    return inProject("exportOTIO", projectFolder, lambda folder: otioExport.exportOTIO(context(folder), timeline))
 
   @server.tool()
   def pruneCache(projectFolder: str) -> dict:

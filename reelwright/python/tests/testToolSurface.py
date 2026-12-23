@@ -258,6 +258,7 @@ def calls(project, spare):
     "previewCut": [{"firstFrame": 0, "lastFrame": 9, "width": 192, "timeline": "main"},
       {"firstFrame": 5, "lastFrame": 9, "width": 108, "output": "square"}],
     "renderCut": [{"firstFrame": 0, "lastFrame": 9, "timeline": "main"}, {"firstFrame": 5, "lastFrame": 9, "output": "square"}],
+    "exportOTIO": [{"timeline": "main"}],
     "pruneCache": [{}]}
 
 
