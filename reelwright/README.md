@@ -838,30 +838,41 @@ encoding. A layer without a transform so costs some 40 ms a frame.
 **A resampled shot costs about as much as one more layer, and a shot that shows a part of its picture
 enlarged costs little more than the clip alone.** Each of these is a final render at 1920 by 1080 from an empty
 cache on 24 threads: the whole call, with its join and its hashing of the sources. The memory is the most that
-any one ffmpeg of the render held. The machine was doing other work at times, and a clip alone, sixty frames, came
-out at 45 to 64 ms a frame over the runs, in 843 MB, nearly all of it the encoder's; where a case was run twice,
-both times are given.
+any one ffmpeg of the render held. A clip alone, sixty frames, came out at 45 to 64 ms a frame over the runs, in
+843 MB, nearly all of it the encoder's; where a case was run more than once, the range is given.
 
-| Edit, at 1920 by 1080 | with `geq` | `perspective` on the whole scaled picture | now |
+**The two ordinary edits**, each measured twice on a machine doing nothing else:
+
+- **A slow push from scale 1 to 1.3 over ten seconds (300 frames) of a still of 1920 by 1080**: 7.1 and 7.9 s for
+  the whole call, 24 and 26 ms a frame, 1038 MB. As a draft 640 wide: 3.4 and 3.6 s, 100 MB.
+- **A clip of 1920 by 1080 punched in to four times its size, 60 frames**: 3.4 s both times, 57 ms a frame, 861 MB;
+  the same clip without a transform took 3.5 and 3.9 s in 843 MB. A push from 1 to 4 over those 60 frames: 5.3
+  and 5.5 s, 964 MB; as a draft 640 wide 2.0 and 2.3 s, 253 MB.
+
+Three seconds of that clip alone come back as a draft 640 wide in 2.0 s.
+
+The last column of this table is what is done; the two before it are the same edits by the two ways of resampling
+that were measured and given up:
+
+| Edit, at 1920 by 1080 | by `geq` | by `perspective` on the whole scaled picture | as done: `perspective` on the part a piece takes |
 |---|---|---|---|
-| A push from 1 to 1.3 over ten seconds (300 frames) of a still of 1920 by 1080 | | 26 ms a frame, 1043 MB | 25, 28 ms a frame, 1033 MB |
+| A push from 1 to 1.3 over ten seconds (300 frames) of a still of 1920 by 1080 | | 26 ms a frame, 1043 MB | 24 to 28 ms a frame, 1038 MB |
 | The same of a still of 4000 by 3000 | | 25 ms, 1058 MB | 24, 29 ms, 1055 MB |
 | A clip punched in to twice its size, 60 frames | | 108 ms, 921 MB | 59, 65 ms, 921 MB |
-| A clip punched in to four times its size | | 223 ms, 1555 MB | 42, 56 ms, 863 MB |
+| A clip punched in to four times its size | | 223 ms, 1555 MB | 42 to 57 ms, 861 MB |
 | The same moved half a pixel | | 198 ms, 1513 MB | 51, 53 ms, 857 MB |
 | A clip punched in to three times its size (the whole picture is scaled) | | 161 ms, 1234 MB | 59, 89 ms, 904 MB |
 | A clip punched in to eight times its size | | 607 ms, 3555 MB | 68 ms, 841 MB |
 | A clip punched in to seven times its size (the whole picture is scaled) | | 677 ms, 2969 MB | 123 ms, 1204 MB |
-| A clip pushed from 1 to 4 over 60 frames | | 432 ms, 1593 MB, in one piece | 85, 87 ms, 966 MB, in four pieces |
+| A clip pushed from 1 to 4 over 60 frames | | 432 ms, 1593 MB, in one piece | 85 to 92 ms, 966 MB, in four pieces |
 | Four frames of a still pushed from 1 to 1.05, to 2, to 4, to 8: the whole call | 3.3, 6.9, 20.9, 77.8 s; 2.2 GB at 8 | 1.5, 1.7, 2.6, 7.2 s; 2.7 GB at 8 | 1.7, 1.6, 2.0, 3.7 s; 2.6 GB at 8 |
 | A push-in on a still of 64 by 64 with other numbers on every frame: 300, 1800, 5400, 10800 frames | 19, 73, 85, 122 s; 105, 461, 1312, 2592 MB | 3.1, 8.7, 24, 50 s; 35 MB each | 2.1, 9.6, 25, 52 s; 35 MB each |
 
-The first column is the resampler as it was with `geq`, which works an expression out for every pixel of every
-channel and reads the numbers of every frame of a piece on each of its threads, so that a long piece took memory
-by its length (as an independent review measured it). The middle column is `perspective` in pieces of at most 96
-frames, working on the whole scaled picture: that ended the growth with a shot's length, and a slow push-in was
-already cheap, but a shot that shows a part of a much enlarged picture cost by the size of the whole picture, in
-time and in memory. The last column resamples the part a piece takes.
+`geq` works an expression out for every pixel of every channel and reads the numbers of every frame of a piece on
+each of its threads, so a long piece takes memory by its length. `perspective` in pieces of at most 96 frames on
+the whole scaled picture has no such growth, and a slow push-in is cheap by it, but a shot that shows a part of a
+much enlarged picture costs by the size of the whole picture, in time and in memory. Resampling the part a piece
+takes costs by what the frame shows.
 
 **What still costs by the size of the whole picture is a frame that shows all of a picture scaled for a much
 closer framing**: the first frame of a push from 1 to 8 is drawn from the picture at eight times its size, 15360 by
@@ -871,8 +882,8 @@ which is what keeps a push-in from changing its sharpness along the way. The cut
 frames that need it, and **pieces whose plane is larger than four frames of 3840 by 2160 are rendered one at a
 time**, so that four of them never hold their planes at once.
 
-Measured side by side on this ffmpeg before `geq` was replaced, 48 frames of 1920 by 1080 in planar R'G'B' with
-alpha and no encoding (best of three runs): a push-in 349 ms a frame by `geq` and 32 by `perspective`; a small
+Measured side by side on this ffmpeg, 48 frames of 1920 by 1080 in planar R'G'B' with alpha and no encoding (best
+of three runs): a push-in 349 ms a frame by `geq` and 32 by `perspective`; a small
 picture that moves and turns 1264 and 34; a picture of 3840 by 2160 panned in the frame 1223 and 74. The other
 filters ffmpeg has for this were measured as well and do not place a picture between pixels: `overlay` with a
 place per frame, `scale` with a size per frame and `zoompan` step by whole pixels (a mark moved a tenth of a pixel
@@ -1220,9 +1231,9 @@ alone removes them; see "Changing a project's files". **Every ffmpeg and ffprobe
 server.** At startup the server puts itself into a job of Windows that ends its processes when its last handle
 closes; the server holds the only handle, and a program belongs to its starter's job from its first moment. So
 however the server ends (its session closes, it is killed, it crashes), Windows ends what it had started, and no
-ffmpeg is left to write a piece after the next call has cleaned up. (Before, an ffmpeg of a stopped render was not
-always stopped with it: Windows' `taskkill /T` left such runs alive in 6 of 30 trials, and one could write a
-half-made piece after the clean-up, which then stayed until the call after.) The next call still waits up to 10
+ffmpeg is left to write a piece after the next call has cleaned up. (Stopping them from outside is not enough:
+Windows' `taskkill /T` left such runs alive in 6 of 30 trials, and one could write a half-made piece after the
+clean-up.) The next call still waits up to 10
 seconds for a file that a process stopped a moment ago has not let go of. A server that cannot put itself into
 such a job does not start, and says so.
 

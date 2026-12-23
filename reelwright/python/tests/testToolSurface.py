@@ -34,6 +34,12 @@ def isExtreme(value):
   """Whether a value is one a caller gets by accident and no cut needs: a number far beyond any frame, or one
   written with hundreds of digits."""
   return isinstance(value, int) and abs(value) >= 2 ** 31 or isinstance(value, str) and len(value) > 100
+
+
+def shortened(value):
+  return ascii(value)[:24]
+
+
 wrongLists = ([], ["1"], ["0", "0"], ["0", "0", "64", "64"], ["x", "y", "z"], ["1" + "0" * 400] * 3, [{}],
   [{"start": "x"}], [{"start": "0", "end": "1", "note": "n", "name": "n", "text": "t", "beatsPerBar": 0}], ["plain"] * 101)
 
@@ -265,7 +271,7 @@ class ToolSurfaceTests(ServerTestCase):
               # be checked and rendered, or each of those says why not.
               timeline = changed.get("timeline", "main")
               if tool in editing and timeline in ("main", "scene") and isExtreme(value):
-                written.append((tool, name, ascii(value)[:24]))
+                written.append((tool, name, shortened(value)))
                 for after, more in (("checkTimeline", {}), ("previewCut", {"width": 192})):
                   following = await call(after, {"projectFolder": self.project, "timeline": timeline, **more})
                   if not explained(after, following):
@@ -278,8 +284,18 @@ class ToolSurfaceTests(ServerTestCase):
     self.assertEqual(served, sorted(working))
     self.assertEqual((failedAsGiven, unexplained, unanswered), ([], [], []))
     # How many calls were made with one argument wrong, and which of them wrote a value no cut needs into a
-    # timeline, which was then checked and rendered.
-    self.assertEqual((tried, sorted(written)), (0, []))
+    # timeline, which was then checked and rendered: a time of one part in ten to the 401, which is carried exactly
+    # wherever a time of its size belongs; a note of any length; and a shift from a frame beyond every shot, which
+    # moves nothing.
+    smallest = shortened("0." + "0" * 400 + "1")
+    self.assertEqual((tried, sorted(written)), (6429, sorted([*[("addTake", "sourceIn", smallest)] * 2,
+      *[("markTake", "note", shortened(text)) for text in wrongTexts if isExtreme(text)],
+      ("moveShot", "atSongTime", smallest), *[("placeShot", "sourceIn", smallest)] * 2,
+      ("placeShot", "sourceOut", smallest), ("placeShot", "speed", smallest), *[("setKeyframe", "level", smallest)] * 4,
+      ("setShotSpeed", "sourceOut", smallest), ("setShotSpeed", "speed", smallest),
+      ("setTransition", "softness", smallest),
+      *[("shiftShotsAfter", "frame", shortened(number)) for number in wrongIntegers if isExtreme(number)],
+      ("slipShot", "by", smallest)])))
 
 
 if __name__ == "__main__":
