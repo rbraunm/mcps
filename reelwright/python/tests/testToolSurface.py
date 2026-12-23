@@ -358,7 +358,7 @@ class ToolSurfaceTests(ServerTestCase):
     # the song ducks by among them); a note and a title's text of any length
     # up to the title's 2000 characters; and a shift from a frame beyond every shot, which moves nothing.
     smallest = shortened("0." + "0" * 400 + "1")
-    self.assertEqual((tried, sorted(written)), (14444, sorted([*[("addTake", "sourceIn", smallest)] * 2,
+    self.assertEqual((tried, sorted(written)), (14887, sorted([*[("addTake", "sourceIn", smallest)] * 2,
       *[("markTake", "note", shortened(text)) for text in wrongTexts if isExtreme(text)],
       ("moveShot", "atSongTime", smallest), *[("patchShot", name, smallest) for name in ("feather", "rotation")] * 2,
       *[("placeShot", "sourceIn", smallest)] * 3,

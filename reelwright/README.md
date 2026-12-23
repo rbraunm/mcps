@@ -58,11 +58,11 @@ project's own folder, never a pile of trimmed clips:
 | `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its look, of its masks and of its title, its sound's gain, its reframes), of a track (opacity, colour numbers, the numbers of its look, gain) or of the timeline (the song's gain, each output's framing): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
 | `setTitle` | Places a title, a shot whose picture is text, or changes one: text, font, size, colours, outline, shadow, box, place, alignment, fades |
-| `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed |
+| `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed, and tells them in short |
 | `setSound` | A shot's sound: turns a picture shot's own sound on or off, sets a gain in decibels and fades; or a track's gain |
 | `setMix` | What the mix does with the song and its own level: the song's gain, the song ducking under the shots of chosen tracks, a loudness target |
 | `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, warmth, curves and a `.cube` table |
-| `matchColour` | Measures a shot and the shot it is to look like, writes the curves that bring the one to the other, and returns how far apart they were before and after |
+| `matchColour` | Measures a shot and the shot it is to look like, writes the curves that bring the one to the other (per channel, or one line from the brightness alone), or only measures, and returns how far apart they were before and after |
 | `setLook` | Gives a shot, a track or an adjustment a look, by its name alone or with its numbers: blur, sharpen, glow, grain, vignette, or a chroma or luma key that takes a colour out of a shot's picture; takes one off |
 | `shakeShot` | Writes a seeded camera shake into a shot as ordinary keyframes of its position and rotation, on top of what they held |
 | `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both |
@@ -90,7 +90,7 @@ project's own folder, never a pile of trimmed clips:
 | `cutFrameStrip` | A frame of the cut with the frames before and after it, consecutive or every so many frames, in one labelled row or several, optionally under coordinate lines and cut to a region of the frame |
 | `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
 | `cutPointSheet` | Every cut of a stretch as a row of frames, the cuts running down the middle |
-| `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number |
+| `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number; or one per shot of one track; of the timeline's frame, optionally under coordinate lines, or of one of its outputs |
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
 | `colourPicture` | A shot without and with its colour settings between the shots before and after it, each with the mean and spread of its colours; optionally a scope of each |
 | `lookPicture` | A shot's looks on one frame: the frame without them beside the frame with them, labelled with their numbers; for a keyed shot also the key as black and white and the shot over a checkerboard |
@@ -1046,6 +1046,9 @@ shot's frames or on `firstFrame` to `lastFrame` of them, and has one mask, a `re
   away, and moves as the shot's picture moves.
 - `heldFrame`: a frame of the timeline whose picture the copy holds (speed 0): the place as it was before the mark
   appeared, for a shot whose camera stands still.
+- `replaces`: patches of the shot from earlier calls, removed in the same edit: a patch is tried again with
+  another size, feather, source or path by one call. `cutFrameStrip` with `step` and `region` shows the place close
+  up on many frames at once, before and after.
 - `centreAtEnd`: the shape's centre goes evenly from `centre` on the patch's first frame to there on its last, for
   a mark that drifts.
 - `mirrored`: a second copy, taken from the point opposite `takenFrom` across the centre, is laid over the first
@@ -1150,7 +1153,8 @@ of `setTitle`'s names for the look. Left to itself a caption is bold Arial an ei
 size, centred, its last line's bottom a tenth of the frame's height above the bottom edge. Each title records its
 line as `lyricLine`, which is how the next `placeLyrics` on that track finds the titles to replace; titles placed
 any other way stay, and the placed ones are ordinary shots to move, trim, restyle or remove. A line that would lie
-wholly before frame 0 is left out and named.
+wholly before frame 0 is left out and named. The result tells the titles in short, as `placedLines` (line, shot,
+first frame, frames) and `replacedShots`: each in full is over a thousand characters, and `listShots` has that.
 
 `titleStrip` shows a title across its life. `checkTimeline` lists the titles under `titles`, each with where its
 drawing reaches (`ink`) and **whether it reaches an edge of the frame**, which is where a line too long for the
@@ -1315,6 +1319,14 @@ them like any others.
 - **`quantiles`**: per channel the curve through the points (the shot's level, `toShot`'s level) below which 1, 5,
   10, 25, 50, 75, 90, 95 and 99 percent of each picture's pixels lie, carried on to 0 and 255 by the slope of its
   last two points: a histogram match, which also follows a different tone curve.
+- **`tone`**: the line of `meanAndSpread` worked out once, from the two pictures' brightness (0.2126 red + 0.7152
+  green + 0.0722 blue), and written for red, green and blue alike: the shot gets `toShot`'s lightness and contrast
+  and keeps its own colour balance. The match for pictures of different places, as where a painted still meets a
+  clip: a per-channel match there tints what is grey (measured on the Seize cut: the Eye's cavern against the
+  hilltop clip turned its stone pink by `meanAndSpread` and stayed grey by `tone`).
+- **`measure`**: writes nothing. Both shots are measured as they render now, `shot` with its own settings, and
+  `asItRenders` holds the shot's mean, spread and distance from `toShot`: the look before a match (the `measured`
+  picture shows whether the two regions hold the same thing) and the check after one.
 - **What it returns**: `reference`, `before` and `after`, each with the mean and spread per channel, and
   **`distance`: how far the shot's colours are from `toShot`'s, in levels**: per channel the mean distance between
   the levels below which the same share of each picture's pixels lies, measured at 256 shares (the earth mover's
@@ -1629,6 +1641,10 @@ has a song, and its `nearestBeat` and `nearestBar` when the song has a beat map 
 then that map's tempos and bars with its `note` and `confirmed` (whose count they are and whether the song's owner
 confirmed them), and null without a map.
 
+A check's whole result runs to many thousands of characters on a layered cut (every lyric line's start and end is
+a cut). `only` names the parts wanted, such as `["gaps", "cuts"]`; what says how far the check went (`frames`,
+`firstFrame`, `lastFrame`, `cutsFollowing`, `nextFirstFrame`) always comes with them.
+
 A long cut is read a stretch at a time, so that no result outgrows what a tool call can hand back. `checkTimeline`
 checks at most 60 cuts at once (`mostCutsChecked` in its result): its `lastFrame` is then the frame before the next
 cut, `cutsFollowing` counts the cuts left, and `nextFirstFrame` is the `firstFrame` that goes on. `listShots` lists
@@ -1910,7 +1926,11 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   black. Cuts closer together than the frames shown either side share frames between their rows: a gap of one
   frame, or a shot of two, shows whole in each row it belongs to.
 - `cutContactSheet`: one tile per piece that shows a shot, in cut order: the middle frame of the stretch over which
-  the same layers reach the screen.
+  the same layers reach the screen. Every patch, adjustment, title and lyric line starts and ends a stretch, so
+  on a layered cut that is several tiles a shot; with `track` the sheet has one tile for each shot of that track,
+  the frame of the cut in the middle of the shot, which for the picture track is the sheet of the cut's pictures.
+  With `grid` every tile carries coordinate lines (to read off regions that several shots hold); with `output`
+  the tiles show that output's frame, the one picture by which a vertical cut's reframing is judged shot by shot.
 - `transitionStrip`: the transition a shot comes in by, in rows: the frame before it, every one of its frames and
   the frame after it, each labelled with its layers (the transition as `3>4`), its frame, and what the transition
   mixes by there: `in 109/255` for a crossfade, `dip 128/255` and then `in 64/255` for a dip, `wipe 0.250` (the
