@@ -5,8 +5,6 @@ import math
 import unittest
 from fractions import Fraction
 
-import numpy
-
 from layerCut import build, composite, keyed, plain, timelineOf
 from syntheticMedia import layerProject, layerSide, readPicture, roots, tools
 from videoEdit import cutReview

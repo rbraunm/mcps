@@ -16,8 +16,8 @@ from videoEdit.blendModes import normal
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import (ColourTable, Curves, Entry, Mask, MaskPoint, Take, Track, Transition, colourValues,
-  curveNames, identityTransform, maskShapes, neutralColour, shotValues, straightCurve, transitionReach, wipeKinds)
+from videoEdit.timelineModel import (Curves, Entry, Mask, MaskPoint, Take, Track, Transition, colourValues, curveNames,
+  identityTransform, maskShapes, neutralColour, shotValues, straightCurve, transitionReach, wipeKinds)
 
 rippleScopes = ("track", "all")
 

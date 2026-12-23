@@ -3,7 +3,6 @@ keyframes, the table of a .cube file, adjustment layers, and the match of one sh
 stills hold known levels, so every expectation is worked out from the stated formulas; a rendered level may lie a
 level from the formula, because a picture's colour is taken from between the entries of a table."""
 import os
-import shutil
 import tempfile
 import unittest
 from fractions import Fraction
