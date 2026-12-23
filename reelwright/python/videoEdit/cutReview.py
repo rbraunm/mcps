@@ -8,6 +8,8 @@ import os
 import tempfile
 from fractions import Fraction
 
+import numpy
+
 from videoEdit import cutRender, keyframes, sourceColour, sourceFrames, sourceProbe
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Change, cutsAmong, opaque, shownStretches, transformValues, wipeSteps
@@ -17,7 +19,7 @@ from videoEdit.mediaTools import provenFrames
 from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, makingDerived, removeHalfMade,
   rendersFolderName, reviewFolder)
 from videoEdit.sourceFrames import Clip, Tile, inRows, maximumTiles, requireTileCount, writePicture
-from videoEdit.timelineEdits import nested
+from videoEdit.timelineEdits import describedMask, nested
 from videoEdit.timelineModel import loadTimeline
 
 
@@ -194,8 +196,9 @@ def ownPictures(context, graph, labels, folder):
   written = os.path.join(folder, "own.txt")
   with open(written, "w", encoding="utf-8", newline="\n") as graphFile:
     graphFile.write(";\n".join(chains))
-  _, report = context.tools.runFFmpeg([*graph.inputs, "-/filter_complex", written, "-map", shown, "-an", "-frames:v",
-    str(len(labels)), "-fps_mode", "passthrough", "-c:v", "png", "-y", path], reads=provenFrames)
+  with graph.onDisk() as inputs:
+    _, report = context.tools.runFFmpeg([*inputs, "-/filter_complex", written, "-map", shown, "-an", "-frames:v",
+      str(len(labels)), "-fps_mode", "passthrough", "-c:v", "png", "-y", path], reads=provenFrames)
   graph.check(report)
   return Clip("own", path, sourceProbe.renderedFrameTimes(context.tools, path)[0], None, 0, cutRender.composited)
 
@@ -217,7 +220,8 @@ def cutLayerSheet(context, name, time, frame, tileWidth):
     for entry in layer.entries}
   described = [{"shot": entry.shot, "track": layers.trackOf[entry.shot].name, "blend": layers.blend(entry),
     "opacityLevel": layers.levels(entry, found, found + 1)[0], "isTransformed": layers.isTransformed(entry),
-    **({"transition": across[entry.shot]} if entry.shot in across else {})} for entry in piece.entries]
+    **({"transition": across[entry.shot]} if entry.shot in across else {}),
+    **({"masks": len(entry.masks)} if entry.masks else {})} for entry in piece.entries]
   under = [entry for track in timeline.tracks for entry in track.entries if entry.start <= found < entry.end
     and all(entry is not layer for layer in piece.entries)]
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
@@ -229,7 +233,8 @@ def cutLayerSheet(context, name, time, frame, tileWidth):
       for place, label in enumerate(labels)]
     clip = ownPictures(context, graph, [f"alone{place}" for place in range(len(labels))], folder)
     tiles = [Tile(clip, place, size, (f"shot {layer['shot']} on {layer['track']}",
-      f"{layer['blend']} {layer['opacityLevel']}/{opaque}")) for place, layer in enumerate(described)]
+      f"{layer['blend']} {layer['opacityLevel']}/{opaque}{' masked' if 'masks' in layer else ''}"))
+      for place, layer in enumerate(described)]
     (result,), _ = cutTiles(renderer, [found], tileWidth, folder)
     tiles.append(Tile(result.clip, result.index, result.size, ("result", frameLabel(timeline, found))))
     cells = inRows(len(tiles), len(tiles))
@@ -238,6 +243,60 @@ def cutLayerSheet(context, name, time, frame, tileWidth):
     "height": cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
     "layers": [{"column": place, **layer} for place, layer in enumerate(described)], "resultColumn": len(described),
     "hidden": [entry.shot for entry in under]}
+
+
+# How bright the part of a shot that its masks take away is shown in a picture of the masks, of 255.
+maskedAway = 90
+
+
+def maskPicture(context, name, shot, time, frame, tileWidth):
+  """A shot's masks on one frame of the cut, four tiles in a row: the shot's picture as its transform places it,
+  over a checkerboard, dimmed where the masks take it away and so by the soft edge too, with the line of every
+  drawn shape in yellow; what the masks leave as black and white; the shot as it is laid on the stack; and the
+  frame as the render has it. The frame is the shot's middle one where none is named."""
+  timeline = loadTimeline(context.folder, name)
+  _, entry = timeline.located(shot)
+  if not entry.masks:
+    raise ProjectError(f"shot {shot} has no masks to show; setMask gives it one")
+  found = (entry.start + entry.end - 1) // 2 if time is None and frame is None else cutFrame(timeline, time, frame)
+  if not entry.start <= found < entry.end:
+    raise ProjectError(f"frame {found} is not one of shot {shot}'s, which are {entry.start} to {entry.end - 1}")
+  renderer = CutRenderer(context, timeline)
+  layers = renderer.layers
+  size = renderSize(timeline, Profile(tileWidth, False, "draft", False))
+  picture = os.path.join(reviewFolder(context.folder, "cut", name), f"masks{shot:04d}-{found:06d}w{tileWidth}.png")
+  drawn = [mask for mask in entry.masks if mask.shape != "matte"]
+  lines = numpy.zeros((1, size[1], size[0]), dtype=numpy.uint8)
+  for mask in drawn:
+    lines = numpy.maximum(lines, 255 * layers.maskDrawn(entry, mask, found, found + 1, size)[1])
+  with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
+    graph = Graph()
+    placed = renderer.placed(graph, entry, found, found + 1, size, False)
+    plane = renderer.maskPlane(graph, entry, found, found + 1, size, False)
+    yellow = "0x" + "".join(f"{level:02X}" for level in outline)
+    graph.chains += [checkerboard(renderer, size, "checker"), "[checker]split[checkerwhole][checkerleft]",
+      f"[{placed}]split[placedwhole][placedleft]", f"[{plane}]split=3[planeshown][planeleft][planealone]",
+      "[checkerwhole][placedwhole]overlay=format=gbrp:alpha=straight,split[whole][dimmed]",
+      f"[dimmed]lutrgb=r='val*{maskedAway}/255':g='val*{maskedAway}/255':b='val*{maskedAway}/255'[away]",
+      f"color=c={yellow}:s={size[0]}x{size[1]}:r={timeline.frameRate},format=gbrp[yellow]", "[planealone]format=gbrp[matte]"]
+    over = renderer.mixedBy(graph, renderer.mixedBy(graph, "away", "whole", "planeshown"), "yellow",
+      renderer.handedPlane(graph, lines))
+    left = renderer.fadedBy(graph, "placedleft", "planeleft")
+    graph.chains.append(f"[checkerleft][{left}]overlay=format=gbrp:alpha=straight[masked]")
+    clip = ownPictures(context, graph, [over, "matte", "masked"], folder)
+    labels = [(f"shot {shot} and its {len(entry.masks)} mask{'s' if len(entry.masks) > 1 else ''}", frameLabel(timeline, found)),
+      ("what the masks leave", "white shows"), ("as laid on", "over a checkerboard")]
+    tiles = [Tile(clip, place, size, lines) for place, lines in enumerate(labels)]
+    (result,), (shots,) = cutTiles(renderer, [found], tileWidth, folder)
+    tiles.append(Tile(result.clip, result.index, result.size, ("result", shotLabel([str(seen) for seen in shots]))))
+    cellWidth, cellHeight = writePicture(context.tools, tiles, inRows(4, 4), picture)
+  values = lambda mask: {value: f"{float(keyframes.valueAt(mask.value(value), found - entry.start)):.3f}"
+    for value in mask.valueNames}
+  return {"file": picture, "shot": shot, "frame": found, "time": formatTime(timeline.timeOf(found)),
+    "width": 4 * cellWidth, "height": cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
+    "columns": ["masksOverShot", "matte", "asLaidOn", "result"], "shots": shots,
+    "masks": [{"mask": number, **describedMask(mask), "onThisFrame": values(mask)}
+      for number, mask in enumerate(entry.masks, 1)]}
 
 
 def turned(rotation):

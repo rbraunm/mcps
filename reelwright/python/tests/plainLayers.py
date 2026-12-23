@@ -5,8 +5,9 @@ results describe them."""
 transformNames = ("positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", "cropLeft", "cropTop",
   "cropRight", "cropBottom")
 noTransform = {name: "1" if name == "scale" else "0" for name in transformNames}
-plainShot = {"inBetweens": "none", "opacity": "1", "blend": None, "transform": noTransform, "transition": None}
-plainTrack = {"opacity": "1", "blend": "normal"}
+plainShot = {"inBetweens": "none", "opacity": "1", "blend": None, "transform": noTransform, "transition": None, "masks": [],
+  "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": None, "lut": None}}
+plainTrack = {"opacity": "1", "blend": "normal", "colour": plainShot["colour"]}
 # What an edit's result says of a shot's layer when it is plain.
 describedPlain = {"inBetweens": "none", "blend": None, "opacity": "1", "transition": None,
   **{name: "1" if name == "scale" else "0" for name in transformNames}}

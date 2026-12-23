@@ -43,12 +43,14 @@ import os
 import re
 import tempfile
 import threading
+
+import numpy
 import uuid
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import keyframes, mediaCache, shotTime, songMap, sourceColour, sourceProbe
+from videoEdit import keyframes, mediaCache, shotColour, shotMasks, shotTime, songMap, sourceColour, sourceProbe
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import (Change, Layers, Piece, coversFrame, dipColours, opaque, rounded, runsOf, softnessSteps,
   wipeSteps)
@@ -58,7 +60,7 @@ from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder,
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 11
+compilerVersion = 12
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -491,9 +493,17 @@ class Proof:
   role: str
 
 
+@dataclasses.dataclass(frozen=True, eq=False)
+class Plane:
+  """Levels worked out here and handed to ffmpeg as an input, 8 bits each: grey as [frame, row, column], or red,
+  green and blue as [frame, row, column, 3]."""
+  levels: object
+
+
 class Graph:
   """The filter graph of one ffmpeg run while it is put together: its input arguments, its chains, and what proves
-  the frames each of its showinfo filters reports, in the order the filters stand in the graph."""
+  the frames each of its showinfo filters reports, in the order the filters stand in the graph. An input may be a
+  plane of levels worked out here, which is a file only for as long as the run takes."""
 
   def __init__(self):
     self.inputs, self.chains, self.proofs, self.opened, self.labels = ["-copyts"], [], [], 0, 0
@@ -504,6 +514,25 @@ class Graph:
     self.inputs += arguments
     self.opened += 1
     return self.opened - 1
+
+  def planeInput(self, levels, frameRate):
+    """The number of a new input that is frames of levels worked out here, at a frame rate: grey as [frame, row,
+    column], or colours as [frame, row, column, 3]."""
+    height, width = levels.shape[1:3]
+    return self.input(["-f", "rawvideo", "-pixel_format", "gray" if levels.ndim == 3 else "rgb24", "-video_size",
+      f"{width}x{height}", "-framerate", str(frameRate), "-i", Plane(numpy.ascontiguousarray(levels, dtype=numpy.uint8))])
+
+  @contextlib.contextmanager
+  def onDisk(self):
+    """The graph's input arguments for a run, its planes written to files that last as long as the run."""
+    with tempfile.TemporaryDirectory() as folder:
+      arguments = []
+      for place, argument in enumerate(self.inputs):
+        if isinstance(argument, Plane):
+          argument.levels.tofile(os.path.join(folder, f"{place}.gray"))
+          argument = os.path.join(folder, f"{place}.gray")
+        arguments.append(argument)
+      yield arguments
 
   def label(self, stem):
     """A label no other chain of the graph has."""
@@ -522,10 +551,6 @@ class Compiled:
   size: tuple
   graph: Graph
   ending: list
-
-  @property
-  def inputs(self):
-    return self.graph.inputs
 
   @property
   def chains(self):
@@ -579,6 +604,7 @@ class CutRenderer:
     self.layers = Layers(context, timeline)
     self.pathsReadWhole = set() if pathsReadWhole is None else pathsReadWhole
     self.inners = {}
+    self.cubes = {}
 
   def inner(self, entry):
     """The renderer of the timeline a shot shows; what it reads whole counts for this render."""
@@ -623,20 +649,43 @@ class CutRenderer:
     facts = self.layers.shown(entry)
     levels = self.layers.levels(entry, first, end)
     described = {"blend": self.layers.blend(entry), "levels": None if all(level == opaque for level in levels) else levels}
-    if facts.inner is not None:
+    stages = self.colourStages(entry, first, end, False)
+    if stages:
+      described.update(colour=[{"numbers": [[runEnd - runFirst, values] for runFirst, runEnd, values in runsOf(numbers, 0)],
+        "curves": None if colour.curves is None else colour.curves.model_dump(mode="json"),
+        "lut": None if colour.lut is None else colour.lut.sha256} for colour, numbers, _ in stages],
+        lattice=shotColour.latticeSide)
+    if facts.isAdjustment:
+      described.update(adjustment=True)
+    elif facts.inner is not None:
       with self.showing(entry):
         _, pieces, size = self.innerPieces(entry, first, end, self.scaledTo(entry, size))
         described.update(timeline=[self.inner(entry).pictureKey(piece, size) for piece in pieces])
     else:
       described.update(source=facts.source.measured.identity.sha256, stream=facts.source.measured.video.stream)
-    if not facts.isStill:
+    if not facts.isStill and not facts.isAdjustment:
       described.update(time=self.timeKey(entry, first, end))
     if entry.inBetweens != "none":
       described.update(inBetweens=[generators[entry.inBetweens], generatorMargin, generatorSteps])
     if self.layers.isTransformed(entry):
       described.update(largestScale=formatTime(self.layers.largestScale(entry)), transform=[
         [formatTime(value) for value in values] for values in self.layers.placements(entry, first, end)])
+    if entry.masks:
+      described.update(masks=[self.maskKey(entry, mask, first, end, size) for mask in entry.masks])
     return described
+
+  def maskKey(self, entry, mask, first, end, size):
+    """What decides the levels of one of a shot's masks on the timeline's frames first to end - 1."""
+    described = {"shape": mask.shape, "combine": mask.combine, "inverted": mask.inverted}
+    if mask.shape == "matte":
+      matte = self.layers.matteOf(mask, first, end)
+      shown = None if matte is None else {name: value for name, value in self.layerKey(matte, first, end, size).items()
+        if name not in ("blend", "levels")}
+      return {**described, "channel": mask.matteChannel, "matte": shown}
+    values = [keyframes.valuesOver(mask.value(name), first - entry.start, end - entry.start) for name in mask.valueNames]
+    return {**described, "space": mask.space, "curved": mask.curved, "steps": shotMasks.curveSteps,
+      "values": [[runEnd - runFirst, [formatTime(level) for level in levels]] for runFirst, runEnd, levels
+        in runsOf(list(zip(*values)), 0)]}
 
   def pieceKey(self, piece, profile):
     """The name a piece is kept under: the hash of everything that decides its pixels. It is worked out from the
@@ -696,7 +745,10 @@ class CutRenderer:
   def checkedPiece(self, piece, readWhole):
     """Checks every source a piece shows, those of the timelines its shots show among them, and the pattern of
     every wipe in it."""
-    for entry in piece.entries:
+    for entry in self.layers.drawnWith(piece.entries, piece.first, piece.end):
+      self.colourStages(entry, piece.first, piece.end, readWhole)
+      if self.layers.shown(entry).isAdjustment:
+        continue
       if self.layers.shown(entry).inner is not None:
         with self.showing(entry):
           for shown in self.innerPieces(entry, piece.first, piece.end, (self.timeline.width, self.timeline.height))[1]:
@@ -836,14 +888,126 @@ class CutRenderer:
   def layer(self, graph, entry, first, end, size, readWhole):
     """Adds the chains of a layer as it lies in the frame on each of the timeline's frames first to end - 1, with
     its own alpha times its opacity, and returns the label they end in."""
-    label = self.placed(graph, entry, first, end, size, readWhole)
+    return self.finished(graph, self.placed(graph, entry, first, end, size, readWhole), entry, first, end, size, readWhole)
+
+  def finished(self, graph, label, entry, first, end, size, readWhole):
+    """Adds the chains that give a layer's placed picture its colour settings, its masks and its opacity; returns
+    the label of the layer as it is laid on."""
+    label = self.coloured(graph, label, entry, first, end, readWhole)
+    if entry.masks:
+      label = self.fadedBy(graph, label, self.maskPlane(graph, entry, first, end, size, readWhole))
     levels = self.layers.levels(entry, first, end)
     return self.levelled(graph, label, levels, size) if any(level != opaque for level in levels) else label
+
+  def cubeOf(self, table, readWhole):
+    """The table of a colour's .cube file, the file checked to hold what it held when it was set."""
+    if table.sha256 not in self.cubes:
+      self.cubes[table.sha256] = shotColour.checkedCube(self.tools, self.context.roots, self.context.folder, table)
+    path, cube = self.cubes[table.sha256]
+    if readWhole:
+      self.requireWhole(path, table, "a colour table", "set the file again (setColour with lut) or put the file back")
+    return cube
+
+  def colourStages(self, entry, first, end, readWhole, colours=None):
+    """The colour settings that change a shot's picture on the timeline's frames first to end - 1, in the order
+    they apply: each (the settings, their four numbers on every frame, the table of their .cube file or None).
+    The shot's own and then its track's, unless others are given, each with the frame its keyframes count from."""
+    return [(colour, [shotColour.numbersOn(colour, frame - base) for frame in range(first, end)],
+      None if colour.lut is None else self.cubeOf(colour.lut, readWhole))
+      for colour, base in (self.layers.colours(entry) if colours is None else colours) if not shotColour.isNeutral(colour)]
+
+  def coloured(self, graph, label, entry, first, end, readWhole, colours=None):
+    """Adds the chains that put a layer's picture through its colour settings on the timeline's frames first to
+    end - 1: one Hald table for the settings worked out through one another, a table a frame where their numbers
+    change, taken tetrahedrally. Returns the label of the picture so coloured, or the label given where nothing
+    changes it."""
+    stages = self.colourStages(entry, first, end, readWhole, colours)
+    if not stages:
+      return label
+    frames = [tuple(numbers[frame] for _, numbers, _ in stages) for frame in range(end - first)]
+    made = {values: shotColour.haldOf([(colour, own, cube) for (colour, _, cube), own in zip(stages, values)])
+      for values in dict.fromkeys(frames)}
+    tables = numpy.stack([made[values] for values in (frames[:1] if len(made) == 1 else frames)])
+    rate, result = self.timeline.frameRate, graph.label("coloured")
+    place = graph.planeInput(tables, rate)
+    held = "tpad=stop=-1:stop_mode=clone," if len(tables) == 1 else ""
+    graph.chains += [f"[{place}:0]{held}fps={rate}:start_time=0,setsar=1[{result}table]",
+      f"[{label}][{result}table]haldclut=interp=tetrahedral[{result}]"]
+    return result
+
+  def adjusted(self, graph, stack, entry, first, end, size, readWhole):
+    """Adds the chains of an adjustment on the timeline's frames first to end - 1: the stack below it, put through
+    its colour settings, is laid back on that stack by its masks, its opacity and its blend mode. Returns the
+    label of the result."""
+    under, own = graph.label("under"), graph.label("adjusted")
+    graph.chains += [f"[{stack}]split[{under}][{own}whole]", f"[{own}whole]format=gbrap[{own}]"]
+    return self.laidOn(graph, under, self.finished(graph, own, entry, first, end, size, readWhole), self.layers.blend(entry))
+
+  def handedPlane(self, graph, levels):
+    """Adds the chain of a grey plane worked out here, [frame, row, column], on the frames of a piece: a frame of
+    it for each, or its one frame held. Returns its label."""
+    rate, label = self.timeline.frameRate, graph.label("plane")
+    place = graph.planeInput(levels, rate)
+    held = "tpad=stop=-1:stop_mode=clone," if len(levels) == 1 else ""
+    graph.chains.append(f"[{place}:0]{held}fps={rate}:start_time=0,format=gray,setsar=1[{label}]")
+    return label
+
+  def mattePlane(self, graph, mask, first, end, size, readWhole):
+    """Adds the chains of a matte's grey plane on the timeline's frames first to end - 1: the alpha of the shot it
+    names as that shot's transform places it in the frame, or its brightness times that alpha; black where the
+    shot does not lie. Returns its label."""
+    matte, label = self.layers.matteOf(mask, first, end), graph.label("matte")
+    if matte is None:
+      graph.chains.append(f"color=c=black:s={size[0]}x{size[1]}:r={self.timeline.frameRate},format=gray[{label}]")
+      return label
+    placed = self.placed(graph, matte, first, end, size, readWhole)
+    if mask.matteChannel == "alpha":
+      graph.chains.append(f"[{placed}]alphaextract[{label}]")
+      return label
+    graph.chains += [f"[{placed}]split[{label}colour][{label}own]", f"[{label}own]alphaextract[{label}alpha]",
+      f"[{label}colour]format=gbrp,geq=r='floor((54*r(X,Y)+183*g(X,Y)+19*b(X,Y)+128)/256)':g='0':b='0',"
+      f"extractplanes=r[{label}bright]", f"[{label}bright][{label}alpha]blend=all_mode=multiply[{label}]"]
+    return label
+
+  def maskPlane(self, graph, entry, first, end, size, readWhole):
+    """Adds the chains of the grey plane that a shot's masks leave of its picture on the timeline's frames first to
+    end - 1, combined in their order, and returns its label. Drawn shapes are worked out here; with a matte among
+    them, each mask is a plane of its own and ffmpeg combines them, max as lighten and min as darken."""
+    drawn = lambda mask: self.layers.maskDrawn(entry, mask, first, end, size)[0]
+    if not entry.matteShots:
+      left = None
+      for mask in entry.masks:
+        left = shotMasks.combined(left, mask, drawn(mask))
+      return self.handedPlane(graph, left)
+    left = None
+    for mask in entry.masks:
+      if mask.shape == "matte":
+        own = self.mattePlane(graph, mask, first, end, size, readWhole)
+        if mask.inverted != (mask.combine == "subtract"):
+          graph.chains.append(f"[{own}]negate[{own}less]")
+          own = f"{own}less"
+      else:
+        own = self.handedPlane(graph, shotMasks.combined(None, mask, drawn(mask)))
+      if left is not None:
+        graph.chains.append(f"[{left}][{own}]blend=all_mode={'lighten' if mask.combine == 'add' else 'darken'}"
+          f"[{own}left]")
+        own = f"{own}left"
+      left = own
+    return left
+
+  def fadedBy(self, graph, label, plane):
+    """Adds the chains that multiply a layer's alpha by a grey plane, a 255th of the product rounded down. Returns
+    the label of the layer so faded."""
+    faded = graph.label("faded")
+    graph.chains += [f"[{label}]split[{faded}colour][{faded}own]", f"[{faded}own]alphaextract[{faded}alpha]",
+      f"[{faded}alpha][{plane}]blend=all_mode=multiply[{faded}level]", f"[{faded}colour][{faded}level]alphamerge[{faded}]"]
+    return faded
 
   def placed(self, graph, entry, first, end, size, readWhole):
     """Adds the chain of a shot's picture as its transform places it in the frame on each of the timeline's frames
     first to end - 1, with its own alpha and before its opacity, and returns its label."""
-    self.layers.shown(entry)
+    if self.layers.shown(entry).isAdjustment:
+      raise ProjectError(f"shot {entry.shot} is an adjustment, which has no picture of its own to place")
     layout, label = self.layers.layout(entry, size), graph.label("layer")
     if not self.layers.isTransformed(entry):
       width, height, left, top = layout.placed
@@ -920,11 +1084,7 @@ class CutRenderer:
   def levelled(self, graph, label, levels, size):
     """Adds the chains that give a layer its opacity on each frame: its own alpha times the frame's level, a 255th
     of the product rounded down. Returns the label of the layer so faded."""
-    level = self.levelPlane(graph, levels, size)
-    graph.chains += [f"[{label}]split[{label}colour][{label}own]", f"[{label}own]alphaextract[{label}alpha]",
-      f"[{label}alpha][{level}]blend=all_mode=multiply[{label}faded]",
-      f"[{label}colour][{label}faded]alphamerge[{label}seen]"]
-    return f"{label}seen"
+    return self.fadedBy(graph, label, self.levelPlane(graph, levels, size))
 
   def laidOn(self, graph, stack, label, blend):
     """Adds the chains that lay a layer on the stack below it; returns the label of the stack with it."""
@@ -944,7 +1104,17 @@ class CutRenderer:
   def layerChains(self, graph, piece, size, readWhole):
     """Adds the chains of the shots of a piece's layers, each as it is laid on the stack, and returns their
     labels."""
-    return [self.layer(graph, entry, piece.first, piece.end, size, readWhole) for entry in piece.entries]
+    labels = []
+    for place, layer in enumerate(piece.layers):
+      if not isinstance(layer, Change) and self.layers.shown(layer).isAdjustment:
+        # An adjustment alone is what it makes of the frame below it.
+        below = self.stacked(graph, Piece(piece.first, piece.end, piece.layers[:place + 1]), size, readWhole)
+        graph.chains.append(f"[{below}]format=gbrap[{below}shown]")
+        labels.append(f"{below}shown")
+      else:
+        labels += [self.layer(graph, entry, piece.first, piece.end, size, readWhole) for entry in
+          (layer.entries if isinstance(layer, Change) else (layer,))]
+    return labels
 
   def mixedBy(self, graph, lower, upper, plane):
     """Adds the chains that mix one picture into another by a grey plane: level 0 leaves the lower one, 255 puts
@@ -1017,6 +1187,8 @@ class CutRenderer:
     for layer in piece.layers:
       if isinstance(layer, Change):
         stack = self.changed(graph, stack, layer, piece.first, piece.end, size, readWhole)
+      elif self.layers.shown(layer).isAdjustment:
+        stack = self.adjusted(graph, stack, layer, piece.first, piece.end, size, readWhole)
       else:
         stack = self.laidOn(graph, stack, self.layer(graph, layer, piece.first, piece.end, size, readWhole),
           self.layers.blend(layer))
@@ -1047,8 +1219,9 @@ class CutRenderer:
       with open(graph, "w", encoding="utf-8", newline="\n") as graphFile:
         graphFile.write(compiled.written())
       # What a decoder says on the way to frames that are each proven by their logged checksum is no failure.
-      _, report = self.tools.runFFmpeg([*compiled.inputs, "-/filter_complex", graph,
-        *outputArguments(self.timeline, profile, compiled.piece.frames, partial)], reads=provenFrames)
+      with compiled.graph.onDisk() as inputs:
+        _, report = self.tools.runFFmpeg([*inputs, "-/filter_complex", graph,
+          *outputArguments(self.timeline, profile, compiled.piece.frames, partial)], reads=provenFrames)
     finally:
       with contextlib.suppress(FileNotFoundError):
         os.remove(graph)

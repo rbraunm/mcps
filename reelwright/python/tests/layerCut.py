@@ -54,8 +54,9 @@ def composites(context, name, first=None, end=None, profile=plain):
       graph = os.path.join(folder, "graph.txt")
       with open(graph, "w", encoding="utf-8", newline="\n") as graphFile:
         graphFile.write(";\n".join(compiled.chains))
-      output, report = tools.runFFmpeg([*compiled.inputs, "-/filter_complex", graph, "-map", "[composite]", "-frames:v",
-        str(piece.frames), "-f", "rawvideo", "-pix_fmt", "gbrp", "-"], reads=provenFrames)
+      with compiled.graph.onDisk() as inputs:
+        output, report = tools.runFFmpeg([*inputs, "-/filter_complex", graph, "-map", "[composite]", "-frames:v",
+          str(piece.frames), "-f", "rawvideo", "-pix_fmt", "gbrp", "-"], reads=provenFrames)
     compiled.check(report)
     planes = numpy.frombuffer(output, dtype=numpy.uint8).reshape(piece.frames, 3, height, width).astype(numpy.int64)
     pictures.append(planes[:, [2, 0, 1]])

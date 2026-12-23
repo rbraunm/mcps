@@ -83,6 +83,8 @@ def setUpModule():
   edit(project, lambda cut: edits.addTake(cut, 1, edits.newTake("b", "plain", Fraction(1, 2), False)))
   keyed(project, "main", "opacity", [(0, "0", "linear"), (9, "1", "linear")], shot=3)
   keyed(project, "main", "scale", [(0, "1", "linear"), (9, "1.5", "linear")], shot=3)
+  edit(project, lambda cut: edits.setMask(cut, 3, None, edits.newMask("ellipse", "add", False, None, Fraction(4),
+    [Fraction(96), Fraction(54)], [Fraction(120), Fraction(80)], None, None, None, None, None)))
 
 
 def tearDownModule():
@@ -134,6 +136,13 @@ def calls(project, spare):
     "removeKeyframe": [{**curve, "frame": 9, "timeline": "main"}],
     "animateFraming": [{"shot": 3, "fromFraming": ["0", "0", "192"], "toFraming": ["48", "27", "96"], "firstFrame": 0,
       "lastFrame": 9, "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"], "timeline": "main"}],
+    "setMask": [{"shot": 3, "shape": "ellipse", "mask": 1, "centre": ["96", "54"], "size": ["60", "40"], "rotation": "10",
+      "feather": "6", "inverted": True, "combine": "subtract", "space": "frame", "timeline": "main"},
+      {"shot": 3, "shape": "outline", "points": [["10", "10"], ["100", "10"], ["60", "90"]], "curved": True},
+      {"shot": 3, "shape": "matte", "matteShot": 4, "matteChannel": "alpha"}, {"shot": 3, "shape": "none", "mask": 1}],
+    "patchShot": [{"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"], "heldFrame": 102,
+      "firstFrame": 101, "lastFrame": 105, "centreAtEnd": ["80", "50"], "mirrored": True, "shape": "rectangle", "feather": "3", "rotation": "5", "track": "V2", "timeline": "main"},
+      {"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"]}],
     "readValueCurve": [{**curve, "firstFrame": 0, "lastFrame": 9, "timeline": "main"},
       {"value": "opacity", "track": "V2"}],
     "readShotTime": [{"shot": 1, "firstFrame": 0, "lastFrame": 9, "timeline": "main"}],
@@ -171,6 +180,8 @@ def calls(project, spare):
     "cutPointSheet": [{"firstFrame": 0, "lastFrame": 30, "frames": 1, "rows": 2, "tileWidth": 96, "timeline": "main"}],
     "cutContactSheet": [{"columns": 2, "rows": 1, "firstFrame": 0, "lastFrame": 30, "tileWidth": 96, "timeline": "main"}],
     "cutLayerSheet": [{"frame": 8, "tileWidth": 96, "timeline": "main"}, {"time": "0.2", "tileWidth": 96}],
+    "maskPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "timeline": "main"},
+      {"shot": 3, "time": "0.2", "tileWidth": 96}],
     "shotMotionStrip": [{"shot": 3, "frames": 2, "tileWidth": 96, "timeline": "main"}],
     "transitionStrip": [{"shot": 2, "columns": 3, "tileWidth": 96, "firstFrame": 18, "timeline": "main"}],
     "matchCutPicture": [{"shot": 2, "fromShot": 3, "tileWidth": 96, "timeline": "main"}],
@@ -183,7 +194,7 @@ def calls(project, spare):
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "animateFraming", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "setMask", "patchShot", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")
 

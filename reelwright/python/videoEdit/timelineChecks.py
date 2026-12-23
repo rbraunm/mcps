@@ -4,7 +4,7 @@ import bisect
 import statistics
 from fractions import Fraction
 
-from videoEdit import keyframes, shotTime, songMap, sourceColour
+from videoEdit import keyframes, shotColour, shotTime, songMap, sourceColour
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf, shownStretches
 from videoEdit.exactTime import formatTime
@@ -13,7 +13,7 @@ from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceFrames import displaySize
 from videoEdit.sourceLibrary import loggedNames, requireAsLogged
-from videoEdit.timelineModel import shotValues
+from videoEdit.timelineEdits import isNeutral
 
 halfAFrame = Fraction(1, 2)
 # A result lists its cuts one by one, and a tool's result has to stay readable: a cut of hundreds of shots is
@@ -133,6 +133,22 @@ def unseenParts(layers, entries):
   return unseen
 
 
+def maskedOf(timeline, entries):
+  """Per shot of the entries that has masks: how many, and per matte among them the shot it names and the frames
+  of the shot on which that shot does not lie, where the matte is empty and takes everything away."""
+  found = []
+  for entry in entries:
+    mattes = []
+    for number, mask in enumerate(entry.masks, 1):
+      if mask.shape == "matte":
+        matte = timeline.located(mask.matteShot)[1]
+        mattes.append({"mask": number, "matteShot": matte.shot, "channel": mask.matteChannel, "framesWithoutIt":
+          stretchesOf([not matte.start <= frame < matte.end for frame in range(entry.start, entry.end)], entry.start)})
+    if entry.masks:
+      found.append({"shot": entry.shot, "masks": len(entry.masks), "mattes": mattes})
+  return found
+
+
 def blendedOntoBlack(layers, pieces, first, end):
   """The stretches whose lowest layer is laid on with another blend mode than normal: it blends with the black the
   stack starts from."""
@@ -152,7 +168,7 @@ def blendedOntoBlack(layers, pieces, first, end):
 def strayKeyframes(entries):
   """Per shot and keyframed value, the keyframes that lie outside the shot's own frames: they shape the value
   inside the shot and are themselves never reached."""
-  return [{"shot": entry.shot, "value": name, "keyframes": outside} for entry in entries for name in shotValues
+  return [{"shot": entry.shot, "value": name, "keyframes": outside} for entry in entries for name in entry.valueNames
     if isKeyed(entry.value(name))
     and (outside := [keyframe.frame for keyframe in entry.value(name) if not 0 <= keyframe.frame < entry.length])]
 
@@ -180,10 +196,16 @@ def cutsOf(timeline, changes, song):
   return cuts
 
 
-def mediaProblems(context, names):
-  """Per logged source of the names whose clip this machine cannot read as it was logged, and for the song when its
-  file cannot be, the reason: what a render would stop at."""
+def mediaProblems(context, names, tables):
+  """Per logged source of the names whose clip this machine cannot read as it was logged, per colour table whose
+  file does not hold what was set, and for the song when its file cannot be read as it was, the reason: what a
+  render would stop at."""
   problems = []
+  for table in {table.sha256: table for table in tables}.values():
+    try:
+      shotColour.checkedCube(context.tools, context.roots, context.folder, table)
+    except (ProjectError, MediaError) as error:
+      problems.append({"lut": f"{table.file.root}: {table.file.path}", "problem": str(error)})
   for name in sorted(set(names) & set(loggedNames(context.folder))):
     try:
       context.verifiedSource(name)
@@ -337,6 +359,8 @@ def checkTimeline(context, timeline, first=None, end=None):
   problems, flagged, outsideUsable, notAnalysed, shown, nested, within = [], [], [], set(), set(), [], set()
   for track, entry in checked:
     for take in entry.takes:
+      if take.isAdjustment:
+        continue
       try:
         start, _, _ = shownBy(context, timeline, entry, take)
       except (ProjectError, MediaError) as error:
@@ -379,10 +403,16 @@ def checkTimeline(context, timeline, first=None, end=None):
       if len(piece.layers) > 1],
     "unseen": unseenParts(layers, [entry for _, entry in checked]),
     "blendedOntoBlack": blendedOntoBlack(layers, inStretch, first, end),
+    "masked": maskedOf(timeline, [entry for _, entry in checked]),
+    "coloured": [{"shot": entry.shot, "track": track.name, "isAdjustment": entry.isAdjustment,
+      "hasOwnColour": not isNeutral(entry.colour), "hasTrackColour": not isNeutral(track.colour)}
+      for track, entry in checked if entry.isAdjustment or not isNeutral(entry.colour) or not isNeutral(track.colour)],
     "keyframesOutsideTheirShot": strayKeyframes([entry for _, entry in checked]), "sourceProblems": problems,
     "nested": nested,
     "mediaProblems": mediaProblems(context, within | {take.source for _, entry in checked for take in entry.takes}
-      | {entry.transition.pattern for _, entry in checked if entry.transition is not None and entry.transition.pattern}),
+      | {entry.transition.pattern for _, entry in checked if entry.transition is not None and entry.transition.pattern},
+      [colour.lut for colour in [*(entry.colour for _, entry in checked), *(track.colour for track in timeline.tracks)]
+        if colour.lut is not None]),
     "flaggedFrames": flagged, "sourcesNotAnalysed": sorted(notAnalysed), "outsideUsableRanges": outsideUsable,
     "retimed": retimedOf(context, timeline, [entry for _, entry in checked]),
     "transitions": transitionsOf(context, layers, timeline, [entry for _, entry in checked]),

@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -55,7 +55,9 @@ project's own folder, never a pile of trimmed clips:
 | `addTrack`, `removeTrack` | Adds an empty track above the others; removes an empty one |
 | `moveTrack` | Puts a track at another place among the layers |
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
-| `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed) or of a track (opacity): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
+| `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, the numbers of its masks) or of a track (opacity): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
+| `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
+| `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both |
 | `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
 | `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
 | `setSongStart` | Sets the timeline frame on which the song's first sample plays |
@@ -82,6 +84,7 @@ project's own folder, never a pile of trimmed clips:
 | `cutPointSheet` | Every cut of a stretch as a row of frames, the cuts running down the middle |
 | `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number |
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
+| `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered |
 | `shotMotionStrip` | A shot at frames spread over its length, with the frame's outline drawn on its untransformed picture |
 | `shotTimeStrip` | A shot's own source picture at frames spread over its length, each with the source frame, source time and speed there |
 | `nestedStrip` | A shot that shows another timeline, at frames spread over it: the cut's frame over that timeline's own frame |
@@ -458,7 +461,10 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
       "transform": {"positionX": "0", "positionY": "0", "scale": "1.04", "rotation": "0", "anchorX": "0",
         "anchorY": "0", "cropLeft": "0", "cropTop": "0", "cropRight": "0", "cropBottom": "0"},
       "transition": {"fromShot": 2, "kind": "crossfade", "frames": 12, "place": "centred", "easing": "linear",
-        "softness": null, "pattern": null, "outgoingHandle": "source", "incomingHandle": "source"}}
+        "softness": null, "pattern": null, "outgoingHandle": "source", "incomingHandle": "source"},
+      "masks": [{"shape": "ellipse", "combine": "add", "inverted": false, "space": "picture", "feather": "24",
+        "centreX": "960", "centreY": "400", "width": "600", "height": "420", "rotation": "0", "points": null,
+        "curved": null, "matteShot": null, "matteChannel": null}]}
   ]}]
 }
 ```
@@ -638,7 +644,7 @@ so alpha 0 leaves the stack as it was and alpha 255 puts the blend in its place.
 black the stack starts from, which `checkTimeline` names when its mode is not `normal`.
 
 **A layer hides everything below it** on a frame when it is laid on with `normal`, its opacity level is 255, every
-pixel of its source is opaque and its picture covers every pixel of the frame. What is hidden is not rendered and
+pixel of its source is opaque, its picture covers every pixel of the frame and it has no mask. What is hidden is not rendered and
 need not be renderable: a broken take under such a layer stops nothing. Nothing else hides: a layer at level 254,
 one moved by a pixel, or one whose source holds a pixel that is not opaque lets the layers below be rendered under
 it. Whether a source is opaque is what its pixels hold, as the whole decode at logging found them (`opaque` in its
@@ -898,6 +904,98 @@ and `libplacebo` moved a picture by whole pixels at its own size and turns only 
 as an OpenCL kernel gave the same pixels as `perspective` at about its speed, and would tie the result to a
 graphics card and its driver.
 
+### Masks
+
+**A shot's masks say where its picture shows.** They are data on the shot (`masks`), drawn again from the numbers
+at every render, and go into the key of every piece the shot is in. A mask is a level from 0 to 255 for every pixel
+of the frame, and the layer's alpha on a pixel is its own alpha times what its masks leave there, the product
+divided by 255 and rounded down, before its opacity. **A masked shot hides nothing below it.**
+
+| `shape` | Is given by |
+|---|---|
+| `rectangle`, `ellipse` | `centreX`, `centreY`, `width`, `height` and `rotation`, the degrees it is turned clockwise about its centre |
+| `outline` | `points`, three to 64 of `{"x", "y"}`, joined in order into a closed shape: by straight lines, or with `curved` by the closed Catmull-Rom curve through them, each span drawn as 8 straight sides. Inside is decided by the even-odd rule |
+| `matte` | `matteShot`, another shot of the timeline, and `matteChannel`, `brightness` or `alpha` |
+
+**Every number of a drawn shape is in pixels of the timeline's frame**, x to the right and y down from the frame's
+top left corner, **and is a keyframed value**: `setKeyframe` names them `mask1.centreX`, `mask1.centreY`,
+`mask1.width`, `mask1.height`, `mask1.rotation`, `mask1.feather`, and `mask1.x1`, `mask1.y1`, `mask1.x2` ... for
+the points of an outline, the first number being the mask's place among the shot's masks, from 1. They count frames
+from the shot's first, and an edit that moves the shot's head keeps them on their frames like every other
+keyframe.
+
+**The level of a drawn shape** on a pixel follows from the distance `d` of the pixel's centre inside the shape's
+line, negative outside, in the mask's own pixels:
+
+    level = round(255 * hold(1/2 + d / max(feather, pixel)))        hold: brought into 0 to 1
+
+`pixel` is the width of one of the render's pixels in the mask's pixels: 1 at the timeline's size for a shot that
+is not scaled, 3 in a draft a third as wide. So **the edge goes from nothing to all over `feather` pixels, half of
+them either side of the shape's line**, and a shape without feather has an edge one pixel of the render wide: sharp
+where its line lies on whole pixels, soft between them, as a crop is. For a rectangle `d` is the distance to the
+nearest side inside it and the distance to the rectangle outside it, so a feathered corner is round. For an ellipse
+with half axes a and b and a point (u, v) from its centre, `d = k * (1 - k) / hypot(u / a^2, v / b^2)` with
+`k = hypot(u / a, v / b)`: the distance itself for a circle, and near the line for any ellipse. For an outline it is
+the distance to the nearest of its sides. A rectangle or an ellipse of no width or no height covers nothing. The
+levels are worked out here (`shotMasks.py`, with numpy, in double precision) for the pixels of the render and
+handed to ffmpeg as a grey plane, which multiplies it into the layer's alpha.
+
+**`space` says whether a mask moves with its shot.** `picture`: the mask is drawn on the shot as it lies in the
+frame without its transform and goes through the transform with the picture: it moves, scales and turns with it,
+and its feather scales too. `frame`: the mask stays where it is drawn, whatever the shot's transform. For a shot
+without a transform the two are the same.
+
+**A matte is another shot's picture used as a mask**: the shot `matteShot` as its transform places it in the frame
+on that frame, whatever its opacity and its blend mode. `alpha` takes its alpha; `brightness` takes
+`(54 * red + 183 * green + 19 * blue + 128) / 256`, rounded down, times its alpha over 255, so black takes away
+and white shows. A matte from a logged source or from another timeline is that source placed as a shot on a track
+of its own; **an opacity of 0 keeps the matte itself off the screen** (`checkTimeline` then lists it under `unseen`,
+which is what it is). On frames where the matte's shot does not lie, the matte is black. A matte's shot has no
+matte of its own and no transition at either end, and the timeline file cannot hold it otherwise: an edit that
+removes it or gives it a transition is refused until the mask is taken off.
+
+**Several masks are combined in the order they are listed.** With `M` what the masks before left and `m` the
+mask's own level (255 less it for an `inverted` mask):
+
+| `combine` | What is left | Before the first mask, `M` is |
+|---|---|---|
+| `add` | `max(M, m)` | 0: nothing |
+| `subtract` | `min(M, 255 - m)` | 255: everything |
+| `intersect` | `min(M, m)` | 255: everything |
+
+A shot whose drawn masks change from frame to frame is cut into pieces of at most 96 frames, counted from its
+first, as one whose transform moves is; a mask that stays is drawn once a piece. The shot that is a matte is drawn
+with every piece of the shot it is the matte of, and cuts it where its own source turns round or its transform
+moves.
+
+`setMask` sets, replaces (`mask`: its number) or takes off (`shape: none`) one mask. `maskPicture` shows a shot's
+masks on a frame; `cutLayerSheet` shows a masked layer as it is laid on, the checkerboard showing through what its
+masks take away, and labels it `masked`; `checkTimeline` lists under `masked` the shots that have masks and, per
+matte, the frames on which the matte's shot does not lie.
+
+**Painting something out** is a patch: a copy of the shot on a track above it that shows only inside a soft
+shape. `patchShot` does it in one call: the copy has the shot's takes, speed, transform and opacity, lies on the
+shot's frames or on `firstFrame` to `lastFrame` of them, and has one mask, a `rectangle` or `ellipse` in the space
+`frame` with a feather of a quarter of its smaller side unless one is given. What shows inside it:
+
+- `takenFrom`: the point of the frame whose surroundings are laid on the shape's centre. The copy is the shot moved
+  by the centre less that point, so sky from beside a mark covers the mark, on every frame from the same distance
+  away, and moves as the shot's picture moves.
+- `heldFrame`: a frame of the timeline whose picture the copy holds (speed 0): the place as it was before the mark
+  appeared, for a shot whose camera stands still.
+- `centreAtEnd`: the shape's centre goes evenly from `centre` on the patch's first frame to there on its last, for
+  a mark that drifts.
+- `mirrored`: a second copy, taken from the point opposite `takenFrom` across the centre, is laid over the first
+  at half its opacity: the place is filled with the mean of its two sides, which is right for a sky that grows
+  evenly lighter across it, where one side alone leaves a darker or lighter spot. Its opacity can be set
+  afterwards to weigh the two sides otherwise.
+
+The patch goes on `track`, or on the track just above the shot's where that has the frames free, else on a new
+track put there (`patch1`, `patch2`). It is an ordinary shot: its mask is `mask1`, `setKeyframe` moves it,
+`setMask` adds a second mask (a `subtract` outline keeps the patch off something in front of the mark), and
+`removeShot` takes it away. A patch does not follow a transition of the shot it lies on: over a transition's
+frames it shows at its own opacity.
+
 ### A timeline as a clip
 
 A take may show **another timeline of the same project** in place of a source: `"source": null, "timeline":
@@ -1121,7 +1219,8 @@ screen (one shot, several laid on one another, or none), made by one ffmpeg comm
 key that is the hash of everything that decides its pixels: per layer the source's SHA-256 and video stream, the
 source time on every frame of the piece (none for a still), what generates its in-betweens, its blend mode, its
 opacity level on every frame of the piece, and for a resampled shot the ten values of its transform on every
-frame of the piece and its largest scale; for a transition both its shots so, its kind, what it mixes by on every
+frame of the piece and its largest scale, and for a masked shot each mask's numbers on every frame of the piece (for a
+matte, what decides the pixels of the matte's shot there); for a transition both its shots so, its kind, what it mixes by on every
 frame, its softness and its pattern's content; and frame count, frame rate, frame size, colour description,
 encoding, what is burned in and the font it is
 drawn with, the compiler's version and ffmpeg's version. A piece that is in the cache is not rendered again. An
@@ -1299,6 +1398,11 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   with its blend mode and opacity level (`screen 128/255`); last the frame as the render has it. The result also
   names the shots that cover the frame and are hidden. On a frame of a transition both its shots are shown, each
   as it is laid on, and the result names the transition with each.
+- `maskPicture`: a shot's masks on one frame (the shot's middle frame unless one is named), four tiles in a row:
+  the shot's picture as its transform places it, over a checkerboard, **dimmed where the masks take it away** (to
+  the level 90 of 255, so a soft edge shows as a ramp) **with the line of every drawn shape in yellow**; what the
+  masks leave as black and white, white showing; the shot as it is laid on the stack, the checkerboard showing
+  through; and the frame as the render has it. The result gives each mask with the numbers it has on that frame.
 - `shotMotionStrip`: a shot at frames spread evenly from its first to its last, in two rows, for following a
   keyframed transform as stills. On top the cut's frame as the render has it. Under it the shot's own picture
   before its transform, over a checkerboard, with **a yellow outline of what the frame shows of it** on that frame:
@@ -1372,7 +1476,7 @@ the cache, `testCutReview.py` for pictures of the cut, `testTimelineEdits.py`, `
 `testTimelineTools.py` for the timeline, `testKeyframes.py` for keyframed values, `testCutLayers.py` for layers,
 blend modes, opacity and transforms as pixels, `testCutTime.py` for speed, reverse, holds, ramps and generated
 in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their handles, checks and pictures,
-`testCutNested.py` for a timeline shown in another,
+`testCutNested.py` for a timeline shown in another, `testCutMasks.py` for masks, mattes and patches as pixels,
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,

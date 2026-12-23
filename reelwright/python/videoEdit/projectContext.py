@@ -94,6 +94,8 @@ class ProjectContext:
     of the take's source to show. A still has one frame, which is on screen at every time from 0 on: it fills a
     shot of any length, and its shot plays at speed 1, a still being no other picture faster or slower. A take that
     shows a timeline needs that timeline's frames as a clip's are needed: it runs from 0 to its length."""
+    if take.isAdjustment:
+      return take.sourceIn
     if take.timeline is not None:
       inner, what, source = self.timeline(take.timeline), f"the timeline {take.timeline}", None
       if take.timeline in self.shownWithin(take.timeline):
@@ -195,6 +197,8 @@ class ProjectContext:
   def frameOf(self, take, time):
     """The frame of what a take shows that is on screen at a time of it: of its source's video, or of the
     timeline it shows."""
+    if take.isAdjustment:
+      raise ProjectError(f"take {take.name} is an adjustment, which has no picture of its own and so no frames")
     return self.timeline(take.timeline).frameAt(time) if take.timeline is not None else self.frameAt(take.source, time)
 
   def frameAt(self, name, time):

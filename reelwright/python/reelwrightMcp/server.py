@@ -7,8 +7,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
-from videoEdit import (cutReview, songMap, songPictures, sourceAnalysis, sourceFrames, sourceLibrary, sourceSync,
-  timelineChecks, timelineEdits, timelineModel)
+from videoEdit import (colourReview, cutReview, shotColour, songMap, songPictures, sourceAnalysis, sourceFrames,
+  sourceLibrary, sourceSync, timelineChecks, timelineEdits, timelineModel)
 from videoEdit import projectFiles
 from videoEdit.dailyLog import configureLogging
 from videoEdit.exactTime import TimeError, formatTime, parseTime
@@ -87,7 +87,12 @@ instructions = (
   "from the shot's first frame (a track's on timeline frames); setKeyframe sets a keyframe, or without a frame "
   "the number a value has on every frame, removeKeyframe takes one off, animateFraming writes a push-in or pan, "
   "readValueCurve gives a value on every frame as numbers, "
-  "moveTrack reorders the layers. cutLayerSheet shows a frame's layers one by one beside the result, and "
+  "moveTrack reorders the layers. A shot's masks say where its picture shows: setMask gives it a rectangle, an "
+  "ellipse, an outline through points or another shot's picture as a matte, with a soft edge (feather), inverted, "
+  "combined by add, subtract and intersect, every number a keyframed value (mask1.centreX ...) in pixels of the "
+  "frame; patchShot paints something out of a shot by laying a copy of it over the place, taken from beside it or "
+  "from another frame, inside a soft shape; maskPicture shows a shot's masks over it. "
+  "cutLayerSheet shows a frame's layers one by one beside the result, and "
   "shotMotionStrip follows a shot's transform over its frames. Renders are cached per piece (a stretch over which "
   "the same layers reach the screen) under a hash of everything that decides the pixels, so after an edit only "
   "what it touched is rendered again, and every frame of every layer is checked to be the source frame the "
@@ -419,7 +424,15 @@ def buildServer(environment):
     place = parseTime(atSongTime) * cut.frameRate + Fraction(1, 2)
     return cut.songStart + place.numerator // place.denominator
 
-  def takeFrom(name, source, sourceIn, synced, nestedTimeline):
+  def takeFrom(name, source, sourceIn, synced, nestedTimeline, adjustment=False):
+    if adjustment:
+      if source is not None or nestedTimeline is not None or sourceIn is not None or synced:
+        raise ProjectError("an adjustment has no picture of its own: it goes without source, nestedTimeline, sourceIn "
+          "and synced")
+      return timelineEdits.newTake(name, None, Fraction(0), False, None)
+    if source is None and nestedTimeline is None:
+      raise ProjectError("a shot shows a logged source (source), another timeline (nestedTimeline), or is an "
+        "adjustment: give one")
     return timelineEdits.newTake(name, source, optionalTime(sourceIn), synced, nestedTimeline)
 
   def placedSpeed(cut, length, sourceIn, speed, sourceOut):
@@ -434,6 +447,8 @@ def buildServer(environment):
   def shownBy(project, cut, entry):
     """What a shot's active take shows: the source time on its first frame and its first and last source frame, or
     why it cannot show."""
+    if entry.isAdjustment:
+      return {"adjustment": True}
     try:
       sourceIn, first, last = timelineChecks.shownBy(project, cut, entry, entry.activeTake)
       return {"sourceIn": formatTime(sourceIn), "sourceFrames": [first, last]}
@@ -516,9 +531,11 @@ def buildServer(environment):
     """Sets a keyframed value of a shot or of a track (give exactly one of shot and track): with frame, one keyframe
     of it; with frame left out, the number level on every frame, whatever keyframes it had going, which is how a
     value that does not change is set (an opacity of "0.5", a scale of "1.2"). value: for a shot opacity,
-    positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight, cropBottom or speed
+    positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight, cropBottom, speed
     (source seconds per timeline second on that frame: keyframes of it are a speed ramp, 0 holds the picture, below
-    0 runs backwards); for a track opacity. frame: for a shot, counted from the shot's first frame (0); for a
+    0 runs backwards), exposure, contrast, saturation or warmth (its colour settings, as setColour states them),
+    or a value of one of its masks as setMask names them (mask1.centreX, mask1.feather, mask2.x3); for a track
+    opacity, exposure, contrast, saturation or warmth. frame: for a shot, counted from the shot's first frame (0); for a
     track, a frame of the timeline; it may lie outside the shot. level: the value on that frame, exact, such as
     "0.5" or "1/3". interpolation, with a frame: how the value goes on to the next keyframe: hold (stays until the
     next keyframe's frame), linear (taken when left out), easeIn (x * x), easeOut (1 - (1 - x) * (1 - x)),
@@ -566,6 +583,165 @@ def buildServer(environment):
       tuple(parseTime(number) for number in fromFraming), tuple(parseTime(number) for number in toFraming), firstFrame,
       lastFrame, interpolation, None if bezier is None else [parseTime(number) for number in bezier]))
 
+  def numbers(given):
+    return None if given is None else [parseTime(number) for number in given]
+
+  def maskFrom(shape, combine, inverted, space, feather, centre, size, rotation, points, curved, matteShot,
+      matteChannel):
+    return timelineEdits.newMask(shape, combine, inverted, space, optionalTime(feather), numbers(centre), numbers(size),
+      optionalTime(rotation), None if points is None else [numbers(point) for point in points], curved, matteShot,
+      matteChannel)
+
+  @server.tool()
+  def setMask(projectFolder: str, shot: int, shape: str, mask: int | None = None, centre: list[str] | None = None,
+      size: list[str] | None = None, rotation: str | None = None, points: list[list[str]] | None = None,
+      curved: bool | None = None, matteShot: int | None = None, matteChannel: str | None = None,
+      feather: str | None = None, inverted: bool | None = None, combine: str | None = None, space: str | None = None,
+      timeline: str = "main") -> dict:
+    """Sets one of a shot's masks: where the shot's picture shows. A masked shot hides nothing below it. mask: the
+    number, from 1, of the mask this one replaces; left out, the mask is added after the shot's others. shape:
+    rectangle or ellipse, with centre [x, y], size [width, height] and rotation (degrees clockwise about the
+    centre, 0 when left out); outline, with points, three to 64 of [x, y], joined into a closed shape by straight
+    lines or, with curved true, by a smooth curve through them; matte, with matteShot, another shot of the
+    timeline, whose picture as its transform places it gives the level: its matteChannel brightness (taken when
+    left out; black takes away, white shows, times the shot's alpha) or alpha, whatever that shot's opacity, so a
+    matte is kept off the screen by an opacity of 0, and black where that shot does not lie; or none, which takes
+    the mask numbered mask off and goes with nothing else. Every number is in pixels of the timeline's frame, x to the right and y down from
+    the frame's top left corner. space: picture (taken when left out: the mask is drawn on the shot as it lies in
+    the frame without its transform, and moves, scales and turns with it) or frame (the mask stays where it is
+    drawn whatever the shot's transform). feather: the width in pixels over which the edge goes from nothing to
+    all, half either side of the shape's line; 0 (taken when left out) is an edge one pixel wide. inverted: the
+    mask shows what lies outside it. combine: how this mask changes what the masks before it left, in levels of
+    255: add (taken when left out: max of the two), subtract (min of what was left and 255 less the mask) or intersect (min of the
+    two); the first mask adds to nothing, or subtracts from and intersects with everything. The centre, size,
+    rotation, feather and every point are keyframed values: setKeyframe with value mask1.centreX, mask1.centreY,
+    mask1.width, mask1.height, mask1.rotation, mask1.feather, or mask1.x1, mask1.y1, mask1.x2 ... for an
+    outline's points (the first number is the mask's). maskPicture shows the masks over the shot."""
+    def masked(cut):
+      if shape == "none":
+        given = [name for name, said in (("centre", centre), ("size", size), ("rotation", rotation), ("points", points),
+          ("curved", curved), ("matteShot", matteShot), ("matteChannel", matteChannel), ("feather", feather),
+          ("inverted", inverted), ("combine", combine), ("space", space)) if said is not None]
+        if given:
+          raise ProjectError(f"the shape none takes a mask off and goes with nothing but its number, got {given}")
+        return timelineEdits.setMask(cut, shot, mask, None)
+      return timelineEdits.setMask(cut, shot, mask, maskFrom(shape, "add" if combine is None else combine,
+        bool(inverted), space, feather, centre, size, rotation, points, curved, matteShot, matteChannel))
+    return edited("setMask", projectFolder, timeline, masked)
+
+  @server.tool()
+  def patchShot(projectFolder: str, shot: int, centre: list[str], size: list[str], takenFrom: list[str] | None = None,
+      heldFrame: int | None = None, firstFrame: int | None = None, lastFrame: int | None = None,
+      centreAtEnd: list[str] | None = None, mirrored: bool = False, shape: str = "ellipse",
+      feather: str | None = None, rotation: str | None = None, track: str | None = None,
+      timeline: str = "main") -> dict:
+    """Paints something out of a shot by laying a patch over it: a new shot on the same frames, a copy of the shot
+    (its takes, speed, transform, opacity), that shows only inside a soft shape, an ellipse or a rectangle with
+    centre [x, y], size [width, height] and rotation in pixels of the timeline's frame, which stays in the frame.
+    Inside it the patch shows the shot's own picture from another place, another moment, or both. takenFrom: [x,
+    y], the point of the frame whose surroundings are laid on the centre: the patch is the shot moved by centre
+    less takenFrom, so clean sky from beside a mark covers the mark and moves as the shot moves. heldFrame: a
+    frame of the timeline whose picture of the shot the patch holds on every frame (speed 0), as a frame from
+    before the mark appears. firstFrame, lastFrame: the frames of the timeline the patch lies on, the shot's own
+    first and last when left out, for a mark that is there for part of the shot. centreAtEnd: [x, y], where the
+    shape's centre is on the patch's last frame: it then goes evenly from centre on the patch's first frame to
+    there, for a mark that drifts through the frame, and what is laid on it is taken from the same distance away
+    all along. mirrored: a second patch, taken from the point opposite takenFrom across the centre, is laid over
+    the first at half its opacity (its number is returned as mirroredPatchShot), so the place is filled with the mean
+    of its two sides: a sky that grows evenly lighter across the place is filled at the lightness in between,
+    where one side alone leaves a darker or lighter spot. feather: the soft edge in pixels, a quarter of the shape's smaller side when left
+    out. The patch goes on track, which must lie above the shot's, or when left out on the track just above the
+    shot's where that has the frames free, else on a new track put there. Returns its number as patchShot; it is
+    an ordinary shot with one mask (mask1), so setKeyframe moves the mask (mask1.centreX ...) or the patch
+    (positionX ...) over time, setMask reshapes it, and maskPicture shows it."""
+    def patched(cut):
+      width, height = numbers(size) if len(size) == 2 else (None, None)
+      soft = min(width, height) / 4 if feather is None and width is not None else optionalTime(feather)
+      return timelineEdits.patchShot(cut, shot, maskFrom(shape, "add", False, "frame", None if soft is None else
+        formatTime(soft), centre, size, rotation, None, None, None, None), numbers(takenFrom), heldFrame, track,
+        firstFrame, lastFrame, numbers(centreAtEnd), mirrored)
+    return edited("patchShot", projectFolder, timeline, patched, lambda before: {"patchShot": before.nextShot,
+      **({"mirroredPatchShot": before.nextShot + 1} if mirrored else {})})
+
+  def pointsOf(curve):
+    if curve is None:
+      return None
+    if any(not isinstance(point, list) or len(point) != 2 for point in curve):
+      raise ProjectError("a curve is a list of points, each [in, out] in levels from 0 to 255")
+    return [tuple(parseTime(level) for level in point) for point in curve]
+
+  def tableOf(folder, lut):
+    """The colour table a .cube file is set as: where it lies, and what it holds now."""
+    if lut is None:
+      return None
+    if lut == "none":
+      return False
+    if not os.path.isfile(lut):
+      raise ProjectError(f"{lut} is not a file; lut is the full path of a .cube file, or none to take the table off")
+    shotColour.readCube(lut)
+    sha256, size = tools.cache.contentOf(lut)
+    return timelineModel.ColourTable(file=roots.referenceFor(folder, lut), sha256=sha256, size=size)
+
+  @server.tool()
+  def setColour(projectFolder: str, shot: int | None = None, track: str | None = None, exposure: str | None = None,
+      contrast: str | None = None, saturation: str | None = None, warmth: str | None = None,
+      curves: dict[str, list[list[str]] | None] | None = None, lut: str | None = None, reset: bool = False,
+      timeline: str = "main") -> dict:
+    """Sets colour settings of a shot or of a whole track (give exactly one of shot and track); what is left out
+    stays as it is, or with reset goes back to changing nothing. A shot's settings change its own picture; a
+    track's change the picture of every shot on it, after the shot's own; the settings of an adjustment (a shot
+    placed with adjustment: true) change the frame as the layers below it have built it, where its masks leave it
+    and at its opacity. They work on R'G'B' at full range, 8 bits, each channel as x from 0 to 1, in this order,
+    nothing cut off in between: curves; warmth w (-4 to 4): red * 2^(w / 4) and blue * 2^(-w / 4); exposure e (-8
+    to 8): every channel * 2^(e / 2.2), e stops of light for a gamma of 2.2; contrast c (0 to 8): 1/2 + (x - 1/2)
+    * c; saturation s (0 to 8): y + (x - y) * s with y = 0.2126 red + 0.7152 green + 0.0722 blue; the result
+    brought into 0 to 1; then lut. The four numbers are keyframed values: setKeyframe with value exposure,
+    contrast, saturation or warmth and a shot or a track; here each is set to one number on every frame. curves:
+    {"master": points, "red": points, "green": points, "blue": points}, any of the four, each two to 64 points
+    [in, out] in levels from 0 to 255 in rising order of in, joined by straight lines and flat beyond the first
+    and the last; a channel goes through its own curve and then the master; null for a curve makes it the
+    straight line again. lut: the full path of a .cube file (a 1D table, or a 3D table of up to 129 a side), in
+    the project or under a media root; it is known by its content from then on, and a file that holds other
+    content stops a render; none takes it off. The settings are worked out for 64 levels of each channel and
+    ffmpeg's haldclut takes every pixel's colour from between them, so a result lies within a level or two of
+    the formulas. colourPicture shows a shot with and without its settings beside its neighbours."""
+    def coloured(cut):
+      given = {name: parseTime(number) for name, number in (("exposure", exposure), ("contrast", contrast),
+        ("saturation", saturation), ("warmth", warmth)) if number is not None}
+      if not given and not curves and lut is None and not reset:
+        raise ProjectError("give a number, curves or a lut to set, or reset")
+      return timelineEdits.setColour(cut, shot, track, given, {name: pointsOf(curve) for name, curve in
+        (curves or {}).items()}, tableOf(checkedProjectFolder(projectFolder), lut), reset)
+    return edited("setColour", projectFolder, timeline, coloured)
+
+  @server.tool()
+  def matchColour(projectFolder: str, shot: int, toShot: int, method: str = "meanAndSpread", frames: int = 5,
+      frame: int | None = None, toFrame: int | None = None, region: list[str] | None = None,
+      toRegion: list[str] | None = None, timeline: str = "main") -> dict:
+    """Matches a shot's colour to another shot's by measurement, and writes the result into the shot's colour
+    settings as curves, in place of whatever settings it had, where setColour can read and change them. Both
+    shots are measured as their transform places them in the frame, in R'G'B' at full range, every pixel weighed
+    by the alpha it is laid on with (so a masked shot is measured through its mask): shot without its own colour
+    settings, toShot with them, neither with its track's (two shots of one track get the same from it). frames:
+    how many frames spread evenly over each shot are measured (5); or frame and toFrame: the one frame of the
+    timeline to measure of each. region, toRegion: [left, top, width, height], a rectangle of the frame in its
+    pixels to measure inside, as the sky or a face that both shots hold; left out, the whole frame. method:
+    meanAndSpread (per channel the straight line that gives the shot the mean and the standard deviation of
+    toShot: out = toMean + (in - mean) * toSpread / spread, a slope held from 1/16 to 16) or quantiles (per
+    channel the curve through the levels below which 1, 5, 10, 25, 50, 75, 90, 95 and 99 percent of each shot's
+    pixels lie, carried on to 0 and 255: a histogram match, which also follows a different tone curve and fits
+    two shots of the same things; shots of different things are better matched by meanAndSpread, or inside a
+    region). Returns reference (the mean and spread toShot has), before and after (the shot's mean and spread
+    per channel, and distance: how far its colours are from toShot's in levels, the mean distance between the
+    levels at which equal shares of the two pictures' pixels lie below, per channel and their mean; after is
+    measured from the shot as it then renders), and the curves written. colourPicture shows the result."""
+    def matched(folder):
+      project = context(folder)
+      (before, after), report = colourReview.matchColour(project, timeline, shot, toShot, method, frames, frame, toFrame,
+        numbers(region), numbers(toRegion))
+      return {"timeline": timeline, **report, **timelineEdits.changesBetween(before, after)}
+    return inProject("matchColour", projectFolder, matched)
+
   @server.tool()
   def readValueCurve(projectFolder: str, value: str, shot: int | None = None, track: str | None = None,
       firstFrame: int | None = None, lastFrame: int | None = None, timeline: str = "main") -> dict:
@@ -590,7 +766,7 @@ def buildServer(environment):
   def placeShot(projectFolder: str, track: str, length: int, source: str | None = None, start: int | None = None,
       atSongTime: str | None = None, sourceIn: str | None = None, synced: bool = False, speed: str | None = None,
       sourceOut: str | None = None, mode: str = "place", ripple: str = "track", take: str = "a",
-      nestedTimeline: str | None = None, timeline: str = "main") -> dict:
+      nestedTimeline: str | None = None, adjustment: bool = False, timeline: str = "main") -> dict:
     """Puts a new shot on a track and returns its number as shot. start: its first frame, or atSongTime: a time of
     the song, the frame starting nearest which is its first (give exactly one). length: frames. source: a logged
     clip with video, or a logged still, whose one frame fills a shot of any length (at speed 1, whatever its
@@ -599,7 +775,10 @@ def buildServer(environment):
     frames as a render has them (black where it has no shot, opaque, without its sound), at its own frame rate and
     size, sourceIn being a time of it from 0 to its length. It is compiled into the same render from the original
     clips, so a change of that timeline shows here at the next render; a timeline that shows itself, directly or
-    through others, is refused. sourceIn: the source time shown on the shot's first frame; or synced: true for a
+    through others, is refused. Or adjustment: true, in place of both: a shot with no picture of its own, whose
+    colour settings (setColour) are applied to the frame as the layers below it have built it, where its masks
+    leave it, at its opacity and by its blend mode; it goes without sourceIn, speed and transform. sourceIn: the
+    source time shown on the shot's first frame; or synced: true for a
     take that follows the song by the clip's measured sync offset (give exactly one). speed: source seconds per
     timeline second, such as "0.5" or "8/5", 1 when left out, 0 for a held picture, below 0 for backwards; or
     sourceOut: the source time the shot stops short of, which sets the speed that fits sourceIn to sourceOut into
@@ -610,7 +789,7 @@ def buildServer(environment):
     the name of the shot's first take. The shot starts with opacity 1, its track's blend mode and no transform. A
     source without a picture, or one that has no frame for one of the shot's frames, is refused."""
     return edited("placeShot", projectFolder, timeline, lambda cut: timelineEdits.placeShot(cut, track,
-      startFrame(cut, start, atSongTime), length, takeFrom(take, source, sourceIn, synced, nestedTimeline),
+      startFrame(cut, start, atSongTime), length, takeFrom(take, source, sourceIn, synced, nestedTimeline, adjustment),
       placedSpeed(cut, length, sourceIn, speed, sourceOut), mode, ripple), lambda before: {"shot": before.nextShot})
 
   @server.tool()
@@ -947,6 +1126,33 @@ def buildServer(environment):
     column, and under hidden the shots that cover the frame and are hidden by a layer above."""
     return inProject("cutLayerSheet", projectFolder, lambda folder: cutReview.cutLayerSheet(context(folder), timeline,
       optionalTime(time), frame, tileWidth))
+
+  @server.tool()
+  def maskPicture(projectFolder: str, shot: int, time: str | None = None, frame: int | None = None,
+      tileWidth: int = 480, timeline: str = "main") -> dict:
+    """Writes a shot's masks on one frame of the cut as four tiles in a row: the shot's picture as its transform
+    places it, over a checkerboard, dimmed where the masks take it away (so a soft edge shows as a ramp) with the
+    line of every drawn shape in yellow; what the masks leave of it as black and white, white showing; the shot as
+    it is laid on the stack, the checkerboard showing through what is taken away; and the frame as the render has
+    it. frame or time: a frame of the timeline inside the shot; left out, the shot's middle frame. Returns each
+    mask with the numbers it has on that frame."""
+    return inProject("maskPicture", projectFolder, lambda folder: cutReview.maskPicture(context(folder), timeline, shot,
+      optionalTime(time), frame, tileWidth))
+
+  @server.tool()
+  def colourPicture(projectFolder: str, shot: int, time: str | None = None, frame: int | None = None,
+      tileWidth: int = 480, scopes: str | None = None, timeline: str = "main") -> dict:
+    """Writes a shot's colour on one frame beside its neighbours' as tiles in a row: the last frame of the shot
+    before it on its track, the shot without its own colour settings, the shot with them, and the first frame of
+    the shot after it; each as its transform places it, over a checkerboard, with its own colour settings and
+    without its track's, labelled with the mean and the spread (standard deviation) of its red, green and blue
+    in levels, which is what shows a mismatch between shots that follow each other. frame or time: a frame of
+    the timeline inside the shot; left out, its middle frame. scopes: histogram, waveform or vectorscope adds a
+    second row with ffmpeg's scope of each tile (the histogram and the waveform as red, green and blue side by
+    side). Returns each tile's mean and spread, and distanceToTheShotBefore and distanceToTheShotAfter: how far
+    the shot's colours are from that neighbour's, without and with its settings, as matchColour measures it."""
+    return inProject("colourPicture", projectFolder, lambda folder: colourReview.colourPicture(context(folder), timeline,
+      shot, optionalTime(time), frame, tileWidth, scopes))
 
   @server.tool()
   def shotMotionStrip(projectFolder: str, shot: int, frames: int = 5, tileWidth: int = 320,

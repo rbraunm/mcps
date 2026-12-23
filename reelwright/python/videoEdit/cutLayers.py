@@ -35,14 +35,21 @@ whole, only that part is scaled: what a frame costs follows what it shows, not h
 
 A piece also ends where a layer's source turns round in time (a speed that changes sign), so that within a piece
 every layer goes through its source one way; and a layer that goes backwards is cut into pieces short enough for
-its frames to be held in memory while their order is turned round."""
+its frames to be held in memory while their order is turned round.
+
+A shot with masks (shotMasks.py) shows where they leave it: their levels are multiplied into its alpha once it is
+placed, so it hides nothing below it. A shot that is the matte of another is drawn for that shot's frames whether
+or not it reaches the screen itself, and a shot whose masks change from frame to frame is cut into pieces like one
+whose transform moves."""
 import bisect
 import dataclasses
 import functools
 import math
 from fractions import Fraction
 
-from videoEdit import keyframes, shotTime
+import numpy
+
+from videoEdit import keyframes, shotColour, shotMasks, shotTime
 from videoEdit.blendModes import normal
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
@@ -255,6 +262,11 @@ class LayerFacts:
     return self.source is not None and self.source.kind == "still"
 
   @property
+  def isAdjustment(self):
+    """Whether the shot has no picture of its own and works on the frame below it."""
+    return self.source is None and self.inner is None and self.problem is None
+
+  @property
   def pixels(self):
     """(width, height) of the frames the take's source is decoded or composited as."""
     return (self.inner.width, self.inner.height) if self.source is None else (self.source.measured.video.width,
@@ -395,8 +407,11 @@ class Layers:
       take = entry.activeTake
       try:
         start = self.context.requireFits(self.timeline, entry, take)
-        box = fittedBox(self.context.shownSize(take), (self.timeline.width, self.timeline.height))
-        if take.timeline is not None:
+        whole = (self.timeline.width, self.timeline.height)
+        box = (*whole, 0, 0) if take.isAdjustment else fittedBox(self.context.shownSize(take), whole)
+        if take.isAdjustment:
+          self.known[entry.shot] = LayerFacts(None, None, start, box, False, None)
+        elif take.timeline is not None:
           self.known[entry.shot] = LayerFacts(None, self.context.timeline(take.timeline), start, box, False, None)
         else:
           source = self.context.source(take.source)
@@ -448,18 +463,83 @@ class Layers:
     width, height = self.shown(entry).pixels
     return max(1, reversedBytes // (4 * width * height))
 
+  def matteOf(self, mask, first, end):
+    """The shot a matte names, where it lies on the timeline's frames first to end - 1; None where it does not: off
+    its own frames a matte is empty. The frames are a piece's or lie within one, and a piece ends where any shot
+    does."""
+    entry = self.timeline.located(mask.matteShot)[1]
+    if entry.end <= first or entry.start >= end:
+      return None
+    if not entry.start <= first < end <= entry.end:
+      raise ProjectError(f"frames {first} to {end - 1} lie across an end of shot {entry.shot}, a matte: a matte is "
+        "drawn a piece at a time")
+    return entry
+
+  def drawnWith(self, entries, first, end):
+    """Shots with the shots that are their mattes on the timeline's frames first to end - 1: all that is drawn to
+    show them."""
+    mattes = [self.matteOf(mask, first, end) for entry in entries for mask in entry.masks if mask.shape == "matte"]
+    return [*entries, *(matte for matte in mattes if matte is not None)]
+
+  def maskMaps(self, entry, mask, first, end, size):
+    """Per frame first to end - 1 of the timeline, where the centres of a render's pixels lie in a drawn mask's own
+    pixels, as shotMasks.drawn takes it: in the frame for a mask that stays there, and for one that moves with its
+    shot where the shot's transform takes that pixel of the frame from."""
+    layout = self.layout(entry, size)
+    across, down = (float(ratio) for ratio in layout.ratio)
+    plain = (1 / across, 0.0, 0.5 / across, 0.0, 1 / down, 0.5 / down)
+    if mask.space == "frame" or not self.isTransformed(entry):
+      return [plain] * (end - first)
+    (perColumn, perRow), (rowPerColumn, rowPerRow), (_, _, left, top) = layout.perPixel, layout.downFactors, layout.box
+    found = {}
+    for values in dict.fromkeys(self.placements(entry, first, end)):
+      columnPerColumn, columnPerRow, column0, row0 = layout.sampling(values)[:4]
+      found[values] = tuple(float(number) for number in (columnPerColumn / perColumn, columnPerRow / perColumn,
+        left + (column0 + Fraction(1, 2)) / perColumn, rowPerColumn * columnPerRow / perRow,
+        rowPerRow * columnPerColumn / perRow, top + (row0 + Fraction(1, 2)) / perRow))
+    return [found[values] for values in self.placements(entry, first, end)]
+
+  def maskDrawn(self, entry, mask, first, end, size):
+    """(the levels of a drawn mask on the timeline's frames first to end - 1 in a render of a size, before it is
+    inverted, as [frame, row, column]: one frame for a mask that stays as it is over them; where its own line
+    lies, the same way)."""
+    values = shotMasks.valuesOn(mask, first - entry.start, end - entry.start)
+    frames = list(zip(values, self.maskMaps(entry, mask, first, end, size)))
+    made = {frame: shotMasks.drawn(mask, *frame, size) for frame in dict.fromkeys(frames)}
+    kept = frames[:1] if len(made) == 1 else frames
+    return tuple(numpy.stack([made[frame][part] for frame in kept]) for part in (0, 1))
+
+  def colours(self, entry):
+    """The colour settings that apply to a shot's picture, in their order, each with the frame its keyframes
+    count from: the shot's own, then its track's."""
+    return [(entry.colour, entry.start), (self.trackOf[entry.shot].colour, 0)]
+
+  def coloursMove(self, entry, first, end):
+    """Whether the numbers of a shot's colour settings change over the timeline's frames first to end - 1."""
+    return any(shotColour.changes(colour, first - base, end - base) for colour, base in self.colours(entry))
+
+  def masksMove(self, entry, first, end):
+    """Whether a shot's drawn masks change over the timeline's frames first to end - 1."""
+    return any(len(set(shotMasks.valuesOn(mask, first - entry.start, end - entry.start))) > 1
+      for mask in entry.masks if mask.shape != "matte")
+
   def turnsWithin(self, piece):
     """The frames inside a piece on which it is cut for its layers' sake: where a layer's source turns round, every
-    so many frames of a layer that goes backwards, and every so many frames of a shot whose transform moves. A
-    layer that cannot be shown cuts nothing; a still has no time."""
+    so many frames of a layer that goes backwards, every so many frames of a shot whose transform moves, and
+    every so many of a shot whose masks or colour settings change. A layer that cannot be shown cuts nothing; a still has no time. The
+    shots that are mattes of the piece's are drawn with it and cut it likewise."""
     cuts = set()
     for entry in piece.entries:
+      if self.masksMove(entry, piece.first, piece.end) or self.coloursMove(entry, piece.first, piece.end):
+        cuts.update(range(entry.start + (piece.first - entry.start) // shotMasks.maskedFrames * shotMasks.maskedFrames
+          + shotMasks.maskedFrames, piece.end, shotMasks.maskedFrames))
+    for entry in self.drawnWith(piece.entries, piece.first, piece.end):
       facts = self.facts(entry)
       if facts.problem is not None:
         continue
       if self.isTransformed(entry) and len(set(self.placements(entry, piece.first, piece.end))) > 1:
         cuts.update(frame for frame in self.movedCuts(entry, piece.first, piece.end) if piece.first < frame < piece.end)
-      if facts.isStill or not any(level < 0 for level in keyframes.levelsOf(entry.speed)):
+      if facts.isStill or facts.isAdjustment or not any(level < 0 for level in keyframes.levelsOf(entry.speed)):
         continue
       times = self.times(entry, piece.first, piece.end)
       bounds = [0, *shotTime.turns(times), piece.frames]
@@ -468,7 +548,7 @@ class Layers:
         if shotTime.direction(times[runFirst:runEnd]) < 0:
           cuts.update(range(piece.first + runFirst + self.mostReversed(entry), piece.first + runEnd,
             self.mostReversed(entry)))
-    return sorted(cuts)
+    return sorted(cut for cut in cuts if piece.first < cut < piece.end)
 
   def movedCuts(self, entry, first, end):
     """The frames, among the timeline's frames first to end - 1, on which a shot whose transform moves is cut:
@@ -516,7 +596,7 @@ class Layers:
   def covering(self, entry, first, end):
     """Per frame first to end - 1, whether a shot hides everything below it there."""
     facts = self.facts(entry)
-    if facts.problem is not None or facts.hasAlpha or self.blend(entry) != normal:
+    if facts.problem is not None or facts.hasAlpha or self.blend(entry) != normal or entry.masks or facts.isAdjustment:
       return [False] * (end - first)
     full = [level == opaque for level in self.levels(entry, first, end)]
     if not self.isTransformed(entry):

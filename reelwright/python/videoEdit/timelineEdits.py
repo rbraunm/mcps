@@ -16,8 +16,8 @@ from videoEdit.blendModes import normal
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import (Entry, Take, Track, Transition, identityTransform, shotValues, transitionReach,
-  wipeKinds)
+from videoEdit.timelineModel import (ColourTable, Curves, Entry, Mask, MaskPoint, Take, Track, Transition, colourValues,
+  curveNames, identityTransform, maskShapes, neutralColour, shotValues, straightCurve, transitionReach, wipeKinds)
 
 rippleScopes = ("track", "all")
 
@@ -35,9 +35,9 @@ def moveHead(timeline, entry, frames):
   entry.length -= frames
   covered = shotTime.offsets(entry.speed, frames, frames + 1, timeline.frameRate)[0]
   for take in entry.takes:
-    if not take.synced:
+    if not take.synced and not take.isAdjustment:
       take.sourceIn += covered
-  for name in shotValues:
+  for name in entry.valueNames:
     entry.setValue(name, keyframes.shifted(entry.value(name), -frames))
 
 
@@ -102,7 +102,7 @@ def clearRange(timeline, track, first, end):
 
 
 def addTrack(timeline, name):
-  timeline.tracks.append(Track(name=name, opacity=Fraction(1), blend=normal, entries=[]))
+  timeline.tracks.append(Track(name=name, opacity=Fraction(1), blend=normal, colour=neutralColour(), entries=[]))
   return timeline
 
 
@@ -138,7 +138,8 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
   elif mode != "place":
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
   track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, inBetweens="none", takes=[take],
-    active=take.name, opacity=Fraction(1), blend=None, transform=identityTransform(), transition=None))
+    active=take.name, opacity=Fraction(1), blend=None, transform=identityTransform(), transition=None, masks=[],
+    colour=neutralColour()))
   sortTrack(track)
   return timeline
 
@@ -174,7 +175,7 @@ def freezeFrame(timeline, shot, frame, frames, ripple):
   covered = shotTime.offsets(entry.speed, place, place + 1, timeline.frameRate)[0]
   for take in held.takes:
     take.sourceIn += covered
-  for name in shotValues:
+  for name in entry.valueNames:
     held.setValue(name, keyframes.valueAt(entry.value(name), place))
   held.speed, held.start, held.length = Fraction(0), frame, frames
   makeRoom(timeline, track, frame, frames, ripple)
@@ -461,13 +462,185 @@ def animateFraming(timeline, shot, fromRectangle, toRectangle, firstFrame, lastF
   return timeline
 
 
+def newMask(shape, combine, inverted, space, feather, centre, size, rotation, points, curved, matteShot, matteChannel):
+  """A mask from what a tool was given: for a rectangle or an ellipse its centre (x, y), size (width, height) and
+  rotation; for an outline its points, each (x, y), and whether it is curved; for a matte the shot and the
+  channel. What a shape does not have must not be given."""
+  if shape not in maskShapes:
+    raise ProjectError(f"a mask's shape is one of {list(maskShapes)}, got {shape!r}")
+  isBox, isOutline, isMatte = shape in ("rectangle", "ellipse"), shape == "outline", shape == "matte"
+  for name, given, wanted in (("centre", centre, isBox), ("size", size, isBox), ("points", points, isOutline),
+      ("matteShot", matteShot, isMatte)):
+    if (given is not None) != wanted:
+      raise ProjectError(f"a mask of the shape {shape} {'needs' if wanted else 'takes no'} {name}")
+  for name, given, wanted in (("rotation", rotation, isBox), ("curved", curved, isOutline),
+      ("matteChannel", matteChannel, isMatte), ("space", space, not isMatte), ("feather", feather, not isMatte)):
+    if given is not None and not wanted:
+      raise ProjectError(f"a mask of the shape {shape} takes no {name}")
+  for name, pair in (("centre", centre), ("size", size), *((f"point {place}", point) for place, point in
+      enumerate(points or (), 1))):
+    if pair is not None and len(pair) != 2:
+      raise ProjectError(f"a mask's {name} is two numbers, got {len(pair)}")
+  drawn = {} if isMatte else {"space": "picture" if space is None else space,
+    "feather": Fraction(0) if feather is None else feather}
+  box = {"centreX": centre[0], "centreY": centre[1], "width": size[0], "height": size[1],
+    "rotation": Fraction(0) if rotation is None else rotation} if isBox else {}
+  outline = {"points": [MaskPoint(x=x, y=y) for x, y in points], "curved": bool(curved)} if isOutline else {}
+  matte = {"matteShot": matteShot, "matteChannel": "brightness" if matteChannel is None else matteChannel} if isMatte else {}
+  return Mask(**{"space": None, "feather": None, "centreX": None, "centreY": None, "width": None, "height": None,
+    "rotation": None, "points": None, "curved": None, "matteShot": None, "matteChannel": None, "shape": shape,
+    "combine": combine, "inverted": inverted, **drawn, **box, **outline, **matte})
+
+
+def setMask(timeline, shot, number, mask):
+  """Sets one of a shot's masks, counted from 1: in place of the one of that number, or with no number after the
+  others; with no mask, the one of that number is taken off and the later ones move up."""
+  _, entry = timeline.located(shot)
+  if number is not None and not 1 <= number <= len(entry.masks):
+    raise ProjectError(f"shot {shot} has {len(entry.masks)} masks, numbered from 1, got {number}")
+  if mask is None:
+    if number is None:
+      raise ProjectError("name the mask to take off by its number")
+    del entry.masks[number - 1]
+  elif number is None:
+    entry.masks.append(mask)
+  else:
+    entry.masks[number - 1] = mask
+  return timeline
+
+
+def trackAbove(timeline, track, first, last, trackName):
+  """The track a patch of a shot of a track goes on for the timeline's frames first to last: the one named, which
+  lies above; else the track just above where that has the frames free; else a new track put there."""
+  place = timeline.tracks.index(track)
+  if trackName is not None:
+    target = timeline.track(trackName)
+    if timeline.tracks.index(target) <= place:
+      raise ProjectError(f"a patch lies above the shot it patches; track {trackName} is not above track {track.name}")
+    return target
+  above = timeline.tracks[place + 1] if place + 1 < len(timeline.tracks) else None
+  if above is not None and all(other.end <= first or other.start > last for other in above.entries):
+    return above
+  taken = {other.name.lower() for other in timeline.tracks}
+  name = next(name for name in (f"patch{number}" for number in range(1, len(taken) + 2)) if name.lower() not in taken)
+  timeline.tracks.insert(place + 1, Track(name=name, opacity=Fraction(1), blend=normal, colour=neutralColour(),
+    entries=[]))
+  return timeline.tracks[place + 1]
+
+
+def patchShot(timeline, shot, mask, takenFrom, heldFrame, trackName, firstFrame=None, lastFrame=None, centreAtEnd=None,
+    mirrored=False):
+  """Lays a patch over a part of a shot, to paint something out of it: a new shot over the same frames, or over
+  those from firstFrame to lastFrame of the timeline, a copy of the shot with its takes, speed, transform and
+  opacity, that shows only inside the mask given, which stays in the frame. What the patch shows there is the
+  shot's own picture from another place (takenFrom, the point of the frame whose surroundings are laid on the
+  mask's centre), from another moment (heldFrame, the frame of the timeline whose picture the patch holds), or
+  both. With centreAtEnd the mask's centre goes evenly from where it is on the patch's first frame to there on
+  its last, for a mark that drifts. Mirrored, a second patch taken from the point opposite takenFrom across the
+  centre is laid over the first at half its opacity, so that what fills the place is the mean of the two sides. A
+  patch goes on the track named, or on the track just above the one below it where that has the frames free, or
+  on a new track put there. Returns the timeline; the patch takes the next shot number and a mirrored one the
+  number after it."""
+  track, entry = timeline.located(shot)
+  first, last = entry.start if firstFrame is None else firstFrame, entry.end - 1 if lastFrame is None else lastFrame
+  if not entry.start <= first <= last < entry.end:
+    raise ProjectError(f"a patch lies on frames of its shot, which are {entry.start} to {entry.end - 1}, got {first} "
+      f"to {last}")
+  if takenFrom is None and heldFrame is None:
+    raise ProjectError("a patch shows the shot's picture from another place (takenFrom), another moment (heldFrame) "
+      "or both: give at least one")
+  if mask.shape not in ("rectangle", "ellipse") or mask.space != "frame" or keyframes.isKeyed(mask.centreX) or (
+      keyframes.isKeyed(mask.centreY)):
+    raise ProjectError("a patch shows inside a rectangle or an ellipse that stays in the frame, its centre given as "
+      "one point")
+  if mirrored and takenFrom is None:
+    raise ProjectError("a mirrored patch is taken from two sides of its centre: give takenFrom")
+  for name, pair in (("takenFrom", takenFrom), ("centreAtEnd", centreAtEnd)):
+    if pair is not None and len(pair) != 2:
+      raise ProjectError(f"{name} is the two numbers x and y of a point of the frame, got {len(pair)}")
+  if centreAtEnd is not None and last == first:
+    raise ProjectError("centreAtEnd is where the centre is on the last frame of a patch of two frames or more")
+  if heldFrame is not None:
+    if abs(heldFrame - entry.start) > keyframes.mostFrames:
+      raise ProjectError(f"heldFrame is a frame of the timeline, within {keyframes.mostFrames} frames of the shot's "
+        f"first, got {heldFrame}")
+    if any(take.synced for take in entry.takes) or entry.inBetweens != "none":
+      raise ProjectError(f"shot {shot} has a synced take or generated pictures between its frames; a patch holds a "
+        "frame of a shot that has neither")
+  centre = (mask.centreX, mask.centreY)
+  below = track
+  for side in (1, -1) if mirrored else (1,):
+    patch = entry.model_copy(deep=True)
+    patch.shot, patch.transition = newShot(timeline), None
+    if first > entry.start:
+      moveHead(timeline, patch, first - entry.start)
+    if heldFrame is not None:
+      covered = shotTime.offsets(entry.speed, heldFrame - entry.start, heldFrame - entry.start + 1, timeline.frameRate)[0]
+      for take, original in zip(patch.takes, entry.takes):
+        take.sourceIn = original.sourceIn + covered
+      patch.speed = Fraction(0)
+    patch.start, patch.length, patch.masks = first, last + 1 - first, [mask.model_copy(deep=True)]
+    scaled = lambda value, change: ([keyframe.model_copy(update={"value": change(keyframe.value)}) for keyframe in value]
+      if keyframes.isKeyed(value) else change(value))
+    if takenFrom is not None:
+      for name, to, source in zip(("positionX", "positionY"), centre, takenFrom):
+        patch.setValue(name, scaled(patch.value(name), lambda level: level + side * (to - source)))
+    if side == -1:
+      patch.opacity = scaled(patch.opacity, lambda level: level / 2)
+    if centreAtEnd is not None:
+      for name, end in zip(("centreX", "centreY"), centreAtEnd):
+        patch.masks[0].setValue(name, [Keyframe(frame=frame, value=value, interpolation="linear", bezier=None)
+          for frame, value in ((0, mask.value(name)), (patch.length - 1, end))])
+    below = trackAbove(timeline, below, first, last, trackName if side == 1 else None)
+    below.entries.append(patch)
+    sortTrack(below)
+  return timeline
+
+
+def setColour(timeline, shot, trackName, numbers, curves, table, reset):
+  """Sets colour settings of a shot or of a track: numbers is {name: number} for those of exposure, contrast,
+  saturation and warmth that are to be that number on every frame; curves is {name: points} for those of the
+  master, red, green and blue curves that are to be replaced (a curve of None becomes the straight line again);
+  table is the .cube file's ColourTable, or False to take the table off, or None to leave it. With reset,
+  everything not given goes back to what changes nothing."""
+  owned, _ = owner(timeline, shot, trackName)
+  colour = neutralColour() if reset else owned.colour
+  for name, number in numbers.items():
+    setattr(colour, name, number)
+  if curves:
+    held = {name: straightCurve for name in curveNames} if colour.curves is None else colour.curves.model_dump()
+    for name, points in curves.items():
+      if name not in curveNames:
+        raise ProjectError(f"the curves are {list(curveNames)}, got {name!r}")
+      held[name] = straightCurve if points is None else points
+    colour.curves = None if all(list(points) == straightCurve for points in held.values()) else Curves(**held)
+  if table is not None:
+    colour.lut = table or None
+  owned.colour = colour
+  return timeline
+
+
+def describedColour(colour):
+  """Colour settings for a result: each number or its keyframes, the curves that are not straight, and the table's
+  file."""
+  curves = {} if colour.curves is None else {name: [[formatTime(level) for level in point] for point in points]
+    for name, points in colour.curves if list(points) != straightCurve}
+  return {**{name: keyframes.described(getattr(colour, name)) for name in colourValues},
+    **({"curves": curves} if curves else {}), **({} if colour.lut is None else {"lut": colour.lut.model_dump(mode="json")})}
+
+
+def isNeutral(colour):
+  return colour == neutralColour()
+
+
 def describedTrack(track):
-  return {"name": track.name, "opacity": keyframes.described(track.opacity), "blend": track.blend}
+  return {"name": track.name, "opacity": keyframes.described(track.opacity), "blend": track.blend,
+    **({} if isNeutral(track.colour) else {"colour": describedColour(track.colour)})}
 
 
 def nested(take):
-  """What a description of a take says more when it shows a timeline."""
-  return {} if take.timeline is None else {"timeline": take.timeline}
+  """What a description of a take says more when it shows a timeline, or is an adjustment."""
+  return {"adjustment": True} if take.isAdjustment else {} if take.timeline is None else {"timeline": take.timeline}
 
 
 def described(track, entry):
@@ -477,7 +650,17 @@ def described(track, entry):
     **nested(other), "synced": other.synced, "sourceIn": None if other.sourceIn is None else formatTime(other.sourceIn),
     "rejected": other.rejected, "note": other.note} for other in entry.takes], "blend": entry.blend,
     "transition": None if entry.transition is None else entry.transition.model_dump(mode="json"),
-    **{name: keyframes.described(entry.value(name)) for name in shotValues}}
+    **{name: keyframes.described(entry.value(name)) for name in shotValues},
+    **({"masks": [describedMask(mask) for mask in entry.masks]} if entry.masks else {}),
+    **({} if isNeutral(entry.colour) else {"colour": describedColour(entry.colour)})}
+
+
+def describedMask(mask):
+  """A mask for a result: what it is, and each of its keyframed values as its number or its keyframes."""
+  return {"shape": mask.shape, "combine": mask.combine, "inverted": mask.inverted,
+    **({"matteShot": mask.matteShot, "matteChannel": mask.matteChannel} if mask.shape == "matte" else {"space": mask.space}),
+    **({"curved": mask.curved} if mask.shape == "outline" else {}),
+    **{name: keyframes.described(mask.value(name)) for name in mask.valueNames}}
 
 
 def touchedShots(before, after):
@@ -499,8 +682,8 @@ def changesBetween(before, after):
   later = {entry.shot: described(track, entry) for track in after.tracks for entry in track.entries}
   changed = []
   for shot in sorted(set(earlier) & set(later)):
-    fields = {field: {"before": earlier[shot][field], "after": later[shot][field]} for field in earlier[shot]
-      if earlier[shot][field] != later[shot][field]}
+    fields = {field: {"before": earlier[shot].get(field), "after": later[shot].get(field)}
+      for field in dict.fromkeys([*earlier[shot], *later[shot]]) if earlier[shot].get(field) != later[shot].get(field)}
     if fields:
       changed.append({"shot": shot, **fields})
   settings = {name: {"before": was, "after": now} for name, was, now in (

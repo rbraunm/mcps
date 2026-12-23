@@ -21,8 +21,18 @@ frame, a track's frames of the timeline.
 A transform places the picture of an entry, which is first fitted inside the frame, centred. Its numbers are pixels
 of the timeline's frame, x to the right and y down. The anchor is a point of the fitted picture, counted from the
 picture's centre. The picture is scaled by scale and turned by rotation degrees clockwise about its anchor, and the
-anchor is put position away from where it lay. crop takes pixels of the fitted picture off its four sides."""
+anchor is put position away from where it lay. crop takes pixels of the fitted picture off its four sides.
+
+A take that names neither a source nor a timeline is an adjustment: its entry has no picture of its own, and its
+colour settings, masks, opacity and blend mode apply to the frame as the layers below it have built it.
+
+An entry and a track each have colour settings (shotColour.py): four keyframed numbers, curves and the table of a
+.cube file, applied to the entry's picture, the entry's own first and then its track's.
+
+An entry's masks say where its picture shows (shotMasks.py): each a shape drawn in pixels of the timeline's frame, or
+the picture of another shot of the timeline used as a matte, combined in the order they are listed."""
 import os
+import re
 from fractions import Fraction
 from typing import Self
 
@@ -30,7 +40,8 @@ from pydantic import model_validator
 
 from videoEdit.blendModes import blendModes
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
-from videoEdit.keyframes import Animated, easings, levelsOf, mostFrames
+from videoEdit.keyframes import Animated, easings, isKeyed, levelsOf, mostFrames
+from videoEdit.mediaRoots import MediaReference
 from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plainNameRule, readModel, requirePlainName
 from videoEdit.strictModel import StrictModel
 
@@ -61,7 +72,23 @@ wipeKinds = ("wipeRight", "wipeLeft", "wipeDown", "wipeUp", "lumaWipe")
 transitionKinds = ("crossfade", "dipToBlack", "dipToWhite", *wipeKinds)
 transitionPlaces = ("centred", "endsAtCut", "startsAtCut")
 handleKinds = ("source", "hold")
-trackValues = ("opacity",)
+colourValues = ("exposure", "contrast", "saturation", "warmth")
+# What each number of a colour's settings is when it changes nothing, and the range it is held to.
+colourRanges = {"exposure": (0, -8, 8), "contrast": (1, 0, 8), "saturation": (1, 0, 8), "warmth": (0, -4, 4)}
+curveNames = ("master", "red", "green", "blue")
+curvePoints = (2, 64)
+trackValues = ("opacity", *colourValues)
+maskShapes = ("rectangle", "ellipse", "outline", "matte")
+# How a mask changes what the masks before it left of the picture; the levels are 0 to 255, m the mask's own and M
+# what was left: add max(M, m), subtract min(M, 255 - m), intersect min(M, m).
+maskCombines = ("add", "subtract", "intersect")
+# picture: the mask is drawn on the shot as it lies in the frame without its transform, and moves with it. frame:
+# the mask stays where it is drawn in the frame, whatever the shot's transform.
+maskSpaces = ("picture", "frame")
+matteChannels = ("brightness", "alpha")
+boxValues = ("centreX", "centreY", "width", "height", "rotation")
+outlinePoints = (3, 64)
+maskValue = re.compile(r"\Amask([1-9][0-9]{0,2})\.([a-zA-Z]+)([1-9][0-9]?)?\Z")
 
 
 class Take(StrictModel):
@@ -73,12 +100,22 @@ class Take(StrictModel):
   rejected: bool
   note: str
 
+  @property
+  def isAdjustment(self):
+    return self.source is None and self.timeline is None
+
   @model_validator(mode="after")
   def placeIsStatedOnce(self) -> Self:
     if not isPlainName(self.name):
       raise ValueError(f"a take's name is {plainNameRule}, got {self.name!r}")
-    if (self.source is None) == (self.timeline is None):
-      raise ValueError(f"take {self.name} shows a logged source or another timeline of the project: one of the two")
+    if self.source is not None and self.timeline is not None:
+      raise ValueError(f"take {self.name} shows a logged source or another timeline of the project, not both; one "
+        "that names neither is an adjustment, which has no picture of its own")
+    if self.isAdjustment:
+      if self.synced or self.sourceIn != 0:
+        raise ValueError(f"take {self.name} is an adjustment, which shows no source: its sourceIn is 0 and it is "
+          "not synced")
+      return self
     shown = self.timeline if self.source is None else self.source
     if not isPlainName(shown):
       raise ValueError(f"take {self.name} names its source as the library does, and a timeline by its name, which is "
@@ -131,6 +168,139 @@ class Transform(StrictModel):
         f"from -{largestOffset} to {largestOffset} pixels")
     requireLevels("a rotation", self.rotation, -largestRotation, largestRotation,
       f"from -{largestRotation} to {largestRotation} degrees")
+    return self
+
+
+class Curves(StrictModel):
+  """Per channel and for all three (master), the points of a curve: each (in, out) in levels from 0 to 255, in
+  rising order of in; between two points the curve is the straight line, before the first and after the last it
+  is flat."""
+  master: list[tuple[ExactRatio, ExactRatio]]
+  red: list[tuple[ExactRatio, ExactRatio]]
+  green: list[tuple[ExactRatio, ExactRatio]]
+  blue: list[tuple[ExactRatio, ExactRatio]]
+
+  @model_validator(mode="after")
+  def pointsRise(self) -> Self:
+    for name in curveNames:
+      points = getattr(self, name)
+      if not curvePoints[0] <= len(points) <= curvePoints[1] or any(not 0 <= level <= 255 for point in points
+          for level in point) or any(later[0] <= earlier[0] for earlier, later in zip(points, points[1:])):
+        raise ValueError(f"the {name} curve is {curvePoints[0]} to {curvePoints[1]} points (in, out) in levels from 0 "
+          f"to 255, in rising order of in, got {[[formatTime(level) for level in point] for point in points[:8]]}")
+    return self
+
+
+straightCurve = [(Fraction(0), Fraction(0)), (Fraction(255), Fraction(255))]
+
+
+class ColourTable(StrictModel):
+  """The .cube file of a colour's settings: where it lies, and the SHA-256 and size of what it held when it was
+  set."""
+  file: MediaReference
+  sha256: str
+  size: int
+
+
+class Colour(StrictModel):
+  exposure: Animated
+  contrast: Animated
+  saturation: Animated
+  warmth: Animated
+  curves: Curves | None
+  lut: ColourTable | None
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    for name, (_, lowest, highest) in colourRanges.items():
+      requireLevels(f"a colour's {name}", getattr(self, name), lowest, highest, f"from {lowest} to {highest}")
+    return self
+
+
+def neutralColour():
+  return Colour(**{name: Fraction(colourRanges[name][0]) for name in colourValues}, curves=None, lut=None)
+
+
+class MaskPoint(StrictModel):
+  x: Animated
+  y: Animated
+
+
+class Mask(StrictModel):
+  """Where a shot's picture shows. A rectangle or an ellipse has its centre, width, height and the degrees it is
+  turned clockwise; an outline is the closed shape through its points, by straight lines or, curved, by a smooth
+  curve; a matte is the picture of another shot of the timeline, its brightness or its alpha. Every number of a
+  shape is a keyframed value in pixels of the timeline's frame, x to the right and y down from the frame's top
+  left corner, and feather is the width in those pixels over which the shape's edge goes from nothing to all."""
+  shape: str
+  combine: str
+  inverted: bool
+  space: str | None
+  feather: Animated | None
+  centreX: Animated | None
+  centreY: Animated | None
+  width: Animated | None
+  height: Animated | None
+  rotation: Animated | None
+  points: list[MaskPoint] | None
+  curved: bool | None
+  matteShot: int | None
+  matteChannel: str | None
+
+  @property
+  def valueNames(self):
+    """The names of the mask's keyframed values: feather and a box's five, or feather and x1, y1, x2, ... of an
+    outline's points; a matte has none."""
+    if self.shape == "matte":
+      return ()
+    if self.shape == "outline":
+      return ("feather", *(f"{axis}{number}" for number in range(1, len(self.points) + 1) for axis in "xy"))
+    return ("feather", *boxValues)
+
+  def value(self, name):
+    if name not in self.valueNames:
+      raise ProjectError(f"the keyframed values of this {self.shape} mask are {list(self.valueNames)}, got {name!r}")
+    return getattr(self.points[int(name[1:]) - 1], name[0]) if self.shape == "outline" and name != "feather" else getattr(
+      self, name)
+
+  def setValue(self, name, keyframes):
+    self.value(name)
+    if self.shape == "outline" and name != "feather":
+      setattr(self.points[int(name[1:]) - 1], name[0], keyframes)
+    else:
+      setattr(self, name, keyframes)
+
+  @model_validator(mode="after")
+  def partsBelongToTheShape(self) -> Self:
+    if self.shape not in maskShapes or self.combine not in maskCombines:
+      raise ValueError(f"a mask's shape is one of {list(maskShapes)} and its combine one of {list(maskCombines)}, got "
+        f"{self.shape!r} and {self.combine!r}")
+    isBox, isOutline, isMatte = self.shape in ("rectangle", "ellipse"), self.shape == "outline", self.shape == "matte"
+    for names, needed, what in ((boxValues, isBox, "a rectangle and an ellipse have"),
+        (("points", "curved"), isOutline, "an outline has"), (("matteShot", "matteChannel"), isMatte, "a matte has"),
+        (("space", "feather"), not isMatte, "a drawn shape has")):
+      if any((getattr(self, name) is not None) != needed for name in names):
+        raise ValueError(f"{what} {list(names)}, and no other mask has; this {self.shape} has "
+          f"{[name for name in names if getattr(self, name) is not None]}")
+    if isMatte:
+      if self.matteChannel not in matteChannels or self.matteShot < 1:
+        raise ValueError(f"a matte names a shot of the timeline and one of {list(matteChannels)}, got shot "
+          f"{self.matteShot} and {self.matteChannel!r}")
+      return self
+    if self.space not in maskSpaces:
+      raise ValueError(f"a mask's space is one of {list(maskSpaces)}, got {self.space!r}")
+    requireLevels("a mask's feather", self.feather, 0, frameSides[1], f"from 0 to {frameSides[1]} pixels")
+    if isOutline and not outlinePoints[0] <= len(self.points) <= outlinePoints[1]:
+      raise ValueError(f"an outline has {outlinePoints[0]} to {outlinePoints[1]} points, got {len(self.points)}")
+    for name in self.valueNames[1:]:
+      if name in ("width", "height"):
+        requireLevels(f"a mask's {name}", self.value(name), 0, largestOffset, f"from 0 to {largestOffset} pixels")
+      elif name == "rotation":
+        requireLevels("a mask's rotation", self.rotation, -largestRotation, largestRotation,
+          f"from -{largestRotation} to {largestRotation} degrees")
+      else:
+        requireLevels(f"a mask's {name}", self.value(name), -largestOffset, largestOffset,
+          f"from -{largestOffset} to {largestOffset} pixels")
     return self
 
 
@@ -208,10 +378,16 @@ class Entry(StrictModel):
   blend: str | None
   transform: Transform
   transition: Transition | None
+  masks: list[Mask]
+  colour: Colour
 
   @property
   def end(self):
     return self.start + self.length
+
+  @property
+  def isAdjustment(self):
+    return self.activeTake.isAdjustment
 
   @property
   def activeTake(self):
@@ -228,18 +404,38 @@ class Entry(StrictModel):
       raise ProjectError(f"shot {self.shot} has no take named {name}; it has {[take.name for take in self.takes]}")
     return found[0]
 
+  @property
+  def valueNames(self):
+    """The names of the shot's keyframed values: its own, and those of its masks, as mask1.feather."""
+    return (*shotValues, *colourValues, *(f"mask{number}.{name}" for number, mask in enumerate(self.masks, 1)
+      for name in mask.valueNames))
+
+  def owned(self, name):
+    """(what holds one of the shot's keyframed values, the value's name there)."""
+    if name in colourValues:
+      return self.colour, name
+    if name in shotValues:
+      return (self if name in ("opacity", "speed") else self.transform), name
+    found = maskValue.match(name) if isinstance(name, str) else None
+    if found is None or not 1 <= int(found.group(1)) <= len(self.masks):
+      raise ProjectError(f"the keyframed values of shot {self.shot} are {list(self.valueNames)}, got {name!r}")
+    return self.masks[int(found.group(1)) - 1], name.split(".", 1)[1]
+
   def value(self, name):
     """One of the shot's keyframed values: a number or keyframes."""
-    if name not in shotValues:
-      raise ProjectError(f"a shot's keyframed values are {list(shotValues)}, got {name!r}")
-    return getattr(self, name) if name in ("opacity", "speed") else getattr(self.transform, name)
+    holder, own = self.owned(name)
+    return holder.value(own) if isinstance(holder, Mask) else getattr(holder, own)
 
   def setValue(self, name, keyframes):
-    self.value(name)
-    if name in ("opacity", "speed"):
-      setattr(self, name, keyframes)
+    holder, own = self.owned(name)
+    if isinstance(holder, Mask):
+      holder.setValue(own, keyframes)
     else:
-      setattr(self.transform, name, keyframes)
+      setattr(holder, own, keyframes)
+
+  @property
+  def matteShots(self):
+    return [mask.matteShot for mask in self.masks if mask.shape == "matte"]
 
   @model_validator(mode="after")
   def slotAndTakesAgree(self) -> Self:
@@ -263,6 +459,14 @@ class Entry(StrictModel):
     requireOpacity(f"shot {self.shot}", self.opacity)
     if self.blend is not None:
       requireBlend(f"shot {self.shot}", self.blend)
+    if any(take.isAdjustment for take in self.takes):
+      plain = identityTransform()
+      if len(self.takes) > 1 or not self.playsAsItIs or self.inBetweens != "none" or self.transition is not None or any(
+          isKeyed(getattr(self.transform, name)) or getattr(self.transform, name) != getattr(plain, name)
+          for name in Transform.model_fields):
+        raise ValueError(f"shot {self.shot} is an adjustment: it has no picture of its own, so it has one take, the "
+          "speed 1, no pictures between frames, no transform and no transition; its colour, masks, opacity and "
+          "blend mode are what it does to the frame below it")
     return self
 
 
@@ -270,16 +474,20 @@ class Track(StrictModel):
   name: str
   opacity: Animated
   blend: str
+  colour: Colour
   entries: list[Entry]
 
   def value(self, name):
     if name not in trackValues:
       raise ProjectError(f"a track's keyframed values are {list(trackValues)}, got {name!r}")
-    return self.opacity
+    return self.opacity if name == "opacity" else getattr(self.colour, name)
 
   def setValue(self, name, keyframes):
     self.value(name)
-    self.opacity = keyframes
+    if name == "opacity":
+      self.opacity = keyframes
+    else:
+      setattr(self.colour, name, keyframes)
 
   @model_validator(mode="after")
   def layerIsValid(self) -> Self:
@@ -393,6 +601,18 @@ class Timeline(StrictModel):
           raise ValueError(f"shot {entry.shot} is {entry.length} frames long, and "
             + " and ".join(f"the transition {where} lies on {frames} of them" for where, frames in taken)
             + "; a transition's frames lie inside its two shots, and two transitions share none")
+    inTransitions = {shot for entry in self.entries if entry.transition for shot in (entry.shot, entry.transition.fromShot)}
+    mattes = {entry.shot: entry.matteShots for entry in self.entries if entry.matteShots}
+    adjustments = {entry.shot for entry in self.entries if entry.isAdjustment}
+    for shot, used in mattes.items():
+      for matte in used:
+        if matte not in shots or matte == shot or matte in mattes or matte in inTransitions or matte in adjustments:
+          raise ValueError(f"shot {shot} has shot {matte} as a matte: a matte is another shot of the timeline that "
+            "has a picture, no matte of its own and no transition at either end; take the mask off first (setMask "
+            "with the shape none) to remove that shot or give it a transition")
+    if adjustments & inTransitions:
+      raise ValueError(f"shots {sorted(adjustments & inTransitions)} are adjustments, which have no picture to come "
+        "in or go out by a transition; an adjustment fades by its opacity")
     return self
 
 
