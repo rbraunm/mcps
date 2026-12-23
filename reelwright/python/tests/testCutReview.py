@@ -148,9 +148,26 @@ class GrabTests(PictureTestCase):
 
 
 class StripTests(PictureTestCase):
-  def strip(self, time=None, frame=None, before=4, after=4, tileWidth=192):
+  def strip(self, time=None, frame=None, before=4, after=4, tileWidth=192, **more):
     return cutReview.cutFrameStrip(context(), "main", None if time is None else Fraction(time), frame, before, after,
-      tileWidth)
+      tileWidth, **more)
+
+  def testAStripWithAStepShowsEveryStepthFrameInRowsOfColumnsUnderTheGridAskedFor(self):
+    result = self.strip(frame=45, before=2, after=2, step=10, columns=2)
+    self.assertEqual(result, {"file": os.path.join(project, "review", "cut", "main", "strip000025-000065w192step10in2.png"),
+      "width": 2 * 192, "height": 3 * cellHeight, "tileWidth": 192, "tileHeight": cellHeight,
+      "tiles": [tile(number // 2, number % 2, 25 + 10 * number) for number in range(5)]})
+    self.assertEqual(self.shown(result), expected[25:66:10])
+    lined = self.strip(frame=45, before=2, after=2, step=10, columns=2, grid=64)
+    self.assertEqual((os.path.basename(lined["file"]), lined["grid"], lined["tiles"]),
+      ("strip000025-000065w192step10in2grid64.png", {"step": 64, "of": [192, 108], "unit": "pixels of the timeline's frame"},
+      result["tiles"]))
+    plain, drawn = readPicture(result["file"]), readPicture(lined["file"])
+    # A line runs down pixel 64 of every tile, and none a pixel before it.
+    self.assertEqual([pixelAt(plain, x, 100) == pixelAt(drawn, x, 100) for x in (63, 64, 192 + 63, 192 + 64)],
+      [True, False, True, False])
+    self.assertEqual(self.refusal(lambda: self.strip(frame=45, step=0)), "a strip's step is 1 to 20736000 frames from "
+      "tile to tile, got 0")
 
   def testAStripIsAFrameWithItsNeighboursInARowEachShowingTheFrameItNames(self):
     result = self.strip(frame=45, before=3, after=2)

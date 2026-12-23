@@ -3,6 +3,7 @@ same rendered pieces a preview is joined from, joined the same way, so what a pi
 shows. Where a picture also shows what a render does not hold by itself (a layer alone, a shot's picture before its
 transform), that is made by the compiler's own chains of the same frame, each source frame proven as in a render."""
 import bisect
+import dataclasses
 import math
 import os
 import tempfile
@@ -78,14 +79,17 @@ def cutTiles(renderer, frames, tileWidth, folder, notes=None, output=None):
     for frame, piece, note in zip(frames, holding, [()] * len(frames) if notes is None else [(note,) for note in notes])], shots
 
 
-def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName, notes=None):
-  """Writes frames of the cut as one labelled picture, each tile in its (column, row) cell."""
+def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName, notes=None, grid=None):
+  """Writes frames of the cut as one labelled picture, each tile in its (column, row) cell, under the lines of a
+  grid in pixels of the timeline's frame where a step is given."""
   requireTileCount(len(frames), f"{len(frames)} frames")
   picture = os.path.join(reviewFolder(context.folder, "cut", name), fileName)
+  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(tileWidth, False, "draft", False)))
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
     tiles, shots = cutTiles(CutRenderer(context, timeline), frames, tileWidth, folder, notes)
-    cellWidth, cellHeight = writePicture(context.tools, tiles, cells, picture)
-  return {"file": picture, "width": (max(column for column, _ in cells) + 1) * cellWidth,
+    cellWidth, cellHeight = writePicture(context.tools, [dataclasses.replace(tile, grid=lines) for tile in tiles], cells,
+      picture)
+  return {**gridOf(timeline, grid), "file": picture, "width": (max(column for column, _ in cells) + 1) * cellWidth,
     "height": (max(row for _, row in cells) + 1) * cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
     "tiles": [{"row": row, "column": column, "frame": frame, "time": formatTime(timeline.timeOf(frame)), "shots": found}
       for (column, row), frame, found in zip(cells, frames, shots)]}
@@ -115,16 +119,21 @@ def grabCutFrame(context, name, time, frame, width, grid=None):
     "width": tile.size[0], "height": tile.size[1], **gridOf(timeline, grid)}
 
 
-def cutFrameStrip(context, name, time, frame, before, after, tileWidth):
+def cutFrameStrip(context, name, time, frame, before, after, tileWidth, step=1, columns=None, grid=None):
   timeline = loadTimeline(context.folder, name)
   centre = cutFrame(timeline, time, frame)
   if before < 0 or after < 0:
     raise ProjectError(f"a strip shows 0 or more frames before and after, got {before} and {after}")
+  if not 1 <= step <= keyframes.mostFrames:
+    raise ProjectError(f"a strip's step is 1 to {keyframes.mostFrames} frames from tile to tile, got {step}")
+  if columns is not None and columns < 1:
+    raise ProjectError(f"a strip has at least 1 tile a row, got {columns}")
   requireTileCount(before + after + 1, f"{before} before and {after} after one frame")
   # A strip near either end of the cut shows the frames there are.
-  frames = list(range(max(0, centre - before), min(timeline.length - 1, centre + after) + 1))
-  return cutPicture(context, timeline, name, frames, tileWidth, inRows(len(frames), len(frames)),
-    f"strip{frames[0]:06d}-{frames[-1]:06d}w{tileWidth}.png")
+  frames = [centre + step * place for place in range(-before, after + 1) if 0 <= centre + step * place < timeline.length]
+  return cutPicture(context, timeline, name, frames, tileWidth, inRows(len(frames), columns or len(frames)),
+    f"strip{frames[0]:06d}-{frames[-1]:06d}w{tileWidth}{'' if step == 1 else f'step{step}'}"
+    f"{'' if columns is None else f'in{columns}'}{'' if grid is None else f'grid{grid}'}.png", grid=grid)
 
 
 def requireFramesEitherSide(frames):

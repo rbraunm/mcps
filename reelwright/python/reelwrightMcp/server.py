@@ -1503,11 +1503,17 @@ def buildServer(environment):
 
   @server.tool()
   def cutFrameStrip(projectFolder: str, time: str | None = None, frame: int | None = None, before: int = 4,
-      after: int = 4, tileWidth: int = 320, timeline: str = "main") -> dict:
-    """Writes consecutive frames of the cut around a frame or time as one row, each labelled with its shot number,
-    frame number and time. Near either end of the cut the strip shows the frames there are."""
+      after: int = 4, tileWidth: int = 320, step: int = 1, columns: int | None = None, grid: int | None = None,
+      timeline: str = "main") -> dict:
+    """Writes frames of the cut around a frame or time as one picture, each labelled with its shot number, frame
+    number and time: before frames before it and after frames after it, consecutive, or with step every step-th
+    frame, which follows something through a shot in one picture (a mark that drifts, a move, a change of light).
+    They lie in one row, or columns to a row. grid: lines every so many pixels of the timeline's frame on every
+    tile, each labelled with its coordinate, to read off as numbers where a thing is on each frame (the centre of a
+    mask or a patch and where it ends, a region). Near either end of the cut the strip shows the frames there
+    are."""
     return inProject("cutFrameStrip", projectFolder, lambda folder: cutReview.cutFrameStrip(context(folder), timeline,
-      optionalTime(time), frame, before, after, tileWidth))
+      optionalTime(time), frame, before, after, tileWidth, step, columns, grid))
 
   @server.tool()
   def cutPointStrip(projectFolder: str, shot: int, frames: int = 3, tileWidth: int = 320,
