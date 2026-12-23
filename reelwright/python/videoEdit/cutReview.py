@@ -105,15 +105,20 @@ def regionOf(region):
   return {} if region is None else {"region": list(region)}
 
 
-def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName, notes=None, grid=None, region=None):
-  """Writes frames of the cut as one labelled picture, each tile in its (column, row) cell, under the lines of a
-  grid in pixels of the timeline's frame where a step is given, and cut to a region of the frame where one is."""
+def cutPicture(context, timeline, name, frames, tileWidth, cells, fileName, notes=None, grid=None, region=None,
+    output=None):
+  """Writes frames of the cut, or of one of its outputs, as one labelled picture, each tile in its (column, row)
+  cell, under the lines of a grid in pixels of the timeline's frame where a step is given, and cut to a region of
+  the frame where one is; both are of the timeline's own frame and go with no output."""
   requireTileCount(len(frames), f"{len(frames)} frames")
+  if output is not None and (grid is not None or region is not None):
+    raise ProjectError("a grid and a region are in pixels of the timeline's frame: they go with the timeline's own "
+      f"picture, not with that of its output {output}")
   picture = os.path.join(reviewFolder(context.folder, "cut", name), fileName)
   renderWidth, part = (tileWidth, None) if region is None else regionView(timeline, region, tileWidth)
-  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(renderWidth, False, "draft", False)))
+  lines = frameGrid(timeline, grid, renderSize(timeline, Profile(renderWidth, False, "draft", False, output)))
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
-    tiles, shots = cutTiles(CutRenderer(context, timeline), frames, renderWidth, folder, notes)
+    tiles, shots = cutTiles(CutRenderer(context, timeline), frames, renderWidth, folder, notes, output)
     cellWidth, cellHeight = writePicture(context.tools, [dataclasses.replace(tile, grid=lines, part=part)
       for tile in tiles], cells, picture)
   return {**gridOf(timeline, grid), **regionOf(region), "file": picture, "width": (max(column for column, _ in cells) + 1) * cellWidth,
@@ -209,7 +214,7 @@ def cutPointSheet(context, name, first, end, frames, rows, tileWidth):
     "nextFirstFrame": following[0].frame if following else None}
 
 
-def cutContactSheet(context, name, columns, rows, first, end, tileWidth, grid=None, track=None):
+def cutContactSheet(context, name, columns, rows, first, end, tileWidth, grid=None, track=None, output=None):
   """One tile per stretch of the cut over which the same layers reach the screen, in cut order: its middle frame.
   A stretch of the cut with more of them than the sheet has tiles is shown up to the last tile, and the result says
   where the next sheet starts."""
@@ -230,7 +235,8 @@ def cutContactSheet(context, name, columns, rows, first, end, tileWidth, grid=No
   shown, following = pieces[:columns * rows], pieces[columns * rows:]
   result = cutPicture(context, timeline, name, [(start + stop - 1) // 2 for start, stop in shown], tileWidth,
     inRows(len(shown), columns), f"sheet{first:06d}-{shown[-1][1] - 1:06d}-{columns}x{rows}w{tileWidth}"
-    f"{'' if grid is None else f'grid{grid}'}{'' if track is None else f'of{track}'}.png", grid=grid)
+    f"{'' if grid is None else f'grid{grid}'}{'' if track is None else f'of{track}'}"
+    f"{'' if output is None else f'-{output}'}.png", grid=grid, output=output)
   return {**result, "shotsFollowing": len(following), "nextFirstFrame": following[0][0] if following else None}
 
 

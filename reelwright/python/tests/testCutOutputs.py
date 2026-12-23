@@ -245,6 +245,17 @@ class RenderTests(OutputTestCase):
 
 
 class PictureTests(OutputTestCase):
+  def testAContactSheetOfAnOutputShowsItsFrameForEachShotOfATrackAndTakesNoGrid(self):
+    name = self.built([("V1", 0, 6, "plain"), ("V1", 6, 6, "ramp")], size=(192, 108))
+    self.output(name, "tall", width=108, height=192)
+    result = cutReview.cutContactSheet(self.context(), name, 2, 1, None, None, 64, None, "V1", "tall")
+    width, height, _ = readPicture(result["file"])
+    self.assertEqual((os.path.basename(result["file"]), [found["frame"] for found in result["tiles"]], result["tileWidth"],
+      width, height == result["height"], result["tileHeight"] > 114), ("sheet000000-000011-2x1w64ofV1-tall.png", [2, 8], 64,
+      128, True, True))
+    with self.assertRaisesRegex(ProjectError, "a grid and a region are in pixels of the timeline's frame"):
+      cutReview.cutContactSheet(self.context(), name, 2, 1, None, None, 64, 32, "V1", "tall")
+
   def testThePictureShowsEachOutputsFrameBesideTheTimelinesWithItsWindowDrawnOnIt(self):
     name = self.built(size=(256, 128))
     self.output(name, "square", width=128, height=128)

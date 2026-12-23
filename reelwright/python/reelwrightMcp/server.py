@@ -1566,7 +1566,7 @@ def buildServer(environment):
   @server.tool()
   def cutContactSheet(projectFolder: str, columns: int = 6, rows: int = 5, firstFrame: int | None = None,
       lastFrame: int | None = None, tileWidth: int = 320, grid: int | None = None, track: str | None = None,
-      timeline: str = "main") -> dict:
+      output: str | None = None, timeline: str = "main") -> dict:
     """Writes a contact sheet of the cut: one tile per stretch of a shot that shows between firstFrame and lastFrame
     (the whole cut when left out), in cut order, each the middle frame of what is seen of the shot there, labelled
     with its shot number, frame number and time. A sheet holds columns times rows tiles, at most 100. A stretch
@@ -1575,9 +1575,12 @@ def buildServer(environment):
     labelled with its coordinate: the picture from which regions that several shots hold (a sky, a face) are read
     off for matchColour. track: one tile for each shot of that track instead, the frame of the cut in the middle
     of the shot: on a cut with patches, adjustments, titles and lyric lines, whose every start and end is a new
-    stretch, this is the sheet of the pictures themselves, one tile a shot of the picture track."""
+    stretch, this is the sheet of the pictures themselves, one tile a shot of the picture track. output: the tiles show
+    that output's frame instead of the timeline's (tileWidth then being a width of it, 216 for a tile of 216 by
+    384 of a vertical one): with track, the one picture by which an output's reframing is judged shot by shot;
+    it goes without grid."""
     return inProject("cutContactSheet", projectFolder, lambda folder: cutReview.cutContactSheet(context(folder),
-      timeline, columns, rows, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth, grid, track))
+      timeline, columns, rows, firstFrame, None if lastFrame is None else lastFrame + 1, tileWidth, grid, track, output))
 
   @server.tool()
   def cutLayerSheet(projectFolder: str, time: str | None = None, frame: int | None = None, tileWidth: int = 320,

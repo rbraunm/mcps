@@ -227,7 +227,7 @@ def calls(project, spare):
     "cutPointStrip": [{"shot": 2, "frames": 1, "tileWidth": 96, "timeline": "main"}],
     "cutPointSheet": [{"firstFrame": 0, "lastFrame": 30, "frames": 1, "rows": 2, "tileWidth": 96, "timeline": "main"}],
     "cutContactSheet": [{"columns": 2, "rows": 1, "firstFrame": 0, "lastFrame": 30, "tileWidth": 96, "grid": 64,
-      "track": "V1", "timeline": "main"}],
+      "track": "V1", "timeline": "main"}, {"columns": 2, "rows": 1, "tileWidth": 64, "output": "square"}],
     "cutLayerSheet": [{"frame": 8, "tileWidth": 96, "timeline": "main"}, {"time": "0.2", "tileWidth": 96}],
     "maskPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "grid": 64, "timeline": "main"},
       {"shot": 3, "time": "0.2", "tileWidth": 96}],
