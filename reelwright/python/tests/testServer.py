@@ -117,12 +117,12 @@ class ServerProcessTests(ServerTestCase):
         return names, found, everything, grabbed, refused
       names, found, everything, grabbed, refused = self.withServer(work)
       self.assertEqual(names, ["addTake", "addTrack", "analyseSource", "animateFraming", "annotateSource",
-        "checkTimeline", "compareSourceFrames", "copyTimeline", "createProject", "createTimeline",
+        "checkTimeline", "colourPicture", "compareSourceFrames", "copyTimeline", "createProject", "createTimeline",
         "cutContactSheet", "cutFrameStrip", "cutLayerSheet", "cutPointSheet", "cutPointStrip", "freezeFrame",
         "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource",
-        "mapSong", "markTake", "maskPicture", "matchCutPicture", "measureSourceSync", "moveShot", "moveTrack", "nestedStrip", "patchShot", "placeShot",
+        "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "moveShot", "moveTrack", "nestedStrip", "patchShot", "placeShot",
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
-        "removeTrack", "renderCut", "reverseShot", "setActiveTake", "setBlendMode", "setInBetweens", "setKeyframe", "setMask",
+        "removeTrack", "renderCut", "reverseShot", "setActiveTake", "setBlendMode", "setColour", "setInBetweens", "setKeyframe", "setMask",
         "setMediaRoot", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart",
         "setSourceSync", "setTransition", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
         "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "trackSongRange", "transitionStrip",

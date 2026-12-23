@@ -72,6 +72,8 @@ def setUpModule():
       shutil.copyfile(os.path.join(folder, fileName), path)
     sourceLibrary.logSource(tools, roots, project, path, name, False)
   sourceSync.measureSourceSync(tools, roots, project, "sung", Fraction("0.2"), Fraction("0.05"))
+  with open(os.path.join(media, "look.cube"), "w", encoding="ascii") as cubeFile:
+    cubeFile.write("LUT_1D_SIZE 2\n0 0 0\n1 0.9 0.8\n")
   build(project, [("V1", 0, 20, "plain")], name="scene", size=(192, 108))
   edit(project, lambda cut: edits.addTrack(cut, "spare"), "scene")
   build(project, [("V1", 0, 20, "plain"), ("V1", 20, 20, "plain"), ("V2", 5, 10, "ramp"), ("V1", 100, 10, "sung")],
@@ -143,13 +145,19 @@ def calls(project, spare):
     "patchShot": [{"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"], "heldFrame": 102,
       "firstFrame": 101, "lastFrame": 105, "centreAtEnd": ["80", "50"], "mirrored": True, "shape": "rectangle", "feather": "3", "rotation": "5", "track": "V2", "timeline": "main"},
       {"shot": 4, "centre": ["96", "54"], "size": ["40", "30"], "takenFrom": ["30", "54"]}],
+    "setColour": [{"shot": 3, "exposure": "0.5", "contrast": "1.1", "saturation": "0.9", "warmth": "0.2",
+      "curves": {"master": [["0", "10"], ["255", "245"]], "red": None}, "lut": media("look.cube"), "reset": True,
+      "timeline": "main"}, {"track": "V2", "exposure": "0.3"}, {"shot": 3, "lut": "none"}],
+    "matchColour": [{"shot": 2, "toShot": 1, "method": "quantiles", "frames": 2, "region": ["0", "0", "96", "54"],
+      "toRegion": ["0", "0", "96", "54"], "timeline": "main"}, {"shot": 2, "toShot": 1, "frame": 25, "toFrame": 5}],
     "readValueCurve": [{**curve, "firstFrame": 0, "lastFrame": 9, "timeline": "main"},
       {"value": "opacity", "track": "V2"}],
     "readShotTime": [{"shot": 1, "firstFrame": 0, "lastFrame": 9, "timeline": "main"}],
     "placeShot": [{"track": "V2", "length": 5, "source": "plain", "start": 30, "sourceIn": "0.5", "speed": "0.5",
       "mode": "overwrite", "ripple": "all", "take": "first", "timeline": "main"},
       {"track": "V2", "length": 5, "source": "sung", "atSongTime": "4", "synced": True},
-      {"track": "V2", "length": 5, "nestedTimeline": "scene", "start": 30, "sourceIn": "0", "sourceOut": "0.1"}],
+      {"track": "V2", "length": 5, "nestedTimeline": "scene", "start": 30, "sourceIn": "0", "sourceOut": "0.1"},
+      {"track": "V2", "length": 5, "start": 60, "adjustment": True}],
     "removeShot": [{"shot": 5, "closeGap": True, "ripple": "all", "timeline": "main"}],
     "trimShot": [{"shot": 1, "edge": "end", "frames": -2, "mode": "ripple", "ripple": "all", "timeline": "main"}],
     "slipShot": [{"shot": 1, "by": "0.1", "take": "b", "timeline": "main"}],
@@ -182,6 +190,8 @@ def calls(project, spare):
     "cutLayerSheet": [{"frame": 8, "tileWidth": 96, "timeline": "main"}, {"time": "0.2", "tileWidth": 96}],
     "maskPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "timeline": "main"},
       {"shot": 3, "time": "0.2", "tileWidth": 96}],
+    "colourPicture": [{"shot": 2, "frame": 25, "tileWidth": 96, "scopes": "waveform", "timeline": "main"},
+      {"shot": 2, "time": "1", "tileWidth": 96}],
     "shotMotionStrip": [{"shot": 3, "frames": 2, "tileWidth": 96, "timeline": "main"}],
     "transitionStrip": [{"shot": 2, "columns": 3, "tileWidth": 96, "firstFrame": 18, "timeline": "main"}],
     "matchCutPicture": [{"shot": 2, "fromShot": 3, "tileWidth": 96, "timeline": "main"}],
@@ -194,7 +204,7 @@ def calls(project, spare):
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "animateFraming", "setMask", "patchShot", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "setMask", "patchShot", "setColour", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")
 
@@ -296,13 +306,16 @@ class ToolSurfaceTests(ServerTestCase):
     self.assertEqual((failedAsGiven, unexplained, unanswered), ([], [], []))
     # How many calls were made with one argument wrong, and which of them wrote a value no cut needs into a
     # timeline, which was then checked and rendered: a time of one part in ten to the 401, which is carried exactly
-    # wherever a time of its size belongs; a note of any length; and a shift from a frame beyond every shot, which
-    # moves nothing.
+    # wherever a time of its size belongs (a mask's feather and rotation and a colour's four numbers among them); a
+    # note of any length; and a shift from a frame beyond every shot, which moves nothing.
     smallest = shortened("0." + "0" * 400 + "1")
-    self.assertEqual((tried, sorted(written)), (6429, sorted([*[("addTake", "sourceIn", smallest)] * 2,
+    self.assertEqual((tried, sorted(written)), (8776, sorted([*[("addTake", "sourceIn", smallest)] * 2,
       *[("markTake", "note", shortened(text)) for text in wrongTexts if isExtreme(text)],
-      ("moveShot", "atSongTime", smallest), *[("placeShot", "sourceIn", smallest)] * 2,
-      ("placeShot", "sourceOut", smallest), ("placeShot", "speed", smallest), *[("setKeyframe", "level", smallest)] * 4,
+      ("moveShot", "atSongTime", smallest), *[("patchShot", name, smallest) for name in ("feather", "rotation")] * 2,
+      *[("placeShot", "sourceIn", smallest)] * 2,
+      ("placeShot", "sourceOut", smallest), ("placeShot", "speed", smallest),
+      *[("setColour", name, smallest) for name in ("contrast", "exposure", "saturation", "warmth")] * 3,
+      *[("setKeyframe", "level", smallest)] * 4, *[("setMask", "feather", smallest)] * 2, ("setMask", "rotation", smallest),
       ("setShotSpeed", "sourceOut", smallest), ("setShotSpeed", "speed", smallest),
       ("setTransition", "softness", smallest),
       *[("shiftShotsAfter", "frame", shortened(number)) for number in wrongIntegers if isExtreme(number)],

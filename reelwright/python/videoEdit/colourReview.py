@@ -16,7 +16,7 @@ from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import provenFrames
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder
 from videoEdit.sourceFrames import Tile, inRows, writePicture
-from videoEdit.timelineModel import loadTimeline
+from videoEdit.timelineModel import largestOffset, loadTimeline
 
 measuredWidth = 480
 mostMeasuredFrames = 24
@@ -33,8 +33,9 @@ def spread(entry, count):
 def framesOf(timeline, entry, frame, count):
   """The frames of the timeline a shot is measured on: the one named, which is one of its own, or count spread
   over it."""
+  measuredOn = spread(entry, count)
   if frame is None:
-    return spread(entry, count)
+    return measuredOn
   if not entry.start <= frame < entry.end:
     raise ProjectError(f"frame {frame} is not one of shot {entry.shot}'s, which are {entry.start} to {entry.end - 1}")
   return [frame]
@@ -78,6 +79,9 @@ def regionOf(timeline, size, region):
   if len(region) != 4:
     raise ProjectError(f"a region is the four numbers left, top, width and height of a rectangle of the frame, got "
       f"{len(region)}")
+  if any(abs(number) > largestOffset for number in region) or region[2] <= 0 or region[3] <= 0:
+    raise ProjectError(f"a region lies within {largestOffset} pixels of the frame's corner and has a width and a "
+      f"height above 0, got {[formatTime(number) for number in region]}")
   left, top, width, height = (float(number) for number in region)
   across, down = size[0] / timeline.width, size[1] / timeline.height
   found = (max(0, round(left * across)), max(0, round(top * down)), min(size[0], round((left + width) * across)),
@@ -104,6 +108,32 @@ def measured(context, renderer, entry, frames, region, coloured):
   return weighed(levelsOf(context, graph, labels, size), regionOf(timeline, size, region))
 
 
+def measuredPicture(context, renderer, name, sides):
+  """Writes what a match measured as tiles in a row, each (label, shot, frame of the timeline, region, whether
+  with its own colour settings): the shot's picture on that frame, cut to the region measured and fitted into
+  the tile, over a checkerboard. Returns the picture's path."""
+  timeline = renderer.timeline
+  size = renderSize(timeline, Profile(min(measuredWidth, timeline.width), False, "draft", False))
+  picture = os.path.join(reviewFolder(context.folder, "cut", name),
+    "measured" + "-".join(f"{entry.shot:04d}f{frame}" for _, entry, frame, _, _ in sides) + ".png")
+  with tempfile.TemporaryDirectory() as folder:
+    graph = Graph()
+    graph.chains += [checkerboard(renderer, size, "checker"),
+      f"[checker]split={len(sides)}" + "".join(f"[checker{place}]" for place in range(len(sides)))]
+    for place, (_, entry, frame, region, coloured) in enumerate(sides):
+      left, top, right, bottom = regionOf(timeline, size, region)
+      graph.chains.append(f"[{layerChain(renderer, graph, entry, frame, size, coloured)}]crop={right - left}:"
+        f"{bottom - top}:{left}:{top},scale={size[0]}:{size[1]}:force_original_aspect_ratio=decrease:flags=neighbor,"
+        f"pad={size[0]}:{size[1]}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1[cut{place}]")
+      graph.chains.append(f"[checker{place}][cut{place}]overlay=format=gbrp:alpha=straight[tile{place}]")
+    clip = ownPictures(context, graph, [f"tile{place}" for place in range(len(sides))], folder)
+    tiles = [Tile(clip, place, size, (f"shot {entry.shot} {label}", frameLabel(timeline, frame),
+      "the whole frame" if region is None else "region " + " ".join(formatTime(number) for number in region)))
+      for place, (label, entry, frame, region, _) in enumerate(sides)]
+    writePicture(context.tools, tiles, inRows(len(tiles), len(tiles)), picture)
+  return picture
+
+
 def described(measure):
   """A measured picture's colour for a result: per channel its mean and its spread, in levels."""
   means, spreads = shotColour.statistics(*measure)
@@ -122,7 +152,8 @@ def requirePicture(entry):
 
 def matchColour(context, name, shot, toShot, method, frameCount, frame, toFrame, region, toRegion):
   """Measures a shot and the shot it is to look like, and writes the curves that bring the first to the second
-  into the first's colour settings, in place of whatever those held. Returns what was measured before and after."""
+  into the first's colour settings, in place of whatever those held. Returns what was measured before and after,
+  and a picture of the first frame measured of each, cut to its region: what the two measures were taken from."""
   timeline = loadTimeline(context.folder, name)
   (_, target), (_, reference) = timeline.located(shot), timeline.located(toShot)
   for entry in (target, reference):
@@ -134,11 +165,14 @@ def matchColour(context, name, shot, toShot, method, frameCount, frame, toFrame,
     renderer = CutRenderer(context, timeline)
     before = measured(context, renderer, target, frames, region, False)
     wanted = measured(context, renderer, reference, toFrames, toRegion, True)
+    picture = measuredPicture(context, renderer, name, [("as measured", target, frames[0], region, False),
+      ("as measured", reference, toFrames[0], toRegion, True)])
   curves = dict(zip(shotColour.channels, shotColour.matchingCurves(before, wanted, method)))
   changed = context.editTimeline(name, lambda cut: timelineEdits.setColour(cut, shot, None, {}, curves, None, True))
   with makingDerived(context.folder):
     after = measured(context, CutRenderer(context, changed[1]), changed[1].located(shot)[1], frames, region, True)
   return changed, {"shot": shot, "toShot": toShot, "method": method, "frames": frames, "toFrames": toFrames,
+    "measured": picture,
     "reference": described(wanted), "before": {**described(before), **apart(before, wanted)},
     "after": {**described(after), **apart(after, wanted)},
     "curves": {channel: [[formatTime(level) for level in point] for point in points] for channel, points in curves.items()}}

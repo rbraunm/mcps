@@ -91,7 +91,13 @@ instructions = (
   "ellipse, an outline through points or another shot's picture as a matte, with a soft edge (feather), inverted, "
   "combined by add, subtract and intersect, every number a keyframed value (mask1.centreX ...) in pixels of the "
   "frame; patchShot paints something out of a shot by laying a copy of it over the place, taken from beside it or "
-  "from another frame, inside a soft shape; maskPicture shows a shot's masks over it. "
+  "from another frame, inside a soft shape; maskPicture shows a shot's masks over it. setColour gives a shot, "
+  "a track, or an adjustment (a shot placed with adjustment true, which works on the frame as the layers below "
+  "it built it, where its masks leave it) exposure, contrast, saturation, warmth, curves and the table of a .cube "
+  "file, the four numbers keyframed values; matchColour measures a shot against another, writes the curves that "
+  "bring it there and returns how far apart they were before and after, which is how clips that do not agree on "
+  "colour are brought together; colourPicture shows a shot without and with its settings beside its neighbours, "
+  "with each one's mean and spread. "
   "cutLayerSheet shows a frame's layers one by one beside the result, and "
   "shotMotionStrip follows a shot's transform over its frames. Renders are cached per piece (a stretch over which "
   "the same layers reach the screen) under a hash of everything that decides the pixels, so after an edit only "
@@ -668,7 +674,7 @@ def buildServer(environment):
       return None
     if any(not isinstance(point, list) or len(point) != 2 for point in curve):
       raise ProjectError("a curve is a list of points, each [in, out] in levels from 0 to 255")
-    return [tuple(parseTime(level) for level in point) for point in curve]
+    return [[parseTime(level) for level in point] for point in curve]
 
   def tableOf(folder, lut):
     """The colour table a .cube file is set as: where it lies, and what it holds now."""
@@ -725,8 +731,9 @@ def buildServer(environment):
     settings, toShot with them, neither with its track's (two shots of one track get the same from it). frames:
     how many frames spread evenly over each shot are measured (5); or frame and toFrame: the one frame of the
     timeline to measure of each. region, toRegion: [left, top, width, height], a rectangle of the frame in its
-    pixels to measure inside, as the sky or a face that both shots hold; left out, the whole frame. method:
-    meanAndSpread (per channel the straight line that gives the shot the mean and the standard deviation of
+    pixels to measure inside, as the sky or a face that both shots hold; left out, the whole frame. method: mean
+    (per channel every level is moved by toMean - mean: the safe match from a region that holds a narrow range of
+    levels, whose spread says little about the rest of the frame), meanAndSpread (taken when left out: per channel the straight line that gives the shot the mean and the standard deviation of
     toShot: out = toMean + (in - mean) * toSpread / spread, a slope held from 1/16 to 16) or quantiles (per
     channel the curve through the levels below which 1, 5, 10, 25, 50, 75, 90, 95 and 99 percent of each shot's
     pixels lie, carried on to 0 and 255: a histogram match, which also follows a different tone curve and fits
@@ -734,7 +741,9 @@ def buildServer(environment):
     region). Returns reference (the mean and spread toShot has), before and after (the shot's mean and spread
     per channel, and distance: how far its colours are from toShot's in levels, the mean distance between the
     levels at which equal shares of the two pictures' pixels lie below, per channel and their mean; after is
-    measured from the shot as it then renders), and the curves written. colourPicture shows the result."""
+    measured from the shot as it then renders), the curves written, and measured: a picture of the first frame
+    measured of each shot, cut to its region, side by side: Read it to see that the two measures were taken from
+    the same things. colourPicture shows the result."""
     def matched(folder):
       project = context(folder)
       (before, after), report = colourReview.matchColour(project, timeline, shot, toShot, method, frames, frame, toFrame,

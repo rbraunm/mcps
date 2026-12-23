@@ -612,8 +612,8 @@ def setColour(timeline, shot, trackName, numbers, curves, table, reset):
     for name, points in curves.items():
       if name not in curveNames:
         raise ProjectError(f"the curves are {list(curveNames)}, got {name!r}")
-      held[name] = straightCurve if points is None else points
-    colour.curves = None if all(list(points) == straightCurve for points in held.values()) else Curves(**held)
+      held[name] = straightCurve if points is None else [list(point) for point in points]
+    colour.curves = None if all(points == straightCurve for points in held.values()) else Curves(**held)
   if table is not None:
     colour.lut = table or None
   owned.colour = colour
@@ -624,7 +624,7 @@ def describedColour(colour):
   """Colour settings for a result: each number or its keyframes, the curves that are not straight, and the table's
   file."""
   curves = {} if colour.curves is None else {name: [[formatTime(level) for level in point] for point in points]
-    for name, points in colour.curves if list(points) != straightCurve}
+    for name, points in colour.curves if points != straightCurve}
   return {**{name: keyframes.described(getattr(colour, name)) for name in colourValues},
     **({"curves": curves} if curves else {}), **({} if colour.lut is None else {"lut": colour.lut.model_dump(mode="json")})}
 

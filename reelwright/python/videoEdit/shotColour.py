@@ -20,8 +20,8 @@ takes each pixel's colour from that table, between the eight entries around it, 
 one another (a shot's, then its track's) are worked out through one another into one table, so there is one such
 step however many settings apply. A table that leaves every colour as it is, is not applied at all.
 
-Matching measures two pictures and makes curves: per channel either a straight line that gives the target the
-reference's mean and spread, or the line through the levels at which matching shares of the two pictures' pixels
+Matching measures two pictures and makes curves: per channel a straight line that gives the target the
+reference's mean, or its mean and spread, or the line through the levels at which matching shares of the two pictures' pixels
 lie below (their quantiles)."""
 import os
 from fractions import Fraction
@@ -211,22 +211,23 @@ def tidied(points):
 
 def matchingCurves(target, reference, method):
   """Per channel, the points (in, out), to the 100th of a level, of the curve that brings the target's measured
-  colours to the reference's. meanAndSpread: the straight line out = referenceMean + (in - targetMean) *
-  referenceSpread / targetSpread, given by the two points where it leaves the levels 0 to 255 (a target without
-  spread is moved by the difference of the means). quantiles: the points (target's level, reference's level) at
+  colours to the reference's. mean: the line out = in + referenceMean - targetMean, which moves every level by the
+  same and is the safe match from a region that holds a narrow range of levels. meanAndSpread: the straight line
+  out = referenceMean + (in - targetMean) * referenceSpread / targetSpread (a target without spread is moved by
+  the difference of the means). Either is given by the two points where the line leaves the levels 0 to 255. quantiles: the points (target's level, reference's level) at
   the shares matchShares, with the ends of the line through the outermost two carried to 0 and 255."""
-  if method == "meanAndSpread":
+  if method in ("mean", "meanAndSpread"):
     (targetMeans, targetSpreads), (referenceMeans, referenceSpreads) = statistics(*target), statistics(*reference)
     curves = []
     for channel in range(3):
-      slope = referenceSpreads[channel] / targetSpreads[channel] if targetSpreads[channel] > 0 else 1.0
-      slope = min(max(slope, 1 / 16), 16)
+      matched = method == "meanAndSpread" and targetSpreads[channel] > 0
+      slope = min(max(referenceSpreads[channel] / targetSpreads[channel], 1 / 16), 16) if matched else 1.0
       line = lambda into: referenceMeans[channel] + (into - targetMeans[channel]) * slope
       back = lambda out: targetMeans[channel] + (out - referenceMeans[channel]) / slope
       curves.append(tidied([(max(0.0, back(0.0)), max(0.0, line(0.0))), (min(255.0, back(255.0)), min(255.0, line(255.0)))]))
     return curves
   if method != "quantiles":
-    raise ProjectError(f"a match's method is meanAndSpread or quantiles, got {method!r}")
+    raise ProjectError(f"a match's method is mean, meanAndSpread or quantiles, got {method!r}")
   ofTarget, ofReference = quantiles(*target, matchShares), quantiles(*reference, matchShares)
   curves = []
   for channel in range(3):

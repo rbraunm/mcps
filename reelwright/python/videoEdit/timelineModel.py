@@ -175,23 +175,24 @@ class Curves(StrictModel):
   """Per channel and for all three (master), the points of a curve: each (in, out) in levels from 0 to 255, in
   rising order of in; between two points the curve is the straight line, before the first and after the last it
   is flat."""
-  master: list[tuple[ExactRatio, ExactRatio]]
-  red: list[tuple[ExactRatio, ExactRatio]]
-  green: list[tuple[ExactRatio, ExactRatio]]
-  blue: list[tuple[ExactRatio, ExactRatio]]
+  master: list[list[ExactRatio]]
+  red: list[list[ExactRatio]]
+  green: list[list[ExactRatio]]
+  blue: list[list[ExactRatio]]
 
   @model_validator(mode="after")
   def pointsRise(self) -> Self:
     for name in curveNames:
       points = getattr(self, name)
-      if not curvePoints[0] <= len(points) <= curvePoints[1] or any(not 0 <= level <= 255 for point in points
-          for level in point) or any(later[0] <= earlier[0] for earlier, later in zip(points, points[1:])):
+      if not curvePoints[0] <= len(points) <= curvePoints[1] or any(len(point) != 2 or not 0 <= point[0] <= 255
+          or not 0 <= point[1] <= 255 for point in points) or any(later[0] <= earlier[0] for earlier, later
+          in zip(points, points[1:])):
         raise ValueError(f"the {name} curve is {curvePoints[0]} to {curvePoints[1]} points (in, out) in levels from 0 "
           f"to 255, in rising order of in, got {[[formatTime(level) for level in point] for point in points[:8]]}")
     return self
 
 
-straightCurve = [(Fraction(0), Fraction(0)), (Fraction(255), Fraction(255))]
+straightCurve = [[Fraction(0), Fraction(0)], [Fraction(255), Fraction(255)]]
 
 
 class ColourTable(StrictModel):

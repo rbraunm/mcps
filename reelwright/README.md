@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -57,11 +57,13 @@ project's own folder, never a pile of trimmed clips:
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
 | `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, the numbers of its masks) or of a track (opacity): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
+| `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, warmth, curves and a `.cube` table |
+| `matchColour` | Measures a shot and the shot it is to look like, writes the curves that bring the one to the other, and returns how far apart they were before and after |
 | `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both |
 | `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
 | `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
 | `setSongStart` | Sets the timeline frame on which the song's first sample plays |
-| `placeShot` | Puts a new shot on a track: on free frames, over what is there, or inserted with everything after it moved. The shot shows a logged source, or another timeline of the project |
+| `placeShot` | Puts a new shot on a track: on free frames, over what is there, or inserted with everything after it moved. The shot shows a logged source, or another timeline of the project, or is an adjustment over the layers below it |
 | `trimShot` | Moves one edge of a shot: alone, rippling what follows, or rolling the cut against its neighbour |
 | `slipShot` | Shows another stretch of the source in the same frames |
 | `slideShot` | Moves a shot between its neighbours, which give and take the frames |
@@ -84,6 +86,7 @@ project's own folder, never a pile of trimmed clips:
 | `cutPointSheet` | Every cut of a stretch as a row of frames, the cuts running down the middle |
 | `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number |
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
+| `colourPicture` | A shot without and with its colour settings between the shots before and after it, each with the mean and spread of its colours; optionally a scope of each |
 | `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered |
 | `shotMotionStrip` | A shot at frames spread over its length, with the frame's outline drawn on its untransformed picture |
 | `shotTimeStrip` | A shot's own source picture at frames spread over its length, each with the source frame, source time and speed there |
@@ -450,7 +453,9 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
 ```json
 {
   "frameRate": "24", "width": 1920, "height": 1080, "songStart": -744, "nextShot": 8,
-  "tracks": [{"name": "V1", "opacity": "1", "blend": "normal", "entries": [
+  "tracks": [{"name": "V1", "opacity": "1", "blend": "normal",
+    "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": null, "lut": null},
+    "entries": [
     {"shot": 3, "start": 122, "length": 60, "speed": "1.6", "inBetweens": "none",
       "takes": [{"name": "a", "source": "sc", "timeline": null, "synced": false, "sourceIn": "7/240", "rejected": false,
         "note": ""}],
@@ -464,7 +469,11 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
         "softness": null, "pattern": null, "outgoingHandle": "source", "incomingHandle": "source"},
       "masks": [{"shape": "ellipse", "combine": "add", "inverted": false, "space": "picture", "feather": "24",
         "centreX": "960", "centreY": "400", "width": "600", "height": "420", "rotation": "0", "points": null,
-        "curved": null, "matteShot": null, "matteChannel": null}]}
+        "curved": null, "matteShot": null, "matteChannel": null}],
+      "colour": {"exposure": "0.3", "contrast": "1", "saturation": "1", "warmth": "0",
+        "curves": {"master": [["0", "0"], ["255", "255"]], "red": [["0", "12"], ["255", "240"]],
+          "green": [["0", "0"], ["255", "255"]], "blue": [["0", "0"], ["255", "255"]]},
+        "lut": {"file": {"root": "project", "path": "looks/tv86.cube"}, "sha256": "9f2c...", "size": 921744}}}
   ]}]
 }
 ```
@@ -996,6 +1005,96 @@ track put there (`patch1`, `patch2`). It is an ordinary shot: its mask is `mask1
 `removeShot` takes it away. A patch does not follow a transition of the shot it lies on: over a transition's
 frames it shows at its own opacity.
 
+### Colour
+
+**Colour settings are data** on a shot, on a track, and on an adjustment layer; a render works them out from the
+numbers every time, and they go into the key of every piece they touch. All of it happens where the layers are
+laid on one another: in **R'G'B' at full range, 8 bits a channel**, on the levels as they are stored, not on
+light. With `x` a channel's level over 255, the settings apply **in this order, and nothing is cut off between the
+steps**:
+
+| Setting | Range, and what changes nothing | Does |
+|---|---|---|
+| `curves` | `master`, `red`, `green`, `blue`: each 2 to 64 points `[in, out]` in levels 0 to 255, in rising order of `in`; null for none | a channel goes through its own curve and then through `master`. **A curve is its points joined by straight lines**, flat before the first and after the last |
+| `warmth` w | -4 to 4; 0 | red `* 2^(w / 4)` and blue `* 2^(-w / 4)`: at 1, red gains 19 percent and blue loses 16 |
+| `exposure` e | -8 to 8; 0 | every channel `* 2^(e / 2.2)`: e stops of light for levels with a gamma of 2.2 |
+| `contrast` c | 0 to 8; 1 | `1/2 + (x - 1/2) * c` |
+| `saturation` s | 0 to 8; 1 | `y + (x - y) * s` with `y = 0.2126 * red + 0.7152 * green + 0.0722 * blue` |
+| | | the result is brought into 0 to 1 |
+| `lut` | a `.cube` file; null for none | the file's table: a 1D table (`LUT_1D_SIZE`) works on each channel alone, a 3D table (`LUT_3D_SIZE`, up to 129 a side) on the three together, the colour taken between the table's entries by straight lines (trilinear for 3D), over the input range the file states (`DOMAIN_MIN`, `DOMAIN_MAX`, or `LUT_3D_INPUT_RANGE`; 0 to 1 otherwise) |
+
+The four numbers are **keyframed values** (`setKeyframe` with the value `exposure`, `contrast`, `saturation` or
+`warmth`, on a shot or a track); curves and the table are not.
+
+**Where settings apply.**
+
+- **A shot's** change its own picture, once it is placed and before its masks and opacity.
+- **A track's** change the picture of every shot on the track, after the shot's own. Its keyframes count frames of
+  the timeline.
+- **An adjustment** is a shot with no picture of its own (`placeShot` with `adjustment: true`; in the file, a take
+  that names neither a source nor a timeline). **Its settings apply to the frame as the layers below it have built
+  it**, over its frames: that frame, put through the settings, is laid back on itself where the adjustment's masks
+  leave it, at its opacity and by its blend mode. So an adjustment with a soft ellipse grades inside the ellipse,
+  one at opacity 0.5 goes half way, and a fade of its opacity fades the grade in. It hides nothing, has the speed 1
+  and takes no transform, no transition, no second take and no pictures between frames; it cannot be a matte.
+
+**How a picture gets its colour.** The formulas are not run pixel by pixel. They are worked out here
+(`shotColour.py`, numpy, double precision) for **64 levels of each channel**, evenly spread from 0 to 255: a Hald
+table of 64 x 64 x 64 colours, a picture of 512 by 512. ffmpeg's `haldclut` filter then takes each pixel's colour
+from between the eight entries around it (`interp=tetrahedral`). Settings that follow one another, a shot's and
+then its track's, are worked out through one another into the one table, so there is one such step whatever
+applies. **A rendered level therefore lies within one level of the formulas where they are smooth, and within two
+or three where a curve bends or a channel is cut off at 0 or 255** between two entries, which are four levels
+apart; the tests hold each setting to that. Settings that change nothing are not applied at all, and those pixels
+stay exactly as they were; a setting with keyframes goes through the table on every frame, also on those where its
+numbers change nothing. A shot whose numbers change from frame to frame gets a table a frame and is cut into pieces
+of at most 96 frames, like one whose masks move. (`haldclut` takes the channels of a planar picture in another
+order than those of a packed one, measured on ffmpeg 9.1, so the picture goes through it packed; a test holds the
+table that changes nothing to within one level.)
+
+**A table file is media.** `setColour` takes the full path of a `.cube` file in the project or under a media root
+and records the root and path with the file's SHA-256 and size, and the hash goes into the cache key. A file that
+later holds other content, or is gone, stops a render with the reason, and `checkTimeline` lists it under
+`mediaProblems`. A final render reads it whole like every source.
+
+**Matching one shot's colour to another's is a measurement.** `matchColour` measures `shot` and `toShot` and
+writes curves into `shot`'s settings, in place of whatever settings it had, where `setColour` reads and changes
+them like any others.
+
+- **What is measured**: the shot's picture as its transform places it in the frame, every pixel weighed by the
+  alpha it is laid on with, so **a masked shot is measured through its mask**; on `frames` frames spread evenly
+  over each shot (5), or on the one `frame` and `toFrame` named; inside the rectangles `region` and `toRegion` of
+  the frame where given. `shot` is measured without its own settings, `toShot` with them, neither with its track's
+  (two shots of one track get the same from it). The pictures are measured 480 pixels wide.
+- **`mean`**: per channel every level is moved by `toMean - mean`. The safe match from a region that holds a
+  narrow range of levels (a patch of grass, of sky): such a region's spread says little about the rest of the
+  frame, and a line fitted to it is wrong away from it.
+- **`meanAndSpread`** (taken when no method is named): per channel the straight line that gives the shot the mean
+  and the standard deviation of `toShot`: `out = toMean + (in - mean) * toSpread / spread`, its slope held from
+  1/16 to 16, written as the two points where the line leaves the levels 0 to 255.
+- **`quantiles`**: per channel the curve through the points (the shot's level, `toShot`'s level) below which 1, 5,
+  10, 25, 50, 75, 90, 95 and 99 percent of each picture's pixels lie, carried on to 0 and 255 by the slope of its
+  last two points: a histogram match, which also follows a different tone curve.
+- **What it returns**: `reference`, `before` and `after`, each with the mean and spread per channel, and
+  **`distance`: how far the shot's colours are from `toShot`'s, in levels**: per channel the mean distance between
+  the levels below which the same share of each picture's pixels lies, measured at 256 shares (the earth mover's
+  distance between the channel's two histograms), and the mean of the three. `after` is measured from the shot as
+  it then renders. And the curves written, and **`measured`: a picture of the first frame measured of each shot,
+  cut to its region, side by side**, to see that the two measures were taken from the same things.
+
+A match brings two *measured distributions* together, and that is all it knows. Two shots of the same things, lit
+and rendered differently, are brought to each other by it. **Two shots of different things are not made alike by
+it, and a whole-frame match between them changes colours that were right**: a close-up and a wide shot of one
+scene differ in their statistics because they hold other shares of sky and cloak. There `region` and `toRegion`,
+on something both shots hold, measure the scene and not the framing, and a wrong pair of regions gives a wrong
+match: the `measured` picture shows what each region held. The curves are per channel, so they cannot turn one hue into another where the two differ by more than
+that (a daylight sky into a dusk one).
+
+`colourPicture` is the picture to judge by: the shot without and with its own settings between the last frame of
+the shot before it on its track and the first frame of the one after, each labelled with the mean and the spread
+of its red, green and blue, and with `scopes` a second row of ffmpeg's `histogram`, `waveform` or `vectorscope` of
+each. Its result gives the distance to each neighbour without and with the settings.
+
 ### A timeline as a clip
 
 A take may show **another timeline of the same project** in place of a source: `"source": null, "timeline":
@@ -1188,9 +1287,11 @@ there, and the cuts, gaps and flagged frames inside it.
 | `layered` | The stretches where more than one layer reaches the screen: the shots from the bottom, and the blend mode of each. A stretch is as long as its layers stay the same, however many pieces a render cuts it into |
 | `unseen` | Shots on frames where nothing of them can reach a pixel though nothing hides them, by `why`: `opacity` (the level is 0), `crop` (nothing is left of the picture), `outsideFrame` (the transform puts the picture wholly outside the frame, to within a pixel), `betweenPixels` (the picture lies in the frame and is so small there, scaled to under a pixel or cropped to a sliver, that no pixel's centre lies in it or in the pixel around it over which its alpha falls); `wholeShot` says whether that holds for every frame of the shot |
 | `blendedOntoBlack` | Stretches whose lowest layer has another blend mode than `normal`, and so blends with black |
+| `masked` | Shots that have masks: how many, and per matte the shot it names and the frames on which that shot does not lie, where the matte takes everything away |
+| `coloured` | Shots that are adjustments, or have colour settings of their own or from their track |
 | `keyframesOutsideTheirShot` | Keyframes on frames before a shot's first or after its last |
 | `sourceProblems` | Takes, active or not, that cannot fill their shot: the source is not logged, has no picture, or lacks frames for part of the shot (those a transition's `source` handle needs among them); a wipe's pattern that is not logged or no still; a shown timeline that is not there, is empty, is too short or shows itself; a still at another speed than 1 or synced; a picture scaled past 16384 pixels a side; a synced take without an offset that holds for this song |
-| `mediaProblems` | Sources, and the song, whose file is missing on this machine or holds other content than was logged: what a render would stop at |
+| `mediaProblems` | Sources, colour tables, and the song, whose file is missing on this machine or holds other content than was logged or set: what a render would stop at |
 | `flaggedFrames` | What `analyseSource` marked (black, frozen, spike, shotChange) among the source frames an active take shows **on screen**, with those `sourceFrames` and the `cutFrames` of the timeline that show them, the frames a transition shows of a shot beyond its own among them. Frames hidden under a shot of a later track are not looked at, and a wholly hidden shot has nothing flagged. A black or frozen run, or a single odd frame, is named for each run of frames of the cut that show frames of it, with the lowest and the highest source frame shown there, so a run that a shot passes twice is named twice and one that its speed steps over is left out; a change of picture is seen on each frame that shows the other side of it than the frame before, whichever way the shot runs |
 | `retimed` | Shots that do not simply play at speed 1: the speed (a number or its keyframes), the `inBetweens`, the frames that show an earlier source time than the frame before (`backwards`) and the same one (`held`), and for a shot with generated in-betweens how many of its frames are `sourceFrames` and how many `generatedFrames` |
 | `nested` | Shots whose active take shows another timeline: the timeline, the lowest and highest of its `frames` shown, its length as `timelineFrames`, how its rate and frame differ from this timeline's, and under `problems` its takes that cannot fill their shots, which a render would stop at |
@@ -1220,7 +1321,8 @@ key that is the hash of everything that decides its pixels: per layer the source
 source time on every frame of the piece (none for a still), what generates its in-betweens, its blend mode, its
 opacity level on every frame of the piece, and for a resampled shot the ten values of its transform on every
 frame of the piece and its largest scale, and for a masked shot each mask's numbers on every frame of the piece (for a
-matte, what decides the pixels of the matte's shot there); for a transition both its shots so, its kind, what it mixes by on every
+matte, what decides the pixels of the matte's shot there), and for a shot with colour settings their four numbers
+on every frame, their curves and the SHA-256 of their table's file; for a transition both its shots so, its kind, what it mixes by on every
 frame, its softness and its pattern's content; and frame count, frame rate, frame size, colour description,
 encoding, what is burned in and the font it is
 drawn with, the compiler's version and ffmpeg's version. A piece that is in the cache is not rendered again. An
@@ -1403,6 +1505,11 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   the level 90 of 255, so a soft edge shows as a ramp) **with the line of every drawn shape in yellow**; what the
   masks leave as black and white, white showing; the shot as it is laid on the stack, the checkerboard showing
   through; and the frame as the render has it. The result gives each mask with the numbers it has on that frame.
+- `colourPicture`: a shot's colour on one frame (its middle frame unless one is named) beside its neighbours', in a
+  row: the last frame of the shot before it on its track, the shot **without its own colour settings**, the shot
+  **with them**, and the first frame of the shot after it; each as its transform places it over a checkerboard,
+  with its own settings and without its track's, and labelled with the mean and spread of its red, green and blue.
+  With `scopes` (`histogram`, `waveform`, `vectorscope`) a second row holds ffmpeg's scope of each tile.
 - `shotMotionStrip`: a shot at frames spread evenly from its first to its last, in two rows, for following a
   keyframed transform as stills. On top the cut's frame as the render has it. Under it the shot's own picture
   before its transform, over a checkerboard, with **a yellow outline of what the frame shows of it** on that frame:
@@ -1476,14 +1583,14 @@ the cache, `testCutReview.py` for pictures of the cut, `testTimelineEdits.py`, `
 `testTimelineTools.py` for the timeline, `testKeyframes.py` for keyframed values, `testCutLayers.py` for layers,
 blend modes, opacity and transforms as pixels, `testCutTime.py` for speed, reverse, holds, ramps and generated
 in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their handles, checks and pictures,
-`testCutNested.py` for a timeline shown in another, `testCutMasks.py` for masks, mattes and patches as pixels,
+`testCutNested.py` for a timeline shown in another, `testCutMasks.py` for masks, mattes and patches as pixels, `testCutColour.py` for colour settings, tables, adjustments and matches as levels,
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,
 `testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
 palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
 the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the
-server's tools through the protocol some six thousand times, each time with one argument replaced by a number far
+server's tools through the protocol some nine thousand times, each time with one argument replaced by a number far
 too large or too small, a text that is no time, no name or four hundred digits long, a list of the wrong length or
 the wrong things, a value of another kind, or nothing, and holds that every refusal says why; what a tool accepts
 of such values and writes into a timeline is then checked and rendered. A tool the server gains fails that test

@@ -921,6 +921,8 @@ class CutRenderer:
     end - 1: one Hald table for the settings worked out through one another, a table a frame where their numbers
     change, taken tetrahedrally. Returns the label of the picture so coloured, or the label given where nothing
     changes it."""
+    # haldclut takes a planar picture's channels in another order than a packed one's (measured on ffmpeg 9.1:
+    # red comes out as green was), so the picture goes through it packed.
     stages = self.colourStages(entry, first, end, readWhole, colours)
     if not stages:
       return label
@@ -932,7 +934,8 @@ class CutRenderer:
     place = graph.planeInput(tables, rate)
     held = "tpad=stop=-1:stop_mode=clone," if len(tables) == 1 else ""
     graph.chains += [f"[{place}:0]{held}fps={rate}:start_time=0,setsar=1[{result}table]",
-      f"[{label}][{result}table]haldclut=interp=tetrahedral[{result}]"]
+      f"[{label}]format=rgba[{result}packed]",
+      f"[{result}packed][{result}table]haldclut=interp=tetrahedral,format=gbrap[{result}]"]
     return result
 
   def adjusted(self, graph, stack, entry, first, end, size, readWhole):
