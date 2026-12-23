@@ -543,6 +543,27 @@ def setMask(timeline, shot, number, mask):
   return timeline
 
 
+def matteFromSource(timeline, shot, number, source, channel, inverted, combine):
+  """Makes a logged clip a shot's matte: the clip is laid as a shot of its own on a track above, over the shot's
+  frames, with the shot's speed, place in its source and transform and with the opacity 0, so that it is drawn for
+  the shot and not seen, and is set as the shot's mask of a number (after its others when None). The clip is one
+  that has the shot's own clip's frames one for one, so that it lies on the shot's picture on every frame. Returns
+  the timeline; the matte's shot takes the next shot number."""
+  track, entry = timeline.located(shot)
+  take = entry.activeTake
+  if timeline.isSoundTrack(track) or take.source is None or take.synced or entry.stabilize is not None:
+    raise ProjectError(f"shot {shot} takes a clip as its matte when it shows a logged clip itself, not synced to the "
+      "song and not stabilized: the matte is laid on it frame for frame")
+  matte = entry.model_copy(deep=True)
+  matte.shot = newShot(timeline)
+  matte.takes = [take.model_copy(update={"source": source})]
+  matte.opacity, matte.blend, matte.transition, matte.sound, matte.masks = Fraction(0), None, None, None, []
+  matte.colour, matte.look, matte.reframes = neutralColour(), neutralLook(), []
+  trackAbove(timeline, track, entry.start, entry.end - 1, None).entries.append(matte)
+  return setMask(timeline, shot, number, newMask("matte", combine, inverted, None, None, None, None, None, None, None,
+    matte.shot, channel))
+
+
 def trackAbove(timeline, track, first, last, trackName):
   """The track a patch of a shot of a track goes on for the timeline's frames first to last: the one named, which
   lies above; else the track just above where that has the frames free; else a new track put there."""

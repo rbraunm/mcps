@@ -28,6 +28,7 @@ from ctypes import wintypes
 
 ffmpegFolderVariable = "ffmpegFolder"
 machineFolderName = "reelwright"
+modelsFolderName = "models"
 # The ffmpeg whose behaviour the tests prove. Filters differ between versions in ways that move frames (where a
 # frame counter starts, how timestamps round), so another version is refused until the tests have been run on it.
 provenFFmpegVersion = "9.1"
@@ -166,8 +167,10 @@ class StallWatch:
 
 
 class MediaTools:
-  def __init__(self, ffmpegFolder, fontFolder, cache, stallLimit=stallSeconds, userFontFolder=None):
+  def __init__(self, ffmpegFolder, fontFolder, cache, stallLimit=stallSeconds, userFontFolder=None, modelsFolder=None):
     self.ffmpeg = os.path.join(ffmpegFolder, "ffmpeg.exe")
+    # Where this machine keeps the weights of the segmentation model, once fetched.
+    self.modelsFolder = modelsFolder
     self.ffprobe = os.path.join(ffmpegFolder, "ffprobe.exe")
     self.labelFont = os.path.join(fontFolder, labelFontName)
     # Where this machine's fonts lie: those of Windows, and those a user installed for themselves.
@@ -335,4 +338,5 @@ def toolsFromEnvironment(environment, cache):
     raise SettingError("WINDIR is not set, so the label font cannot be found")
   localData = environment.get("LOCALAPPDATA")
   return MediaTools(folder, os.path.join(windowsFolder, "Fonts"), cache,
-    userFontFolder=os.path.join(localData, "Microsoft", "Windows", "Fonts") if localData else None)
+    userFontFolder=os.path.join(localData, "Microsoft", "Windows", "Fonts") if localData else None,
+    modelsFolder=os.path.join(localData, machineFolderName, modelsFolderName) if localData else None)

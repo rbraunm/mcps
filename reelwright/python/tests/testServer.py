@@ -123,7 +123,7 @@ class ServerProcessTests(ServerTestCase):
         "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource",
         "lookPicture", "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "mixPicture", "moveShot", "moveTrack", "nestedStrip", "outputPicture", "patchShot", "placeLyrics", "placeShot",
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
-        "removeTrack", "renderCut", "reverseShot", "setActiveTake", "setBlendMode", "setColour", "setInBetweens", "setKeyframe", "setLook", "setMask",
+        "removeTrack", "renderCut", "reverseShot", "segmentSource", "setActiveTake", "setBlendMode", "setColour", "setInBetweens", "setKeyframe", "setLook", "setMask",
         "setMediaRoot", "setMix", "setOutput", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
         "setSourceSync", "setTextStyle", "setTitle", "setTransition", "shakeShot", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
         "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "stabilizeShot", "titleStrip", "trackMotion",

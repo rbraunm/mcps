@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -37,6 +37,7 @@ project's own folder, never a pile of trimmed clips:
 | `listSources` | The library, optionally only the clips whose name, description or tags contain a text |
 | `analyseSource` | Measures every frame of a clip and records its black runs, frozen runs, frame-difference spikes and shot changes |
 | `trackMotion` | Follows a point or a plane through a logged clip with OpenCV and keeps where it lies on each frame as a motion track of the source, with each frame's error and confidence, ending where it is lost; draws the track over a strip of the clip's frames |
+| `segmentSource` | Cuts a thing out of a logged clip with a segmentation model (optional part): named by points or a box on one frame, followed through the clip, written as a matte clip into the project and logged; draws the matte's line over a strip of the clip's frames; or draws any logged matte over its clip |
 | `grabSourceFrame` | One frame of a logged clip, by time or frame number, as a PNG in the review folder; with `grid`, under labelled lines every so many of the source's pixels |
 | `sourceContactSheet` | Frames spread evenly over a clip or a range of it, tiled into one labelled PNG |
 | `sourceFrameStrip` | A frame with the frames before and after it, in one labelled row |
@@ -57,7 +58,7 @@ project's own folder, never a pile of trimmed clips:
 | `moveTrack` | Puts a track at another place among the layers, or a sound track among the sound tracks |
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
 | `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its look, of its masks and of its title, its sound's gain, its reframes), of a track (opacity, colour numbers, the numbers of its look, gain) or of the timeline (the song's gain, each output's framing): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
-| `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, or another shot's picture as a matte |
+| `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, another shot's picture as a matte, or a logged matte clip laid as that shot in the same edit |
 | `setTextStyle` | Sets a text style of the project, the look its titles and lyric lines share: font, colours, outline, shadow and box, the lengths as shares of the text's size; `project` is the one every text takes unless it names another |
 | `setTitle` | Places a title, a shot whose picture is text, or changes one: text, its text style, size, place, alignment, the width its lines break at, fades, and whatever of the look it states itself over its style; or gives it a layout of its own in one output |
 | `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed, with a layout of their own per output where wanted, and tells them in short; or takes the track's lyric lines away |
@@ -119,6 +120,7 @@ project's own folder, never a pile of trimmed clips:
 |---|---|
 | `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 7}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
+| `mattes/` | Matte clips made by `segmentSource`, each logged as a source; derived, so it keeps itself out of git |
 | `motion/<source>.json` | The motion tracks measured on one logged clip, with the content they were measured on |
 | `textStyles.json` | The project's text styles by name, once one was set: each a font, colours, and outline, shadow and box as shares of a text's size |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats`, `bars`, `note` and `confirmed`, or null while the beats are not mapped), `sections` and `lyrics` |
@@ -1211,6 +1213,60 @@ On a still scene drawn jumping by up to 3 pixels either way on every frame (a me
 frame), encoded as a camera's H.264 file, the measure reads 2.97 pixels before and 0.35 after, the largest move
 0.54: **under half a pixel in the mean and under one at most**, which a test holds. vidstab measures a frame's move
 in whole pixels, so about a third of a pixel stays.
+
+### Mattes from a segmentation model
+
+**`segmentSource` cuts a thing out of a clip**: the thing is named on one frame by points on it, points beside it
+(`excluded`) and, or, a box round it; SAM 2.1 follows it through the clip forwards and backwards; and the result is
+a **matte**, a grey clip that is white where the thing is, which `setMask` with `matteSource` makes a shot's mask.
+
+**This part is optional.** It needs PyTorch, torchvision and the transformers library, which are not requirements of
+the server: they are the extra `segmentation` of `pyproject.toml`, and without them the tool stops with the line
+that installs them. From this folder, for a machine with an NVIDIA card:
+
+```powershell
+.venv\Scripts\python.exe -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cu135
+--extra-index-url https://pypi.org/simple -e ".[segmentation]"
+```
+
+That is about 2.5 GB of wheels (PyTorch 2.16.0 with CUDA 13.5 and its libraries) and 3.8 GB installed. The model's
+weights are fetched once from the Hugging Face hub, without an account, into **this machine's models folder,
+`%LOCALAPPDATA%\reelwright\models`**, never into a project or the repository: 156 MB for `tiny`
+(`facebook/sam2.1-hiera-tiny`), 184 MB for `small`, 324 MB for `basePlus`, 898 MB for `large`; code (transformers,
+Apache-2.0; PyTorch, BSD) and weights (Apache-2.0) are free to use. The model runs on the graphics card where
+PyTorch can use one, in 16-bit floats, else on the processor in 32-bit; the result says which (`device`).
+
+- **The frames are the proven frames.** The clip's frames from `firstFrame` to `lastFrame` are decoded as every
+  picture of a source is, each proven by its timestamp and the checksum it was logged with, at their display size or
+  with the longer side brought to 1024 pixels, the size the model looks at them at anyway.
+- **The matte** is white inside the model's line and black outside, with an edge one pixel wide: for the model's
+  belief at a pixel (above 0 where it takes the thing to be) and the slope of that belief from pixel to pixel, the
+  level is round(255 * hold(1/2 + belief / slope)); 128 is on the line. It has every frame of the clip, at the
+  clip's size and frame rate, black outside the frames followed, and is written without loss (FFV1, grey) to
+  `mattes/<name>.mkv` in the project.
+- **It is media, logged like any clip**: `mattes/` is derived (it keeps itself out of git), and the matte is the
+  source named `matte`, known by its content from then on, so the key and the proof of every piece that uses it
+  hold. A model's result is not the same bit for bit on another machine or card: the logged content is what a
+  project holds to. Its description states the clip, the model and the prompts it was made from, which is what makes
+  it again (`replace`) where the file is gone.
+- **Using it.** `setMask` with shape `matte` and `matteSource` lays the matte clip as a shot of its own on a track
+  above, over the masked shot's frames, with that shot's speed, place in its source and transform and with the
+  opacity 0 (so it is drawn for the shot and not seen), and makes it the shot's matte in the same edit. Since the
+  matte has the clip's frames one for one, it lies on the thing on every frame, however the shot is retimed or
+  transformed at the time. `inverted` keeps everything but the thing. A shot that is synced or stabilized takes no
+  matte this way.
+- **A matte from any other tool** goes the same way: a grey clip with the clip's frames one for one at its size,
+  logged with `logSource`, is looked at with `segmentSource` without `frame` and used with `matteSource`. A clip of
+  other frames or another size is refused.
+
+**The picture** (`segmentSource` returns it): frames spread over the stretch, each with the matte's line drawn on
+it, and under each what the matte keeps of the frame over a checkerboard, labelled with the share of the picture
+kept. The result also names the frames on which the thing was not found.
+
+On a clip drawn with a marked square 32 pixels wide on a curved path over a busy still background, one point on the
+square on one frame gave a matte that covers the square with an overlap (the share of square and matte together that
+both cover) of 0.94 at least over 48 frames; a test holds 0.9. On this machine's Quadro RTX 4000, 48 frames of that
+clip took 8 s with the model loaded (the first call of a process loads it, about 2 s from the folder).
 
 ### A shot of one colour
 
@@ -2358,7 +2414,9 @@ cache, encodings),
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,
 `testSourceMotion.py` for motion tracks against clips drawn with a known motion and what follows them,
-`testCutStabilizing.py` for a stabilized shot as pixels and its motion measured,
+`testCutStabilizing.py` for a stabilized shot as pixels and its motion measured, `testSourceMattes.py` for a matte
+as a shot's mask and, where the optional segmentation part is installed, the model's matte against a known outline
+(it fetches the model's weights into the machine's models folder once),
 `testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
 palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
 the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the

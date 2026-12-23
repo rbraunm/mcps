@@ -8,8 +8,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
 from videoEdit import (colourReview, cutOutputs, cutReview, lookReview, otioExport, shotColour, shotTitles, songMap, songPictures,
-  sourceAnalysis, sourceFrames, sourceLibrary, sourceMotion, sourceSync, shotStabilizing, stabilizeReview, textStyles,
-  timelineChecks, timelineEdits, timelineModel)
+  sourceAnalysis, sourceFrames, sourceLibrary, sourceMattes, sourceMotion, sourceSync, shotStabilizing, stabilizeReview,
+  textStyles, timelineChecks, timelineEdits, timelineModel)
 from videoEdit import projectFiles
 from videoEdit.cutLayers import Layers
 from videoEdit.dailyLog import configureLogging
@@ -143,7 +143,10 @@ instructions = (
   "writes a track into a shot as keyframes (its position, a mask's place, a reframe's centre), and patchShot "
   "with motion lays a patch that follows a mark. stabilizeShot steadies a shot's camera with ffmpeg's vidstab as "
   "data on the shot, never a new file, and returns the shot's motion measured before and after with a picture "
-  "of the camera's path; with measure it only measures. "
+  "of the camera's path; with measure it only measures. segmentSource (an optional part, which says how to "
+  "install it where it is missing) cuts a thing out of a clip with a segmentation model from points or a box on "
+  "one frame and logs the matte as a clip; setMask with matteSource makes such a clip, or a matte from any other "
+  "tool, a shot's mask. "
   "exportOTIO writes a timeline as an OpenTimelineIO file for another editor (tracks, cuts with source ranges, "
   "takes, dissolves, constant speed, the song and its map as markers) and says what that format cannot carry.")
 
@@ -387,6 +390,46 @@ def buildServer(environment):
       return {"source": source, **sourceMotion.described(motion, sourceMotion.trackNamed(project, source, motion)),
         "picture": sourceMotion.motionPicture(project, source, motion, tiles, tileWidth)}
     return inProject("trackMotion", projectFolder, followed)
+
+  @server.tool()
+  def segmentSource(projectFolder: str, source: str, matte: str, frame: int | None = None,
+      points: list[list[str]] | None = None, excluded: list[list[str]] | None = None, box: list[str] | None = None,
+      firstFrame: int | None = None, lastFrame: int | None = None, model: str = "tiny", replace: bool = False,
+      tiles: int = 8, tileWidth: int = 240) -> dict:
+    """Cuts a thing out of a logged clip with a segmentation model (SAM 2.1): the thing is named on one frame, the
+    model follows it through the clip, and the result is a matte, a grey clip that is white where the thing is,
+    written into the project's mattes folder and logged as the source named matte; setMask with matteSource then
+    makes it a shot's mask in one call. frame: the frame of the clip the thing is named on, by points on it (each
+    [x, y]), points beside it that are not it (excluded), and, or, a box round it ([left, top, width, height]),
+    in pixels of the source's picture (grabSourceFrame with grid shows them); one point in the middle of a thing
+    with clear edges is often enough, a box helps where the thing has parts, an excluded point takes away what
+    came along. firstFrame, lastFrame: the frames of the clip it is followed over, the whole clip when left out;
+    the matte has every frame of the clip and is black outside them. model: tiny (taken), small, basePlus or
+    large, from the fastest to the most careful. replace: makes a matte again under the name it has. The frames
+    the model sees are proven by the checksums the clip was logged with; the matte is white inside the model's
+    line and black outside with an edge one pixel wide, is known by its content from then on like any clip, and
+    its description states the clip, the model and the prompts it was made from. This part is optional: without
+    PyTorch, torchvision and transformers installed the tool stops with the line that installs them, and the
+    model's weights are fetched once into this machine's models folder. Returns the matte's share of the picture
+    (on the prompt's frame, least and most), the frames on which the thing was not found, the device the model ran
+    on, and a picture: frames spread over the stretch, each with the matte's line drawn on it, and under each what
+    the matte keeps of it over a checkerboard. Without frame nothing is segmented: the picture is of the logged
+    clip named matte over the source, which is how a matte made by any other tool (a grey clip with the source's
+    frames one for one, logged with logSource) is looked at before setMask takes it."""
+    def segmented(folder):
+      project = context(folder)
+      sourceMattes.requirePicture(tiles, tileWidth)
+      if frame is None:
+        if any(given is not None for given in (points, excluded, box)) or replace or model != "tiny":
+          raise ProjectError("a thing is named on frame, the frame of the clip the prompts are on; without it the "
+            "matte as it is logged is shown, and only firstFrame and lastFrame are taken")
+        return {"source": source, "matte": matte, "picture": sourceMattes.mattePicture(project, source, matte, firstFrame,
+          lastFrame, tiles, tileWidth)}
+      _, told = sourceMattes.segmentSource(project, source, matte, frame, [numbers(point) for point in points or []],
+        [numbers(point) for point in excluded or []], numbers(box), firstFrame, lastFrame, model, replace)
+      return {**told, "picture": sourceMattes.mattePicture(project, source, matte, told["firstFrame"], told["lastFrame"],
+        tiles, tileWidth)}
+    return inProject("segmentSource", projectFolder, segmented)
 
   @server.tool()
   def grabSourceFrame(projectFolder: str, source: str, time: str | None = None, frame: int | None = None,
@@ -782,7 +825,7 @@ def buildServer(environment):
       size: list[str] | None = None, rotation: str | None = None, points: list[list[str]] | None = None,
       curved: bool | None = None, matteShot: int | None = None, matteChannel: str | None = None,
       feather: str | None = None, inverted: bool | None = None, combine: str | None = None, space: str | None = None,
-      timeline: str = "main") -> dict:
+      matteSource: str | None = None, timeline: str = "main") -> dict:
     """Sets one of a shot's masks: where the shot's picture shows. A masked shot hides nothing below it. mask: the
     number, from 1, of the mask this one replaces; left out, the mask is added after the shot's others. shape:
     rectangle or ellipse, with centre [x, y], size [width, height] and rotation (degrees clockwise about the
@@ -790,7 +833,11 @@ def buildServer(environment):
     lines or, with curved true, by a smooth curve through them; matte, with matteShot, another shot of the
     timeline, whose picture as its transform places it gives the level: its matteChannel brightness (taken when
     left out; black takes away, white shows, times the shot's alpha) or alpha, whatever that shot's opacity, so a
-    matte is kept off the screen by an opacity of 0, and black where that shot does not lie; or none, which takes
+    matte is kept off the screen by an opacity of 0, and black where that shot does not lie; or matte with
+    matteSource in place of matteShot, a logged clip that has the frames of the shot's own clip one for one at its
+    size (a matte from segmentSource, or a grey clip made by any other tool and logged): the clip is laid as a
+    shot of its own on a track above, over the shot's frames, with its speed, place in the source and transform
+    and with the opacity 0, and made the matte in the same edit (its number is returned as matteShot); or none, which takes
     the mask numbered mask off and goes with nothing else. Every number is in pixels of the timeline's frame, x to the right and y down from
     the frame's top left corner. space: picture (taken when left out: the mask is drawn on the shot as it lies in
     the frame without its transform, and moves, scales and turns with it) or frame (the mask stays where it is
@@ -810,9 +857,25 @@ def buildServer(environment):
         if given:
           raise ProjectError(f"the shape none takes a mask off and goes with nothing but its number, got {given}")
         return timelineEdits.setMask(cut, shot, mask, None)
+      if matteSource is not None:
+        given = [name for name, said in (("centre", centre), ("size", size), ("rotation", rotation), ("points", points),
+          ("curved", curved), ("matteShot", matteShot), ("feather", feather), ("space", space)) if said is not None]
+        if shape != "matte" or given:
+          raise ProjectError("matteSource goes with the shape matte, its matteChannel, inverted and combine, and "
+            f"stands in matteShot's place; got the shape {shape!r:.40}" + (f" and {given}" if given else ""))
+        if matteChannel is not None and matteChannel not in timelineModel.matteChannels:
+          raise ProjectError(f"matteChannel is one of {list(timelineModel.matteChannels)}, got {matteChannel!r:.60}")
+        project = context(checkedProjectFolder(projectFolder))
+        own = cut.located(shot)[1].activeTake.source
+        if own is not None:
+          sourceMattes.requireMatteOf(sourceFrames.clipOf(tools, roots, project.folder, own),
+            sourceFrames.clipOf(tools, roots, project.folder, matteSource))
+        return timelineEdits.matteFromSource(cut, shot, mask, matteSource, matteChannel,
+          bool(inverted), "add" if combine is None else combine)
       return timelineEdits.setMask(cut, shot, mask, maskFrom(shape, "add" if combine is None else combine,
         bool(inverted), space, feather, centre, size, rotation, points, curved, matteShot, matteChannel))
-    return edited("setMask", projectFolder, timeline, masked)
+    return edited("setMask", projectFolder, timeline, masked, None if matteSource is None else
+      lambda before: {"matteShot": before.nextShot})
 
   @server.tool()
   def patchShot(projectFolder: str, shot: int, centre: list[str], size: list[str], takenFrom: list[str] | None = None,
