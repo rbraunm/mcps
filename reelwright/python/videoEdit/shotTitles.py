@@ -31,12 +31,20 @@ steps of a pixel; the shot's transform scales a title evenly. That picture is th
 number of times it where the shot's transform shows the title larger, and is brought to the size a render needs by
 ffmpeg's scaler averaging areas: a draft shows the lines where the final render has them.
 
-Lines that break themselves. A title with a width has every line that is wider broken between words: a line takes
-words, each with the space before it, for as long as their letters' advance widths, as the font's file states them
-(its hmtx table, at the size the letters are drawn at, without kerning and before hinting), add up to no more than
-the width; the space at a break is not drawn, and a word that is wider than the width by itself stands on a line of
-its own, which the check then names. A size that is keyframed breaks the lines as its largest keyframe needs. A line
-feed in the text always starts a line, and a no-break space (U+00A0) is drawn as a space and is no place to break.
+Lines that break themselves. A title with a width has every line that is wider broken between words. A line's width
+is that of its words with a space between each two: their letters' advance widths as the font's file states them
+(its hmtx table, at the size the letters are drawn at, without kerning and before hinting). Such a line is put into
+the fewest lines that hold it with none wider than the width (a word that is wider than the width by itself stands
+on a line of its own, which the check then names). Of all the ways to do that, the balanced break is the one whose
+widest line is narrowest. A break after punctuation is worth 2 after the end of a sentence (a word that ends in a
+full stop, an exclamation mark, a question mark or an ellipsis) and 1 after the end of a clause (a comma, a
+semicolon, a colon or a dash), closing quotes and brackets after the mark not counted. Breaks after punctuation are
+taken within reason, which is exactly this: among the ways in which no line is narrower than half the widest line of
+the balanced break, the one whose breaks are worth most together is taken, and of several worth the same the one
+whose widest line is narrowest; where no such way has a break after punctuation, the balanced break is taken, and of
+ways equal in all of this the one whose earlier lines hold more words. The space at a break is not drawn. A size
+that is keyframed breaks the lines as its largest keyframe needs. A line feed in the text always starts a line, and
+a no-break space (U+00A0) is drawn as a space and is no place to break.
 
 The frame a title is laid out in. A render of the timeline as itself lays a title out in the timeline's frame, by
 the title's own numbers. A render of one of the timeline's outputs lays it out again in that output's frame, after
@@ -57,6 +65,7 @@ a character the font has no glyph for: FreeType would draw an empty box in its p
 collection the first face is used, the only one drawtext opens."""
 import dataclasses
 import functools
+import itertools
 import os
 import struct
 import tempfile
@@ -274,23 +283,68 @@ def requireGlyphs(face, title):
       + "; it would draw an empty box there, so the title is refused: choose a font that holds them")
 
 
+sentenceEnds, clauseEnds = ".!?\u2026", ",;:\u2013\u2014"
+closingMarks = "\"')]}\u2019\u201d\u00bb"
+
+
+def breakWorth(word):
+  """What a break after a word is worth: 2 after the end of a sentence, 1 after the end of a clause, else 0."""
+  bare = word.rstrip(closingMarks)
+  return 2 if bare.endswith(tuple(sentenceEnds)) else 1 if bare.endswith(tuple(clauseEnds)) else 0
+
+
+def partition(count, lineCount, fits, costOf):
+  """count words put into lineCount lines at the least cost: (the cost, where each line ends), or None where no
+  such lines exist. fits(first, end) says whether the words first to end - 1 may be a line as far as their width
+  goes, and with them every shorter line that ends there; costOf(first, end) is such a line's (worth of the break
+  after it, width), or None where it may not be a line. Lines cost (minus the sum of their worths, the widest's
+  width); of equals the one whose earlier lines hold more words is taken."""
+  held = {0: ((0, 0), ())}
+  for line in range(lineCount):
+    following = {}
+    for end in range(line + 1, count + 1):
+      for first in range(end - 1, -1, -1):
+        if not fits(first, end):
+          break
+        if first in held and (found := costOf(first, end)) is not None:
+          (worth, widest), ends = held[first]
+          cost = (worth - found[0], max(widest, found[1]))
+          if end not in following or cost < following[end][0]:
+            following[end] = (cost, (*ends, end))
+    held = following
+  return held.get(count)
+
+
+def brokenLine(words, wide, space, limit):
+  """The lines of one line of words that is wider than a limit, by the rule in this module's docstring; wide are
+  the words' widths and space a space's, in the limit's units."""
+  count = len(words)
+  sums = [0, *itertools.accumulate(wide)]
+  span = lambda first, end: sums[end] - sums[first] + (end - first - 1) * space
+  fits = lambda first, end: end - first == 1 or span(first, end) <= limit
+  lineCount, first = 0, 0
+  while first < count:
+    first = max(end for end in range(first + 1, count + 1) if fits(first, end))
+    lineCount += 1
+  (_, widest), balanced = partition(count, lineCount, fits, lambda first, end: (0, span(first, end)))
+  worth = lambda first, end: None if 2 * span(first, end) < widest else (
+    breakWorth(words[end - 1]) if end < count else 0, span(first, end))
+  atPunctuation = partition(count, lineCount, fits, worth)
+  ends = atPunctuation[1] if atPunctuation is not None and atPunctuation[0][0] < 0 else balanced
+  return [" ".join(words[first:end]) for first, end in zip((0, *ends), ends)]
+
+
 def broken(face, text, size, width):
   """A text with every line that is wider than a width, at a font size, broken between words, by the rule in this
   module's docstring; the text itself where width is None."""
   if width is None:
     return text
-  drawn = max(1, rounded(size))
+  limit = width / max(1, rounded(size))
+  space = face.advance(" ")
   lines = []
   for line in text.split("\n"):
     words = line.split(" ")
-    held = [words[0]]
-    for word in words[1:]:
-      if face.advance(" ".join([*held, word])) * drawn <= width:
-        held.append(word)
-      else:
-        lines.append(" ".join(held))
-        held = [word]
-    lines.append(" ".join(held))
+    lines += brokenLine(words, [face.advance(word) for word in words], space, limit)
   return "\n".join(lines)
 
 

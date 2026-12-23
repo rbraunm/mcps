@@ -1164,15 +1164,30 @@ lines' ends, or their middle, lies on `x`, and lines them up with one another; `
 pixel at or before it. The box is the lines' rectangle grown by `boxPadding` on every side. `grabCutFrame` with
 `grid` shows where a point lies.
 
-**Lines that break themselves.** `width` is the widest a line may be, in pixels of the timeline's frame (nine
-tenths of the frame's width for a new title; null, which `setTitle` takes as `"0"`, for lines that are never
-broken). A line that is wider is broken between words: a line takes words, each with the space before it, for as
-long as their letters' advance widths add up to no more than the width. The widths are those the font's file
-states (its `hmtx` table) at the size the letters are drawn at, without kerning and before hinting, so the rule
-can be worked out from the file alone; a line as `drawtext` then draws it differs from that sum by a pixel or two.
-The space at a break is not drawn. A word wider than the width by itself stands on a line of its own. A line feed
-in the text always starts a line, a no-break space (U+00A0) is drawn as a space and is no place to break, and a
-size that is keyframed breaks the lines as its largest keyframe needs.
+**Lines that break themselves.** `width` is the widest a line may be, in pixels of the timeline's frame (nine tenths
+of the frame's width for a new title; null, which `setTitle` takes as `"0"`, for lines that are never broken). A
+line that is wider is broken between words, **after punctuation where that is within reason, and else at the
+balanced break**:
+
+- A line's width is that of its words with a space between each two: the advance widths the font's file states (its
+  `hmtx` table) at the size the letters are drawn at, without kerning and before hinting, so the rule can be worked
+  out from the file alone; a line as `drawtext` then draws it differs from that sum by a pixel or two.
+- The line is put into **the fewest lines** that hold it with none wider than `width`. A word wider than the width
+  by itself stands on a line of its own.
+- **The balanced break** is, of all the ways to do that, the one whose widest line is narrowest.
+- A break **after punctuation** is worth 2 after the end of a sentence (a word that ends in `.`, `!`, `?` or an
+  ellipsis) and 1 after the end of a clause (`,`, `;`, `:` or a dash); closing quotes and brackets after the mark
+  are not counted.
+- **Within reason is exactly this:** among the ways in which no line is narrower than half the widest line of the
+  balanced break, the one whose breaks are worth most together is taken, and of several worth the same the one whose
+  widest line is narrowest. Where no such way has a break after punctuation, the balanced break is taken. Of ways
+  equal in all of this, the one whose earlier lines hold more words.
+
+So "You do not ask it. You take it," breaks into "You do not ask it." and "You take it," where a line filled as far
+as the width goes would have ended in "You"; and "No, we will never bow down" breaks into "No, we will" and "never
+bow down", the comma being no place to break: "No," alone is narrower than half of the balanced break's wider line.
+The space at a break is not drawn. A line feed in the text always starts a line, a no-break space (U+00A0) is drawn
+as a space and is no place to break, and a size that is keyframed breaks the lines as its largest keyframe needs.
 
 **Text is laid out again in every output.** A render of the timeline as itself lays a title out in the timeline's
 frame, by the numbers above. A render of one of the timeline's outputs (see "Outputs") lays the same title out

@@ -239,6 +239,24 @@ class LayoutTests(TitleTestCase):
     self.assertEqual([shotTitles.broken(face, text, Fraction(20), Fraction(55)) for text in ("aa\u00a0bb cc", "a\nb c")],
       ["aa\u00a0bb\ncc", "a\nb c"])
 
+  def testALineBreaksAfterPunctuationWithinReasonAndElseWhereItsWidestLineIsNarrowest(self):
+    # A character is 10.996 pixels at the size 20, so 253 pixels hold 23 characters, 220 hold 20 and 200 hold 18.
+    face = self.context().titleFont(consolas)[0]
+    broken = lambda text, width: shotTitles.broken(face, text, Fraction(20), Fraction(width))
+    # Filled as far as the width goes the first line would end in "You"; the break after the sentence is taken.
+    self.assertEqual(broken("You do not ask it. You take it,", 253), "You do not ask it.\nYou take it,")
+    # The balanced break's widest line holds 14 characters: a line of the 3 of "No," is narrower than half of that,
+    # so the comma is no place to break and the balanced break stands.
+    self.assertEqual(broken("No, we will never bow down", 253), "No, we will\nnever bow down")
+    # Both the comma and the full stop are within reason (lines of 8 and of 9 against a balanced 12): the end of a
+    # sentence is worth more than that of a clause, though the comma's lines are nearer in width.
+    self.assertEqual(broken("aaaa bbb, cc dd. eeee fff", 200), "aaaa bbb, cc dd.\neeee fff")
+    # Without punctuation the widest line is the narrowest there can be: 13 and 17 characters, not 23 and 7.
+    self.assertEqual(broken("one two three four five six sev", 253), "one two three\nfour five six sev")
+    # A closing quote after the mark still ends the sentence; three lines take both breaks.
+    self.assertEqual(broken("He said \"go.\" She went, and he stayed there", 220),
+      "He said \"go.\"\nShe went,\nand he stayed there")
+
   def testATitleKeepsItsShareOfTheFrameInAnOutputAndNoWindowCropsIt(self):
     # The output's window is the middle 60.75 columns of the frame: the title at the left edge lies outside it and
     # is all there in the output, at the same share of the way across. The still below, 108 pixels square in the
