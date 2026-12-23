@@ -8,8 +8,10 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
 from videoEdit import (colourReview, cutOutputs, cutReview, lookReview, otioExport, shotColour, shotTitles, songMap, songPictures,
-  sourceAnalysis, sourceFrames, sourceLibrary, sourceSync, textStyles, timelineChecks, timelineEdits, timelineModel)
+  sourceAnalysis, sourceFrames, sourceLibrary, sourceMotion, sourceSync, textStyles, timelineChecks, timelineEdits,
+  timelineModel)
 from videoEdit import projectFiles
+from videoEdit.cutLayers import Layers
 from videoEdit.dailyLog import configureLogging
 from videoEdit.exactTime import TimeError, formatTime, parseTime
 from videoEdit.mediaCache import MediaCache
@@ -136,12 +138,32 @@ instructions = (
   "one more layer: only the part of its picture that the frame shows is resampled. A source's picture is shown "
   "turned and mirrored as its file says (a phone's display matrix, a JPEG's EXIF orientation), and a source with "
   "transparent pixels over a checkerboard. pruneCache removes from the cache what no timeline uses any more. "
+  "trackMotion follows a point or a flat thing through a logged clip and keeps where it lies on each frame as a "
+  "motion track of the source, with each frame's error and confidence, ending where it is lost; followMotion "
+  "writes a track into a shot as keyframes (its position, a mask's place, a reframe's centre), and patchShot "
+  "with motion lays a patch that follows a mark. "
   "exportOTIO writes a timeline as an OpenTimelineIO file for another editor (tracks, cuts with source ranges, "
   "takes, dissolves, constant speed, the song and its map as markers) and says what that format cannot carry.")
 
 
 def optionalTime(text):
   return None if text is None else parseTime(text)
+
+
+longestKeyframeList = 8
+
+
+def shortened(result):
+  """A result with every list of more than longestKeyframeList keyframes told as its count, its first and its
+  last: a value that follows a motion track has a keyframe a frame, and readValueCurve gives them all."""
+  if isinstance(result, dict):
+    return {key: shortened(value) for key, value in result.items()}
+  if isinstance(result, list):
+    if len(result) > longestKeyframeList and all(isinstance(member, dict) and {"frame", "value"} <= set(member)
+        for member in result):
+      return {"keyframes": len(result), "first": result[0], "last": result[-1]}
+    return [shortened(member) for member in result]
+  return result
 
 
 def sourceDetail(name, entry):
@@ -310,6 +332,59 @@ def buildServer(environment):
       entry, frameTimes = sourceAnalysis.analyseSource(tools, roots, folder, source, settings)
       return {"name": source, "frameCount": frameTimes.count, **findings(entry, frameTimes)}
     return inProject("analyseSource", projectFolder, analysed)
+
+  @server.tool()
+  def trackMotion(projectFolder: str, source: str, motion: str | None = None, frame: int | None = None,
+      point: list[str] | None = None, corners: list[list[str]] | None = None, size: int | None = None,
+      against: str = "start", errorLimit: str | None = None, leastConfidence: str | None = None,
+      firstFrame: int | None = None, lastFrame: int | None = None, remove: bool = False, tiles: int = 8,
+      tileWidth: int = 240) -> dict:
+    """Follows a thing through a logged clip and keeps where it lies on each frame as a motion track of the source,
+    named motion; followMotion then writes it into any shot that shows the clip as ordinary keyframes, and
+    patchShot takes one for a patch that follows a mark. frame: the frame of the clip the track starts on, with
+    point, [x, y], for a point track, or corners, four of [x, y] going round a flat thing, for a plane track, in
+    pixels of the source's picture from its top left corner (grabSourceFrame with grid shows them). size: the
+    side, odd, of the square about a point that is followed, 41 when left out; give the size of the thing or
+    less, since a square that holds the thing and its background follows neither. From the start frame the clip
+    is followed forwards to lastFrame and backwards to firstFrame, the clip's ends when left out. against: start
+    (each frame is matched against the start frame's own pixels: errors do not add up, and a thing that changes
+    its look is lost) or previous (each frame against the one before: a thing that changes is followed, and
+    errors add up). Every frame has an error in pixels (a point's: how far the match comes back from where it
+    started when followed back; a plane's: how far its features lie from the homography fitted to them) and a
+    confidence from 0 to 1 (a point's: how alike its square is to the start frame's; a plane's: the share of its
+    features that agree). The track ends on the first frame whose error is above errorLimit (1 pixel when left
+    out) or whose confidence is under leastConfidence (0.6 for a point, 0.5 for a plane), and says so as
+    lostBefore or lostAfter with the frame and the reason: it is never carried on by guessing. The frames are
+    decoded as every picture of a source is, each proven by the checksum it was logged with. Returns the track in
+    short and a picture: frames spread over the track, each whole with the point or the plane's outline drawn on
+    it, and under each the place close up, labelled with error and confidence; a frame on which the track was
+    lost is the last tile, in red. With motion and no frame, the picture of the track as it is kept; with remove,
+    the track is taken off; with a source alone, its tracks in short."""
+    def followed(folder):
+      project = context(folder)
+      if motion is None:
+        if frame is not None or remove:
+          raise ProjectError("name the motion track: motion")
+        return {"source": source, "motions": [sourceMotion.described(name, track)
+          for name, track in sorted(sourceMotion.tracksOf(project, source).items())]}
+      if remove:
+        sourceMotion.removeMotion(project, source, motion)
+        return {"source": source, "removed": motion}
+      sourceMotion.requirePicture(tiles, tileWidth)
+      if frame is not None:
+        if (point is None) == (corners is None) or (corners is not None and size is not None):
+          raise ProjectError("a track starts from point, [x, y], with the size of the square about it, or from "
+            "corners, four of [x, y], which take no size")
+        sourceMotion.trackMotion(project, source, motion, "point" if corners is None else "plane", frame, numbers(point),
+          None if corners is None else [numbers(corner) for corner in corners],
+          sourceMotion.usualSquare if size is None and corners is None else size, against, optionalTime(errorLimit),
+          optionalTime(leastConfidence), firstFrame, lastFrame)
+      elif any(given is not None for given in (point, corners, size, errorLimit, leastConfidence, firstFrame, lastFrame)):
+        raise ProjectError("a track is measured from frame, the frame of the clip it starts on; without it the track "
+          "as it is kept is shown, and nothing else is taken")
+      return {"source": source, **sourceMotion.described(motion, sourceMotion.trackNamed(project, source, motion)),
+        "picture": sourceMotion.motionPicture(project, source, motion, tiles, tileWidth)}
+    return inProject("trackMotion", projectFolder, followed)
 
   @server.tool()
   def grabSourceFrame(projectFolder: str, source: str, time: str | None = None, frame: int | None = None,
@@ -742,7 +817,7 @@ def buildServer(environment):
       heldFrame: int | None = None, firstFrame: int | None = None, lastFrame: int | None = None,
       centreAtEnd: list[str] | None = None, mirrored: bool = False, shape: str = "ellipse",
       feather: str | None = None, rotation: str | None = None, track: str | None = None,
-      replaces: list[int] | None = None, timeline: str = "main") -> dict:
+      replaces: list[int] | None = None, motion: str | None = None, timeline: str = "main") -> dict:
     """Paints something out of a shot by laying a patch over it: a new shot on the same frames, a copy of the shot
     (its takes, speed, transform, opacity), that shows only inside a soft shape, an ellipse or a rectangle with
     centre [x, y], size [width, height] and rotation in pixels of the timeline's frame, which stays in the frame.
@@ -764,15 +839,57 @@ def buildServer(environment):
     (positionX ...) over time, setMask reshapes it, and maskPicture shows it. replaces: the numbers of patches of
     this shot (from earlier calls, a mirrored one included) that this call lays its patch in place of: they are
     removed in the same edit, which is how a patch is tried again with another size, feather, source or path
-    (grabCutFrame and cutFrameStrip with region show the place close up)."""
+    (grabCutFrame and cutFrameStrip with region show the place close up). motion: a motion track of the shot's
+    clip (trackMotion) that the shape follows in place of centreAtEnd: centre is where the shape lies on the
+    patch's first frame, and on every later frame it is moved as the tracked thing moved since, a keyframe a
+    frame, through the shot's own speed and transform; every frame of the patch must show a frame the track
+    reaches. The result then tells keyframes in short (readValueCurve has them all)."""
+    said = {}
+
     def patched(cut):
       width, height = numbers(size) if len(size) == 2 else (None, None)
       soft = min(width, height) / 4 if feather is None and width is not None else optionalTime(feather)
-      return timelineEdits.patchShot(cut, shot, maskFrom(shape, "add", False, "frame", None if soft is None else
+      if motion is not None and centreAtEnd is not None:
+        raise ProjectError("a patch's shape follows a motion track or goes evenly to centreAtEnd, not both")
+      patches = [cut.nextShot, *([cut.nextShot + 1] if mirrored else [])]
+      laid = timelineEdits.patchShot(cut, shot, maskFrom(shape, "add", False, "frame", None if soft is None else
         formatTime(soft), centre, size, rotation, None, None, None, None), numbers(takenFrom), heldFrame, track,
         firstFrame, lastFrame, numbers(centreAtEnd), mirrored, replaces or ())
-    return edited("patchShot", projectFolder, timeline, patched, lambda before: {"patchShot": before.nextShot,
+      for patch in patches if motion is not None else []:
+        laid, said["followed"] = sourceMotion.followMotion(Layers(context(checkedProjectFolder(projectFolder)), laid),
+          laid, patch, shot, motion, "mask1", None, None)
+      return laid
+    result = edited("patchShot", projectFolder, timeline, patched, lambda before: {"patchShot": before.nextShot,
       **({"mirroredPatchShot": before.nextShot + 1} if mirrored else {})})
+    return result if motion is None else shortened({**result, **said})
+
+  @server.tool()
+  def followMotion(projectFolder: str, shot: int, motion: str, value: str = "transform", ofShot: int | None = None,
+      firstFrame: int | None = None, lastFrame: int | None = None, timeline: str = "main") -> dict:
+    """Writes a motion track (trackMotion) into a shot as ordinary keyframes, one a frame, so that something of
+    the shot moves as the tracked thing does. motion: a track of the clip that ofShot shows, ofShot being the shot
+    through which the track is mapped into the timeline's frame (its source frame on each frame, its fitted
+    picture's place, its transform) and shot itself when left out: a title, an overlay or a patch on another
+    track names the shot under it. value: what follows. transform: the shot's position, so its picture (a title,
+    a layer) moves with the thing; with a plane track also its scale and rotation. mask<N>: one of the shot's
+    masks in the space frame, its centre (an outline's every point), and with a plane track its width, height
+    and rotation. reframe.<output>: the centre of the shot's reframe for an output, so a vertical version's
+    window follows a subject. On the first frame followed the value keeps what it held there, so place it on that
+    frame first; on every later frame it is moved as the thing moved since: by a point's displacement, or by the
+    similarity (a move, a turn, one scale) that fits a plane's four corners best. A shot's transform has no corner
+    pin, so a plane's perspective is not carried, and cornersFromTheFit says how many pixels the corners lie from
+    the similarity at worst. firstFrame, lastFrame: the frames of the timeline followed, those both shots lie on
+    when left out; a frame on which ofShot shows a frame of the clip that the track does not reach (where it was
+    lost, or was not followed) is refused with the frames the track does reach. The values' earlier keyframes are
+    replaced. The result tells keyframes in short; readValueCurve has them all."""
+    said = {}
+
+    def followed(cut):
+      after, said["followed"] = sourceMotion.followMotion(Layers(context(checkedProjectFolder(projectFolder)), cut),
+        cut, shot, shot if ofShot is None else ofShot, motion, value, firstFrame, lastFrame)
+      return after
+    result = edited("followMotion", projectFolder, timeline, followed)
+    return shortened({**result, **said})
 
   titleNumbers = (*timelineModel.titleValues, "x", "y", "width")
   titleWords = (*timelineModel.titleColours, "align", "verticalAlign")

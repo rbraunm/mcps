@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -36,6 +36,7 @@ project's own folder, never a pile of trimmed clips:
 | `annotateSource` | Records what Claude judged about a logged clip: a description, tags, and the usable ranges |
 | `listSources` | The library, optionally only the clips whose name, description or tags contain a text |
 | `analyseSource` | Measures every frame of a clip and records its black runs, frozen runs, frame-difference spikes and shot changes |
+| `trackMotion` | Follows a point or a plane through a logged clip with OpenCV and keeps where it lies on each frame as a motion track of the source, with each frame's error and confidence, ending where it is lost; draws the track over a strip of the clip's frames |
 | `grabSourceFrame` | One frame of a logged clip, by time or frame number, as a PNG in the review folder; with `grid`, under labelled lines every so many of the source's pixels |
 | `sourceContactSheet` | Frames spread evenly over a clip or a range of it, tiled into one labelled PNG |
 | `sourceFrameStrip` | A frame with the frames before and after it, in one labelled row |
@@ -66,7 +67,8 @@ project's own folder, never a pile of trimmed clips:
 | `matchColour` | Measures a shot and the shot it is to look like, writes the curves that bring the one to the other (per channel, or one line from the brightness alone), or only measures, and returns how far apart they were before and after |
 | `setLook` | Gives a shot, a track or an adjustment a look, by its name alone or with its numbers: blur, sharpen, glow, grain, vignette, or a chroma or luma key that takes a colour out of a shot's picture; takes one off |
 | `shakeShot` | Writes a seeded camera shake into a shot as ordinary keyframes of its position and rotation, on top of what they held |
-| `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both |
+| `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both; the shape stays, drifts evenly or follows a motion track |
+| `followMotion` | Writes a motion track into a shot as keyframes, one a frame: the shot's position (and for a plane its scale and rotation), a mask's place, or a reframe's centre, mapped through the shot that shows the tracked clip |
 | `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
 | `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
 | `setSongStart` | Sets the timeline frame on which the song's first sample plays |
@@ -116,6 +118,7 @@ project's own folder, never a pile of trimmed clips:
 |---|---|
 | `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 6}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
+| `motion/<source>.json` | The motion tracks measured on one logged clip, with the content they were measured on |
 | `textStyles.json` | The project's text styles by name, once one was set: each a font, colours, and outline, shadow and box as shares of a text's size |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats`, `bars`, `note` and `confirmed`, or null while the beats are not mapped), `sections` and `lyrics` |
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks, what its mix does and its outputs |
@@ -1054,6 +1057,8 @@ shot's frames or on `firstFrame` to `lastFrame` of them, and has one mask, a `re
   up on many frames at once, before and after.
 - `centreAtEnd`: the shape's centre goes evenly from `centre` on the patch's first frame to there on its last, for
   a mark that drifts.
+- `motion`: a motion track of the shot's clip (see "Motion tracks") that the shape follows instead: `centre` is
+  where it lies on the patch's first frame, and from there it moves as the tracked mark moves, a keyframe a frame.
 - `mirrored`: a second copy, taken from the point opposite `takenFrom` across the centre, is laid over the first
   at half its opacity: the place is filled with the mean of its two sides, which is right for a sky that grows
   evenly lighter across it, where one side alone leaves a darker or lighter spot. Its opacity can be set
@@ -1064,6 +1069,88 @@ track put there (`patch1`, `patch2`). It is an ordinary shot: its mask is `mask1
 `setMask` adds a second mask (a `subtract` outline keeps the patch off something in front of the mark), and
 `removeShot` takes it away. A patch does not follow a transition of the shot it lies on: over a transition's
 frames it shows at its own opacity.
+
+### Motion tracks
+
+**A motion track is where a thing in a clip lies on each of the clip's frames**, measured with OpenCV by
+`trackMotion` and kept with the source, in `motion/<source>.json`. It is kept with the source and not with a shot
+because it is a measurement of the clip's own pixels, as the clip's analysis is: every shot, take and timeline that
+shows the clip uses the same track, and no edit of a shot (a slip, a trim, another speed, a transform) changes it.
+The file states the content it was measured on (SHA-256 and size); tracks of a clip that was logged again from other
+content are refused.
+
+```json
+{"measuredFrom": {"sha256": "...", "size": 1234567}, "tracks": {"moon": {"kind": "point", "startFrame": 40,
+  "size": 41, "against": "start", "errorLimit": "1", "leastConfidence": "0.6",
+  "frames": [{"frame": 38, "points": [["351.204", "224.87"]], "error": "0.012", "confidence": "0.991"}],
+  "lostBefore": {"frame": 37, "reason": "its confidence, 0.41, is under the least of 0.6: ..."}, "lostAfter":
+null}}}
+```
+
+**Coordinates** are pixels of the source's upright picture at its display size, x to the right and y down from the
+top left corner, a pixel's centre half a pixel in, kept to a thousandth of a pixel; `grabSourceFrame` with `grid`
+shows them. **The frames are the proven frames:** a track is measured on frames decoded as every picture of a source
+is, each proven by its timestamp and by the checksum it was logged with before a pixel of it is used, so frame n of
+a track is the frame n every render proves.
+
+- **A point track** (`point`, with `size`) follows the square of `size` pixels about a point by pyramidal
+  Lucas-Kanade optical flow on the frames' brightness. Give the size of the thing or less: a square that holds the
+  thing and its background follows neither.
+- **A plane track** (`corners`, four points going round a flat thing) finds up to 400 corner features inside the
+  corners on the start frame, follows them the same way, and fits a homography to where they went (RANSAC, 2
+  pixels); the corners go with it. A thing with fewer than 12 such features is refused.
+- `against` is `start` or `previous`. **Against the start frame** every frame's place is matched against the start
+  frame's own pixels, from where the frame before had it (a plane's picture is first brought back by the motion
+  found so far, its turn and scale undone): errors do not add up, and a thing that changes its look is lost.
+  **Against the previous frame** each frame is matched against the one before: a thing that turns or changes is
+  followed, and errors add up.
+- **Every frame has an error and a confidence.** A point's error is how far, in pixels, the match comes back from
+  where it started when it is followed back the other way; its confidence is how alike the square about it is to the
+  start frame's square (normalised cross-correlation, 1 for alike). A plane's error is the root mean square
+  distance, in pixels, of its agreeing features from where the fitted homography puts them; its confidence is the
+  share of the followed features that agree.
+- **A lost track ends; it never drifts on.** From the start frame the clip is followed forwards to `lastFrame` and
+  backwards to `firstFrame`. The track ends on the first frame whose error is above `errorLimit` (1 pixel), whose
+  confidence is under `leastConfidence` (0.6 for a point, 0.5 for a plane), where the flow finds no match, where a
+  point leaves the picture or a plane keeps fewer than 12 features, and says so as `lostBefore` or `lostAfter` with
+  the frame and the reason.
+
+On clips drawn with a known motion (a marked square on a curved path between pixels; a marked plane that moves,
+turns by 19.5 degrees and grows by 15.6 percent over 40 frames) a point track lies within 0.1 pixel of the path on
+every frame, against either, and a plane's corners within 0.2 pixel against the start frame; against the previous
+frame the same plane's corners were 2.1 pixels out after 39 frames.
+
+**The picture** (`trackMotion` returns it, and makes it again for a kept track when called without `frame`): frames
+spread over the track, each whole with the point's cross or the plane's outline drawn on it, and under each the
+place close up, labelled with its frame, error and confidence. A frame on which the track was lost is the last tile
+at that end, in red with the reason, so a lost track is seen in the stills.
+
+**Following a track** is `followMotion`: it writes the track into a shot as ordinary keyframes, one a frame, linear
+between them. The track is mapped into the timeline's frame through the shot that shows the clip (`ofShot`, the shot
+itself unless named): the source frame that shot shows on each frame of the timeline, where its fitted picture lies,
+and its transform. So a shot that plays its clip faster, backwards or from another start, moved or scaled, still has
+the tracked thing where the render shows it. What follows is `value`:
+
+| `value` | Keyframes written |
+|---|---|
+| `transform` | the shot's `positionX` and `positionY`, so its picture (a title, a layer over the clip) moves with the thing; for a plane also `scale` and `rotation` |
+| `mask<N>` | the centre of a rectangle or an ellipse in the space `frame`, or every point of an outline; for a plane also a shape's `width`, `height` and `rotation` |
+| `reframe.<output>` | the centre of the shot's reframe for an output: a vertical version's window follows its subject |
+
+**On the first frame followed the value keeps what it held; on every later frame it is moved as the thing moved
+since**: by a point's displacement, or for a plane by the similarity (a move, a turn and one scale) that fits its
+four corners best in the least squares sense. So the mask, title or layer is placed by eye on the first frame, with
+whatever offset from the tracked thing it should keep, and the track carries it. **A corner pin is not carried**: a
+shot's transform is a position, one scale and a rotation, so a plane's perspective is left out, and
+`cornersFromTheFit` in the result says how many pixels the corners lie from the similarity at worst. (A corner pin
+would take eight keyframed corner values on a shot, and the compiler's layout, which works out what part of a
+picture a frame takes, what a layer covers and where a mask lies from an affine placement, redone for a projective
+one.) The frames followed are those both shots lie on, or `firstFrame` to `lastFrame`; **a frame on which the clip's
+frame is not in the track is refused**, with the frames the track does reach. The value's earlier keyframes are
+replaced; results tell long keyframe lists in short, and `readValueCurve` has every frame.
+
+`patchShot` with `motion` is the first user: the patch's shape follows the mark it covers, where `centreAtEnd` could
+only go evenly from one place to another.
 
 ### A shot of one colour
 
@@ -2210,6 +2297,7 @@ cache, encodings),
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,
+`testSourceMotion.py` for motion tracks against clips drawn with a known motion and what follows them,
 `testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
 palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
 the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the

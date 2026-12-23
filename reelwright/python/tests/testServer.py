@@ -118,14 +118,16 @@ class ServerProcessTests(ServerTestCase):
       names, found, everything, grabbed, refused = self.withServer(work)
       self.assertEqual(names, ["addTake", "addTrack", "analyseSource", "animateFraming", "annotateSource",
         "checkTimeline", "colourPicture", "compareSourceFrames", "copyTimeline", "createProject", "createTimeline",
-        "cutContactSheet", "cutFrameStrip", "cutLayerSheet", "cutPointSheet", "cutPointStrip", "exportOTIO", "freezeFrame",
+        "cutContactSheet", "cutFrameStrip", "cutLayerSheet", "cutPointSheet", "cutPointStrip", "exportOTIO", "followMotion",
+        "freezeFrame",
         "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource",
         "lookPicture", "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "mixPicture", "moveShot", "moveTrack", "nestedStrip", "outputPicture", "patchShot", "placeLyrics", "placeShot",
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
         "removeTrack", "renderCut", "reverseShot", "setActiveTake", "setBlendMode", "setColour", "setInBetweens", "setKeyframe", "setLook", "setMask",
         "setMediaRoot", "setMix", "setOutput", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
         "setSourceSync", "setTextStyle", "setTitle", "setTransition", "shakeShot", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
-        "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "titleStrip", "trackSongRange", "transitionStrip",
+        "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "titleStrip", "trackMotion", "trackSongRange",
+        "transitionStrip",
         "trimShot"])
       self.assertEqual(found.structured_content, {"result": [{"name": "run", "kind": "video",
         "file": {"root": "project", "path": "media/ntsc.mp4"}, "duration": "3.003", "hasAudio": False,

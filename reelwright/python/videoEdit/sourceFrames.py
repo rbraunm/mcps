@@ -11,6 +11,8 @@ import re
 import tempfile
 from fractions import Fraction
 
+import numpy
+
 from videoEdit import sourceColour
 from videoEdit.exactTime import formatMilliseconds, formatTime, timeInName
 from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, pictureInput, provenFrames
@@ -395,3 +397,34 @@ def compareSourceFrames(tools, roots, projectFolder, names, time, frame, columns
   picture = os.path.join(reviewFolder(projectFolder, "compare"), f"{len(names)}clips-{digest}-{moment}w{tileWidth}.png")
   with makingDerived(projectFolder):
     return writeSheet(tools, tiles, columns, picture)
+
+
+decodedRun = 32
+
+
+def provenPixels(tools, clip, indexes, size=None):
+  """The frames of a logged clip named by indexes, in any order, as pixels: (index, [height, width, 3] of red,
+  green and blue) of each in that order, upright, at the clip's display size or the size given. They are decoded
+  decodedRun frames at a time, each run one decode; every frame is proven by its timestamp and by the checksum it
+  was logged with before it is converted, which is what ties anything measured on these pixels (a motion track, a
+  matte) to the frames a render proves."""
+  size = displaySize(clip.video) if size is None else size
+  stored, turn = sourceProbe.upright(clip.video, size)
+  timestamps = clip.frameTimes.timestamps
+  for place in range(0, len(indexes), decodedRun):
+    run = indexes[place:place + decodedRun]
+    ordered = sorted(set(run))
+    chosen = (f"between(pts,{timestamps[ordered[0]]},{timestamps[ordered[-1]]})"
+      if ordered == list(range(ordered[0], ordered[-1] + 1)) else summed([f"eq(pts,{timestamps[index]})" for index in ordered]))
+    chain = (f"[0:{clip.stream}]select='{chosen}',showinfo,"
+      + ",".join([sourceColour.stated(clip.colour), f"scale={stored[0]}:{stored[1]}", "format=rgb24", *turn]) + "[read]")
+    output, report = tools.runFFmpeg(["-copyts", *pictureInput(clip.path, clip.frameTimes.seekPoint(ordered[0])),
+      "-filter_complex", chain, "-map", "[read]", "-an", "-frames:v", str(len(ordered)), "-fps_mode", "passthrough",
+      "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], reads=provenFrames)
+    shown = [(timestamp, checksum) for _, _, timestamp, checksum in shownFrames(report)]
+    if shown != [(timestamps[index], clip.frameTimes.checksums[index]) for index in ordered]:
+      raise MediaError(f"frames {ordered[0]} to {ordered[-1]} of {clip.name} do not decode to the frames the clip was "
+        "logged with, so nothing was measured on them" + decoderComplaints(report))
+    pixels = numpy.frombuffer(output, dtype=numpy.uint8).reshape(len(ordered), size[1], size[0], 3)
+    for index in run:
+      yield index, pixels[ordered.index(index)]
