@@ -2,12 +2,19 @@
 clips and song it has read so far."""
 import os
 
-from videoEdit import keyframes, songMap, sourceLibrary
+from videoEdit import keyframes, shotTime, songMap, sourceLibrary
 from videoEdit.cutLayers import fittedBox, largestPictureSide, rounded
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineEdits import touchedShots
-from videoEdit.timelineModel import Timeline, changeTimeline
+from videoEdit.sourceFrames import displaySize
+from videoEdit.timelineModel import Timeline, changeTimeline, loadTimeline
+
+
+# The pixel formats ffmpeg's minterpolate takes as they are; any other it would first convert, by assumptions of
+# its own about what the pixels mean.
+generatedFormats = ("yuv420p", "yuv422p", "yuv444p", "yuv410p", "yuv411p", "yuv440p", "yuvj420p", "yuvj422p",
+  "yuvj444p", "yuvj411p", "yuvj440p", "yuva420p", "yuva422p", "yuva444p", "gray")
 
 
 class ProjectContext:
@@ -16,8 +23,32 @@ class ProjectContext:
     self.roots = roots
     self.folder = folder
     self.sources = {}
+    self.timelines = {}
     self.verified = {}
     self.songRead = False
+
+  def timeline(self, name):
+    """A timeline of the project, as its file holds it when this call first reads it."""
+    if name not in self.timelines:
+      self.timelines[name] = loadTimeline(self.folder, name)
+    return self.timelines[name]
+
+  def shownWithin(self, name):
+    """The names of the timelines a timeline shows, itself among them when it comes round to itself, through
+    however many others."""
+    found, waiting = set(), [name]
+    while waiting:
+      for take in (take for entry in self.timeline(waiting.pop()).entries for take in entry.takes):
+        if take.timeline is not None and take.timeline not in found:
+          found.add(take.timeline)
+          waiting.append(take.timeline)
+    return found
+
+  def shownSize(self, take):
+    """(width, height) at which what a take shows is displayed."""
+    if take.timeline is not None:
+      return self.timeline(take.timeline).width, self.timeline(take.timeline).height
+    return displaySize(self.source(take.source).measured.video)
 
   def source(self, name):
     if name not in self.sources:
@@ -61,27 +92,67 @@ class ProjectContext:
   def requireFits(self, timeline, entry, take):
     """The source time a take shows on its entry's first frame; stops unless every frame of the entry has a frame
     of the take's source to show. A still has one frame, which is on screen at every time from 0 on: it fills a
-    shot of any length, and its shot plays at speed 1, a still being no other picture faster or slower."""
-    source = self.source(take.source)
-    if source.kind == "audio":
-      raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is sound without a picture")
-    width, height, _, _ = fittedBox(source.measured.video, (timeline.width, timeline.height))
+    shot of any length, and its shot plays at speed 1, a still being no other picture faster or slower. A take that
+    shows a timeline needs that timeline's frames as a clip's are needed: it runs from 0 to its length."""
+    if take.timeline is not None:
+      inner, what, source = self.timeline(take.timeline), f"the timeline {take.timeline}", None
+      if take.timeline in self.shownWithin(take.timeline):
+        raise ProjectError(f"take {take.name} of shot {entry.shot} shows {what}, which shows itself through the "
+          "timelines it shows; a timeline is not shown inside itself")
+      if inner.length == 0:
+        raise ProjectError(f"take {take.name} of shot {entry.shot} shows {what}, which holds no shots")
+      if entry.inBetweens != "none":
+        raise ProjectError(f"take {take.name} of shot {entry.shot} shows {what}; pictures between frames are "
+          "generated from a clip's own frames (inBetweens none)")
+      duration = inner.timeOf(inner.length)
+    else:
+      source, what = self.source(take.source), take.source
+      if source.kind == "audio":
+        raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is sound without a picture")
+      duration = source.duration
+    if entry.transition is not None and entry.transition.pattern is not None:
+      if self.source(entry.transition.pattern).kind != "still":
+        raise ProjectError(f"shot {entry.shot} comes in by a wipe whose pattern, {entry.transition.pattern}, is no "
+          "still; a pattern is one grey picture")
+    width, height, _, _ = fittedBox(self.shownSize(take), (timeline.width, timeline.height))
     largest = max(keyframes.levelsOf(entry.value("scale")))
     if max(width, height) * largest > largestPictureSide:
       raise ProjectError(f"take {take.name} of shot {entry.shot} scaled by {formatTime(largest)} is a picture of "
         f"{rounded(width * largest)} by {rounded(height * largest)} pixels; the largest handled is "
         f"{largestPictureSide} a side")
-    if source.kind == "still":
-      if take.synced or entry.speed != 1:
+    if source is not None and source.kind == "still":
+      if take.synced or not entry.playsAsItIs or entry.inBetweens != "none":
         raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, which is a still: it has one "
-          "frame, so it is not synced to the song and its shot plays at speed 1")
+          "frame, so it is not synced to the song, its shot plays at speed 1 and nothing lies between its frames")
       return take.sourceIn
     first = self.takeIn(timeline, entry, take)
-    last = first + (entry.length - 1) * entry.speed / timeline.frameRate
-    if first < 0 or last >= source.duration:
-      raise ProjectError(f"take {take.name} of shot {entry.shot} needs {take.source} from {formatTime(first)} to "
-        f"{formatTime(last)}, and the clip runs from 0 to {formatTime(source.duration)}")
+    before, after, heldBefore, heldAfter = timeline.reach(entry)
+    reached = (0 if heldBefore else -before, entry.length + (0 if heldAfter else after))
+    times = [first + offset for offset in shotTime.offsets(entry.speed, *reached, timeline.frameRate)]
+    if min(times) < 0 or max(times) >= duration:
+      beyond = "" if reached == (0, entry.length) else ", with the frames its transitions show of it beyond its own"
+      raise ProjectError(f"take {take.name} of shot {entry.shot} needs {what} from {formatTime(min(times))} to "
+        f"{formatTime(max(times))}{beyond}, and {'it' if source is None else 'the clip'} runs from 0 to "
+        f"{formatTime(duration)}")
+    if entry.inBetweens != "none":
+      if heldBefore or heldAfter:
+        raise ProjectError(f"shot {entry.shot} shows generated pictures between its source frames (inBetweens "
+          f"{entry.inBetweens}), and a transition holds its edge frame; with generated pictures a transition takes "
+          "the source as it goes on (the handle source)")
+      self.requireInBetweens(entry, take, source, reached)
     return first
+
+  def requireInBetweens(self, entry, take, source, reached):
+    """Stops unless a take's pictures between source frames can be generated: the generator follows the source one
+    way through time, and takes the pixels of the formats it knows as they are."""
+    speeds = keyframes.valuesOver(entry.speed, *reached)
+    if not (all(speed > 0 for speed in speeds) or all(speed < 0 for speed in speeds)):
+      raise ProjectError(f"shot {entry.shot} shows generated pictures between its source frames (inBetweens "
+        f"{entry.inBetweens}), which needs a speed above 0 on every frame it is shown on, or below 0 on every one; "
+        f"it has speeds from {formatTime(min(speeds))} to {formatTime(max(speeds))}")
+    if source.measured.video.pixelFormat not in generatedFormats:
+      raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, whose pixels are stored as "
+        f"{source.measured.video.pixelFormat}; pictures between frames are generated for {list(generatedFormats)}")
 
   def brokenTakes(self, timeline, shots):
     """{(shot, take name): why the take cannot fill its shot's frames} for the takes of the given shots, active or
@@ -106,6 +177,11 @@ class ProjectContext:
     def change(before):
       after = Timeline.model_validate(operation(before.model_copy(deep=True)).model_dump(mode="json"))
       touched = touchedShots(before, after)
+      for shot in touched:
+        for take in after.located(shot)[1].takes:
+          if take.timeline is not None and name in {take.timeline} | self.shownWithin(take.timeline):
+            raise ProjectError(f"take {take.name} of shot {shot} shows the timeline {take.timeline}, which shows "
+              f"{name} itself; a timeline is not shown inside itself")
       activeBefore = {entry.shot: entry.active for entry in before.entries}
       brokenBefore = self.brokenTakes(before, [shot for shot in touched if shot in activeBefore])
       for (shot, takeName), problem in self.brokenTakes(after, touched).items():
@@ -115,6 +191,11 @@ class ProjectContext:
           raise ProjectError(f"{problem}; a take that cannot fill its shot is not made the active one")
       return after
     return changeTimeline(self.folder, name, change)
+
+  def frameOf(self, take, time):
+    """The frame of what a take shows that is on screen at a time of it: of its source's video, or of the
+    timeline it shows."""
+    return self.timeline(take.timeline).frameAt(time) if take.timeline is not None else self.frameAt(take.source, time)
 
   def frameAt(self, name, time):
     """The frame of a source's video on screen at a time of the source."""
@@ -126,7 +207,22 @@ class ProjectContext:
       return time.numerator * video.frameRate.numerator // (time.denominator * video.frameRate.denominator)
     return self.verifiedSource(name)[1].indexAt(time)
 
-  def frameShown(self, timeline, entry, take, start, frame):
-    """The source frame a take shows on a frame of the timeline inside its entry, start being the source time on
-    the entry's first frame: the frame on screen at start + k * speed / frameRate."""
-    return self.frameAt(take.source, start + (frame - entry.start) * entry.speed / timeline.frameRate)
+  def startsFrame(self, name, time):
+    """Whether a time of a source is the very time one of its frames starts at."""
+    video = self.source(name).measured.video
+    if video.constantFrameRate:
+      return (time * video.frameRate).denominator == 1
+    frameTimes = self.verifiedSource(name)[1]
+    return frameTimes.timeOf(frameTimes.indexAt(time)) == time
+
+  def sourceTimes(self, timeline, entry, take, first, end):
+    """The source time a take shows on each of the timeline's frames first to end - 1."""
+    start = self.takeIn(timeline, entry, take)
+    return [start + offset for offset in
+      shotTime.offsets(entry.speed, first - entry.start, end - entry.start, timeline.frameRate)]
+
+  def framesShown(self, timeline, entry, take, start, first, end):
+    """The source frame a take shows on each of the timeline's frames first to end - 1, start being the source time
+    on its entry's first frame: the frame on screen at the time the entry's speed has brought it to."""
+    return [self.frameOf(take, start + offset) for offset in
+      shotTime.offsets(entry.speed, first - entry.start, end - entry.start, timeline.frameRate)]

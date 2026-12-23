@@ -5,7 +5,7 @@ from fractions import Fraction
 import numpy
 
 from layerCut import build, composite, keyed
-from plainLayers import describedPlain, describedTrack
+from plainLayers import describedTrack, transformNames
 from syntheticMedia import (frameHeight, frameWidth, identitiesOfVideo, identityIn, layerProject, roots, runFFmpeg, tools)
 from testTimelineTools import TimelineToolTestCase
 from videoEdit import cutReview, sourceFrames, timelineChecks
@@ -70,8 +70,8 @@ class StillTests(ToolTestCase):
 
   def testAStillsShotPlaysAtSpeedOneAndFollowsNoSong(self):
     name = self.built([("V1", 0, 10, "still")], size=(frameWidth, frameHeight))
-    refused = ("uses still, which is a still: it has one frame, so it is not synced to the song and its shot plays at "
-      "speed 1")
+    refused = ("uses still, which is a still: it has one frame, so it is not synced to the song, its shot plays at "
+      "speed 1 and nothing lies between its frames")
     self.assertEqual(self.refusal(lambda: self.edit(name, lambda cut: edits.setShotSpeed(cut, 1, Fraction(2), None))),
       f"take a of shot 1 {refused}")
     self.assertEqual(self.refusal(lambda: self.edit(name, lambda cut: edits.addTake(cut, 1,
@@ -238,7 +238,7 @@ class ReviewTests(ToolTestCase):
     name = self.built([("V1", 0, 9, "blue"), ("V2", 0, 9, "ramp")], size=(128, 128))
     keyed(self.project, name, "positionX", [(0, 0, "linear"), (8, 32, "linear")], shot=2)
     result = cutReview.shotMotionStrip(self.context(), name, 2, 3, 80)
-    plainValues = {name: "1" if name == "scale" else "0" for name in describedPlain if name not in ("blend", "opacity")}
+    plainValues = {name: "1" if name == "scale" else "0" for name in transformNames}
     self.assertEqual({key: value for key, value in result.items() if key != "file"}, {"shot": 2, "width": 240,
       "height": 2 * (64 + 3 * lineHeight), "tileWidth": 80, "tileHeight": 64 + 3 * lineHeight,
       "view": {"left": "-32.000", "top": "0.000", "width": "160.000", "height": "128.000"},
@@ -283,7 +283,7 @@ class ReviewTests(ToolTestCase):
     self.assertEqual((plain["keyframes"], plain["values"]), ([], ["0", "0"]))
     for arguments, problem in (((1, "V1", "scale", None, None), "give exactly one of shot and track"),
         ((1, None, "zoom", None, None), "a shot's keyframed values are ['opacity', 'positionX', 'positionY', 'scale', "
-        "'rotation', 'anchorX', 'anchorY', 'cropLeft', 'cropTop', 'cropRight', 'cropBottom'], got 'zoom'"),
+        "'rotation', 'anchorX', 'anchorY', 'cropLeft', 'cropTop', 'cropRight', 'cropBottom', 'speed'], got 'zoom'"),
         ((None, "V1", "scale", None, None), "a track's keyframed values are ['opacity'], got 'scale'"),
         ((1, None, "scale", 3, 3), "a curve is read over 1 to 2000 frames, got 3 to 2")):
       self.assertEqual(self.refusal(lambda: cutReview.valueCurve(self.context(), name, *arguments)), problem)

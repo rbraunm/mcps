@@ -257,8 +257,8 @@ class RefusalTests(TimelineToolTestCase):
       ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "tone", "sourceIn": "0"}, "take a of shot 3 "
         "uses tone, which is sound without a picture"),
       ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "still", "sourceIn": "0", "speed": "2"},
-        "take a of shot 3 uses still, which is a still: it has one frame, so it is not synced to the song and its shot "
-        "plays at speed 1"),
+        "take a of shot 3 uses still, which is a still: it has one frame, so it is not synced to the song, its shot "
+        "plays at speed 1 and nothing lies between its frames"),
       ("placeShot", {"track": "V2", "start": 0, "length": 30, "source": "ghost", "sourceIn": "0"}, "no source named "
         f"ghost is logged in {self.project}"),
       ("placeShot", {"track": "V2", "start": 0, "atSongTime": "1", "length": 30, "source": "plain", "sourceIn": "0"},

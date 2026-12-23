@@ -15,8 +15,14 @@ level, a transform) is handed to ffmpeg as the numbers it has on the piece's fra
 
 Which source frame shows on each frame of each layer is checked on every render: ffmpeg reports a checksum of every
 frame a layer's chain puts out, before anything is done to its pixels, and each must be the checksum the source
-frame the timeline's rule names (the frame on screen at in + k * speed / frameRate; a still's one frame) had when
-its clip was logged.
+frame the timeline's rule names (the frame on screen at the source time the shot's speed has brought it to; a
+still's one frame) had when its clip was logged. Where a shot shows generated pictures between its source frames,
+the frames handed to the generator are proven so, and of what it puts out the frames that are source frames.
+
+A shot that shows another timeline of the project is compiled into the same graph: the pieces of that timeline
+that hold the frames the shot shows are composited as its own renderer composites them, at the size the shot needs,
+put end to end, and the frames picked from that stream as a clip's are. So such a shot is made of proven source
+frames like any other, with nothing encoded in between, and its key holds what decides those pieces' pixels.
 
 A file of the cache carries its own proof in its name: its key, its size and the start of its SHA-256. A file that
 no longer has the size its name states, or for a final render the content, is thrown away and made again.
@@ -24,6 +30,7 @@ no longer has the size its name states, or for a final render the content, is th
 Joining costs ffmpeg a look into every file it joins, which for a piece at full size is the decoding of a frame. So
 a cut of many pieces is joined in two steps: its pieces into groups of about sixteen, kept in the cache like the
 pieces, and the groups into the cut. An edit then joins the group it touched again and no other."""
+import bisect
 import contextlib
 import dataclasses
 import functools
@@ -34,19 +41,21 @@ import os
 import re
 import tempfile
 import uuid
+from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import mediaCache, songMap, sourceColour, sourceProbe
+from videoEdit import keyframes, mediaCache, shotTime, songMap, sourceColour, sourceProbe
 from videoEdit.blendModes import blendModes, normal
-from videoEdit.cutLayers import Layers, Piece, coversFrame, opaque, runsOf
+from videoEdit.cutLayers import (Change, Layers, Piece, coversFrame, dipColours, opaque, rounded, runsOf, softnessSteps,
+  wipeSteps)
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError, decoderComplaints, ownRender, provenFrames
 from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder, partialMark, unfinished, whileHeldOpen
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 5
+compilerVersion = 7
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -123,18 +132,22 @@ def literal(value):
   return str(value) if isinstance(value, int) else repr(float(value))
 
 
+def tableOver(variable, rows):
+  """An expression that picks a value by where a variable lies: rows are (from, value) in rising order of from, a
+  row's value holding from its own from up to the next row's, and the first row's below that too."""
+  def among(low, high):
+    if high - low == 1:
+      return rows[low][1]
+    middle = (low + high) // 2
+    return f"if(lt({variable},{rows[middle][0]}),{among(low, middle)},{among(middle, high)})"
+  return among(0, len(rows))
+
+
 def onTime(values, frameRate):
   """An expression of a frame's time T that is values[k] on frame k of a piece: the numbers a value has on the
   piece's frames, picked by time halfway between two frames' times, never by a count of frames."""
-  runs = runsOf(values, 0)
-
-  def among(low, high):
-    if high - low == 1:
-      return literal(runs[low][2])
-    middle = (low + high) // 2
-    return (f"if(lt(T,{literal((runs[middle][0] - Fraction(1, 2)) / frameRate)}),{among(low, middle)},"
-      f"{among(middle, high)})")
-  return among(0, len(runs))
+  return tableOver("T", [(literal((first - Fraction(1, 2)) / frameRate), literal(value))
+    for first, _, value in runsOf(values, 0)])
 
 
 def resampleFilters(layout, placements, hasAlpha, frameRate):
@@ -171,30 +184,102 @@ def resampleFilters(layout, placements, hasAlpha, frameRate):
     f"geq=r='{colour}':g='{colour}':b='{colour}':a='{alpha}':interpolation=bilinear", f"crop={width}:{height}:0:0"]
 
 
-def slotFilters(frameTimes, start, speed, frameRate):
-  """Filters that give each source frame the timeline slot where it first shows, counted from the piece's first
-  frame. A stream may count time in ticks longer than a frame of the timeline (every AVI counts in frames of its
-  own rate), and two slots would then fall on one tick; so the frames are first put on finer ticks, a whole number
-  of which make up one of the stream's own and at least one of which starts in every frame of the timeline. The
-  slot is then worked out in whole numbers, so nothing rides on how a float rounds: a frame of a constant-rate clip
-  is found from its timestamp and placed by its number."""
-  base = frameTimes.timeBase
-  ticksPerSecond = base.denominator * math.ceil(frameRate / base.denominator)
-  finer = base * ticksPerSecond
-  first = frameTimes.timestamps[0] * finer
-  if frameTimes.isConstant:
-    perTick = frameTimes.frameRate / ticksPerSecond
-    position = f"round((PTS-{first})*{perTick.numerator}/{perTick.denominator})"
-    scale = frameRate / (frameTimes.frameRate * speed)
-  else:
-    position = f"(PTS-{first})"
-    scale = frameRate / (ticksPerSecond * speed)
-  offset = start * frameRate / speed
-  shared = scale.denominator * offset.denominator
-  slot = (f"max(0,ceil(({position}*{scale.numerator * offset.denominator}-{offset.numerator * scale.denominator})"
-    f"/{shared}))")
-  ticksPerSlot = ticksPerSecond / frameRate
-  return [f"settb=expr=1/{ticksPerSecond}", f"setpts='round({slot}*{ticksPerSlot.numerator}/{ticksPerSlot.denominator})'"]
+@dataclasses.dataclass(frozen=True)
+class Ticks:
+  """The ticks a layer's chain counts time in, and where each frame of its source lies on them. A stream may count
+  time in ticks longer than a frame of the timeline (every AVI counts in frames of its own rate), and two frames of
+  the timeline would then fall on one tick; so the chain counts in finer ticks, a whole number of which make up one
+  of the stream's own and at least `finest` of which pass in a second. Every timestamp stays a whole number, so
+  nothing rides on how a float rounds."""
+  aSecond: int
+  timestamps: tuple
+
+  @classmethod
+  def of(cls, frameTimes, finest):
+    base = frameTimes.timeBase
+    aSecond = base.denominator * math.ceil(finest / base.denominator)
+    perTick = base * aSecond
+    return cls(aSecond, tuple(timestamp * perTick.numerator for timestamp in frameTimes.timestamps))
+
+  def picked(self, frames, backwards):
+    """Filters after which a stream holds exactly the given frames of its source, which are in rising order: on
+    the chain's ticks, ended after the last of them, the others dropped, and for a layer that goes backwards the
+    frames in the opposite order. ffmpeg's reverse hands the frames' timestamps on in rising order while it turns
+    the pictures round, so frame j of the stream then has the timestamp of frames[j] and the picture of the frame
+    that many from the end."""
+    rows, run = [(None, "0")], [frames[0], frames[0]]
+    for frame in [*frames[1:], None]:
+      if frame == run[1] + 1:
+        run[1] = frame
+      else:
+        rows += [(self.timestamps[run[0]], "1"), (self.timestamps[run[1]] + 1, "0")]
+        run = [frame, frame]
+    return [f"settb=expr=1/{self.aSecond}", f"trim=end_pts={self.timestamps[frames[-1]] + 1}",
+      f"select='{tableOver('pts', rows)}'", *(["reverse"] if backwards else [])]
+
+  def stamped(self, frames, values):
+    """A filter that gives frame j of a stream of the given source frames, as picked leaves them, the timestamp
+    values[j]."""
+    return "setpts='" + tableOver("PTS", [(self.timestamps[frame], str(value)) for frame, value in zip(frames, values)]) + "'"
+
+
+def slotFilters(ticks, wanted, frameRate):
+  """Filters that put source frames on the frames of a piece: wanted[k] is the source frame that frame k of the
+  piece shows, and the frames go through the source one way, forwards or backwards. Each source frame is given the
+  time of the frame of the piece on which it first shows, and is held from there until the next one's."""
+  backwards = shotTime.direction(wanted) < 0
+  frames = sorted(set(wanted))
+  inOrder = frames[::-1] if backwards else frames
+  firstSlot = {}
+  for slot, frame in enumerate(wanted):
+    firstSlot.setdefault(frame, slot)
+  perSlot = ticks.aSecond / frameRate
+  return [*ticks.picked(frames, backwards), ticks.stamped(frames, [rounded(firstSlot[frame] * perSlot) for frame in inOrder]),
+    *heldOnFrames(frameRate)]
+
+
+def heldOnFrames(frameRate):
+  """Filters that hold each frame of a stream until the next one's time, on the frames of the timeline's rate, and
+  the last frame for as long as the piece runs on."""
+  return ["tpad=stop=-1:stop_mode=clone", f"fps={frameRate}:start_time=0"]
+
+
+# The pictures ffmpeg's minterpolate generates between two frames: blend is the mix of the two by how far between
+# them the time lies; motion follows what moves from one to the other (searched by hexagons, which looks at the two
+# frames alone: the default search carries what it found from one pair of frames to the next, so that a picture
+# would depend on where its piece starts), and repeats the nearer frame where the two differ too much to be one
+# scene.
+generators = {"blend": "mi_mode=blend:scd=none",
+  "motion": "mi_mode=mci:mc_mode=obmc:me_mode=bidir:me=hexbs:vsbmc=0:scd=fdiff:scd_threshold=10"}
+# The generator is handed this many source frames before the first and after the last it needs, and two copies of
+# the last one handed to it: it puts a picture out only once it has the frame after next.
+generatorMargin = 2
+# The generator places a picture between two frames in 1024ths of the way.
+generatorSteps = 1024
+
+
+def positionsOf(times, first, speedBefore, speedAfter, frameRate, wantedTimes):
+  """Where source times lie among the frames of a shot: times[j] is the source time on frame first + j of the shot,
+  rising or falling all the way, and the answer for a time is the frame, with its fraction, on which a shot that
+  went evenly from each frame to the next would show it. Beyond the times given the shot is taken to go on at the
+  speed given for that end."""
+  rising = speedBefore > 0
+  ordered = times if rising else times[::-1]
+  found = []
+  for time in wantedTimes:
+    if time == times[0]:
+      found.append(Fraction(first))
+    elif (time < times[0]) == rising:
+      found.append(first + (time - times[0]) * frameRate / speedBefore)
+    elif time == times[-1]:
+      found.append(Fraction(first + len(times) - 1))
+    elif (time > times[-1]) == rising:
+      found.append(first + len(times) - 1 + (time - times[-1]) * frameRate / speedAfter)
+    else:
+      place = bisect.bisect_right(ordered, time) - 1
+      place = place if rising else len(times) - 2 - place
+      found.append(first + place + (time - times[place]) / (times[place + 1] - times[place]))
+  return found
 
 
 def clockExpression(timeline, firstFrame):
@@ -213,9 +298,10 @@ def clockText(timeline, frame):
   return f"f{frame} {milliseconds // 60000}:{milliseconds // 1000 % 60:02d}.{milliseconds % 1000:03d}"
 
 
-def shotText(shots):
-  """What is burned in for the shots a frame shows, from the bottom layer up; a dash for none."""
-  return "+".join(str(shot) for shot in shots) or "-"
+def shotText(names):
+  """What is burned in for the layers a frame shows, from the bottom up, each by its name (a shot's number, or
+  3>4 for a transition); a dash for none."""
+  return "+".join(names) or "-"
 
 
 def burnInFilters(tools, timeline, size, shots, firstFrame):
@@ -249,7 +335,7 @@ def burnInExtent(size, shots, clock):
 def requireBurnInFits(timeline, profile, pieces):
   """Stops a preview too small to carry what is burned into it: a shot number or a clock that runs out of the
   frame would be a preview nobody can give notes against."""
-  shots = max((shotText(piece.shots) for piece in pieces), key=len)
+  shots = max((shotText(piece.names) for piece in pieces), key=len)
   clock = clockText(timeline, pieces[-1].end - 1)
   fits = lambda width: all(needed <= side for needed, side in zip(
     burnInExtent(renderSize(timeline, dataclasses.replace(profile, width=width)), shots, clock),
@@ -356,84 +442,189 @@ def kept(folder, wanted, readWhole, make):
 
 
 @dataclasses.dataclass(frozen=True)
-class Compiled:
-  """A piece as ffmpeg makes it: its frame size, the inputs, the chains of its filter graph up to the composite,
-  which carries the label composite in planar R'G'B', the filters that turn the composite into the piece's
-  picture, and per layer what proves its frames (checkShownFrames)."""
-  piece: Piece
-  size: tuple
-  inputs: list
-  chains: list
-  ending: list
-  proofs: list
+class Proof:
+  """What proves the frames one showinfo filter of a graph reports: the shot they belong to, the frame times of
+  the source they are of, the source frame each reported frame has to be (None for a picture generated between two
+  source frames, which no checksum of a source frame proves), the cut's frame on which the piece starts, and what
+  the frames are: those the shot shows frame by frame (shown), those handed to the generator of its pictures
+  between frames (handed), or the pattern of the wipe the shot comes in by (pattern). For the frames picked out of
+  a timeline a shot shows (nested) there are no checksums: frameTimes is None and wanted holds the timestamp each
+  picked frame has to carry, which is its number among the frames composited."""
+  entry: object
+  frameTimes: object
+  wanted: list
+  first: int
+  role: str
 
-  def graph(self):
-    return ";\n".join([*self.chains, "[composite]" + ",".join(self.ending) + "[v]"])
+
+class Graph:
+  """The filter graph of one ffmpeg run while it is put together: its input arguments, its chains, and what proves
+  the frames each of its showinfo filters reports, in the order the filters stand in the graph."""
+
+  def __init__(self):
+    self.inputs, self.chains, self.proofs, self.opened, self.labels = ["-copyts"], [], [], 0, 0
+
+  def input(self, arguments):
+    """The number of a new input."""
+    self.inputs += arguments
+    self.opened += 1
+    return self.opened - 1
+
+  def label(self, stem):
+    """A label no other chain of the graph has."""
+    self.labels += 1
+    return f"{stem}{self.labels}"
 
   def check(self, report):
     checkShownFrames(report, self.proofs)
 
 
+@dataclasses.dataclass(frozen=True)
+class Compiled:
+  """A piece as ffmpeg makes it: its frame size, the graph up to the composite, which carries the label composite
+  in planar R'G'B', and the filters that turn the composite into the piece's picture."""
+  piece: Piece
+  size: tuple
+  graph: Graph
+  ending: list
+
+  @property
+  def inputs(self):
+    return self.graph.inputs
+
+  @property
+  def chains(self):
+    return self.graph.chains
+
+  def written(self):
+    return ";\n".join([*self.chains, "[composite]" + ",".join(self.ending) + "[v]"])
+
+  def check(self, report):
+    self.graph.check(report)
+
+
 def checkShownFrames(report, proofs):
-  """Raises unless each frame every layer's chain put out carries the checksum that the source frame which belongs
-  there had when its clip was logged. A proof is (the layer's entry, the cut's frame its chain starts on, its
-  source's frame times, the source frame wanted on each frame from there), and the chains' showinfo filters stand
-  in the graph in the order of the proofs."""
-  put = {}
-  for number, count, _, checksum in sourceProbe.shownFrames(report):
+  """Raises unless each frame every proven chain put out carries the checksum that the source frame which belongs
+  there had when its clip was logged. The chains' showinfo filters stand in the graph in the order of the proofs. A
+  picture generated between two source frames has no checksum to hold; it is only required to be there."""
+  put, stamped = {}, {}
+  for number, count, timestamp, checksum in sourceProbe.shownFrames(report):
     put.setdefault(number, {})[count] = checksum
+    stamped.setdefault(number, {})[count] = timestamp
   if len(put) != len(proofs):
-    raise MediaError(f"ffmpeg reported the frames of {len(put)} layers where {len(proofs)} were to be shown"
+    raise MediaError(f"ffmpeg reported the frames of {len(put)} chains where {len(proofs)} were to be shown"
       + decoderComplaints(report))
-  for (_, shown), (entry, first, frameTimes, wanted) in zip(sorted(put.items()), proofs):
-    for k, index in enumerate(wanted):
-      if shown.get(k) != frameTimes.checksums[index]:
-        raise MediaError(f"frame {first + k} of the cut (shot {entry.shot}) should show source frame {index}, and "
-          "ffmpeg put out another picture there" + decoderComplaints(report))
+  for (number, shown), proof in zip(sorted(put.items()), proofs):
+    stamps = stamped[number]
+    for k, index in enumerate(proof.wanted):
+      what = {"shown": f"frame {proof.first + k} of the cut (shot {proof.entry.shot}) should show",
+        "handed": f"the generator of shot {proof.entry.shot}'s pictures between frames should be handed",
+        "pattern": f"the wipe into shot {proof.entry.shot} should take its pattern from",
+        "nested": f"shot {proof.entry.shot} should pick from the timeline it shows"}[proof.role]
+      if k not in shown:
+        raise MediaError(f"{what} a frame, and ffmpeg put out none there" + decoderComplaints(report))
+      if proof.role == "nested":
+        if stamps[k] != index:
+          raise MediaError(f"{what} the frame stamped {index}, and ffmpeg picked the one stamped {stamps[k]}")
+      elif index is not None and shown[k] != proof.frameTimes.checksums[index]:
+        raise MediaError(f"{what} source frame {index}, and ffmpeg put out another picture there"
+          + decoderComplaints(report))
 
 
 class CutRenderer:
-  def __init__(self, context, timeline):
+  def __init__(self, context, timeline, pathsReadWhole=None):
     self.context = context
     self.timeline = timeline
     self.tools = context.tools
     self.layers = Layers(context, timeline)
-    self.pathsReadWhole = set()
+    self.pathsReadWhole = set() if pathsReadWhole is None else pathsReadWhole
+    self.inners = {}
+
+  def inner(self, entry):
+    """The renderer of the timeline a shot shows; what it reads whole counts for this render."""
+    if entry.shot not in self.inners:
+      self.inners[entry.shot] = CutRenderer(self.context, self.layers.shown(entry).inner, self.pathsReadWhole)
+    return self.inners[entry.shot]
+
+  @contextlib.contextmanager
+  def showing(self, entry):
+    """Says of which shot's timeline a problem is, where the timeline a shot shows cannot be rendered."""
+    try:
+      yield
+    except ProjectError as error:
+      raise ProjectError(f"shot {entry.shot} shows the timeline {entry.activeTake.timeline}, which cannot be rendered "
+        f"as it stands: {error}") from error
+
+  def innerPieces(self, entry, first, end, scaled):
+    """(the frames of the timeline a shot shows that it shows on the timeline's frames first to end - 1, the
+    pieces of that timeline from the lowest of them to the highest, the size they are composited at): the
+    timeline's own size, or for a picture that is needed smaller, as in a draft, the smallest render of it that is
+    at least as wide."""
+    inner = self.layers.shown(entry).inner
+    frames = self.layers.framesShown(entry, first, end)
+    width = min(inner.width, max(smallestRenderWidth, scaled[0] + scaled[0] % 2))
+    size = renderSize(inner, Profile(None if width == inner.width else width, False, "final", False))
+    return frames, self.inner(entry).stretchPieces(min(frames), max(frames) + 1), size
 
   @functools.cached_property
   def labelFontContent(self):
     return self.tools.cache.contentOf(self.tools.labelFont)[0]
 
-  def start(self, piece, entry):
-    """The source time a layer shows on a piece's first frame."""
-    return self.layers.shown(entry).start + (piece.first - entry.start) * entry.speed / self.timeline.frameRate
+  def timeKey(self, entry, first, end):
+    """The source times a shot shows on the timeline's frames first to end - 1, as its key holds them: the first,
+    and how far each goes on from the one before."""
+    times = self.layers.times(entry, first, end)
+    return {"start": formatTime(times[0]), "steps": [[formatTime(step), runEnd - runFirst] for runFirst, runEnd, step
+      in runsOf([later - earlier for earlier, later in zip(times, times[1:])], 0)]}
 
-  def layerKey(self, piece, entry):
-    """What decides the pixels a layer adds to a piece. A still has no place in its source to state: whichever of
-    its frames a shot is, a still shows its one frame."""
+  def layerKey(self, entry, first, end, size):
+    """What decides the pixels a layer adds to the timeline's frames first to end - 1. A still has no place in its
+    source to state: whichever of its frames a shot is, a still shows its one frame."""
     facts = self.layers.shown(entry)
-    levels = self.layers.levels(entry, piece.first, piece.end)
-    described = {"source": facts.source.measured.identity.sha256, "stream": facts.source.measured.video.stream,
-      "blend": self.layers.blend(entry), "levels": None if all(level == opaque for level in levels) else levels}
+    levels = self.layers.levels(entry, first, end)
+    described = {"blend": self.layers.blend(entry), "levels": None if all(level == opaque for level in levels) else levels}
+    if facts.inner is not None:
+      with self.showing(entry):
+        _, pieces, size = self.innerPieces(entry, first, end, self.scaledTo(entry, size))
+        described.update(timeline=[self.inner(entry).pictureKey(piece, size) for piece in pieces])
+    else:
+      described.update(source=facts.source.measured.identity.sha256, stream=facts.source.measured.video.stream)
     if not facts.isStill:
-      described.update(start=formatTime(self.start(piece, entry)), speed=formatTime(entry.speed))
+      described.update(time=self.timeKey(entry, first, end))
+    if entry.inBetweens != "none":
+      described.update(inBetweens=[generators[entry.inBetweens], generatorMargin, generatorSteps])
     if self.layers.isTransformed(entry):
       described.update(largestScale=formatTime(self.layers.largestScale(entry)), transform=[
-        [formatTime(value) for value in values] for values in self.layers.placements(entry, piece.first, piece.end)])
+        [formatTime(value) for value in values] for values in self.layers.placements(entry, first, end)])
     return described
 
   def pieceKey(self, piece, profile):
     """The name a piece is kept under: the hash of everything that decides its pixels. It is worked out from the
     project's files alone; no media is touched."""
-    timeline, size = self.timeline, renderSize(self.timeline, profile)
+    size = renderSize(self.timeline, profile)
     # Every piece states the one whole colour description all of a render carries: pieces that stated another,
     # or left a part of it to their source, could not be joined into one stream.
-    described = {"frames": piece.frames, "rate": formatTime(timeline.frameRate), "size": size,
-      "colour": sourceColour.statedWhole(sourceColour.outputColour(*size)),
-      "encoding": encodings[profile.encoding][0], "burnIn": {"shots": piece.shots, "firstFrame": piece.first,
-        "font": self.labelFontContent} if profile.burnIn else None,
-      "layers": [self.layerKey(piece, entry) for entry in piece.layers]}
+    described = {**self.pictureKey(piece, size), "colour": sourceColour.statedWhole(sourceColour.outputColour(*size)),
+      "encoding": encodings[profile.encoding][0], "burnIn": {"shots": piece.names, "firstFrame": piece.first,
+        "font": self.labelFontContent} if profile.burnIn else None}
     return keyOf({"piece": described}, self.tools)
+
+  def pictureKey(self, piece, size):
+    """What decides the pixels of a piece's picture at a size, before it is encoded."""
+    return {"frames": piece.frames, "rate": formatTime(self.timeline.frameRate), "size": size,
+      "layers": [self.changeKey(layer, piece.first, piece.end, size) if isinstance(layer, Change)
+        else self.layerKey(layer, piece.first, piece.end, size) for layer in piece.layers]}
+
+  def changeKey(self, change, first, end, size):
+    """What decides the pixels a transition adds to the timeline's frames first to end - 1: its two shots there,
+    and what it mixes them by on each frame."""
+    transition = change.transition
+    pattern = None if transition.pattern is None else self.context.source(transition.pattern).measured
+    return {"transition": transition.kind, "weights": self.layers.weights(change, first, end),
+      "softness": None if transition.softness is None else rounded(transition.softness * softnessSteps),
+      "pattern": None if pattern is None else [pattern.identity.sha256, pattern.video.stream],
+      "outgoing": self.layerKey(change.outgoing, first, end, size),
+      "incoming": self.layerKey(change.incoming, first, end, size)}
 
   def requireWhole(self, path, identity, what, remedy):
     """Reads a file whole, once per render, and stops unless it holds the content that was logged, whatever this
@@ -452,101 +643,271 @@ class CutRenderer:
   def checkedSource(self, entry, readWhole):
     """(library entry, path, frame times) of the clip a layer shows, checked against its log entry once per
     render; read whole, by its whole content."""
-    name = entry.activeTake.source
-    source = self.layers.shown(entry).source
+    self.layers.shown(entry)
+    return self.checkedNamed(entry.activeTake.source, readWhole)
+
+  def checkedNamed(self, name, readWhole):
+    source = self.context.source(name)
     path, frameTimes = self.context.verifiedSource(name)
     if readWhole:
       self.requireWhole(path, source.measured.identity, name, logAgain)
     return source, path, frameTimes
 
-  def sourceChain(self, piece, place, entry, scaled, readWhole):
-    """(the input arguments of a layer's source, the chain that turns input number place into the source frame the
-    layer shows on each frame of the piece, scaled to a size in planar R'G'B' with alpha, what proves the frames)."""
-    timeline, facts = self.timeline, self.layers.shown(entry)
+  def checkedPiece(self, piece, readWhole):
+    """Checks every source a piece shows, those of the timelines its shots show among them, and the pattern of
+    every wipe in it."""
+    for entry in piece.entries:
+      if self.layers.shown(entry).inner is not None:
+        with self.showing(entry):
+          for shown in self.innerPieces(entry, piece.first, piece.end, (self.timeline.width, self.timeline.height))[1]:
+            self.inner(entry).checkedPiece(shown, readWhole)
+      else:
+        self.checkedSource(entry, readWhole)
+    for layer in piece.layers:
+      if isinstance(layer, Change) and layer.transition.pattern is not None:
+        self.checkedNamed(layer.transition.pattern, readWhole)
+
+  def generatedFilters(self, entry, frameTimes, first, end):
+    """(the filters that turn a shot's source into the pictures it shows on the timeline's frames first to end - 1
+    where pictures between source frames are generated, the source frames handed to the generator in the order
+    they are handed, the source frame each frame of the piece has to be, None for a generated one). The source
+    frames are given the place among the piece's frames at which the shot's time reaches them, a frame of the piece
+    counting as one second, and the generator puts a picture out for every whole second: a copy of a source frame
+    where one lies there, to the tick, and a picture made from the frames either side anywhere else."""
+    rate, frames = self.timeline.frameRate, end - first
+    reached = self.layers.span(entry)
+    times = self.layers.times(entry, reached[0], reached[1] + 1)
+    speeds = [keyframes.valueAt(entry.speed, frame - entry.start) for frame in (reached[0], reached[1] - 1)]
+    own = times[first - reached[0]:end - reached[0]]
+    low, high = frameTimes.indexAt(min(own)), frameTimes.indexAt(max(own))
+    if frameTimes.timeOf(high) < max(own):
+      high += 1
+    handed = list(range(max(0, low - generatorMargin), min(frameTimes.count - 1, high + generatorMargin) + 1))
+    inOrder = handed[::-1] if speeds[0] < 0 else handed
+    ticks = Ticks.of(frameTimes, max(rate, generatorSteps))
+    stamps = [rounded((position - first) * ticks.aSecond) for position in positionsOf(times, reached[0], *speeds, rate,
+      [frameTimes.timeOf(frame) for frame in inOrder])]
+    if any(later <= earlier for earlier, later in zip(stamps, stamps[1:])):
+      raise ProjectError(f"shot {entry.shot} goes through more than {ticks.aSecond} source frames a frame, which is "
+        "too fast to generate pictures between them")
+    # The two copies of the last frame handed over lie after every frame of the piece; they are told from the
+    # frames by their count, having no timestamps of their own that could be known here.
+    after = max(frames, math.ceil(Fraction(stamps[-1], ticks.aSecond)) + 1) * ticks.aSecond
+    stamped = ticks.stamped(handed, stamps)[len("setpts='"):-1]
+    filters = [*ticks.picked(handed, speeds[0] < 0), "showinfo", "tpad=stop=2:stop_mode=clone",
+      f"setpts='if(lt(N,{len(handed)}),{stamped},{after}+(N-{len(handed)})*{ticks.aSecond})'",
+      f"minterpolate=fps=1:{generators[entry.inBetweens]}", f"select='between(pts,0,{frames - 1})'",
+      f"settb=expr=1/{ticks.aSecond}", f"setpts='round(PTS*{rate.denominator}/{rate.numerator})'", *heldOnFrames(rate)]
+    asLogged = lambda time: frameTimes.indexAt(time) if frameTimes.timeOf(frameTimes.indexAt(time)) == time else None
+    return filters, inOrder, [asLogged(time) for time in own]
+
+  def scaledTo(self, entry, size):
+    """The size a shot's source is scaled to for a render of a size: its fitted picture, or for a resampled shot
+    that picture at the shot's largest scale."""
+    layout = self.layers.layout(entry, size)
+    return layout.picture if self.layers.isTransformed(entry) else layout.placed[:2]
+
+  def nestedChain(self, graph, entry, first, end, scaled, readWhole):
+    """The chain of a shot that shows another timeline, as sourceChain gives it for a clip: that timeline's pieces
+    for the frames the shot shows are added to the graph, each ended after its frames, put end to end, and stamped
+    with their number among the frames composited; the frames the shot shows are picked from that by their stamps
+    and put on the piece's frames."""
+    rate, inner = self.timeline.frameRate, self.layers.shown(entry).inner
+    ended = []
+    with self.showing(entry):
+      frames, pieces, size = self.innerPieces(entry, first, end, scaled)
+      for piece in pieces:
+        ended.append(graph.label("shown"))
+        graph.chains.append(f"[{self.inner(entry).stacked(graph, piece, size, readWhole)}]trim=end_frame={piece.frames}"
+          f"[{ended[-1]}]")
+    low, count = min(frames), max(frames) - min(frames) + 1
+    ticks = Ticks.of(SimpleNamespace(timeBase=1 / inner.frameRate, timestamps=range(count)), rate)
+    wanted = [frame - low for frame in frames]
+    picked, placing = ticks.picked(sorted(set(wanted)), shotTime.direction(wanted) < 0), slotFilters(ticks, wanted, rate)
+    graph.proofs.append(Proof(entry, None, [ticks.timestamps[frame] for frame in sorted(set(wanted))], first, "nested"))
+    joined = "".join(f"[{label}]" for label in ended) + (f"concat=n={len(ended)}:v=1:a=0," if len(ended) > 1 else "")
+    return joined + ",".join([f"settb=expr={inner.frameRate.denominator}/{inner.frameRate.numerator}", "setpts=N",
+      *picked[:3], "showinfo", *placing[3:], sourceColour.stated(composited),
+      f"scale={scaled[0]}:{scaled[1]}:out_range=pc:{conversion}", "format=gbrap", "setsar=1"])
+
+  def sourceChain(self, graph, entry, first, end, scaled, readWhole):
+    """The chain that turns a shot's source into the pictures it shows on the timeline's frames first to end - 1,
+    scaled to a size in planar R'G'B' with alpha. Its input and what proves its frames are added to the graph, and
+    the chain is to be added to it next."""
+    rate, facts = self.timeline.frameRate, self.layers.shown(entry)
+    if facts.inner is not None:
+      return self.nestedChain(graph, entry, first, end, scaled, readWhole)
     source, path, frameTimes = self.checkedSource(entry, readWhole)
     video = source.measured.video
-    if facts.isStill:
-      start, speed, wanted = Fraction(0), Fraction(1), [0]
-    else:
-      start, speed = self.start(piece, entry), entry.speed
-      wanted = [frameTimes.indexAt(start + k * speed / timeline.frameRate) for k in range(piece.frames)]
-    seek = frameTimes.seekPoint(wanted[0])
-    # tpad holds the clip's last frame for as long as the piece runs on at its end, and a still's one frame.
-    placed = [*slotFilters(frameTimes, start, speed, timeline.frameRate), "tpad=stop=-1:stop_mode=clone",
-      f"fps={timeline.frameRate}:start_time=0"]
-    shown = ["showinfo", sourceColour.stated(sourceColour.colourOf(self.tools, video)),
+    scaling = [sourceColour.stated(sourceColour.colourOf(self.tools, video)),
       f"scale={scaled[0]}:{scaled[1]}:out_range=pc:{conversion}", "format=gbrap", "setsar=1"]
-    # A still's one frame is proven and scaled once and then held; a clip's frames are each proven where they show.
-    chain = f"[{place}:{video.stream}]" + ",".join([*shown, *placed] if facts.isStill else [*placed, *shown])
-    return ([*([] if seek is None else ["-ss", f"{float(seek):.6f}"]), "-i", path], chain,
-      (entry, piece.first, frameTimes, wanted))
+    if facts.isStill:
+      # A still's one frame is proven and scaled once and then held; a clip's frames are each proven where they show.
+      decoded, proofs = [0], [Proof(entry, frameTimes, [0], first, "shown")]
+      filters = ["showinfo", *scaling, *slotFilters(Ticks.of(frameTimes, rate), [0], rate)]
+    elif entry.inBetweens == "none":
+      decoded = [frameTimes.indexAt(time) for time in self.layers.times(entry, first, end)]
+      proofs = [Proof(entry, frameTimes, decoded, first, "shown")]
+      filters = [*slotFilters(Ticks.of(frameTimes, rate), decoded, rate), "showinfo", *scaling]
+    else:
+      generating, decoded, wanted = self.generatedFilters(entry, frameTimes, first, end)
+      proofs = [Proof(entry, frameTimes, decoded, first, "handed"), Proof(entry, frameTimes, wanted, first, "shown")]
+      filters = [*generating, "showinfo", *scaling]
+    if min(decoded) < 0 or max(decoded) >= frameTimes.count:
+      raise ProjectError(f"shot {entry.shot} would show frames {min(decoded)} to {max(decoded)} of its clip on frames "
+        f"{first} to {end - 1} of the cut, and the clip has frames 0 to {frameTimes.count - 1}")
+    seek = frameTimes.seekPoint(min(decoded))
+    place = graph.input([*([] if seek is None else ["-ss", f"{float(seek):.6f}"]), "-i", path])
+    graph.proofs += proofs
+    return f"[{place}:{video.stream}]" + ",".join(filters)
 
-  def layerChain(self, piece, place, entry, size, readWhole):
-    """(the input arguments of a layer's source, the chain that turns input number place into the layer as it lies
-    in the frame on each frame of the piece, with its own alpha, what proves its frames)."""
+  def layer(self, graph, entry, first, end, size, readWhole):
+    """Adds the chains of a layer as it lies in the frame on each of the timeline's frames first to end - 1, with
+    its own alpha times its opacity, and returns the label they end in."""
+    label = self.placed(graph, entry, first, end, size, readWhole)
+    levels = self.layers.levels(entry, first, end)
+    return self.levelled(graph, label, levels, size) if any(level != opaque for level in levels) else label
+
+  def placed(self, graph, entry, first, end, size, readWhole):
+    """Adds the chain of a shot's picture as its transform places it in the frame on each of the timeline's frames
+    first to end - 1, with its own alpha and before its opacity, and returns its label."""
     facts, layout = self.layers.shown(entry), self.layers.layout(entry, size)
     if self.layers.isTransformed(entry):
       scaled = layout.picture
-      placing = resampleFilters(layout, self.layers.placements(entry, piece.first, piece.end), facts.hasAlpha,
-        self.timeline.frameRate)
+      placing = resampleFilters(layout, self.layers.placements(entry, first, end), facts.hasAlpha, self.timeline.frameRate)
     else:
       width, height, left, top = layout.placed
       scaled, placing = (width, height), [f"pad={size[0]}:{size[1]}:{left}:{top}:color=black@0"]
-    inputs, chain, proof = self.sourceChain(piece, place, entry, scaled, readWhole)
-    return inputs, ",".join([chain, *placing]), proof
+    chain = self.sourceChain(graph, entry, first, end, scaled, readWhole)
+    label = graph.label("layer")
+    graph.chains.append(",".join([chain, *placing]) + f"[{label}]")
+    return label
 
-  def levelled(self, label, levels, size):
-    """Chains that give a layer its opacity on each frame of a piece: its own alpha times the frame's level, a
-    255th of the product rounded down. The levels are a small plane of one grey a frame, picked by time."""
-    width, height = size
-    return [f"color=c=black:s={levelPlaneSide}x{levelPlaneSide}:r={self.timeline.frameRate},format=gray,"
-      f"geq=lum='{onTime(levels, self.timeline.frameRate)}',scale={width}:{height}:flags=neighbor[{label}level]",
-      f"[{label}]split[{label}colour][{label}own]", f"[{label}own]alphaextract[{label}alpha]",
-      f"[{label}alpha][{label}level]blend=all_mode=multiply[{label}faded]",
-      f"[{label}colour][{label}faded]alphamerge[{label}seen]"], f"{label}seen"
+  def levelPlane(self, graph, levels, size):
+    """Adds the chain of a grey plane of the frame's size that holds, on each frame, that frame's level of the
+    levels given, picked by time; returns its label."""
+    label = graph.label("level")
+    graph.chains.append(f"color=c=black:s={levelPlaneSide}x{levelPlaneSide}:r={self.timeline.frameRate},format=gray,"
+      f"geq=lum='{onTime(levels, self.timeline.frameRate)}',scale={size[0]}:{size[1]}:flags=neighbor[{label}]")
+    return label
 
-  def laidOn(self, stack, label, blend, result):
-    """Chains that lay a layer on the stack below it."""
-    merge = "overlay=format=gbrp:alpha=straight"
+  def levelled(self, graph, label, levels, size):
+    """Adds the chains that give a layer its opacity on each frame: its own alpha times the frame's level, a 255th
+    of the product rounded down. Returns the label of the layer so faded."""
+    level = self.levelPlane(graph, levels, size)
+    graph.chains += [f"[{label}]split[{label}colour][{label}own]", f"[{label}own]alphaextract[{label}alpha]",
+      f"[{label}alpha][{level}]blend=all_mode=multiply[{label}faded]",
+      f"[{label}colour][{label}faded]alphamerge[{label}seen]"]
+    return f"{label}seen"
+
+  def laidOn(self, graph, stack, label, blend):
+    """Adds the chains that lay a layer on the stack below it; returns the label of the stack with it."""
+    merge, result = "overlay=format=gbrp:alpha=straight", graph.label("stack")
     if blend == normal:
-      return [f"[{stack}][{label}]{merge}[{result}]"]
+      graph.chains.append(f"[{stack}][{label}]{merge}[{result}]")
+      return result
     mode, layerFirst = blendModes[blend]
     below, above = f"[{stack}below]", f"[{label}rgb]"
-    return [f"[{stack}]split[{stack}below][{stack}under]", f"[{label}]split[{label}mixed][{label}kept]",
+    graph.chains += [f"[{stack}]split[{stack}below][{stack}under]", f"[{label}]split[{label}mixed][{label}kept]",
       f"[{label}mixed]format=gbrp[{label}rgb]",
       f"{above + below if layerFirst else below + above}blend=all_mode={mode}[{label}blended]",
       f"[{label}kept]alphaextract[{label}mask]", f"[{label}blended][{label}mask]alphamerge[{label}laid]",
       f"[{stack}under][{label}laid]{merge}[{result}]"]
+    return result
 
-  def layerChains(self, piece, size, readWhole):
-    """(input arguments, chains, the label of each layer as it is laid on the stack, proofs) of a piece's layers."""
-    inputs, chains, labels, proofs = ["-copyts"], [], [], []
-    for place, entry in enumerate(piece.layers):
-      source, chain, proof = self.layerChain(piece, place, entry, size, readWhole)
-      inputs += source
-      label = f"layer{place}"
-      chains.append(f"{chain}[{label}]")
-      levels = self.layers.levels(entry, piece.first, piece.end)
-      if any(level != opaque for level in levels):
-        faded, label = self.levelled(label, levels, size)
-        chains += faded
-      labels.append(label)
-      proofs.append(proof)
-    return inputs, chains, labels, proofs
+  def layerChains(self, graph, piece, size, readWhole):
+    """Adds the chains of the shots of a piece's layers, each as it is laid on the stack, and returns their
+    labels."""
+    return [self.layer(graph, entry, piece.first, piece.end, size, readWhole) for entry in piece.entries]
+
+  def mixedBy(self, graph, lower, upper, plane):
+    """Adds the chains that mix one picture into another by a grey plane: level 0 leaves the lower one, 255 puts
+    the upper one in its place, and any other gives each channel of a pixel round((lower * (255 - level) + upper *
+    level) / 255). Returns the label of the result."""
+    mixed, result = graph.label("mixed"), graph.label("stack")
+    graph.chains += [f"[{upper}][{plane}]alphamerge[{mixed}]", f"[{lower}][{mixed}]overlay=format=gbrp:alpha=straight[{result}]"]
+    return result
+
+  def wipePlane(self, graph, change, progress, size, readWhole, first):
+    """Adds the chain of a wipe's grey plane, the incoming shot's level on every pixel of every frame, and returns
+    its label. A pixel has a place g in the order in which the pixels switch, from 0 to 1: across or down the
+    frame for a wipe that travels, pixel centres counted (column x of w lies at (2x + 1) / 2w for a wipe to the
+    right), or the level of the pattern there over 255. With p the frame's progress in 65536ths and s the softness
+    in 1024ths, the level is 255 * (p * (1 + s) - g) / s, held between 0 and 255 and rounded; with no softness,
+    255 where g is below p and 0 elsewhere. All of it is worked out in whole numbers."""
+    transition, (width, height), rate = change.transition, size, self.timeline.frameRate
+    soft = rounded(transition.softness * softnessSteps)
+    label = graph.label("wipe")
+    if transition.kind == "lumaWipe":
+      source, path, frameTimes = self.checkedNamed(transition.pattern, readWhole)
+      video = source.measured.video
+      place = graph.input(["-i", path])
+      graph.proofs.append(Proof(change.incoming, frameTimes, [0], first, "pattern"))
+      order, steps = "p(X,Y)", opaque
+      plane = (f"[{place}:{video.stream}]" + ",".join(["showinfo", sourceColour.stated(sourceColour.colourOf(self.tools, video)),
+        f"scale={width}:{height}:out_range=pc:{conversion}", "format=gbrp", "extractplanes=g", "setsar=1",
+        *slotFilters(Ticks.of(frameTimes, rate), [0], rate)]), "")
+    else:
+      across = transition.kind in ("wipeRight", "wipeLeft")
+      along, steps = ("X", 2 * width) if across else ("Y", 2 * height)
+      order = f"(2*{along}+1)" if transition.kind in ("wipeRight", "wipeDown") else f"({steps - 1}-2*{along})"
+      plane = (f"color=c=black:s={width if across else 2}x{2 if across else height}:r={rate},format=gray",
+        f",scale={width}:{height}:flags=neighbor")
+    if soft:
+      reached, span = [share * (softnessSteps + soft) * steps for share in progress], wipeSteps * soft * steps
+      level = f"clip(floor((510*(ld(1)-{order}*{wipeSteps * softnessSteps})+{span})/{2 * span}),0,255)"
+    else:
+      reached, level = [share * steps for share in progress], f"255*lt({order}*{wipeSteps},ld(1))"
+    graph.chains.append(f"{plane[0]},geq=lum='ifnot(eq(ld(0),T+1),st(1,{onTime(reached, rate)});st(0,T+1));{level}'"
+      f"{plane[1]}[{label}]")
+    return label
+
+  def changed(self, graph, stack, change, first, end, size, readWhole):
+    """Adds the chains of a transition on the timeline's frames first to end - 1: the stack with the outgoing shot
+    laid on it and the stack with the incoming shot laid on it, mixed by the transition's weights. Returns the
+    label of the result."""
+    kind, weights = change.transition.kind, self.layers.weights(change, first, end)
+    under = [graph.label("under"), graph.label("under")]
+    graph.chains.append(f"[{stack}]split[{under[0]}][{under[1]}]")
+    outgoing, incoming = [self.laidOn(graph, below, self.layer(graph, entry, first, end, size, readWhole),
+      self.layers.blend(entry)) for below, entry in zip(under, change.entries)]
+    if kind == "crossfade":
+      return self.mixedBy(graph, outgoing, incoming, self.levelPlane(graph, weights, size))
+    if kind in dipColours:
+      colour = graph.label("dip")
+      graph.chains.append(f"color=c={dipColours[kind]}:s={size[0]}x{size[1]}:r={self.timeline.frameRate},format=gbrp[{colour}]")
+      dipped = self.mixedBy(graph, outgoing, colour, self.levelPlane(graph, [level for level, _ in weights], size))
+      return self.mixedBy(graph, dipped, incoming, self.levelPlane(graph, [level for _, level in weights], size))
+    return self.mixedBy(graph, outgoing, incoming, self.wipePlane(graph, change, weights, size, readWhole, first))
+
+  def stacked(self, graph, piece, size, readWhole):
+    """Adds the chains of a piece's picture, its layers laid onto black from the bottom, and returns the label of
+    the result, in planar R'G'B'."""
+    stack = self.black(graph, size)
+    for layer in piece.layers:
+      if isinstance(layer, Change):
+        stack = self.changed(graph, stack, layer, piece.first, piece.end, size, readWhole)
+      else:
+        stack = self.laidOn(graph, stack, self.layer(graph, layer, piece.first, piece.end, size, readWhole),
+          self.layers.blend(layer))
+    return stack
+
+  def black(self, graph, size):
+    """Adds the chain of the opaque black a stack starts from; returns its label."""
+    label = graph.label("stack")
+    graph.chains.append(f"color=c=black:s={size[0]}x{size[1]}:r={self.timeline.frameRate},format=gbrp[{label}]")
+    return label
 
   def compiled(self, piece, profile):
     """A piece as ffmpeg makes it: every layer's source checked, every chain written; nothing is run."""
     timeline, size = self.timeline, renderSize(self.timeline, profile)
     colour = sourceColour.outputColour(*size)
-    inputs, chains, labels, proofs = self.layerChains(piece, size, profile.readWhole)
-    chains.append(f"color=c=black:s={size[0]}x{size[1]}:r={timeline.frameRate},format=gbrp[stack0]")
-    for place, (entry, label) in enumerate(zip(piece.layers, labels)):
-      chains += self.laidOn(f"stack{place}", label, self.layers.blend(entry), f"stack{place + 1}")
-    chains.append(f"[stack{len(labels)}]null[composite]")
-    burnIn = burnInFilters(self.tools, timeline, size, piece.shots, piece.first) if profile.burnIn else []
+    graph = Graph()
+    graph.chains.append(f"[{self.stacked(graph, piece, size, profile.readWhole)}]null[composite]")
+    burnIn = burnInFilters(self.tools, timeline, size, piece.names, piece.first) if profile.burnIn else []
     ending = [sourceColour.stated(composited), f"scale={sourceColour.converting(colour)}:{conversion}", "format=yuv420p",
       sourceColour.statedWhole(colour), *burnIn]
-    return Compiled(piece, size, inputs, chains, ending, proofs)
+    return Compiled(piece, size, graph, ending)
 
   def makePiece(self, compiled, profile, partial):
     """Runs the command that makes a piece into a file and proves the frames of its layers."""
@@ -554,7 +915,7 @@ class CutRenderer:
     try:
       # The graph of a piece whose values change on every frame is longer than Windows allows a command line.
       with open(graph, "w", encoding="utf-8", newline="\n") as graphFile:
-        graphFile.write(compiled.graph())
+        graphFile.write(compiled.written())
       # What a decoder says on the way to frames that are each proven by their logged checksum is no failure.
       _, report = self.tools.runFFmpeg([*compiled.inputs, "-/filter_complex", graph,
         *outputArguments(self.timeline, profile, compiled.piece.frames, partial)], reads=provenFrames)
@@ -574,8 +935,7 @@ class CutRenderer:
     the same pixels are one file, made once. Every source is checked before the first piece is made."""
     keys = [self.pieceKey(piece, profile) for piece in pieces]
     for piece in pieces:
-      for entry in piece.layers:
-        self.checkedSource(entry, profile.readWhole)
+      self.checkedPiece(piece, profile.readWhole)
     keyed = dict(zip(keys, pieces))
     folder = derivedFolder(self.context.folder, cacheFolderName, "pieces", profile.folderName)
 
@@ -608,8 +968,7 @@ class CutRenderer:
       self.pieceKey(piece, profile)
     song = self.checkedSong(profile.readWhole)
     for piece in pieces:
-      for entry in piece.layers:
-        self.checkedSource(entry, profile.readWhole)
+      self.checkedPiece(piece, profile.readWhole)
     sound, soundFailed = (None, False) if song is None else self.soundFile(pieces[0].first, pieces[-1].end, song,
       profile.readWhole)
     done = lambda made, groups, joinedNow, failed: {"piecesRendered": made, "groups": groups, "groupsJoined": joinedNow,

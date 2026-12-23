@@ -50,8 +50,20 @@ instructions = (
   "as \"12.5\" or \"1001/30000\"; a source's time 0 is its first frame, and a frame is on screen from its own time "
   "until the next frame's. The cut is a timeline (timelines/<name>.json, \"main\" unless named): tracks of shots, "
   "each a slot of whole frames filled from one of its takes, counted in frames of the timeline's rate from frame 0. "
-  "Shots keep their number for life. The source time shown on frame k of a shot is its take's sourceIn + k * speed "
-  "/ frameRate, and the source frame shown is the one on screen then. createTimeline, addTrack and placeShot build "
+  "Shots keep their number for life. A shot's speed is source seconds per timeline second on each of its frames: "
+  "its first frame shows its take's sourceIn, and every later frame the source time of the frame before plus that "
+  "frame's speed over the frame rate; the source frame shown is the one on screen then. A speed of 0 holds the "
+  "picture (freezeFrame holds a frame of a shot for a number of frames), one below 0 plays backwards (reverseShot), "
+  "and keyframes of the value speed are a speed ramp; setInBetweens has the frames that fall between two source "
+  "frames generated (blended, or by motion) instead of repeated, which no checksum can prove. readShotTime and "
+  "shotTimeStrip show what a shot shows on each frame. setTransition makes a shot come in from the shot before it "
+  "on its track by a crossfade, a dip to black or white, a wipe in one of four directions or by a grey pattern, "
+  "over a number of frames about the cut, each shot shown beyond its own frames by its source going on or by its "
+  "edge frame held, as stated; transitionStrip shows every frame of one with what it mixes by, and "
+  "matchCutPicture lays the last frame before a cut over the first after it. A shot may show another timeline of "
+  "the project in place of a source (placeShot and addTake with nestedTimeline): a sequence used as a clip, compiled "
+  "into the same render from the original clips, opaque and without sound; nestedStrip shows it beside the cut. "
+  "createTimeline, addTrack and placeShot build "
   "the cut; trimShot, slipShot, slideShot, moveShot, splitShot, removeShot, shiftShotsAfter and setShotSpeed edit "
   "it, each returning what changed by shot number, and an edit that would leave a take without source frames to "
   "show is refused with the reason and changes nothing; a take that already cannot fill its shot (its clip was "
@@ -398,8 +410,8 @@ def buildServer(environment):
     place = parseTime(atSongTime) * cut.frameRate + Fraction(1, 2)
     return cut.songStart + place.numerator // place.denominator
 
-  def takeFrom(name, source, sourceIn, synced):
-    return timelineEdits.newTake(name, source, optionalTime(sourceIn), synced)
+  def takeFrom(name, source, sourceIn, synced, nestedTimeline):
+    return timelineEdits.newTake(name, source, optionalTime(sourceIn), synced, nestedTimeline)
 
   def placedSpeed(cut, length, sourceIn, speed, sourceOut):
     """A new shot's speed: as given, 1 when nothing is given, or the speed that shows the source from sourceIn up
@@ -493,8 +505,9 @@ def buildServer(environment):
       bezier: list[str] | None = None, shot: int | None = None, track: str | None = None,
       timeline: str = "main") -> dict:
     """Sets a keyframe of a keyframed value of a shot or of a track (give exactly one of shot and track). value: for
-    a shot opacity, positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight or
-    cropBottom; for a track opacity. frame: for a shot, counted from the shot's first frame (0); for a track, a frame
+    a shot opacity, positionX, positionY, scale, rotation, anchorX, anchorY, cropLeft, cropTop, cropRight,
+    cropBottom or speed (source seconds per timeline second on that frame: keyframes of it are a speed ramp, 0
+    holds the picture, below 0 runs backwards); for a track opacity. frame: for a shot, counted from the shot's first frame (0); for a track, a frame
     of the timeline; it may lie outside the shot. level: the value on that frame, exact, such as "0.5" or "1/3".
     interpolation: how the value goes on to the next keyframe: hold (stays until the next keyframe's frame), linear,
     easeIn (x * x), easeOut (1 - (1 - x) * (1 - x)), easeInOut (x * x * (3 - 2 * x)), or bezier with bezier: the
@@ -551,25 +564,39 @@ def buildServer(environment):
       shot, track, value, firstFrame, None if lastFrame is None else lastFrame + 1))
 
   @server.tool()
-  def placeShot(projectFolder: str, track: str, length: int, source: str, start: int | None = None,
+  def readShotTime(projectFolder: str, shot: int, firstFrame: int | None = None, lastFrame: int | None = None,
+      timeline: str = "main") -> dict:
+    """What a shot's active take shows on each of its frames from firstFrame to lastFrame, counted from the shot's
+    first frame (the whole shot when left out; at most 2000 a call): speeds (the speed on the frame), sourceTimes
+    (exact) and sourceFrames (the frame of the source on screen at that time), and for a shot with generated
+    in-betweens isSourceFrame, false where the frame is a generated picture."""
+    return inProject("readShotTime", projectFolder, lambda folder: cutReview.shotTimes(context(folder), timeline, shot,
+      firstFrame, None if lastFrame is None else lastFrame + 1))
+
+  @server.tool()
+  def placeShot(projectFolder: str, track: str, length: int, source: str | None = None, start: int | None = None,
       atSongTime: str | None = None, sourceIn: str | None = None, synced: bool = False, speed: str | None = None,
       sourceOut: str | None = None, mode: str = "place", ripple: str = "track", take: str = "a",
-      timeline: str = "main") -> dict:
+      nestedTimeline: str | None = None, timeline: str = "main") -> dict:
     """Puts a new shot on a track and returns its number as shot. start: its first frame, or atSongTime: a time of
     the song, the frame starting nearest which is its first (give exactly one). length: frames. source: a logged
     clip with video, or a logged still, whose one frame fills a shot of any length (at speed 1, with any sourceIn
-    from 0). sourceIn: the source time shown on the shot's first frame; or synced: true for a take that
+    from 0); or, in its place, nestedTimeline: another timeline of the project, shown as if it were a clip: its
+    frames are that timeline's frames as a render has them (black where it has no shot, opaque, without its
+    sound), at its own frame rate and size, sourceIn being a time of it from 0 to its length. It is compiled into
+    the same render from the original clips, so a change of that timeline shows here at the next render; a
+    timeline that shows itself, directly or through others, is refused. sourceIn: the source time shown on the shot's first frame; or synced: true for a take that
     follows the song by the clip's measured sync offset (give exactly one). speed: source seconds per timeline
-    second, such as "0.5" or "8/5", 1 when left out; or sourceOut: the source time the shot stops short of, which
-    sets the speed that fits sourceIn to sourceOut into the shot's frames. Frame k of the shot shows the source
-    frame on screen at sourceIn + k * speed / frameRate. mode: place (the frames must be free), overwrite (what is
+    second, such as "0.5" or "8/5", 1 when left out, 0 for a held picture, below 0 for backwards; or sourceOut: the
+    source time the shot stops short of, which sets the speed that fits sourceIn to sourceOut into the shot's
+    frames. Frame k of the shot shows the source frame on screen at sourceIn + k * speed / frameRate. mode: place (the frames must be free), overwrite (what is
     there gives way: covered shots go, shots across an edge are trimmed, a shot across the whole range is split
     around it), or insert (everything from start on moves later by length; a shot across start is split there).
     ripple: track or all, which tracks an insert moves. take: the name of the shot's first take. The shot starts
     with opacity 1, its track's blend mode and no transform. A source without a picture, or one that has no frame
     for one of the shot's frames, is refused."""
     return edited("placeShot", projectFolder, timeline, lambda cut: timelineEdits.placeShot(cut, track,
-      startFrame(cut, start, atSongTime), length, takeFrom(take, source, sourceIn, synced),
+      startFrame(cut, start, atSongTime), length, takeFrom(take, source, sourceIn, synced, nestedTimeline),
       placedSpeed(cut, length, sourceIn, speed, sourceOut), mode, ripple), lambda before: {"shot": before.nextShot})
 
   @server.tool()
@@ -621,12 +648,53 @@ def buildServer(environment):
   @server.tool()
   def setShotSpeed(projectFolder: str, shot: int, speed: str | None = None, sourceOut: str | None = None,
       timeline: str = "main") -> dict:
-    """Plays a shot's source faster or slower in the same frames; what each take shows on the shot's first frame
-    stays. speed: source seconds per timeline second; or sourceOut: the source time the shot stops short of, which
-    sets the speed that fits the active take from its sourceIn to there into the shot's frames (give exactly one).
-    A shot with a synced take plays at speed 1."""
+    """Plays a shot's source at one speed on every frame, in the same frames; what each take shows on the shot's
+    first frame stays, and whatever keyframes the speed had go. speed: source seconds per timeline second: "0.5" is
+    half speed, "0" holds the first frame's picture for the whole shot (a freeze), and a speed below 0 plays the
+    source backwards from that picture; or sourceOut: the source time the shot stops short of, which sets the speed
+    that fits the active take from its sourceIn to there into the shot's frames, backwards when sourceOut lies
+    before sourceIn (give exactly one). Frame k of a shot shows the source time of frame k - 1 plus the speed on
+    frame k - 1 over the frame rate; a speed that changes over the shot (a speed ramp) is keyframed with setKeyframe
+    and the value speed, and readShotTime gives the source time and frame on every frame. A source time before the
+    clip's start or at or after its end on any frame is refused. A shot with a synced take plays at speed 1."""
     return edited("setShotSpeed", projectFolder, timeline, lambda cut: timelineEdits.setShotSpeed(cut, shot,
       optionalTime(speed), optionalTime(sourceOut)))
+
+  @server.tool()
+  def reverseShot(projectFolder: str, shot: int, timeline: str = "main") -> dict:
+    """Plays a shot's frames in the opposite order, in the same frames of the timeline: its speed changes sign and
+    every take starts on the source time the shot ended on, so the picture of its last frame is now on its first.
+    For a shot at one speed; a keyframed speed is turned round by its keyframes. A shot with a synced take is
+    refused."""
+    return edited("reverseShot", projectFolder, timeline, lambda cut: timelineEdits.reverseShot(cut, shot))
+
+  @server.tool()
+  def freezeFrame(projectFolder: str, shot: int, frame: int, frames: int, ripple: str = "track",
+      timeline: str = "main") -> dict:
+    """Holds the picture a shot shows on a frame of the timeline for frames frames before the shot goes on from
+    it, as ordinary shots: the shot is split at frame (unless that is its first), everything from there on moves
+    later by frames (on its track, or on all with ripple all, where a shot of another track that lies across the
+    frame is split there too), and a new shot of speed 0 fills the frames between with the source time that frame
+    showed, placed, faded and blended as on that frame. Returns the new shot's number as freezeShot; the later
+    half of the split shot takes the number after it. A shot with a synced take, and one with generated pictures
+    between its frames, is refused. A stretch of one shot is held without splitting it by keyframes of its speed
+    with the value 0."""
+    return edited("freezeFrame", projectFolder, timeline, lambda cut: timelineEdits.freezeFrame(cut, shot, frame,
+      frames, ripple), lambda before: {"freezeShot": before.nextShot})
+
+  @server.tool()
+  def setInBetweens(projectFolder: str, shot: int, kind: str, timeline: str = "main") -> dict:
+    """Sets what a shot shows on a frame whose source time falls between two frames of its source, as in slow
+    motion or on a timeline of a higher frame rate than the clip's. kind: none (the source frame on screen at that
+    time, so frames repeat), blend (the two source frames either side mixed by how far between them the time lies)
+    or motion (a picture ffmpeg's minterpolate makes by following what moves between the two frames). With blend
+    and motion a frame whose source time is exactly a source frame's still shows that frame, proven by its
+    checksum like every other; the pictures between are generated, not source frames: nothing proves their
+    content, motion can tear or smear where things cross or change shape, and they are to be looked at
+    (shotTimeStrip, cutFrameStrip). motion costs about 0.6 s a frame at 1920 by 1080. Needs a speed above 0 on
+    every frame of the shot, or below 0 on every frame, and a clip stored in a planar YUV, grey or planar RGB
+    format without alpha."""
+    return edited("setInBetweens", projectFolder, timeline, lambda cut: timelineEdits.setInBetweens(cut, shot, kind))
 
   @server.tool()
   def shiftShotsAfter(projectFolder: str, frame: int, frames: int, track: str | None = None,
@@ -637,13 +705,43 @@ def buildServer(environment):
       lambda cut: timelineEdits.shiftAfter(cut, frame, frames, track))
 
   @server.tool()
-  def addTake(projectFolder: str, shot: int, take: str, source: str, sourceIn: str | None = None, synced: bool = False,
-      timeline: str = "main") -> dict:
+  def setTransition(projectFolder: str, shot: int, kind: str, frames: int, place: str = "centred",
+      easing: str = "linear", softness: str | None = None, pattern: str | None = None,
+      outgoingHandle: str | None = None, incomingHandle: str | None = None, timeline: str = "main") -> dict:
+    """Makes a shot come in by a transition from the shot that ends where it starts on its track, in place of the
+    cut or of the transition it had. frames: how long it lasts. place: centred about the cut (of an odd number of
+    frames the one more lies after it), endsAtCut or startsAtCut. Frame j of its n frames, counted from 0, lies at
+    x = (j + 1) / (n + 1) of the way, so neither end is full: the frame before it is all the outgoing shot and the
+    frame after it all the incoming one. easing: linear, easeIn (x * x), easeOut or easeInOut makes the progress p
+    of x. kind: crossfade (the incoming picture at the level round(255 * p) of 255 over the outgoing one);
+    dipToBlack, dipToWhite (to the colour over the first half of the way, at level round(255 * 2p), and from it
+    over the second half); wipeRight, wipeLeft, wipeDown, wipeUp (the incoming shot is uncovered by an edge that
+    travels that way) and lumaWipe (the pixels switch in the order of the grey levels of pattern, a logged still
+    stretched to the frame, dark first). softness, for a wipe, from 0 (a hard edge) to 1: the share of the way
+    over which a pixel goes from one shot to the other. What is mixed is the frame as it stands up to this track
+    with the outgoing shot on it and the same with the incoming shot on it, so each shot keeps its blend mode,
+    opacity, transform and alpha, and the layers above lie on the result. The transition shows each shot beyond
+    its own frames, the outgoing one after the cut and the incoming one before it: outgoingHandle and
+    incomingHandle say what it shows there, source (its source going on at its own speed, which the clip must
+    hold: left out, this is taken) or hold (its edge frame held). The transition's frames must lie inside its two
+    shots. It goes where the cut goes (a roll, a slide, a ripple); an edit that would part its two shots or put
+    another between them is refused until removeTransition takes it off; removing either shot takes it off."""
+    return edited("setTransition", projectFolder, timeline, lambda cut: timelineEdits.setTransition(cut, shot, kind,
+      frames, place, easing, optionalTime(softness), pattern, outgoingHandle, incomingHandle))
+
+  @server.tool()
+  def removeTransition(projectFolder: str, shot: int, timeline: str = "main") -> dict:
+    """Takes off the transition a shot comes in by, leaving the cut."""
+    return edited("removeTransition", projectFolder, timeline, lambda cut: timelineEdits.removeTransition(cut, shot))
+
+  @server.tool()
+  def addTake(projectFolder: str, shot: int, take: str, source: str | None = None, sourceIn: str | None = None,
+      synced: bool = False, nestedTimeline: str | None = None, timeline: str = "main") -> dict:
     """Adds an alternate take to a shot without making it active. Each take has its own place in its own source
-    (sourceIn, or synced); the shot's slot on the timeline and its speed belong to the shot, so every take fills
+    (sourceIn, or synced), or in the timeline it shows in place of a source (nestedTimeline, as for placeShot); the shot's slot on the timeline and its speed belong to the shot, so every take fills
     the same frames, and a take whose source cannot fill them is refused."""
     return edited("addTake", projectFolder, timeline,
-      lambda cut: timelineEdits.addTake(cut, shot, takeFrom(take, source, sourceIn, synced)))
+      lambda cut: timelineEdits.addTake(cut, shot, takeFrom(take, source, sourceIn, synced, nestedTimeline)))
 
   @server.tool()
   def setActiveTake(projectFolder: str, shot: int, take: str, timeline: str = "main") -> dict:
@@ -752,7 +850,18 @@ def buildServer(environment):
     shots, and the median. conform: how each used source differs from the timeline's rate, size and shape, which
     the render makes up for by showing the source frame on screen at each moment and by fitting the picture inside
     the frame, and its primaries and transfer curve where they are tagged otherwise than the render states, which
-    are not converted. At most mostCutsChecked cuts (60) are checked at once: the result's lastFrame is then the
+    are not converted. retimed: shots that do not simply play at speed 1, each with its speed, the frames on which
+    it shows an earlier source time than the frame before (backwards) or the same (held), and for a shot with
+    generated in-betweens how many of its frames are source frames and how many generated. transitions: per shot
+    that comes in by one, what it is, its cutFrame and first and last frame, what each handle shows of its shot
+    beyond the shot's own frames (kind, frames, and the first and last source frame reached), and what is
+    doubtful: shorterShots (its shots that are shorter than it), framesShowingOneSourceFrameOnBothSides and
+    sourceFramesOnBothSides (where both shots are of one source: a mix of a picture with itself, or frames already
+    on screen), and flaggedInHandles (what the analysis marked among the source frames the handles reach). A cut
+    that a transition lies about names it under transitions. nested: shots that show another timeline, with the
+    lowest and highest of its frames shown, how its rate and frame differ from this timeline's, and its takes
+    that cannot fill their shots, which a render would stop at. At most
+    mostCutsChecked cuts (60) are checked at once: the result's lastFrame is then the
     frame before the next cut, cutsFollowing counts the cuts left, and nextFirstFrame is the firstFrame that goes
     on."""
     return inProject("checkTimeline", projectFolder, lambda folder: timelineChecks.checkTimeline(context(folder),
@@ -827,6 +936,50 @@ def buildServer(environment):
     opacity level there; the result gives every value of the transform on each of the frames, exact."""
     return inProject("shotMotionStrip", projectFolder, lambda folder: cutReview.shotMotionStrip(context(folder),
       timeline, shot, frames, tileWidth))
+
+  @server.tool()
+  def transitionStrip(projectFolder: str, shot: int, columns: int = 8, tileWidth: int = 320,
+      firstFrame: int | None = None, timeline: str = "main") -> dict:
+    """Writes the transition a shot comes in by, frame by frame, in rows of columns tiles: the frame of the cut
+    before it, every frame of it and the frame after it, each labelled with its layers (the transition as 3>4),
+    its frame and time, and with what the transition mixes by there: the incoming shot's level of 255 for a
+    crossfade, the colour's level and then the incoming shot's for a dip, the share of the way for a wipe. The
+    result gives each tile's exact progress and weight. A picture holds 100 tiles: a longer transition is shown
+    from firstFrame on, and nextFirstFrame continues it."""
+    return inProject("transitionStrip", projectFolder, lambda folder: cutReview.transitionStrip(context(folder), timeline,
+      shot, columns, tileWidth, firstFrame))
+
+  @server.tool()
+  def matchCutPicture(projectFolder: str, shot: int, fromShot: int | None = None, tileWidth: int = 480,
+      timeline: str = "main") -> dict:
+    """Writes the cut at a shot's first frame as a match cut is judged, four tiles in a row: the last frame of the
+    shot before it; the shot's own first frame; the two laid over each other half and half; and their difference,
+    black where they are alike. Each shot is shown as its transform places it in the frame, over black and at full
+    opacity, whatever its opacity and whatever transition lies on the cut. The shot before is the one that ends on
+    the same track where the shot starts, or fromShot when given, for a cut across tracks or shots that do not
+    touch. Returns the frame and the source frame of each side."""
+    return inProject("matchCutPicture", projectFolder, lambda folder: cutReview.matchCutPicture(context(folder), timeline,
+      shot, fromShot, tileWidth))
+
+  @server.tool()
+  def nestedStrip(projectFolder: str, shot: int, frames: int = 5, tileWidth: int = 320, timeline: str = "main") -> dict:
+    """Writes a shot that shows another timeline at frames spread evenly from its first to its last, in two rows:
+    on top the frame of the cut as the render has it, and under it the frame of the shown timeline that the shot
+    shows there, as that timeline's own render has it, labelled with that timeline's shots and its frame number
+    and time. The result gives, per tile, the cut's frame and the shown timeline's frame and shots."""
+    return inProject("nestedStrip", projectFolder, lambda folder: cutReview.nestedStrip(context(folder), timeline, shot,
+      frames, tileWidth))
+
+  @server.tool()
+  def shotTimeStrip(projectFolder: str, shot: int, frames: int = 6, tileWidth: int = 320,
+      timeline: str = "main") -> dict:
+    """Writes a shot's own source picture (before its transform and opacity, over a checkerboard) at frames spread
+    evenly from its first to its last as one row, to follow its speed: each tile is labelled with the shot and the
+    frame of the cut, with the source frame and source time shown there ("made after f12" where the picture is
+    generated between source frames 12 and 13), and with the speed on that frame. The result gives each tile's
+    exact speed, source time and source frame."""
+    return inProject("shotTimeStrip", projectFolder, lambda folder: cutReview.shotTimeStrip(context(folder), timeline,
+      shot, frames, tileWidth))
 
   @server.tool()
   def previewCut(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, width: int = 640,

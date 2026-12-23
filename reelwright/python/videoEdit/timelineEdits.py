@@ -1,17 +1,23 @@
 """The editing operations. Each takes a timeline and returns it changed; none touches a file. Frames count timeline
 frames; a positive count moves later. Where an entry's first frame moves while its picture stays put (a trim or roll
-of its head, the later half of a split), every unsynced take's sourceIn moves with it, and the entry's keyframes,
-which count from its first frame, move the other way, so each alternate keeps showing the same picture, placed and
-blended the same, on the same timeline frame. A track's keyframes count frames of the timeline and stay on them
-whatever moves."""
+of its head, the later half of a split), every unsynced take's sourceIn moves with it, by the source time the entry's
+speed covers over those frames, and the entry's keyframes, which count from its first frame, move the other way, so
+each alternate keeps showing the same picture, at the same speed, placed and blended the same, on the same timeline
+frame. A track's keyframes count frames of the timeline and stay on them whatever moves.
+
+A transition belongs to the cut between its two shots and goes where that cut goes: a roll or a slide moves it, a
+ripple carries it, and a split of the outgoing shot hands it to the later half. Removing either of its shots takes
+it off. An edit that would part its two shots, put another shot between them or leave it without room in them is
+refused by the timeline's own check."""
 from fractions import Fraction
 
-from videoEdit import keyframes
+from videoEdit import keyframes, shotTime
 from videoEdit.blendModes import normal
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import Entry, Take, Track, identityTransform, shotValues
+from videoEdit.timelineModel import (Entry, Take, Track, Transition, identityTransform, shotValues, transitionReach,
+  wipeKinds)
 
 rippleScopes = ("track", "all")
 
@@ -27,9 +33,10 @@ def moveHead(timeline, entry, frames):
     raise ProjectError(f"shot {entry.shot} is {entry.length} frames long; its start cannot move {frames} frames later")
   entry.start += frames
   entry.length -= frames
+  covered = shotTime.offsets(entry.speed, frames, frames + 1, timeline.frameRate)[0]
   for take in entry.takes:
     if not take.synced:
-      take.sourceIn += frames * entry.speed / timeline.frameRate
+      take.sourceIn += covered
   for name in shotValues:
     entry.setValue(name, keyframes.shifted(entry.value(name), -frames))
 
@@ -66,9 +73,12 @@ def splitEntry(timeline, track, entry, frame):
     raise ProjectError(f"shot {entry.shot} runs from frame {entry.start} to {entry.end - 1}; it can be split at a "
       f"frame after its first, got {frame}")
   later = entry.model_copy(deep=True)
-  later.shot = newShot(timeline)
+  later.shot, later.transition = newShot(timeline), None
   moveHead(timeline, later, frame - entry.start)
   entry.length = frame - entry.start
+  for following in track.entries:
+    if following.transition is not None and following.transition.fromShot == entry.shot:
+      following.transition.fromShot = later.shot
   track.entries.append(later)
   sortTrack(track)
   return later
@@ -124,15 +134,51 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
   if mode == "overwrite":
     clearRange(timeline, track, start, start + length)
   elif mode == "insert":
-    for affected in rippled(timeline, track, ripple):
-      for entry in list(affected.entries):
-        if entry.start < start < entry.end:
-          splitEntry(timeline, affected, entry, start)
-    shiftFrom(rippled(timeline, track, ripple), start, length)
+    makeRoom(timeline, track, start, length, ripple)
   elif mode != "place":
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
-  track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, takes=[take], active=take.name,
-    opacity=Fraction(1), blend=None, transform=identityTransform()))
+  track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, inBetweens="none", takes=[take],
+    active=take.name, opacity=Fraction(1), blend=None, transform=identityTransform(), transition=None))
+  sortTrack(track)
+  return timeline
+
+
+def makeRoom(timeline, track, start, length, ripple):
+  """Moves everything from a frame on later by a length, on the track or on all, an entry across that frame being
+  split there."""
+  for affected in rippled(timeline, track, ripple):
+    for entry in list(affected.entries):
+      if entry.start < start < entry.end:
+        splitEntry(timeline, affected, entry, start)
+  shiftFrom(rippled(timeline, track, ripple), start, length)
+
+
+def freezeFrame(timeline, shot, frame, frames, ripple):
+  """Holds the picture a shot shows on a frame of the timeline for a number of frames before the shot goes on from
+  it: the shot is split at that frame, everything from there on moves later, and a new shot of speed 0 fills the
+  frames between, showing what that frame showed, placed and faded as on that frame. The new shot takes the
+  timeline's next number, before the later half of the split."""
+  requireScope(ripple)
+  track, entry = timeline.located(shot)
+  if not entry.start <= frame < entry.end or frames < 1:
+    raise ProjectError(f"shot {shot} runs from frame {entry.start} to {entry.end - 1}; a freeze holds one of those "
+      f"frames for 1 frame or more, got frame {frame} for {frames}")
+  if any(take.synced for take in entry.takes):
+    raise ProjectError(f"shot {shot} has a synced take, which follows the song at speed 1 and cannot be held")
+  if entry.inBetweens != "none":
+    raise ProjectError(f"shot {shot} shows generated pictures between its source frames (inBetweens "
+      f"{entry.inBetweens}), and a held frame is a source frame; set its inBetweens to none first")
+  place = frame - entry.start
+  held = entry.model_copy(deep=True)
+  held.shot, held.transition = newShot(timeline), None
+  covered = shotTime.offsets(entry.speed, place, place + 1, timeline.frameRate)[0]
+  for take in held.takes:
+    take.sourceIn += covered
+  for name in shotValues:
+    held.setValue(name, keyframes.valueAt(entry.value(name), place))
+  held.speed, held.start, held.length = Fraction(0), frame, frames
+  makeRoom(timeline, track, frame, frames, ripple)
+  track.entries.append(held)
   sortTrack(track)
   return timeline
 
@@ -141,6 +187,9 @@ def removeShot(timeline, shot, closeGap, ripple):
   requireScope(ripple)
   track, entry = timeline.located(shot)
   track.entries.remove(entry)
+  for following in track.entries:
+    if following.transition is not None and following.transition.fromShot == shot:
+      following.transition = None
   if closeGap:
     shiftFrom(rippled(timeline, track, ripple), entry.end, -entry.length)
   return timeline
@@ -233,15 +282,18 @@ def shiftAfter(timeline, frame, frames, trackName):
 
 
 def fittedSpeed(timeline, length, sourceIn, sourceOut):
-  """The speed at which a slot of length frames shows a source from sourceIn up to, not including, sourceOut."""
-  if sourceOut <= sourceIn:
-    raise ProjectError(f"sourceOut is after sourceIn, got {formatTime(sourceIn)} to {formatTime(sourceOut)}")
+  """The speed at which a slot of length frames shows a source from sourceIn up to, not including, sourceOut; below
+  0, and so backwards, for a sourceOut before sourceIn."""
+  if sourceOut == sourceIn:
+    raise ProjectError(f"sourceOut is another time than sourceIn, got {formatTime(sourceIn)} for both; a shot that "
+      "holds one picture has the speed 0")
   return (sourceOut - sourceIn) * timeline.frameRate / length
 
 
 def setShotSpeed(timeline, shot, speed, sourceOut):
-  """Plays a shot's source faster or slower in the same slot, at a speed or at the speed that fits the active take
-  from its sourceIn up to sourceOut; what each take shows on the shot's first frame stays."""
+  """Plays a shot's source faster or slower in the same slot, at one speed on every frame (0 holds the first
+  frame's picture, below 0 plays backwards from it) or at the speed that fits the active take from its sourceIn up
+  to sourceOut; what each take shows on the shot's first frame stays. Whatever keyframes the speed had go."""
   _, entry = timeline.located(shot)
   if (speed is None) == (sourceOut is None):
     raise ProjectError("give exactly one of speed and sourceOut")
@@ -251,6 +303,54 @@ def setShotSpeed(timeline, shot, speed, sourceOut):
         "fit from")
     speed = fittedSpeed(timeline, entry.length, entry.activeTake.sourceIn, sourceOut)
   entry.speed = speed
+  return timeline
+
+
+def reverseShot(timeline, shot):
+  """Plays a shot's frames in the opposite order: its speed changes sign, and every take starts where it ended."""
+  _, entry = timeline.located(shot)
+  if keyframes.isKeyed(entry.speed):
+    raise ProjectError(f"shot {shot}'s speed is keyframed; a speed that changes is turned round by its keyframes, "
+      "each speed with the other sign")
+  if any(take.synced for take in entry.takes):
+    raise ProjectError(f"shot {shot} has a synced take, which follows the song at speed 1 and cannot play backwards")
+  last = shotTime.offsets(entry.speed, entry.length - 1, entry.length, timeline.frameRate)[0]
+  for take in entry.takes:
+    take.sourceIn += last
+  entry.speed = -entry.speed
+  return timeline
+
+
+def setInBetweens(timeline, shot, kind):
+  """Sets what a shot shows where a frame's source time falls between two source frames: none (the source frame
+  on screen then), blend or motion (a picture generated from the two frames around it)."""
+  _, entry = timeline.located(shot)
+  entry.inBetweens = kind
+  return timeline
+
+
+def setTransition(timeline, shot, kind, frames, place, easing, softness, pattern, outgoingHandle, incomingHandle):
+  """Makes a shot come in by a transition from the shot that ends where it starts on its track, in place of any
+  it had. A handle left out is the source going on, where the transition shows that shot beyond its own frames,
+  and a wipe's softness left out is 0."""
+  track, entry = timeline.located(shot)
+  before = neighbour(track, entry, -1)
+  if before is None:
+    raise ProjectError(f"no shot of track {track.name} ends where shot {shot} starts, at frame {entry.start}; a "
+      "transition lies between two shots that touch")
+  framesBefore, framesAfter = transitionReach(place, frames)
+  entry.transition = Transition(fromShot=before.shot, kind=kind, frames=frames, place=place, easing=easing,
+    softness=Fraction(0) if softness is None and kind in wipeKinds else softness, pattern=pattern,
+    outgoingHandle=outgoingHandle or ("source" if framesAfter else None),
+    incomingHandle=incomingHandle or ("source" if framesBefore else None))
+  return timeline
+
+
+def removeTransition(timeline, shot):
+  _, entry = timeline.located(shot)
+  if entry.transition is None:
+    raise ProjectError(f"shot {shot} comes in by a cut; it has no transition to take off")
+  entry.transition = None
   return timeline
 
 
@@ -363,12 +463,18 @@ def describedTrack(track):
   return {"name": track.name, "opacity": keyframes.described(track.opacity), "blend": track.blend}
 
 
+def nested(take):
+  """What a description of a take says more when it shows a timeline."""
+  return {} if take.timeline is None else {"timeline": take.timeline}
+
+
 def described(track, entry):
   take = entry.activeTake
-  return {"track": track.name, "start": entry.start, "length": entry.length, "speed": formatTime(entry.speed),
-    "active": entry.active, "source": take.source, "takes": [{"name": other.name, "source": other.source,
-    "synced": other.synced, "sourceIn": None if other.sourceIn is None else formatTime(other.sourceIn),
+  return {"track": track.name, "start": entry.start, "length": entry.length, "inBetweens": entry.inBetweens,
+    "active": entry.active, "source": take.source, **nested(take), "takes": [{"name": other.name, "source": other.source,
+    **nested(other), "synced": other.synced, "sourceIn": None if other.sourceIn is None else formatTime(other.sourceIn),
     "rejected": other.rejected, "note": other.note} for other in entry.takes], "blend": entry.blend,
+    "transition": None if entry.transition is None else entry.transition.model_dump(mode="json"),
     **{name: keyframes.described(entry.value(name)) for name in shotValues}}
 
 
@@ -377,6 +483,8 @@ def touchedShots(before, after):
   against the timeline, every shot with a synced take."""
   difference = changesBetween(before, after)
   touched = {found["shot"] for found in difference["added"] + difference["changed"]}
+  # A transition shows frames of the shot it comes from beyond that shot's own, so the shot is touched with it.
+  touched |= {entry.transition.fromShot for entry in after.entries if entry.shot in touched and entry.transition is not None}
   if before.songStart != after.songStart:
     touched |= {entry.shot for entry in after.entries if any(take.synced for take in entry.takes)}
   return sorted(touched)
@@ -401,5 +509,5 @@ def changesBetween(before, after):
     **settings}
 
 
-def newTake(name, source, sourceIn, synced):
-  return Take(name=name, source=source, synced=synced, sourceIn=sourceIn, rejected=False, note="")
+def newTake(name, source, sourceIn, synced, timeline=None):
+  return Take(name=name, source=source, timeline=timeline, synced=synced, sourceIn=sourceIn, rejected=False, note="")

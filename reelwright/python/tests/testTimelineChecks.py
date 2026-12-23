@@ -18,7 +18,8 @@ sources = {"plain": "plain.mp4", "ntsc": "ntsc.mp4", "late": "late.mkv", "jitter
 settings = AnalysisSettings(blackLevel=32, blackShare=Fraction(98), frozenDifference=Fraction("0.1"),
   minimumFrozenFrames=3, spikeRatio=Fraction(4), spikeFloor=Fraction(2), shotChangeScore=Fraction(10))
 nothingFound = {"frames": 0, "seconds": "0", "hasSong": True, "hasBeatMap": True, "firstFrame": None, "lastFrame": None,
-  "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "keyframesOutsideTheirShot": [],
+  "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "keyframesOutsideTheirShot": [], "retimed": [],
+  "transitions": [], "nested": [],
   "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [],
   "outsideUsableRanges": [], "cuts": [], "reuse": [], "shotLengths": None, "conform": [], "mostCutsChecked": 60,
   "cutsFollowing": 0, "nextFirstFrame": None}
@@ -44,7 +45,7 @@ def tearDownModule():
 
 
 def take(source, sourceIn="0", name="a", synced=False):
-  return {"name": name, "source": source, "synced": synced, "sourceIn": None if synced else sourceIn,
+  return {"name": name, "source": source, "timeline": None, "synced": synced, "sourceIn": None if synced else sourceIn,
     "rejected": False, "note": ""}
 
 
@@ -242,11 +243,29 @@ class FlaggedFrameTests(CheckTestCase):
   def testAtASpeedThatStepsOverFramesOnlyWhatIsSeenIsFlagged(self):
     # Nine source frames a frame from frame 19: 19, 28, 37, 46, 55, 64, 73, 82, 91, 100. The black run and the odd
     # frame 60 are stepped over; the changes at 20, 28 and 80 and the lasting change at 100 are seen on the first
-    # frame after them, and the frozen run on the one frame from it.
+    # frame after them, and the frozen run on the one frame that shows a frame of it, frame 46.
     found = self.check([shot(1, 100, 10, "faulty", "19/30", "9")])
     self.assertEqual(found["flaggedFrames"], [self.flag(1, "shotChange", [20, 20], [101, 101]),
-      self.flag(1, "shotChange", [28, 28], [101, 101]), self.flag(1, "frozen", [40, 47], [103, 103]),
+      self.flag(1, "shotChange", [28, 28], [101, 101]), self.flag(1, "frozen", [46, 46], [103, 103]),
       self.flag(1, "shotChange", [80, 80], [107, 107]), self.flag(1, "spike", [100, 100], [109, 109])])
+
+  def testBackwardsARunIsFlaggedOnTheFramesThatShowItAndAChangeWhereThePictureChangesBack(self):
+    # From frame 50 backwards at twice the speed: 50, 48, ... 22, 20. The frozen run 40 to 47 shows on four frames,
+    # the black run 20 to 27 on the last four, and the change at 28 is crossed between the frames showing 28 and 26.
+    found = self.check([shot(1, 0, 16, "faulty", "5/3", "-2")])
+    self.assertEqual(found["flaggedFrames"], [self.flag(1, "frozen", [40, 46], [2, 5]),
+      self.flag(1, "shotChange", [28, 28], [12, 12]), self.flag(1, "black", [20, 26], [12, 15]),
+      self.flag(1, "frozen", [20, 26], [12, 15])])
+
+  def testARunAShotPassesTwiceIsFlaggedBothTimes(self):
+    # The speed goes from 2 to -2 over ten frames from frame 56: 56, 58, 59, 60, 61, 62, 62, 61, 60, 59, 58, 56.
+    # The odd frame 60 shows on the way up and again on the way back.
+    ramp = [{"frame": frame, "value": value, "interpolation": "linear", "bezier": None} for frame, value in ((0, "2"), (10, "-2"))]
+    found = self.check([{**shot(1, 0, 12, "faulty", "28/15"), "speed": ramp}])
+    self.assertEqual((found["flaggedFrames"], found["retimed"]), ([self.flag(1, "spike", [60, 60], [3, 3]),
+      self.flag(1, "spike", [60, 60], [8, 8])], [{"shot": 1, "speed": [{"frame": 0, "value": "2", "interpolation": "linear"},
+      {"frame": 10, "value": "-2", "interpolation": "linear"}], "inBetweens": "none", "backwards": [[7, 11]],
+      "held": [[6, 6]]}]))
 
   def testSlowedDownAFlaggedFrameIsFlaggedOnEveryFrameThatShowsIt(self):
     # A quarter speed from frame 59: frames 59, 60 and 61 show for four frames each.

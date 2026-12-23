@@ -83,19 +83,17 @@ def bezierShare(curve, share):
   return along(low, y1, y2)
 
 
+easings = {"linear": lambda share: share, "easeIn": lambda share: share * share,
+  "easeOut": lambda share: 1 - (1 - share) * (1 - share), "easeInOut": lambda share: share * share * (3 - 2 * share)}
+
+
 def eased(keyframe, share):
   """e(x) of a keyframe's interpolation."""
   if keyframe.interpolation == "hold":
     return Fraction(0)
-  if keyframe.interpolation == "linear":
-    return share
-  if keyframe.interpolation == "easeIn":
-    return share * share
-  if keyframe.interpolation == "easeOut":
-    return 1 - (1 - share) * (1 - share)
-  if keyframe.interpolation == "easeInOut":
-    return share * share * (3 - 2 * share)
-  return bezierShare(keyframe.bezier, share)
+  if keyframe.interpolation == "bezier":
+    return bezierShare(keyframe.bezier, share)
+  return easings[keyframe.interpolation](share)
 
 
 def valueAt(value, frame):

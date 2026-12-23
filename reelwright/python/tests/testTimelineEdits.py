@@ -4,13 +4,14 @@ from fractions import Fraction
 from pydantic import ValidationError
 
 from plainLayers import describedPlain, describedTrack, plainShot, plainTrack
+from videoEdit import shotTime
 from videoEdit import timelineEdits as edits
 from videoEdit.projectFiles import ProjectError, problemsOf
 from videoEdit.timelineModel import Timeline, timelinePath
 
 
 def take(source, sourceIn="0", name="a", synced=False):
-  return {"name": name, "source": source, "synced": synced, "sourceIn": None if synced else sourceIn,
+  return {"name": name, "source": source, "timeline": None, "synced": synced, "sourceIn": None if synced else sourceIn,
     "rejected": False, "note": ""}
 
 
@@ -265,10 +266,11 @@ class SpeedTests(unittest.TestCase):
     self.assertEqual(edits.fittedSpeed(timeline(("V1", []), frameRate="30000/1001"), 30, Fraction(0), Fraction(1001, 2000)),
       Fraction(1, 2))
 
-  def testASourceRangeThatDoesNotRunForwardIsRefused(self):
-    for sourceOut in ("3", "2"):
-      self.assertEqual(refusal(lambda: edits.fittedSpeed(three(), 24, Fraction(3), Fraction(sourceOut))),
-        f"sourceOut is after sourceIn, got 3 to {sourceOut}")
+  def testASourceRangeThatRunsBackwardsIsFittedAtASpeedBelowZeroAndOneOfNoLengthIsRefused(self):
+    # From second 3 back to, not including, second 2 in 24 frames at 24 a second: frame k shows 3 - k / 24.
+    self.assertEqual(edits.fittedSpeed(three(), 24, Fraction(3), Fraction(2)), Fraction(-1))
+    self.assertEqual(refusal(lambda: edits.fittedSpeed(three(), 24, Fraction(3), Fraction(3))),
+      "sourceOut is another time than sourceIn, got 3 for both; a shot that holds one picture has the speed 0")
 
   def testSettingASpeedKeepsTheSlotAndEachTakesFirstPicture(self):
     cut = edits.addTake(three(), 2, edits.newTake("b", "b2", Fraction(7, 4), False))
@@ -280,13 +282,17 @@ class SpeedTests(unittest.TestCase):
     _, found = checked(edits.setShotSpeed(three(), 2, None, Fraction(7))).located(2)
     self.assertEqual(found.speed, Fraction(2))
 
-  def testASpeedIsGivenOnceAndIsAboveZero(self):
+  def testASpeedIsGivenOnceAndMayHoldOrRunBackwards(self):
     self.assertEqual(refusal(lambda: edits.setShotSpeed(three(), 2, None, None)), "give exactly one of speed and sourceOut")
     self.assertEqual(refusal(lambda: edits.setShotSpeed(three(), 2, Fraction(2), Fraction(7))),
       "give exactly one of speed and sourceOut")
     for speed in ("0", "-1"):
-      self.assertEqual(refusal(lambda: edits.setShotSpeed(three(), 2, Fraction(speed), None)),
-        f"tracks.0.entries.1: Value error, shot 2 has speed {speed}; a speed is above 0")
+      self.assertEqual(checked(edits.setShotSpeed(three(), 2, Fraction(speed), None)).located(2)[1].speed, Fraction(speed))
+
+  def testSettingASpeedTakesItsKeyframesAway(self):
+    ramped = edits.setKeyframe(three(), 2, None, "speed", 4, Fraction(3), "linear", None)
+    self.assertEqual([(key.frame, key.value) for key in ramped.located(2)[1].speed], [(4, 3)])
+    self.assertEqual(checked(edits.setShotSpeed(ramped, 2, Fraction(1, 2), None)).located(2)[1].speed, Fraction(1, 2))
 
   def testAShotWithASyncedTakeKeepsSpeedOne(self):
     synced = edits.addTake(three(), 2, edits.newTake("c", "b3", None, True))
@@ -295,6 +301,254 @@ class SpeedTests(unittest.TestCase):
     active = edits.setActiveTake(edits.addTake(three(), 2, edits.newTake("c", "b3", None, True)), 2, "c")
     self.assertEqual(refusal(lambda: edits.setShotSpeed(active, 2, None, Fraction(7))),
       "the active take of shot 2 is synced, which plays at speed 1; it has no sourceIn to fit from")
+
+
+def ramp(*keys):
+  return [{"frame": frame, "value": value, "interpolation": interpolation, "bezier": None}
+    for frame, value, interpolation in keys]
+
+
+def times(cut, shot, first=0, end=None):
+  """The source time the active take of a shot shows on each of its frames first to end - 1."""
+  _, found = cut.located(shot)
+  return [found.activeTake.sourceIn + offset for offset in shotTime.offsets(found.speed, first,
+    found.length if end is None else end, cut.frameRate)]
+
+
+class TimeTests(unittest.TestCase):
+  def ramped(self):
+    """Shot 1 over frames 10 to 21, from second 2: its speed goes from 1 on its frame 2 to 3 on its frame 6, holds
+    there for two frames, and is -2 from its frame 8 on."""
+    return timeline(("V1", [{**entry(1, 10, 12, "a", "2"), "speed": ramp((2, "1", "linear"), (6, "3", "hold"),
+      (8, "-2", "linear"))}, entry(2, 22, 6, "b", "1")]))
+
+  def testAFramesSourceTimeIsTheInPlusTheSumOfTheSpeedsOfTheFramesBeforeItOverTheFrameRate(self):
+    # The speeds on frames 0 to 11 are 1, 1, 1, 1.5, 2, 2.5, 3, 3, -2, -2, -2, -2.
+    speeds = [1, 1, 1, Fraction(3, 2), 2, Fraction(5, 2), 3, 3, -2, -2, -2, -2]
+    self.assertEqual(times(self.ramped(), 1), [2 + Fraction(sum(speeds[:frame]), 24) for frame in range(12)])
+    self.assertEqual(times(self.ramped(), 1)[7:], [Fraction(60, 24), Fraction(63, 24), Fraction(61, 24), Fraction(59, 24),
+      Fraction(57, 24)])
+    # Before the shot's first frame the same step holds: each frame lies its own speed before the next.
+    self.assertEqual(times(self.ramped(), 1, -3, 1), [2 - Fraction(3, 24), 2 - Fraction(2, 24), 2 - Fraction(1, 24), 2])
+    self.assertEqual(shotTime.offsets(Fraction(-3, 2), -2, 3, Fraction(30)), [Fraction(1, 10), Fraction(1, 20), 0,
+      Fraction(-1, 20), Fraction(-1, 10)])
+
+  def testWhereTimesTurnRoundIsFoundAndStandingStillTurnsNothing(self):
+    self.assertEqual(shotTime.turns([0, 1, 2, 2, 1, 0, 0, 1, 1, 0]), [4, 7, 9])
+    self.assertEqual(shotTime.turns([5, 5, 5, 4, 4, 3]), [])
+    self.assertEqual([shotTime.direction(run) for run in ([0, 1, 1, 2], [3, 3, 2], [4, 4], [7])], [1, -1, 1, 1])
+    self.assertEqual(shotTime.turns(times(self.ramped(), 1)), [9])
+
+  def testATrimARollAndASplitOfARampedShotKeepEveryFramesSourceTime(self):
+    before = times(self.ramped(), 1)
+    trimmed = checked(edits.trimShot(self.ramped(), 1, "start", 5, "trim", "track"))
+    self.assertEqual((laid(trimmed)[0][:3], times(trimmed, 1)), ((1, 15, 7), before[5:]))
+    self.assertEqual([key.frame for key in trimmed.located(1)[1].speed], [-3, 1, 3])
+    earlier = checked(edits.trimShot(trimmed, 1, "start", -4, "trim", "track"))
+    self.assertEqual(times(earlier, 1), before[1:])
+    rolled = checked(edits.trimShot(self.ramped(), 2, "start", -3, "roll", "track"))
+    self.assertEqual((times(rolled, 1), times(rolled, 2)[3]), (before[:9], Fraction(1)))
+    split = checked(edits.splitShot(self.ramped(), 1, 17))
+    self.assertEqual((times(split, 1), times(split, 10)), (before[:7], before[7:]))
+
+  def testAReversedShotShowsTheSameTimesInTheOppositeOrder(self):
+    cut = timeline(("V1", [{**entry(1, 0, 24, "a", "1", speed="3/2"), "takes": [take("a", "1"), take("b", "4", "b")]}]))
+    forwards = times(cut, 1)
+    turned = checked(edits.reverseShot(cut, 1))
+    _, found = turned.located(1)
+    self.assertEqual((found.speed, [each.sourceIn for each in found.takes], times(turned, 1)),
+      (Fraction(-3, 2), [1 + Fraction(23 * 3, 48), 4 + Fraction(23 * 3, 48)], forwards[::-1]))
+    self.assertEqual(times(checked(edits.reverseShot(turned, 1)), 1), forwards)
+
+  def testAShotWithAKeyframedSpeedOrASyncedTakeIsNotTurnedRound(self):
+    self.assertEqual(refusal(lambda: edits.reverseShot(self.ramped(), 1)), "shot 1's speed is keyframed; a speed that "
+      "changes is turned round by its keyframes, each speed with the other sign")
+    synced = edits.addTake(three(), 2, edits.newTake("c", "b3", None, True))
+    self.assertEqual(refusal(lambda: edits.reverseShot(synced, 2)),
+      "shot 2 has a synced take, which follows the song at speed 1 and cannot play backwards")
+
+  def testAFreezeHoldsWhatAFrameShowedAndTheShotGoesOnFromIt(self):
+    # Shot 1 runs from frame 10; its frame 17 (its own frame 7) is held for 5 frames, and what followed moves later.
+    cut = self.ramped()
+    cut = edits.setKeyframe(edits.setKeyframe(cut, 1, None, "opacity", 5, Fraction(1), "linear", None), 1, None, "opacity",
+      9, Fraction(0), "linear", None)
+    before = times(cut, 1)
+    frozen = checked(edits.freezeFrame(cut, 1, 17, 5, "track"))
+    self.assertEqual([(found.shot, found.start, found.length) for found in frozen.track("V1").entries],
+      [(1, 10, 7), (10, 17, 5), (11, 22, 5), (2, 27, 6)])
+    held = frozen.located(10)[1]
+    self.assertEqual((held.speed, held.activeTake.sourceIn, held.opacity, times(frozen, 10)),
+      (0, before[7], Fraction(1, 2), [before[7]] * 5))
+    self.assertEqual((times(frozen, 1), times(frozen, 11)), (before[:7], before[7:]))
+
+  def testAFreezeOfAShotsFirstFrameSplitsNothingAndOneOnAllTracksMovesThemAll(self):
+    frozen = checked(edits.freezeFrame(three(), 2, 24, 6, "track"))
+    self.assertEqual((laid(frozen), laid(frozen, "V2")), ([(1, 0, 24, Fraction(1)), (10, 24, 6, Fraction(5)),
+      (2, 30, 24, Fraction(5)), (3, 54, 24, Fraction(9))], [(4, 36, 24, Fraction(2))]))
+    # On all tracks the shot of V2 that lies across the frame is split there too, after the frozen shot's own split.
+    frozen = checked(edits.freezeFrame(three(), 2, 40, 6, "all"))
+    self.assertEqual((laid(frozen), laid(frozen, "V2")), ([(1, 0, 24, Fraction(1)), (2, 24, 16, Fraction(5)),
+      (10, 40, 6, Fraction(17, 3)), (11, 46, 8, Fraction(17, 3)), (3, 54, 24, Fraction(9))],
+      [(4, 36, 4, Fraction(2)), (12, 46, 20, Fraction(13, 6))]))
+    self.assertEqual(frozen.located(10)[1].speed, 0)
+
+  def testAFreezeNeedsAFrameOfTheShotAndAShotThatCanBeHeld(self):
+    for frame, frames in ((23, 4), (48, 4), (30, 0)):
+      self.assertEqual(refusal(lambda: edits.freezeFrame(three(), 2, frame, frames, "track")), "shot 2 runs from frame "
+        f"24 to 47; a freeze holds one of those frames for 1 frame or more, got frame {frame} for {frames}")
+    synced = edits.addTake(three(), 2, edits.newTake("c", "b3", None, True))
+    self.assertEqual(refusal(lambda: edits.freezeFrame(synced, 2, 30, 4, "track")),
+      "shot 2 has a synced take, which follows the song at speed 1 and cannot be held")
+    generated = edits.setInBetweens(three(), 2, "motion")
+    self.assertEqual(refusal(lambda: edits.freezeFrame(generated, 2, 30, 4, "track")), "shot 2 shows generated pictures "
+      "between its source frames (inBetweens motion), and a held frame is a source frame; set its inBetweens to none first")
+
+  def testInBetweensIsOneOfItsKinds(self):
+    self.assertEqual([checked(edits.setInBetweens(three(), 2, kind)).located(2)[1].inBetweens
+      for kind in ("blend", "motion", "none")], ["blend", "motion", "none"])
+    self.assertEqual(refusal(lambda: edits.setInBetweens(three(), 2, "smooth")), "tracks.0.entries.1: Value error, shot "
+      "2's inBetweens is one of ['none', 'blend', 'motion'], got 'smooth'")
+
+  def testASyncedTakeGoesWithNoSpeedButOneOnEveryFrame(self):
+    synced = lambda: edits.setKeyframe(edits.addTake(three(), 2, edits.newTake("c", "b3", None, True)), 2, None, "speed",
+      0, Fraction(1), "linear", None)
+    self.assertEqual([key.value for key in checked(synced()).located(2)[1].speed], [1])
+    self.assertEqual(refusal(lambda: edits.setKeyframe(synced(), 2, None, "speed", 9, Fraction(2), "linear", None)),
+      "tracks.0.entries.1: Value error, shot 2 has a synced take, which plays at speed 1, and speed 1 to 2")
+
+
+def joined(cut=None, shot=2, kind="crossfade", frames=6, place="centred", **more):
+  """three() with shot 2 coming in from shot 1 by a transition."""
+  return edits.setTransition(three() if cut is None else cut, shot, kind, frames, place, more.get("easing", "linear"),
+    more.get("softness"), more.get("pattern"), more.get("outgoingHandle"), more.get("incomingHandle"))
+
+
+def across(cut, shot=2):
+  """A shot's transition as (the shot it comes from, frames before the cut, frames after it, the handles)."""
+  found = cut.located(shot)[1].transition
+  return None if found is None else (found.fromShot, found.before, found.after, found.outgoingHandle, found.incomingHandle)
+
+
+parted = lambda shot, fromShot, frame: (f"value: Value error, shot {shot} comes in by a transition from shot {fromShot}, "
+  f"which does not end on its track where shot {shot} starts, at frame {frame}; a transition lies between two shots "
+  "that touch, and an edit that parts them or puts another shot between them is refused: take the transition off first "
+  "(removeTransition)")
+
+
+class TransitionTests(unittest.TestCase):
+  def testATransitionLiesAboutTheCutByItsPlaceAndTakesItsSourceHandlesWhereItNeedsThem(self):
+    self.assertEqual([across(checked(joined(frames=frames, place=place))) for frames, place in ((6, "centred"), (5, "centred"),
+      (4, "endsAtCut"), (4, "startsAtCut"))], [(1, 3, 3, "source", "source"), (1, 2, 3, "source", "source"),
+      (1, 4, 0, None, "source"), (1, 0, 4, "source", None)])
+    held = checked(joined(outgoingHandle="hold", kind="wipeUp", softness=Fraction(1, 4), easing="easeOut"))
+    self.assertEqual((across(held), held.located(2)[1].transition.model_dump(mode="json")), ((1, 3, 3, "hold", "source"),
+      {"fromShot": 1, "kind": "wipeUp", "frames": 6, "place": "centred", "easing": "easeOut", "softness": "0.25",
+      "pattern": None, "outgoingHandle": "hold", "incomingHandle": "source"}))
+    self.assertEqual(checked(joined(kind="wipeDown")).located(2)[1].transition.softness, 0)
+    self.assertEqual([held.reach(held.located(shot)[1]) for shot in (1, 2, 3)],
+      [(0, 3, False, True), (3, 0, False, False), (0, 0, False, False)])
+
+  def testATransitionNeedsTwoShotsThatTouchAndPartsThatAgree(self):
+    self.assertEqual(refusal(lambda: joined(shot=4)), "no shot of track V2 ends where shot 4 starts, at frame 36; a "
+      "transition lies between two shots that touch")
+    self.assertEqual(refusal(lambda: joined(shot=1)), "no shot of track V1 ends where shot 1 starts, at frame 0; a "
+      "transition lies between two shots that touch")
+    kinds = ("['crossfade', 'dipToBlack', 'dipToWhite', 'wipeRight', 'wipeLeft', 'wipeDown', 'wipeUp', 'lumaWipe'], its "
+      "place one of ['centred', 'endsAtCut', 'startsAtCut'] and its easing one of ['linear', 'easeIn', 'easeOut', 'easeInOut']")
+    for more, problem in (({"kind": "dissolve"}, f"a transition's kind is one of {kinds}, got 'dissolve', 'centred' and 'linear'"),
+        ({"easing": "hold"}, f"a transition's kind is one of {kinds}, got 'crossfade', 'centred' and 'hold'"),
+        ({"frames": 0}, "a transition lasts at least one frame, got 0"),
+        ({"softness": Fraction(1, 2)}, "a wipe has a softness from 0 to 1 and no other transition has one; this crossfade "
+          "has 0.5"),
+        ({"kind": "wipeLeft", "softness": Fraction(3, 2)}, "a wipe has a softness from 0 to 1 and no other transition has "
+          "one; this wipeLeft has 1.5"),
+        ({"kind": "lumaWipe"}, "a lumaWipe names the logged still that is its pattern, as the library names it, and no "
+          "other transition names one; this lumaWipe has None"),
+        ({"pattern": "clouds"}, "a lumaWipe names the logged still that is its pattern, as the library names it, and no "
+          "other transition names one; this crossfade has 'clouds'"),
+        ({"place": "endsAtCut", "outgoingHandle": "hold"}, "a transition's outgoingHandle is one of ['source', 'hold'] "
+          "where the transition shows the outgoing shot beyond its own frames and null where it does not; this one shows "
+          "0 such frames and has 'hold'"),
+        ({"incomingHandle": "freeze"}, "a transition's incomingHandle is one of ['source', 'hold'] where the transition "
+          "shows the incoming shot beyond its own frames and null where it does not; this one shows 3 such frames and "
+          "has 'freeze'")):
+      self.assertEqual(refusal(lambda: joined(**more)).split("Value error, ")[-1], problem)
+    self.assertEqual(refusal(lambda: joined(place="middle")),
+      "a transition's place is one of ['centred', 'endsAtCut', 'startsAtCut'], got 'middle'")
+
+  def testATransitionsFramesLieInsideItsShotsAndTwoTransitionsShareNone(self):
+    self.assertEqual(refusal(lambda: joined(frames=50)), "value: Value error, shot 1 is 24 frames long, and the transition "
+      "out of it to shot 2 lies on 25 of them; a transition's frames lie inside its two shots, and two transitions share "
+      "none")
+    self.assertEqual(refusal(lambda: joined(frames=25, place="startsAtCut")), "value: Value error, shot 2 is 24 frames "
+      "long, and the transition into it from shot 1 lies on 25 of them; a transition's frames lie inside its two shots, "
+      "and two transitions share none")
+    self.assertEqual(refusal(lambda: joined(joined(frames=20), shot=3, frames=30)), "value: Value error, shot 2 is 24 "
+      "frames long, and the transition into it from shot 1 lies on 10 of them and the transition out of it to shot 3 lies "
+      "on 15 of them; a transition's frames lie inside its two shots, and two transitions share none")
+    self.assertEqual(across(checked(joined(joined(frames=20), shot=3, frames=28)), 3), (2, 14, 14, "source", "source"))
+
+  def testARollASlideAndARippleCarryATransitionWithItsCut(self):
+    both = lambda: joined(joined(), shot=3, kind="dipToBlack", frames=4)
+    rolled = checked(edits.trimShot(both(), 2, "start", 4, "roll", "track"))
+    self.assertEqual((laid(rolled)[:2], across(rolled), across(rolled, 3)), ([(1, 0, 28, Fraction(1)),
+      (2, 28, 20, Fraction(31, 6))], (1, 3, 3, "source", "source"), (2, 2, 2, "source", "source")))
+    slid = checked(edits.slideShot(both(), 2, -5))
+    self.assertEqual(([found[:3] for found in laid(slid)], across(slid), across(slid, 3)),
+      ([(1, 0, 19), (2, 19, 24), (3, 43, 29)], (1, 3, 3, "source", "source"), (2, 2, 2, "source", "source")))
+    rippled = checked(edits.trimShot(both(), 1, "end", -6, "ripple", "track"))
+    self.assertEqual(([found[:3] for found in laid(rippled)], across(rippled)), ([(1, 0, 18), (2, 18, 24), (3, 42, 24)],
+      (1, 3, 3, "source", "source")))
+    head = checked(edits.trimShot(both(), 2, "start", 6, "ripple", "track"))
+    self.assertEqual(([found[:3] for found in laid(head)], across(head)), ([(1, 0, 24), (2, 24, 18), (3, 42, 24)],
+      (1, 3, 3, "source", "source")))
+    self.assertEqual(across(checked(edits.slipShot(both(), 2, None, Fraction(1, 2)))), (1, 3, 3, "source", "source"))
+
+  def testAnEditThatPartsATransitionsShotsIsRefused(self):
+    for what, frame, change in (("a trim of the incoming shot's start", 27, lambda: edits.trimShot(joined(), 2, "start", 3,
+          "trim", "track")),
+        ("a move of the incoming shot", 100, lambda: edits.moveShot(joined(), 2, 100, None)),
+        ("a move to another track, behind a shot that ends there", 60, lambda: edits.moveShot(joined(), 2, 60, "V2")),
+        ("a shift from the cut on", 29, lambda: edits.shiftAfter(joined(), 24, 5, "V1")),
+        ("a shot inserted on the cut", 30, lambda: edits.placeShot(joined(), "V1", 24, 6, edits.newTake("a", "e", Fraction(0),
+          False), Fraction(1), "insert", "track")),
+        ("a freeze of the incoming shot's first frame", 28, lambda: edits.freezeFrame(joined(), 2, 24, 4, "track"))):
+      self.assertEqual(refusal(change), parted(2, 1, frame), what)
+    for what, change in (("a trim of the outgoing shot's end", lambda: edits.trimShot(joined(), 1, "end", -2, "trim", "track")),
+        ("a move of the outgoing shot", lambda: edits.moveShot(joined(), 1, 100, None)),
+        ("a shot written over the outgoing shot", lambda: edits.placeShot(joined(), "V1", 0, 24, edits.newTake("a", "e",
+          Fraction(0), False), Fraction(1), "overwrite", "track"))):
+      self.assertEqual(refusal(change), parted(2, 1, 24), what)
+    self.assertEqual(refusal(lambda: edits.trimShot(joined(), 2, "end", -22, "trim", "track")), "value: Value error, shot 2 "
+      "is 2 frames long, and the transition into it from shot 1 lies on 3 of them; a transition's frames lie inside its "
+      "two shots, and two transitions share none")
+
+  def testRemovingEitherShotTakesItsTransitionsOff(self):
+    both = lambda: joined(joined(), shot=3, kind="dipToBlack", frames=4)
+    self.assertEqual([across(checked(edits.removeShot(both(), 1, closeGap, "track")), shot) for closeGap in (False, True)
+      for shot in (2, 3)], [None, (2, 2, 2, "source", "source")] * 2)
+    without = checked(edits.removeShot(both(), 2, True, "track"))
+    self.assertEqual(([found[:3] for found in laid(without)], across(without, 3)), ([(1, 0, 24), (3, 24, 24)], None))
+    self.assertEqual((across(checked(edits.removeTransition(both(), 2))), across(checked(edits.removeTransition(both(), 2)), 3),
+      refusal(lambda: edits.removeTransition(three(), 2))), (None, (2, 2, 2, "source", "source"),
+      "shot 2 comes in by a cut; it has no transition to take off"))
+
+  def testASplitLeavesATransitionOnItsCut(self):
+    both = lambda: joined(joined(), shot=3, kind="dipToBlack", frames=4)
+    split = checked(edits.splitShot(both(), 2, 36))
+    self.assertEqual(([found[:3] for found in laid(split)], [across(split, shot) for shot in (2, 10, 3)]),
+      ([(1, 0, 24), (2, 24, 12), (10, 36, 12), (3, 48, 24)], [(1, 3, 3, "source", "source"), None, (10, 2, 2, "source", "source")]))
+    self.assertEqual(refusal(lambda: edits.splitShot(both(), 2, 26)), "value: Value error, shot 2 is 2 frames long, and the "
+      "transition into it from shot 1 lies on 3 of them; a transition's frames lie inside its two shots, and two "
+      "transitions share none")
+
+  def testAnEditSaysWhatItDidToATransitionAndTouchesTheShotItComesFrom(self):
+    changed = edits.changesBetween(three(), checked(joined()))
+    self.assertEqual(changed["changed"], [{"shot": 2, "transition": {"before": None, "after": {"fromShot": 1,
+      "kind": "crossfade", "frames": 6, "place": "centred", "easing": "linear", "softness": None, "pattern": None,
+      "outgoingHandle": "source", "incomingHandle": "source"}}}])
+    self.assertEqual((edits.touchedShots(three(), checked(joined())), edits.touchedShots(checked(joined()),
+      checked(edits.slipShot(joined(), 3, None, Fraction(1))))), ([1, 2], [3]))
 
 
 class RemoveTakeTests(unittest.TestCase):

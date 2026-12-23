@@ -4,10 +4,14 @@ own rate, frame 0 being its first; a time on the timeline is frame / frameRate.
 
 Shots are numbered once and keep their number for life: a number is never given to another entry.
 
-A take is a logged source with a place in it. An unsynced take names that place (sourceIn, the source time shown on
+A take shows a logged source, or another timeline of the project as if it were a clip (its frames are that
+timeline's frames as a render has them, at its own frame rate and size, opaque, without its sound), from a place
+in it. An unsynced take names that place (sourceIn, the source time shown on
 the entry's first frame); a synced take follows the song by its source's measured sync offset, so moving the entry
-moves the take's place with it. The source time shown on frame k of an entry is in + k * speed / frameRate, and the
-source frame shown is the one on screen at that time.
+moves the take's place with it. An entry's speed is a keyframed value, source seconds per second of the timeline on
+each of its frames: every frame shows the source time of the frame before it plus that frame's speed over the frame
+rate (shotTime.py), and the source frame shown is the one on screen at that time. With inBetweens "blend" or
+"motion" the frames whose time falls between two source frames are pictures generated from the frames around them.
 
 Tracks are layers, listed from the bottom. A track and an entry each have an opacity; an entry has a transform; and
 each is laid over what is below with a blend mode, the entry's own or, where it names none, its track's. Opacity
@@ -26,7 +30,7 @@ from pydantic import model_validator
 
 from videoEdit.blendModes import blendModes
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
-from videoEdit.keyframes import Animated, levelsOf
+from videoEdit.keyframes import Animated, easings, levelsOf
 from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plainNameRule, readModel, requirePlainName
 from videoEdit.strictModel import StrictModel
 
@@ -40,13 +44,20 @@ largestRateNumerator = 2 ** 31 - 1
 largestFrameBlocks = 139264
 largestScale = 64
 cropSides = ("cropLeft", "cropTop", "cropRight", "cropBottom")
-shotValues = ("opacity", "positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", *cropSides)
+shotValues = ("opacity", "positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", *cropSides, "speed")
+inBetweenKinds = ("none", "blend", "motion")
+# How the edge of a wipe travels: to the right means that the incoming shot is uncovered from the left.
+wipeKinds = ("wipeRight", "wipeLeft", "wipeDown", "wipeUp", "lumaWipe")
+transitionKinds = ("crossfade", "dipToBlack", "dipToWhite", *wipeKinds)
+transitionPlaces = ("centred", "endsAtCut", "startsAtCut")
+handleKinds = ("source", "hold")
 trackValues = ("opacity",)
 
 
 class Take(StrictModel):
   name: str
-  source: str
+  source: str | None
+  timeline: str | None
   synced: bool
   sourceIn: ExactTime | None
   rejected: bool
@@ -56,9 +67,14 @@ class Take(StrictModel):
   def placeIsStatedOnce(self) -> Self:
     if not isPlainName(self.name):
       raise ValueError(f"a take's name is {plainNameRule}, got {self.name!r}")
-    if not isPlainName(self.source):
-      raise ValueError(f"take {self.name} names its source as the library does, which is {plainNameRule}, got "
-        f"{self.source!r}")
+    if (self.source is None) == (self.timeline is None):
+      raise ValueError(f"take {self.name} shows a logged source or another timeline of the project: one of the two")
+    if not isPlainName(self.source or self.timeline):
+      raise ValueError(f"take {self.name} names its source as the library does, and a timeline by its name, which is "
+        f"{plainNameRule}, got {self.source or self.timeline!r}")
+    if self.timeline is not None and self.synced:
+      raise ValueError(f"take {self.name} shows the timeline {self.timeline}, which has no place against the song of "
+        "its own; a take is synced through its source's measured offset")
     if self.synced == (self.sourceIn is not None):
       raise ValueError(f"take {self.name} must be synced or have a sourceIn, not both and not neither")
     if self.sourceIn is not None and self.sourceIn < 0:
@@ -101,6 +117,64 @@ class Transform(StrictModel):
     return self
 
 
+def transitionReach(place, frames):
+  """(how many frames before its cut, how many after) a transition of a number of frames lies at a place about the
+  cut; of an odd number about the cut, the one more lies after it."""
+  if place not in transitionPlaces:
+    raise ProjectError(f"a transition's place is one of {list(transitionPlaces)}, got {place!r}")
+  before = {"centred": frames // 2, "endsAtCut": frames, "startsAtCut": 0}[place]
+  return before, frames - before
+
+
+class Transition(StrictModel):
+  """How a shot comes in from the shot before it on its track, fromShot, which ends where it starts: over frames
+  frames, lying about that cut by place. The transition takes frames of each shot beyond the cut: before the cut
+  the incoming shot is shown before its own first frame, after it the outgoing shot beyond its own last; a handle
+  says what a shot shows there, its source going on at its own speed (source) or its edge frame held (hold), and
+  is None for a shot of which the transition's place needs nothing beyond its own frames."""
+  fromShot: int
+  kind: str
+  frames: int
+  place: str
+  easing: str
+  softness: ExactRatio | None
+  pattern: str | None
+  outgoingHandle: str | None
+  incomingHandle: str | None
+
+  @property
+  def before(self):
+    return transitionReach(self.place, self.frames)[0]
+
+  @property
+  def after(self):
+    return transitionReach(self.place, self.frames)[1]
+
+  @model_validator(mode="after")
+  def partsAgree(self) -> Self:
+    if self.kind not in transitionKinds or self.place not in transitionPlaces or self.easing not in easings:
+      raise ValueError(f"a transition's kind is one of {list(transitionKinds)}, its place one of "
+        f"{list(transitionPlaces)} and its easing one of {list(easings)}, got {self.kind!r}, {self.place!r} and "
+        f"{self.easing!r}")
+    if self.frames < 1:
+      raise ValueError(f"a transition lasts at least one frame, got {self.frames}")
+    if (self.softness is not None) != (self.kind in wipeKinds) or (self.softness is not None
+        and not 0 <= self.softness <= 1):
+      raise ValueError(f"a wipe has a softness from 0 to 1 and no other transition has one; this {self.kind} has "
+        f"{None if self.softness is None else formatTime(self.softness)}")
+    if (self.pattern is not None) != (self.kind == "lumaWipe") or (self.pattern is not None
+        and not isPlainName(self.pattern)):
+      raise ValueError("a lumaWipe names the logged still that is its pattern, as the library names it, and no other "
+        f"transition names one; this {self.kind} has {self.pattern!r}")
+    for what, handle, needed in (("outgoing", self.outgoingHandle, self.after), ("incoming", self.incomingHandle,
+        self.before)):
+      if (handle is None) != (needed == 0) or (handle is not None and handle not in handleKinds):
+        raise ValueError(f"a transition's {what}Handle is one of {list(handleKinds)} where the transition shows the "
+          f"{what} shot beyond its own frames and null where it does not; this one shows {needed} such frames and "
+          f"has {handle!r}")
+    return self
+
+
 def identityTransform():
   return Transform(**{name: Fraction(1 if name == "scale" else 0) for name in Transform.model_fields})
 
@@ -109,12 +183,14 @@ class Entry(StrictModel):
   shot: int
   start: int
   length: int
-  speed: ExactRatio
+  speed: Animated
+  inBetweens: str
   takes: list[Take]
   active: str
   opacity: Animated
   blend: str | None
   transform: Transform
+  transition: Transition | None
 
   @property
   def end(self):
@@ -123,6 +199,11 @@ class Entry(StrictModel):
   @property
   def activeTake(self):
     return next(take for take in self.takes if take.name == self.active)
+
+  @property
+  def playsAsItIs(self):
+    """Whether the shot plays at the speed 1 on every frame."""
+    return all(level == 1 for level in levelsOf(self.speed))
 
   def take(self, name):
     found = [take for take in self.takes if take.name == name]
@@ -134,12 +215,12 @@ class Entry(StrictModel):
     """One of the shot's keyframed values: a number or keyframes."""
     if name not in shotValues:
       raise ProjectError(f"a shot's keyframed values are {list(shotValues)}, got {name!r}")
-    return self.opacity if name == "opacity" else getattr(self.transform, name)
+    return getattr(self, name) if name in ("opacity", "speed") else getattr(self.transform, name)
 
   def setValue(self, name, keyframes):
     self.value(name)
-    if name == "opacity":
-      self.opacity = keyframes
+    if name in ("opacity", "speed"):
+      setattr(self, name, keyframes)
     else:
       setattr(self.transform, name, keyframes)
 
@@ -147,8 +228,8 @@ class Entry(StrictModel):
   def slotAndTakesAgree(self) -> Self:
     if self.start < 0 or self.length < 1:
       raise ValueError(f"shot {self.shot} must start at frame 0 or later and last at least one frame")
-    if self.speed <= 0:
-      raise ValueError(f"shot {self.shot} has speed {formatTime(self.speed)}; a speed is above 0")
+    if self.inBetweens not in inBetweenKinds:
+      raise ValueError(f"shot {self.shot}'s inBetweens is one of {list(inBetweenKinds)}, got {self.inBetweens!r}")
     names = [take.name for take in self.takes]
     if not names or len(set(names)) != len(names):
       raise ValueError(f"shot {self.shot} needs at least one take and no two of one name, got {names}")
@@ -156,8 +237,9 @@ class Entry(StrictModel):
       raise ValueError(f"shot {self.shot}'s active take {self.active} is not one of {names}")
     if self.activeTake.rejected:
       raise ValueError(f"shot {self.shot}'s active take {self.active} is marked rejected")
-    if self.speed != 1 and any(take.synced for take in self.takes):
-      raise ValueError(f"shot {self.shot} has a synced take, which plays at speed 1, and speed {formatTime(self.speed)}")
+    if not self.playsAsItIs and any(take.synced for take in self.takes):
+      raise ValueError(f"shot {self.shot} has a synced take, which plays at speed 1, and speed "
+        f"{' to '.join(formatTime(level) for level in dict.fromkeys(levelsOf(self.speed)))}")
     requireOpacity(f"shot {self.shot}", self.opacity)
     if self.blend is not None:
       requireBlend(f"shot {self.shot}", self.blend)
@@ -220,6 +302,17 @@ class Timeline(StrictModel):
           return track, entry
     raise ProjectError(f"the timeline has no shot {shot}")
 
+  def reach(self, entry):
+    """(how many frames before its first, how many after its last, whether its first frame is held before, whether
+    its last is held after) the transitions at a shot's two ends show of it beyond its own frames."""
+    entries = self.located(entry.shot)[0].entries
+    place = next(place for place, other in enumerate(entries) if other.shot == entry.shot)
+    into = entry.transition
+    out = entries[place + 1].transition if place + 1 < len(entries) else None
+    out = out if out is not None and out.fromShot == entry.shot else None
+    return (into.before if into else 0, out.after if out else 0, bool(into) and into.incomingHandle == "hold",
+      bool(out) and out.outgoingHandle == "hold")
+
   def timeOf(self, frame):
     return frame / self.frameRate
 
@@ -263,6 +356,21 @@ class Timeline(StrictModel):
         if later.start < earlier.end:
           raise ValueError(f"on track {track.name} shot {later.shot} starts at frame {later.start}, before shot "
             f"{earlier.shot} ends at frame {earlier.end}; a track's entries are in order and do not overlap")
+      for earlier, later in zip([None, *track.entries], track.entries):
+        into = later.transition
+        if into is not None and (earlier is None or earlier.shot != into.fromShot or earlier.end != later.start):
+          raise ValueError(f"shot {later.shot} comes in by a transition from shot {into.fromShot}, which does not end "
+            f"on its track where shot {later.shot} starts, at frame {later.start}; a transition lies between two "
+            "shots that touch, and an edit that parts them or puts another shot between them is refused: take the "
+            "transition off first (removeTransition)")
+      for entry, following in zip(track.entries, [*track.entries[1:], None]):
+        taken = [(f"into it from shot {entry.transition.fromShot}", entry.transition.after)] if entry.transition else []
+        if following is not None and following.transition is not None:
+          taken.append((f"out of it to shot {following.shot}", following.transition.before))
+        if sum(frames for _, frames in taken) > entry.length:
+          raise ValueError(f"shot {entry.shot} is {entry.length} frames long, and "
+            + " and ".join(f"the transition {where} lies on {frames} of them" for where, frames in taken)
+            + "; a transition's frames lie inside its two shots, and two transitions share none")
     return self
 
 

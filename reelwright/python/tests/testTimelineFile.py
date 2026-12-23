@@ -16,7 +16,7 @@ from videoEdit.projectFiles import ProjectError, problemsOf
 from videoEdit.timelineModel import (changeTimeline, copyTimeline, createTimeline, loadTimeline, timelineNames,
   timelinePath)
 
-take = {"name": "a", "source": "walk", "synced": False, "sourceIn": "1.5", "rejected": False, "note": ""}
+take = {"name": "a", "source": "walk", "timeline": None, "synced": False, "sourceIn": "1.5", "rejected": False, "note": ""}
 shot = {"shot": 1, "start": 0, "length": 24, "speed": "1", "takes": [take], "active": "a", **plainShot}
 valid = {"frameRate": "24", "width": 192, "height": 108, "songStart": 0, "nextShot": 3,
   "tracks": [{"name": "V1", **plainTrack, "entries": [shot, {**shot, "shot": 2, "start": 24}]}]}
@@ -140,7 +140,7 @@ class ReadTests(TimelineFileTestCase):
     synced = {**take, "synced": True, "sourceIn": None}
     cases = (
       (changed(valid, ("colour",), "bt709"), "colour: Extra inputs are not permitted"),
-      (changed(valid, (*firstShot, "speed"), 1), "tracks.0.entries.0.speed: Value error, a time is text holding "
+      (changed(valid, (*firstShot, "speed"), 1), "tracks.0.entries.0.speed.number: Value error, a time is text holding "
         "seconds as a decimal or a fraction, such as \"12.5\" or \"1001/30000\", got 1"),
       (changed(valid, (*firstShot, "start"), "0"), "tracks.0.entries.0.start: Input should be a valid integer"),
       (changed(valid, (*firstShot, "length"), 30), "value: Value error, on track V1 shot 2 starts at frame 24, before "
@@ -174,8 +174,8 @@ class ReadTests(TimelineFileTestCase):
         "digit, not ending with a dot, and not a device name of Windows such as NUL, got '../plain'"),
       (changed(changed(valid, (*firstShot, "takes"), [synced]), (*firstShot, "speed"), "2"), "tracks.0.entries.0: "
         "Value error, shot 1 has a synced take, which plays at speed 1, and speed 2"),
-      (changed(valid, (*firstShot, "speed"), "0"), "tracks.0.entries.0: Value error, shot 1 has speed 0; a speed is "
-        "above 0"),
+      (changed(valid, (*firstShot, "inBetweens"), "smooth"), "tracks.0.entries.0: Value error, shot 1's inBetweens is "
+        "one of ['none', 'blend', 'motion'], got 'smooth'"),
       (changed(valid, ("tracks", 0, "name"), "V 1"), "value: Value error, a track's name is letters, digits, dots, "
         "hyphens and underscores, starting with a letter or digit, not ending with a dot, and not a device name of "
         "Windows such as NUL, and each is used once, got ['V 1']"),

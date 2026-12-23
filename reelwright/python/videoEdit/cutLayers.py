@@ -17,16 +17,27 @@ hold the values of no transform is placed so, on whole pixels. Any other shot is
 once to the size the fitted picture has at the largest of the shot's scale keyframes, and every pixel of the frame
 then takes the bilinear mean of the four pixels of that picture around the point the transform maps the pixel's
 centre back to. Beyond an edge of the picture, or of what crop leaves of it, the colour at the edge goes on and the
-alpha falls to 0 over one pixel of that picture."""
+alpha falls to 0 over one pixel of that picture.
+
+A transition is a layer of its own on the frames it lies on: the stack below with the outgoing shot laid on it and
+the same stack with the incoming shot laid on it, mixed pixel by pixel by the transition's weight, which for a
+crossfade is one level a frame, for a dip two (to the colour and from it) and for a wipe a level for every pixel.
+Layers above are laid on the result. On the transition's frames each of its two shots is shown beyond its own
+frames by its handle: its source going on at its speed, or its edge frame held.
+
+A piece also ends where a layer's source turns round in time (a speed that changes sign), so that within a piece
+every layer goes through its source one way; and a layer that goes backwards is cut into pieces short enough for
+its frames to be held in memory while their order is turned round."""
+import bisect
 import dataclasses
+import functools
 import math
 from fractions import Fraction
 
-from videoEdit import keyframes
+from videoEdit import keyframes, shotTime
 from videoEdit.blendModes import normal
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
-from videoEdit.sourceFrames import displaySize
 from videoEdit.timelineModel import cropSides
 
 opaque = 255
@@ -39,6 +50,13 @@ largestPictureSide = 16384
 turnedMargin = 1e-6
 quarterTurns = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
 nowhere = -1e9
+# The frames of a layer that plays backwards are held in memory, as decoded, while their order is turned round: at
+# most this many bytes of them a piece, at four bytes a pixel.
+reversedBytes = 1 << 29
+dipColours = {"dipToBlack": "black", "dipToWhite": "white"}
+# A wipe's progress is taken in this many steps, and its softness in that many.
+wipeSteps = 65536
+softnessSteps = 1024
 
 
 def rounded(value):
@@ -46,10 +64,10 @@ def rounded(value):
   return math.floor(value + Fraction(1, 2))
 
 
-def fittedBox(video, size):
-  """(width, height, left, top) of a source's picture scaled to fit inside a frame, keeping its shape, centred;
-  width and height even, as the frame's are, so that the centre falls between whole pixels."""
-  displayWidth, displayHeight = displaySize(video)
+def fittedBox(shown, size):
+  """(width, height, left, top) of a picture of a display size scaled to fit inside a frame, keeping its shape,
+  centred; width and height even, as the frame's are, so that the centre falls between whole pixels."""
+  displayWidth, displayHeight = shown
   scale = min(Fraction(size[0], displayWidth), Fraction(size[1], displayHeight))
   width, height = (min(limit, max(2, 2 * round(length * scale / 2))) for length, limit in
     ((displayWidth, size[0]), (displayHeight, size[1])))
@@ -160,9 +178,11 @@ def outsideFrame(layout, values):
 
 @dataclasses.dataclass(frozen=True)
 class LayerFacts:
-  """What a shot's active take puts on the screen: its library entry, the source time on the shot's first frame,
-  and its picture's fitted box in the timeline's frame; or the problem that keeps it from showing."""
+  """What a shot's active take puts on the screen: its library entry, or the timeline it shows where it shows
+  one, the source time on the shot's first frame, and its picture's fitted box in the timeline's frame; or the
+  problem that keeps it from showing."""
   source: object
+  inner: object
   start: Fraction
   box: tuple
   hasAlpha: bool
@@ -170,13 +190,51 @@ class LayerFacts:
 
   @property
   def isStill(self):
-    return self.source.kind == "still"
+    return self.source is not None and self.source.kind == "still"
+
+  @property
+  def pixels(self):
+    """(width, height) of the frames the take's source is decoded or composited as."""
+    return (self.inner.width, self.inner.height) if self.source is None else (self.source.measured.video.width,
+      self.source.measured.video.height)
+
+
+@dataclasses.dataclass(frozen=True, eq=False)
+class Change:
+  """A transition as a layer: the frames over which one shot of a track gives way to the next, both being shown."""
+  outgoing: object
+  incoming: object
+
+  @property
+  def transition(self):
+    return self.incoming.transition
+
+  @property
+  def cut(self):
+    return self.incoming.start
+
+  @property
+  def first(self):
+    return self.cut - self.transition.before
+
+  @property
+  def end(self):
+    return self.cut + self.transition.after
+
+  @property
+  def entries(self):
+    return (self.outgoing, self.incoming)
+
+
+def entriesOf(layer):
+  """The shots of a layer of a piece: the shot itself, or the two of a transition, the outgoing one first."""
+  return layer.entries if isinstance(layer, Change) else (layer,)
 
 
 @dataclasses.dataclass(frozen=True, eq=False)
 class Piece:
-  """Frames first to end - 1 of the timeline, over which the same layers reach the screen: entries from the
-  bottom, none for a stretch that stays black."""
+  """Frames first to end - 1 of the timeline, over which the same layers reach the screen, from the bottom: each a
+  shot or a transition between two shots of a track; none for a stretch that stays black."""
   first: int
   end: int
   layers: tuple
@@ -186,16 +244,53 @@ class Piece:
     return self.end - self.first
 
   @property
+  def entries(self):
+    return [entry for layer in self.layers for entry in entriesOf(layer)]
+
+  @property
   def shots(self):
-    return [entry.shot for entry in self.layers]
+    return [entry.shot for entry in self.entries]
+
+  @property
+  def names(self):
+    """What each layer is called where a frame is labelled: its shot's number, or 3>4 for a transition."""
+    return [">".join(str(entry.shot) for entry in entriesOf(layer)) for layer in self.layers]
 
 
-def cutsBetween(pieces):
-  """The cuts among pieces in order, each (piece before, piece after): where a layer that reaches the screen starts
-  or one that reached it ends. A piece that ends only because a layer above came to hide what is below it, or
-  ceased to, ends on no cut: the picture goes on."""
-  return [(earlier, later) for earlier, later in zip(pieces, pieces[1:])
-    if any(entry.end == later.first for entry in earlier.layers) or any(entry.start == later.first for entry in later.layers)]
+@dataclasses.dataclass(frozen=True)
+class Cut:
+  """A cut: the frame it is on, the shots on screen on the frame before it and on it, from the bottom, and the
+  transitions that lie about it. A transition whose cut it is counts before it as its outgoing shot alone and from
+  it on as its incoming shot alone."""
+  frame: int
+  before: list
+  after: list
+  changes: list
+
+
+def cutsAmong(pieces):
+  """The cuts among the pieces of a whole cut, in order: every frame on which a layer that reaches the screen
+  starts or one that reached it ends, and the cut of every transition that reaches the screen, which is the frame
+  its incoming shot starts on. A piece that ends only because a layer above came to hide what is below it, or
+  ceased to, or because a transition's frames begin or end, or because a layer's source turns round, ends on no
+  cut: the picture goes on."""
+  found = {}
+  for earlier, later in zip(pieces, pieces[1:]):
+    arriving = [layer.incoming for layer in earlier.layers if isinstance(layer, Change)]
+    departing = [layer.outgoing for layer in later.layers if isinstance(layer, Change)]
+    if any(not isinstance(layer, Change) and layer.end == later.first and all(layer is not other for other in departing)
+        for layer in earlier.layers) or any(not isinstance(layer, Change) and layer.start == later.first
+        and all(layer is not other for other in arriving) for layer in later.layers):
+      found.setdefault(later.first, [])
+  for piece in pieces:
+    for layer in piece.layers:
+      if isinstance(layer, Change) and all(layer is not other for other in found.setdefault(layer.cut, [])):
+        found[layer.cut].append(layer)
+  firsts = [piece.first for piece in pieces]
+  shotsOn = lambda frame, cut, side: [entry.shot for layer in pieces[bisect.bisect_right(firsts, frame) - 1].layers
+    for entry in ((layer.entries[side],) if isinstance(layer, Change) and layer.cut == cut else entriesOf(layer))]
+  return [Cut(frame, shotsOn(frame - 1, frame, 0), shotsOn(frame, frame, 1), changes)
+    for frame, changes in sorted(found.items())]
 
 
 def runsOf(values, first):
@@ -217,19 +312,22 @@ class Layers:
     self.timeline = timeline
     self.trackOf = {entry.shot: track for track in timeline.tracks for entry in track.entries}
     self.known = {}
+    self.reaches = {}
 
   def facts(self, entry):
     if entry.shot not in self.known:
       take = entry.activeTake
       try:
         start = self.context.requireFits(self.timeline, entry, take)
-        source = self.context.source(take.source)
-        video = source.measured.video
-        box = fittedBox(video, (self.timeline.width, self.timeline.height))
-        self.known[entry.shot] = LayerFacts(source, start, box, self.context.tools.pixelFormat(video.pixelFormat)[2],
-          None)
+        box = fittedBox(self.context.shownSize(take), (self.timeline.width, self.timeline.height))
+        if take.timeline is not None:
+          self.known[entry.shot] = LayerFacts(None, self.context.timeline(take.timeline), start, box, False, None)
+        else:
+          source = self.context.source(take.source)
+          self.known[entry.shot] = LayerFacts(source, None, start, box,
+            self.context.tools.pixelFormat(source.measured.video.pixelFormat)[2], None)
       except (ProjectError, MediaError) as error:
-        self.known[entry.shot] = LayerFacts(None, None, None, False, str(error))
+        self.known[entry.shot] = LayerFacts(None, None, None, None, False, str(error))
     return self.known[entry.shot]
 
   def shown(self, entry):
@@ -241,6 +339,57 @@ class Layers:
 
   def blend(self, entry):
     return self.timeline.blendOf(self.trackOf[entry.shot], entry)
+
+  def reach(self, entry):
+    """Timeline.reach of a shot, worked out once."""
+    if entry.shot not in self.reaches:
+      self.reaches[entry.shot] = self.timeline.reach(entry)
+    return self.reaches[entry.shot]
+
+  def span(self, entry):
+    """(first frame, frame after the last) of the timeline on which a shot is shown, its own and those the
+    transitions at its ends show of it beyond them."""
+    before, after, _, _ = self.reach(entry)
+    return entry.start - before, entry.end + after
+
+  def times(self, entry, first, end):
+    """The source time a shot shows on each of the timeline's frames first to end - 1: by its speed on its own
+    frames and on those a transition shows of it beyond them, and standing on its edge frame's where the
+    transition holds that frame."""
+    _, _, heldBefore, heldAfter = self.reach(entry)
+    frames = [max(frame, entry.start) if heldBefore else frame for frame in range(first, end)]
+    frames = [min(frame, entry.end - 1) if heldAfter else frame for frame in frames]
+    offsets = shotTime.offsets(entry.speed, min(frames) - entry.start, max(frames) + 1 - entry.start,
+      self.timeline.frameRate)
+    start = self.shown(entry).start
+    return [start + offsets[frame - min(frames)] for frame in frames]
+
+  def framesShown(self, entry, first, end):
+    """The frame of its source a shot shows on each of the timeline's frames first to end - 1."""
+    return [self.context.frameOf(entry.activeTake, time) for time in self.times(entry, first, end)]
+
+  def mostReversed(self, entry):
+    """How many frames of a shot that plays backwards one piece holds."""
+    width, height = self.shown(entry).pixels
+    return max(1, reversedBytes // (4 * width * height))
+
+  def turnsWithin(self, piece):
+    """The frames inside a piece on which it is cut for its layers' time: where a layer's source turns round, and
+    every so many frames of a layer that goes backwards. A layer that cannot be shown cuts nothing; a still has no
+    time."""
+    cuts = set()
+    for entry in piece.entries:
+      facts = self.facts(entry)
+      if facts.problem is not None or facts.isStill or not any(level < 0 for level in keyframes.levelsOf(entry.speed)):
+        continue
+      times = self.times(entry, piece.first, piece.end)
+      bounds = [0, *shotTime.turns(times), piece.frames]
+      cuts.update(piece.first + place for place in bounds[1:-1])
+      for runFirst, runEnd in zip(bounds, bounds[1:]):
+        if shotTime.direction(times[runFirst:runEnd]) < 0:
+          cuts.update(range(piece.first + runFirst + self.mostReversed(entry), piece.first + runEnd,
+            self.mostReversed(entry)))
+    return sorted(cuts)
 
   def levels(self, entry, first, end):
     """The opacity level, 0 to 255, of a shot on each of the timeline's frames first to end - 1."""
@@ -280,6 +429,12 @@ class Layers:
     covers = lambda values: coverage.setdefault(values, coversFrame(layout, values))
     return [level and covers(values) for level, values in zip(full, self.placements(entry, first, end))]
 
+  def hiding(self, layer, first, end):
+    """Per frame first to end - 1, whether a layer hides everything below it there: a shot that does, or a
+    transition between two shots that both do."""
+    covered = [self.covering(entry, first, end) for entry in entriesOf(layer)]
+    return [all(covers) for covers in zip(*covered)]
+
   def outside(self, entry, first, end):
     """Per frame first to end - 1, whether a shot's picture lies wholly outside the frame there."""
     if self.facts(entry).problem is not None or not self.isTransformed(entry):
@@ -287,26 +442,66 @@ class Layers:
     layout, found = self.ownLayout(entry), {}
     return [found.setdefault(values, outsideFrame(layout, values)) for values in self.placements(entry, first, end)]
 
+  def progress(self, change, first, end):
+    """How far a transition has gone on each of the timeline's frames first to end - 1, above 0 and below 1: frame
+    j of its n frames, counted from 0, lies at (j + 1) / (n + 1) of the way, eased by its easing; the frame before
+    it is all outgoing and the frame after it all incoming."""
+    transition = change.transition
+    return [keyframes.easings[transition.easing](Fraction(frame - change.first + 1, transition.frames + 1))
+      for frame in range(first, end)]
+
+  def weights(self, change, first, end):
+    """What a transition mixes by on each of the timeline's frames first to end - 1. A crossfade: the incoming
+    shot's level, 255 times the progress, rounded. A dip: (the colour's level over the outgoing shot, the incoming
+    shot's level over the colour): the first half of the way goes to the colour and the second half from it. A
+    wipe: the progress in 65536ths, rounded."""
+    kind, progress = change.transition.kind, self.progress(change, first, end)
+    if kind == "crossfade":
+      return [rounded(opaque * share) for share in progress]
+    if kind in dipColours:
+      return [(rounded(opaque * min(1, 2 * share)), rounded(opaque * max(0, 2 * share - 1))) for share in progress]
+    return [rounded(wipeSteps * share) for share in progress]
+
+  @functools.cached_property
+  def laid(self):
+    """Per track from the bottom, what lies on it, in order, each (first frame, frame after the last, layer): a
+    transition on its frames, and a shot on the frames of its own that no transition lies on."""
+    tracks = []
+    for track in self.timeline.tracks:
+      spans = []
+      for place, entry in enumerate(track.entries):
+        into = entry.transition
+        following = track.entries[place + 1] if place + 1 < len(track.entries) else None
+        out = following.transition if following is not None else None
+        if into is not None:
+          change = Change(track.entries[place - 1], entry)
+          spans.append((change.first, change.end, change))
+        own = (entry.start + (into.after if into else 0), entry.end - (out.before if out else 0))
+        if own[0] < own[1]:
+          spans.append((*own, entry))
+      tracks.append(spans)
+    return tracks
+
   def pieces(self, first, end):
     """The stretch from frame first up to, not including, frame end, cut into pieces."""
-    timeline = self.timeline
-    edges = sorted({first, end} | {edge for entry in timeline.entries for edge in (entry.start, entry.end)
+    edges = sorted({first, end} | {edge for spans in self.laid for start, stop, _ in spans for edge in (start, stop)
       if first < edge < end})
-    # Per track from the bottom, its entries and how many of them end at or before the edge the walk has reached.
-    walked = [[track.entries, 0] for track in timeline.tracks]
+    # Per track from the bottom, what lies on it and how much of that ends at or before the edge the walk has
+    # reached.
+    walked = [[spans, 0] for spans in self.laid]
     pieces = []
     for start, stop in zip(edges, edges[1:]):
       present = []
       for track in walked:
-        entries = track[0]
-        while track[1] < len(entries) and entries[track[1]].end <= start:
+        spans = track[0]
+        while track[1] < len(spans) and spans[track[1]][1] <= start:
           track[1] += 1
-        if track[1] < len(entries) and entries[track[1]].start <= start:
-          present.append(entries[track[1]])
+        if track[1] < len(spans) and spans[track[1]][0] <= start:
+          present.append(spans[track[1]][2])
       # The lowest layer that reaches the screen on each frame: the topmost one that hides what is below it.
       lowest = [0] * (stop - start)
-      for place, entry in enumerate(present[1:], 1):
-        lowest = [place if covers else below for covers, below in zip(self.covering(entry, start, stop), lowest)]
+      for place, layer in enumerate(present[1:], 1):
+        lowest = [place if covers else below for covers, below in zip(self.hiding(layer, start, stop), lowest)]
       for runFirst, runEnd, place in runsOf(lowest, start):
         layers = tuple(present[place:])
         if pieces and len(pieces[-1].layers) == len(layers) and all(
@@ -314,4 +509,8 @@ class Layers:
           pieces[-1] = Piece(pieces[-1].first, runEnd, layers)
         else:
           pieces.append(Piece(runFirst, runEnd, layers))
-    return pieces
+    whole = []
+    for piece in pieces:
+      bounds = [piece.first, *self.turnsWithin(piece), piece.end]
+      whole += [Piece(start, stop, piece.layers) for start, stop in zip(bounds, bounds[1:])]
+    return whole

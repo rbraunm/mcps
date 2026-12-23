@@ -5,10 +5,11 @@ results describe them."""
 transformNames = ("positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", "cropLeft", "cropTop",
   "cropRight", "cropBottom")
 noTransform = {name: "1" if name == "scale" else "0" for name in transformNames}
-plainShot = {"opacity": "1", "blend": None, "transform": noTransform}
+plainShot = {"inBetweens": "none", "opacity": "1", "blend": None, "transform": noTransform, "transition": None}
 plainTrack = {"opacity": "1", "blend": "normal"}
 # What an edit's result says of a shot's layer when it is plain.
-describedPlain = {"blend": None, "opacity": "1", **{name: "1" if name == "scale" else "0" for name in transformNames}}
+describedPlain = {"inBetweens": "none", "blend": None, "opacity": "1", "transition": None,
+  **{name: "1" if name == "scale" else "0" for name in transformNames}}
 
 
 def describedTrack(name):
