@@ -265,32 +265,66 @@ class Played:
     return Eye(position, target, float(spread), float(roll), float(aside))
 
   def freeFaces(self, wide):
-    """Where a face is asked for and is turned away, or something stands before it, the eye goes to the nearest spot from which it is free."""
+    """Where a face is asked for and is turned away, or something stands before it, the eye goes to the nearest side from which it is
+    free, by the same way for the whole stretch from one cut to the next, so that it does not wander."""
     self.freed = True
-    for index, key in enumerate(self.eyes):
-      names = [key.on] if isinstance(key.on, str) else [name for name in key.on if isinstance(name, str)]
-      near = key.shows in ("bust", "face", "eyes")
-      if not names or not set(names) <= set(self.somebodies) or not (near or len(names) == 1 and key.shows in ("waist", "knee", "whole")) or "back" in key.side or key.side == "behind":
-        continue
-      following = self.eyes[index + 1].at if index + 1 < len(self.eyes) else self.stage.length - 1
-      scenes = [self.scene(frame) for frame in sorted({int(key.at), int(key.at + (following - key.at) * 0.5)})]
-      meshes = [(numpy.concatenate(solids.places), numpy.concatenate(solids.faces), spots) for solids, spots in scenes]
-      asked, spots = self.lookOf(key, scenes[0][1], wide), scenes[0][1]
-      if abs(sideOf(key.side)[0]) >= 110 and all(spots[f"{name}.ahead"] @ unit(asked[0] - spots[f"{name}.eyes"]) < -0.3 for name in names):
-        # Who goes round behind somebody means his back.
+    starts = [index for index, key in enumerate(self.eyes) if index == 0 or key.way == "cut"]
+    for start, end in zip(starts, [*starts[1:], len(self.eyes)]):
+      asked = []
+      for index in range(start, end):
+        key = self.eyes[index]
+        names, near = self.facesOf(key)
+        following = self.eyes[index + 1].at - (self.eyes[index + 1].way == "cut") if index + 1 < len(self.eyes) else self.stage.length - 1
+        for frame in sorted({int(key.at), int((key.at + following) / 2)}) if names else ():
+          solids, spots = self.scene(frame)
+          look = self.lookOf(key, spots, wide)
+          if abs(sideOf(key.side)[0]) >= 110 and all(spots[f"{name}.ahead"] @ unit(look[0] - spots[f"{name}.eyes"]) < -0.3 for name in names):
+            # Who goes round behind somebody means his back.
+            break
+          asked.append((index, names, near, numpy.concatenate(solids.places), numpy.concatenate(solids.faces), spots))
+      if not asked:
         continue
       best = None
-      for aside, lifts in sorted(((aside, lifts) for aside in range(-120, 121, 15) for lifts in ((0, 28, -28, 50) if near else (0,))), key=lambda way: abs(way[0]) + 1.3 * abs(way[1])):
-        looks = [self.lookOf(key, spots, wide, aside, lifts) for _, _, spots in meshes]
-        worth = min(sum(self.freeness(places, faces, spots, name, look, wide, near) for name in names) / len(names) for (places, faces, spots), look in zip(meshes, looks))
-        if best is None or worth > best[0] + 0.1:
+      for aside, lifts in sorted(((aside, lifts) for aside in range(-75, 76, 15) for lifts in ((0, 28, -28, 50) if all(near for _, _, near, *_ in asked) else (0,))),
+          key=lambda way: abs(way[0]) + 1.3 * abs(way[1])):
+        worth = [sum(self.freeness(places, faces, spots, name, self.lookOf(self.eyes[index], spots, wide, aside, lifts), wide, near) for name in names) / len(names) for
+          index, names, near, places, faces, spots in asked]
+        if aside and self.crosses(asked, wide, aside, lifts):
+          continue
+        # A side far from the one asked for has to be so much better.
+        worth = 0.5 * min(worth) + 0.5 * sum(worth) / len(worth) - 0.002 * abs(aside)
+        if best is None or worth > best[0] + 0.08:
           best = worth, aside, lifts
-        if worth > 0.9:
+        if worth > 0.86:
           break
       if best[1] or best[2]:
-        self.eyes[index] = key.model_copy(update={"aside": best[1], "lifts": best[2]})
-        self.told.append(f"eye at {key.at:g}: from {key.side} {' and '.join(names)} would not show the face; it goes " + ", ".join(filter(None, [
+        moved = sorted({index for index, *_ in asked})
+        for index in moved:
+          self.eyes[index] = self.eyes[index].model_copy(update={"aside": best[1], "lifts": best[2]})
+        self.told.append(f"eye from {self.eyes[moved[0]].at:g} to {self.eyes[moved[-1]].at:g}: {self.eyes[moved[0]].side} would not show the face; it goes " + ", ".join(filter(None, [
           f"{abs(best[1])} degrees further {'right' if best[1] > 0 else 'left'}" if best[1] else "", f"{abs(best[2])} degrees {'higher' if best[2] > 0 else 'lower'}" if best[2] else ""])))
+
+  def crosses(self, asked, wide, aside, lifts):
+    """Whether somebody who goes to one side of the picture would go to the other from there."""
+    for index, names, _, _, _, spots in asked:
+      ways = []
+      for turn in (0, aside):
+        position, target, *_ = self.lookOf(self.eyes[index], spots, wide, turn, lifts)
+        away = target - position
+        ways.append(unit(numpy.array([away[2], 0, -away[0]])))
+      for name in names:
+        turn = math.radians(spots[f"{name}.facing"][0])
+        before, after = (float(way @ (math.sin(turn), 0, -math.cos(turn))) for way in ways)
+        if abs(before) > 0.3 and before * after < 0.12 * abs(before):
+          return True
+    return False
+
+  def facesOf(self, key):
+    """Whose faces a key asks for, and whether from near by."""
+    names = [key.on] if isinstance(key.on, str) else [name for name in key.on if isinstance(name, str)]
+    near = key.shows in ("bust", "face", "eyes")
+    wanted = names and set(names) <= set(self.somebodies) and (near or len(names) == 1 and key.shows in ("waist", "knee", "whole")) and "back" not in key.side and key.side != "behind"
+    return (names if wanted else []), near
 
   def freeness(self, places, faces, spots, name, look, wide, isAsked):
     """How much of the face turned to the eye is to be seen, less what stands large before it; 1 when the back of his head is meant."""
@@ -367,6 +401,11 @@ class Played:
       high = math.radians(max(-34, min(80, math.degrees(math.atan2(rise, level)) + lifts)))
       level, rise = distance * math.cos(high), distance * math.sin(high)
     position = middle - ahead * level + (0, rise, 0)
+    if crown is not None and single:
+      # One who leans towards a low eye would lose the top of his head.
+      eye = Eye(position, middle, lens)
+      top = min(eye.seen(heads[0] + eye.matrix[1] * 0.62, 1, 1)[0][1], eye.seen(heads[0], 1, 1)[0][1])
+      middle = middle + eye.matrix[1] * shows * max(0, 0.05 - top)
     return [position, middle, lens, key.roll, held[key.holds] if isinstance(key.holds, str) else key.holds]
 
   def picture(self, frame, width, height, solids=None):

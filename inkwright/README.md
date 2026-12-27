@@ -138,7 +138,7 @@ heads away each pixel is, the eye (`eye.seen(places, width, height)` gives pixel
 hands, heads and shoulders are.
 
 A low eye (`ground`, `knee`) stands so far off that it looks up at somebody and not under him. Where `waist` to `eyes` is asked for and the
-face is turned away or something stands before it, the eye goes to the nearest spot from which the face is free; `Played.told` says
+face is turned away or something stands before it, the eye goes to the nearest side from which the face is free, by the same way from one cut to the next; `Played.told` says
 where and how far. Who wants somebody's back says `his back`, or goes round him by more than 110 degrees. A light from below leaves a shape on
 every face. `"threads": true` at one of the people puts black threads into the whites of his eyes.
 

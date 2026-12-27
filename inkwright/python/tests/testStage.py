@@ -58,7 +58,12 @@ class Staged(unittest.TestCase):
     picture, depths, eye, spots = played.picture(0, 160, 90)
     column, row, away = eye.seen(spots["smith.eyes"], 160, 90)[0]
     self.assertAlmostEqual(depths[int(row), int(column)], away, delta=0.25)
-    self.assertRegex(played.told[0], "smith would not show the face")
+    self.assertRegex(played.told[0], "front would not show the face")
+    moving = self.played(people=[{"who": "smith", "faces": "viewer"}, {**before, "does": [{"at": 0}, {"at": 47, "to": [6, -1.6], "way": "slow"}]}],
+      eye=[{"on": "smith", "shows": "face", "side": "front", "height": "eye"}, {"at": 47, "shows": "eyes"}])
+    moving.picture(0, 160, 90)
+    self.assertEqual(moving.eyes[0].aside, moving.eyes[1].aside)
+    self.assertNotEqual((moving.eyes[0].aside, moving.eyes[0].lifts), (0, 0))
     behind = self.played(people=[{"who": "smith", "faces": "viewer"}], eye=[{"on": "smith", "shows": "bust", "side": "right 170", "height": "eye"}])
     behind.picture(0, 160, 90)
     self.assertEqual(behind.told, [])
