@@ -35,26 +35,31 @@ def paintedFrames(library, shot, states, width, clear):
 
 
 def writeMovie(folder, name, ffmpeg, shot, states, pictures, clear):
-  height, width = next(iter(pictures.values())).shape[:2]
-  if width % 2 or height % 2:
-    raise DrawingError(f"a movie has an even width and height, and this one would be {width} by {height}")
   os.makedirs(os.path.join(folder, reviewFolder), exist_ok=True)
   path = os.path.join(folder, reviewFolder, f"{name}-{time.time_ns() // 1_000_000}.{'mov' if clear else 'mp4'}")
+  encoded(path, ffmpeg, shot.rate, [pictures[id(state)] for state in states], clear)
+  return path
+
+
+def encoded(path, ffmpeg, rate, frames, clear):
+  """Writes pictures as a film, with their alpha if clear."""
+  height, width = frames[0].shape[:2]
+  if width % 2 or height % 2:
+    raise DrawingError(f"a movie has an even width and height, and this one would be {width} by {height}")
   coding = ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"] if clear else ["-c:v", "libx264", "-crf",
     "14", "-preset", "medium", "-pix_fmt", "yuv420p"]
   command = [ffmpeg, "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba" if clear else "rgb24", "-s", f"{width}x{height}",
-    "-r", str(shot.rate), "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv", *coding, "-colorspace", "bt709",
+    "-r", str(rate), "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv", *coding, "-colorspace", "bt709",
     "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", path]
   process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
   try:
-    for state in states:
-      process.stdin.write(pictures[id(state)].tobytes())
+    for frame in frames:
+      process.stdin.write(frame.tobytes())
   except OSError:
     pass
   _, errors = process.communicate()
   if process.returncode:
     raise DrawingError(f"ffmpeg could not write the movie: {errors.decode(errors='replace').strip()}")
-  return path
 
 
 def changesOf(states):

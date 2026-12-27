@@ -27,7 +27,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
 | `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
 | `closeUp` | A drawing beside the picture it was drawn from, 3 to 4 times enlarged, region by region, with hints where to look; `play` and `export` tell what never was |
-| `play` | A shot as a movie (with an alpha channel if `clear`), a sheet of its different drawings, and its exposure sheet in text |
+| `play` | A shot as a movie (with an alpha channel if `clear`), a sheet of its different drawings, and its exposure sheet in text; with `into`, the shot handed to an editor in its layers |
 | `export` | One thing as a PNG, clear where nothing is drawn |
 | `history` | The edits, what differs between two states, edits taken back, points named |
 
@@ -150,6 +150,15 @@ before its columns, those up to the one in `soft` are out of focus. `lights` tak
 `colour`, keys of `amount` and, for one with a place, of `x`, `y` and `reach`, the parts it falls on (`of`), and falls off softly or in
 torn `steps`; what none reaches is black. Its camera then has `aside`, `rise` and `forward`, its own way
 through the place, and a column with a `depth` moves as what stands there does. `picture` shows `landscapes.<name>`.
+
+## Handing a shot over
+
+`play` with `into`, a folder, writes every column and the landscape behind and before them as films of their own with transparency
+(what never changes as a picture), and `layers.json`, which states them from the back to the front. The shot's camera is in each of
+them, its way through a landscape too, so they fit on one another as they are. What gives light, a column with `isLight` or a fire,
+a part of the landscape with a `halo`, stands apart, named `isLight`, and without its halo: the editor spreads its light. Handed over
+again into the same folder, a shot keeps what `layers.json` says besides: blend modes, opacities and the editor's `operations`.
+[reelwright](../reelwright)'s `bringDrawn` takes such a folder whole.
 
 ## History
 

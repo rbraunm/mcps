@@ -334,7 +334,8 @@ class Column(Strict):
   or threes. It is turned and scaled about its pivot, a place of the part's own units, which then lies at x, y. swaps
   exchanges drawings inside it at frames of their own, as mouths are; redrawn has its lines drawn anew, a little
   otherwise, every so many frames, which keeps a held drawing alive. A palette gives its styles other colours, for
-  another light. depth is how far away it stands in the shot's landscape, and moves it as the landscape moves there."""
+  another light. depth is how far away it stands in the shot's landscape, and moves it as the landscape moves there. isLight:
+  it is what gives light, fire or a beam, and is handed to an editor as such."""
   id: Name
   drawings: Annotated[list[Drawing], Field(min_length=1)]
   moves: dict[str, Keys] = {}
@@ -345,6 +346,7 @@ class Column(Strict):
   pivot: tuple[Finite, Finite] = (0, 0)
   flip: bool = False
   depth: Size | None = None
+  isLight: bool = False
 
 
 class Light(Strict):

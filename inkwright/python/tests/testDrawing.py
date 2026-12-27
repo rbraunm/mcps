@@ -1,12 +1,13 @@
 """What has to hold for a drawing and its history to be trusted, on drawings of a lamp and a face made for it."""
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 
 import numpy
 
-from artwork import movies, pictures, studio
+from artwork import handingOver, movies, pictures, studio
 from artwork.curves import DrawingError
 from artwork.edits import Change
 from artwork.exposure import FrameState
@@ -132,6 +133,45 @@ class DrawingTests(unittest.TestCase):
         lefts.append(round(float(shapes[0].rings[0][:, 0].min()), 6) if shapes else None)
       self.assertEqual(lefts, [None, 0, 0, 4, 4, None])
       self.assertEqual([stays for _, stays in movies.changesOf(movies.framesOf(library, shot))], [1, 2, 2, 1])
+
+  def testAShotHandedOverLaysTogetherAgainWhileItsCameraMovesThroughThePlace(self):
+    area = lambda name, colour, left, top, right, bottom: {"id": name, "kind": "area", "colour": colour, "outlines":
+      [f"{left},{top} {right},{top} {right},{bottom} {left},{bottom}"]}
+    place = {"frame": [0, 0, 160, 90], "palette": {"night": "#203060", "hill": "#406020", "fence": "#a08040", "ember": "#ff8000"}, "parts": [
+      {"id": "sky", "depth": 400, "marks": [area("air", "night", -60, -60, 220, 150)]},
+      {"id": "fire", "depth": 9, "marks": [{"id": "blaze", "kind": "drawn", "layers": [{"colour": "ember", "outlines": ["20,40! 40,40! 40,60! 20,60!"]}],
+        "halo": {"colour": "ember", "reach": 9}}]},
+      {"id": "hill", "depth": 8, "marks": [area("slope", "hill", -60, 55, 220, 150)]}, {"id": "near", "depth": 2, "marks": [area("bar", "fence", -60, 74, 220, 80)]}]}
+    key = lambda *values: [{"frame": frame, "value": value, "way": "even"} for frame, value in values]
+    column = lambda name, x, **more: {"id": name, "drawings": [{"frame": 0, "part": "square"}], "moves": {"x": key((0, x)), "y": key((0, 50)),
+      "scale": key((0, 2))}, **more}
+    self.edit({"do": "put", "at": "landscapes.field", "value": place}, {"do": "put", "at": "shots.push", "value": {"frame": [0, 0, 160, 90], "length": 3,
+      "landscape": {"of": "field", "front": ["near"]}, "camera": {"forward": key((0, 0), (2, 0.5)), "aside": key((0, 0), (2, 12)), "zoom": key((0, 1), (2, 1.2))},
+      "columns": [column("far", 60, depth=8), column("he", 80, depth=3), column("lamp", 110, depth=3, isLight=True)]}})
+    folder, ffmpeg = os.path.join(self.folder.name, "handed"), os.path.join(os.environ["ffmpegFolder"], "ffmpeg.exe")
+    with self.project.library() as library:
+      shot = library.shot("push")
+      states = movies.framesOf(library, shot)
+      layers = handingOver.handOver(library, shot, states, folder, 320, ffmpeg)
+      whole = [pictures.framePicture(library, shot, state, Window(0, 0, 160, 90, 2), None) for state in states]
+    self.assertEqual([(layer["name"], layer.get("isLight", False)) for layer in layers], [("placeBehind", False), ("fire", True), ("placeBehind2", False),
+      ("far", False), ("he", False), ("lamp", True), ("placeBefore", False)])
+
+    def film(layer):
+      content = subprocess.run([ffmpeg, "-v", "error", "-i", os.path.join(folder, layer["file"]), "-vf", "scale=in_color_matrix=bt709:in_range=tv", "-f",
+        "rawvideo", "-pix_fmt", "rgba", "-"], capture_output=True, check=True).stdout
+      return numpy.frombuffer(content, numpy.uint8).reshape(-1, 180, 320, 4) / 255
+    films = {layer["name"]: film(layer) for layer in layers}
+    centres = lambda name: [float((picture[..., 3].sum(0) * numpy.arange(320)).sum() / picture[..., 3].sum()) for picture in films[name]]
+    self.assertGreater(abs((centres("he")[2] - centres("he")[0]) - (centres("far")[2] - centres("far")[0])), 5)
+    away = numpy.s_[:, 160:]
+    for frame in range(3):
+      laid = numpy.zeros((180, 320, 3))
+      for layer in layers:
+        shown = films[layer["name"]]
+        picture = shown[min(frame, len(shown) - 1)]
+        laid = laid * (1 - picture[..., 3:]) + picture[..., :3] * picture[..., 3:]
+      self.assertLess(float(abs(laid - whole[frame][..., :3])[away].mean()), 0.006)
 
   def testAShotRefusesAnotherVersionOfItsCast(self):
     self.edit({"do": "put", "at": "characters.smith", "value": {"versions": {"young": {"never": ["scar"]}, "old": {}}}},

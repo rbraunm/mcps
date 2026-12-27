@@ -11,7 +11,7 @@ from projectHistory import Depended, HistoryError
 from pydantic import Field
 
 from artwork import closeUp as closeUps
-from artwork import movies, pictures, reading, studio
+from artwork import handingOver, movies, pictures, reading, studio
 from artwork.curves import DrawingError
 from artwork.edits import Change
 from artwork.exposure import unseenOf
@@ -144,9 +144,12 @@ def buildServer(environment):
 
   @server.tool(structured_output=False)
   def play(projectFolder: str, shot: str, width: int = 960, sheetWidth: int = 300, columns: int = 6, movie: bool = True,
-      clear: bool = False) -> list:
+      clear: bool = False, into: str | None = None) -> list:
     """Works a shot out: a movie of it, a sheet of every different picture with its frame and how long it stays, and
-    its exposure sheet as text. clear makes the movie a .mov with an alpha channel, to lay over something else."""
+    its exposure sheet as text. clear makes the movie a .mov with an alpha channel, to lay over something else. into, a
+    folder, hands the shot over in place of the movie: every column, and the landscape behind and before them, as a film of
+    its own at that width with an alpha channel, and layers.json, which an editor lays them by. What gives light (a
+    column's isLight, a part with a halo) is named there and comes without its halo; the camera is in every film."""
     with told():
       opened = studio.openProject(projectFolder)
       with opened.library() as library:
@@ -154,12 +157,14 @@ def buildServer(environment):
         library.sealed([f"shots.{shot}"], [])
       stated = library.shot(shot)
       states = movies.framesOf(library, stated)
-      painted = movies.paintedFrames(library, stated, states, width if movie else sheetWidth, clear)
+      painted = movies.paintedFrames(library, stated, states, width if movie and into is None else sheetWidth, clear)
       path, count = movies.drawingSheet(opened.folder, shot, states, painted, columns, sheetWidth)
       result = {"sheet": path, "pictures": count, "frames": stated.length, "exposures": movies.chart(stated),
         **uncheckedOf(opened, library, f"shots.{shot}"), **({"slidings": found} if (found := movies.slidings(stated, states)) else {}), **({"notSeen": unseen} if unseen
         else {})}
-      if movie:
+      if into is not None:
+        result = {"into": into, "layers": handingOver.handOver(library, stated, states, into, width, ffmpeg), **result}
+      elif movie:
         result = {"movie": movies.writeMovie(opened.folder, shot, ffmpeg, stated, states, painted, clear), **result}
       return [Image(path=path), noted(opened, result)]
 
