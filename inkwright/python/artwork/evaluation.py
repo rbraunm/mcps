@@ -6,6 +6,7 @@ import numpy
 
 from artwork import constructions
 from artwork.curves import DrawingError, joined, lineThrough, parseKnot, parsePiece, parsePlace
+from artwork.raster import mottleAt
 from artwork.strokes import drawnStroke
 
 
@@ -47,6 +48,7 @@ def scaleOf(matrix):
   return math.sqrt(abs(float(numpy.linalg.det(matrix[:, :2]))))
 
 
+straying = 0.55
 upright = numpy.array([[1.0, 0, 0], [0, 1.0, 0]])
 
 
@@ -63,6 +65,19 @@ def settingsOf(library, partName, poses, settings):
   return values
 
 
+def swapsOf(library, poses):
+  swaps = {}
+  for name in poses:
+    swaps.update(library.pose(name).swap)
+  return swaps
+
+
+def strayOf(name, index, tracing):
+  """How far a hand that draws a line again lands beside its knot."""
+  seed = sum((place + 1) * ord(letter) for place, letter in enumerate(name)) + 613 * tracing
+  return numpy.array([mottleAt(index * 1.37 + 0.31, 0.5, seed), mottleAt(index * 1.37 + 0.31, 7.5, seed)]) * straying
+
+
 def checkedSettings(partName, part, settings, what):
   for name, value in settings.items():
     if name not in part.controls:
@@ -75,8 +90,9 @@ def checkedSettings(partName, part, settings, what):
 
 
 class Evaluation:
-  def __init__(self, library, partName, settings, tolerance):
+  def __init__(self, library, partName, settings, tolerance, swaps=None, tracing=0):
     self.library, self.partName, self.part = library, partName, library.part(partName)
+    self.swaps, self.tracing = swaps or {}, tracing
     self.settings, self.tolerance = settings, tolerance
     self.lines, self.landmarks, self.working = {}, {}, []
     self.driven = {}
@@ -180,6 +196,9 @@ class Evaluation:
       for address in (f"{whole}.{index}", f"{whole}.{knot.name}"):
         for share, value in self.driven.get(address, ()):
           places[index] += share * (self.resolve(parseKnot(value).place) - base[index])
+    if self.tracing:
+      places = [place + strayOf(name, index, self.tracing) if knot.place.line is None else place for index, (place, knot) in
+        enumerate(zip(places, knots))]
     try:
       return lineThrough(knots, places, path.closed, self.tolerance)
     except DrawingError as error:
@@ -230,13 +249,17 @@ class Evaluation:
         raise DrawingError(f"{self.partName}'s mark {mark.id} rides, and stands on no line but at {mark.at}")
       turn += self.line(stand.line).headingAt(stand.along)
     matrix = placing(self.place(f"{address}.at", mark.at), scale, stretch, turn, mark.flip)
-    settings = settingsOf(self.library, mark.part, mark.poses, mark.set)
-    controls = self.library.part(mark.part).controls
+    name = self.swaps.get(mark.id, mark.part)
+    controls = self.library.part(name).controls
+    # A drawing swapped in takes over what it has a control for; the rest was about the drawing it stands in for.
+    settings = settingsOf(self.library, name, mark.poses if name == mark.part else [], mark.set if name == mark.part else
+      {control: value for control, value in mark.set.items() if control in controls})
     for control in settings:
       # Several keys may together drive a control past its ends, where it stops.
       settings[control] = self.number(f"{address}.set.{control}", settings[control])
       settings[control] = min(max(settings[control], controls[control].least), controls[control].most)
-    return Evaluation(self.library, mark.part, settings, self.tolerance / scale), matrix
+    swaps = {**swapsOf(self.library, mark.poses), **mark.swap} if name == mark.part else {}
+    return Evaluation(self.library, name, settings, self.tolerance / scale, swaps, self.tracing), matrix
 
   def check(self):
     """Works out every mark, shown or not, and then every value that a key of a control gives."""
@@ -286,7 +309,7 @@ class Evaluation:
       line = self.pieces(mark.along, mark.closed)
       widths = self.profile(f"{address}.widths", mark.widths)
       return drawnStroke(line, tuple(map(tuple, widths.tolist())), self.number(f"{address}.weight", mark.weight),
-        self.library.pen(mark.pen) if mark.pen else None, sum(map(ord, mark.id)), tuple(matrix[:, :2].ravel().tolist())
+        self.library.pen(mark.pen) if mark.pen else None, sum(map(ord, mark.id)) + 977 * self.tracing, tuple(matrix[:, :2].ravel().tolist())
         if mark.pen else None, self.tolerance)
     if mark.kind == "fill":
       return [self.pieces(mark.within).points]
@@ -317,7 +340,8 @@ class Evaluation:
         corners = numpy.array([[-across, -down], [across, -down], [across, down], [-across, down]])
         own = combined(own, placed)
         shapes.append(Shape(prefix + mark.id, mark.kind, None, [moved(own, corners)], held, [], self.number(
-          f"{address}.opacity", mark.opacity), 0, own, mark.media))
+          f"{address}.opacity", mark.opacity), self.number(f"{address}.soft", mark.soft) / mark.unitsPerPixel, combined(own, numpy.array([[1.0, 0, -across], [0, 1.0,
+          -down]])), mark.media))
         continue
       if mark.style is None:
         continue
@@ -328,5 +352,15 @@ class Evaluation:
     return shapes
 
 
-def evaluated(library, partName, poses, settings, tolerance):
-  return Evaluation(library, partName, settingsOf(library, partName, poses, settings), tolerance)
+def checkSwaps(library, partName, swaps):
+  placed = {mark.id for mark in library.part(partName).marks if mark.kind == "part"}
+  for mark, name in swaps.items():
+    if mark not in placed:
+      raise DrawingError(f"{partName} places no part as {mark} to swap; it places {', '.join(sorted(placed)) or 'none'}")
+    library.part(name)
+
+
+def evaluated(library, partName, poses, settings, tolerance, swaps=None, tracing=0):
+  swaps = {**swapsOf(library, poses), **(swaps or {})}
+  checkSwaps(library, partName, swaps)
+  return Evaluation(library, partName, settingsOf(library, partName, poses, settings), tolerance, swaps, tracing)

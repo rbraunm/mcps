@@ -1,6 +1,7 @@
 """The files of a project as the things they hold, and the check that all of them stand together."""
 import functools
 import hashlib
+import math
 import os
 import re
 
@@ -11,6 +12,7 @@ from pydantic import ValidationError
 from artwork import models
 from artwork.curves import DrawingError
 from artwork.evaluation import evaluated
+from artwork.raster import softened
 
 markerFile, stylesFile = "inkwright.json", "styles.json"
 kinds = {"poses": models.Pose, "sheets": models.Sheet, "shots": models.Shot, "references": models.Reference}
@@ -51,6 +53,15 @@ def readMedia(path):
   return numpy.concatenate([colours * alpha, alpha], axis=2)
 
 
+@functools.lru_cache(maxsize=16)
+def softMedia(path, soft):
+  picture = readMedia(path)
+  room = math.ceil(soft * 2)
+  wide = numpy.pad(picture, ((room, room), (room, room), (0, 0)), mode="edge")
+  return numpy.stack([softened(wide[..., channel].copy(), soft / 2) for channel in range(4)], axis=2)[room:-room,
+    room:-room].copy()
+
+
 class Library:
   """The things of one state of a project: what its files hold, each read once when it is first asked for, with a
   draft's changes, {path: bytes or None}, laid over them."""
@@ -89,7 +100,7 @@ class Library:
     """The library with these parts and sheets and all they need read, which goes on without the project."""
     self.model(stylesFile)
     for pose in poses:
-      self.pose(pose)
+      self.sealed(self.pose(pose).swap.values(), [], False)
     for name in names:
       if name.startswith("references."):
         self.reference(name.removeprefix("references."))
@@ -97,14 +108,16 @@ class Library:
       if name.startswith("sheets."):
         self.sheet(name.removeprefix("sheets."))
       if name.startswith("shots."):
-        drawings = [drawing for column in self.shot(name.removeprefix("shots.")).columns for drawing in column.drawings]
-        self.sealed({drawing.part for drawing in drawings if drawing.part}, {pose for drawing in drawings for pose in
-          drawing.poses}, False)
+        columns = self.shot(name.removeprefix("shots.")).columns
+        drawings = [drawing for column in columns for drawing in column.drawings]
+        self.sealed({*(drawing.part for drawing in drawings if drawing.part), *(part for drawing in drawings for part in
+          drawing.swap.values()), *(swap.part for column in columns for swaps in column.swaps.values() for swap in swaps if
+          swap.part)}, {pose for drawing in drawings for pose in drawing.poses}, False)
         continue
       for placed in [name, *self.placedIn(name)]:
         for mark in self.part(placed).marks:
-          for pose in mark.poses if mark.kind == "part" else ():
-            self.pose(pose)
+          if mark.kind == "part" and (mark.poses or mark.swap):
+            self.sealed(mark.swap.values(), mark.poses, False)
     if closes:
       self.view = None
     return self
@@ -145,15 +158,16 @@ class Library:
       raise DrawingError(f"the media folder holds no picture {media}")
     return path
 
-  def mediaPicture(self, media):
-    return readMedia(self.mediaPath(media))
+  def mediaPicture(self, media, soft=0):
+    """A picture's colours multiplied by their alpha; soft spreads it over that many of its own pixels."""
+    return softMedia(self.mediaPath(media), round(soft, 2)) if soft else readMedia(self.mediaPath(media))
 
   def mediaSize(self, media):
     height, width = self.mediaPicture(media).shape[:2]
     return width, height
 
-  def shapes(self, name, poses, settings, tolerance):
-    return evaluated(self, name, poses, settings, tolerance).shapes()
+  def shapes(self, name, poses, settings, tolerance, swaps=None):
+    return evaluated(self, name, poses, settings, tolerance, swaps).shapes()
 
   def placedIn(self, name):
     """The parts that a part or a sheet places, those they place too, each once."""

@@ -80,6 +80,23 @@ def drawingSheet(folder, name, states, pictures, columns, width):
   return writePNG(folder, numpy.vstack(rows), f"{name}-sheet"), len(changes)
 
 
+def slidings(shot, states):
+  """The stretches in which a column's drawing only slides, turns or scales as a whole: what cels do by exception."""
+  told = []
+  for index, column in enumerate(shot.columns):
+    begins = None
+    for frame in range(1, len(states) + 1):
+      before, now = (states[at].columns[index][1].key if at < len(states) else None for at in (frame - 1, frame))
+      slides = before is not None and now is not None and before[:-1] == now[:-1] and before[-1] != now[-1]
+      if slides:
+        begins, last = frame if begins is None else begins, frame
+      elif begins is not None and (now is None or before[:-1] != now[:-1] or frame - last > column.on):
+        if last > begins:
+          told.append(f"{column.id}: frames {begins} to {last} move one and the same drawing")
+        begins = None
+  return told
+
+
 def chart(shot):
   """The exposure sheet as lines of text: each column's drawings with their frames, and its moves key by key."""
   lines = {}

@@ -145,7 +145,7 @@ class Fill(Mark):
 
 
 class Paint(Mark):
-  """Painted pixels, a picture of the media folder, laid with its middle at a place."""
+  """Painted pixels, a picture of the media folder, laid with its middle at a place; soft puts it out of focus."""
   kind: Literal["paint"]
   media: str
   at: Place
@@ -166,6 +166,7 @@ class Placed(Mark):
   flip: bool = False
   poses: list[Name] = []
   set: dict[Name, Finite] = {}
+  swap: dict[Name, Name] = {}
 
 
 AnyMark = Annotated[Stroke | Fill | Paint | Placed, Field(discriminator="kind")]
@@ -221,12 +222,19 @@ class Sheet(Strict):
 
 
 class Drawing(Strict):
-  """What a column shows from a frame on, until its next one: a part at a setting, or nothing."""
+  """What a column shows from a frame on, until its next one: a part at a setting, with other drawings swapped in for
+  parts placed in it, or nothing."""
   frame: Annotated[int, Field(ge=0)]
   part: Name | None
   poses: list[Name] = []
   set: dict[Name, Finite] = {}
+  swap: dict[Name, Name] = {}
 
+
+class Swap(Strict):
+  """From a frame on, another drawing in the place of a placed part, or with None the part's own again."""
+  frame: Annotated[int, Field(ge=0)]
+  part: Name | None
 
 def spaced(value):
   if isinstance(value, str) and value not in ("hold", "even", "ease", "in", "out"):
@@ -253,11 +261,15 @@ Keys = Annotated[list[Key], Field(min_length=1)]
 class Column(Strict):
   """One layer of a shot: its drawings with the frames they are exposed from, and what moves meanwhile. Moves are keys
   of x, y, scale, stretch, turn, opacity or set.<control>, looked up anew every on frames, so that a layer moves on ones, twos
-  or threes. It is turned and scaled about its pivot, a place of the part's own units, which then lies at x, y."""
+  or threes. It is turned and scaled about its pivot, a place of the part's own units, which then lies at x, y. swaps
+  exchanges drawings inside it at frames of their own, as mouths are; redrawn has its lines drawn anew, a little
+  otherwise, every so many frames, which keeps a held drawing alive."""
   id: Name
   drawings: Annotated[list[Drawing], Field(min_length=1)]
   moves: dict[str, Keys] = {}
+  swaps: dict[Name, Annotated[list[Swap], Field(min_length=1)]] = {}
   on: Annotated[int, Field(ge=1, le=24)] = 2
+  redrawn: Annotated[int, Field(ge=1)] | None = None
   pivot: tuple[Finite, Finite] = (0, 0)
   flip: bool = False
 
@@ -275,10 +287,11 @@ class Shot(Strict):
 
 
 class Pose(Strict):
-  """Named settings of a part's controls: an expression, a gesture."""
+  """Named settings of a part's controls and drawings swapped in for parts placed in it: an expression, a gesture."""
   about: str = ""
   part: Name
-  set: dict[Name, Finite]
+  set: dict[Name, Finite] = {}
+  swap: dict[Name, Name] = {}
 
 
 class Reference(Strict):

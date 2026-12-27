@@ -27,6 +27,7 @@ class Panel(models.Strict):
   of: str
   set: dict[models.Name, models.Finite] = {}
   poses: list[models.Name] = []
+  swap: dict[models.Name, models.Name] = {}
   edit: int | str | None = None
   window: tuple[models.Finite, models.Finite, models.Size, models.Size] | None = None
   width: Annotated[int, Field(ge=16, le=4000)] | None = None
@@ -89,7 +90,7 @@ def shapesOf(panel, library, tolerance):
     return FrameState(library, library.shot(panel.of.removeprefix("shots.")), panel.frame or 0).shapes(tolerance)
   if panel.frame is not None:
     raise DrawingError(f"{panel.of} is no shot and has no frames")
-  return library.shapes(panel.of, panel.poses, panel.set, tolerance)
+  return library.shapes(panel.of, panel.poses, panel.set, tolerance, panel.swap)
 
 
 def groundOf(of, library):
@@ -177,14 +178,14 @@ def panelPicture(panel, library, shared, width):
 
 
 def labelOf(panel):
-  setting = " ".join([*([f"frame {panel.frame}"] if panel.frame is not None else []), *panel.poses, *(f"{name}={value:g}" for name, value in panel.set.items())])
+  setting = " ".join([*panel.swap.values(), *([f"frame {panel.frame}"] if panel.frame is not None else []), *panel.poses, *(f"{name}={value:g}" for name, value in panel.set.items())])
   return panel.label or " ".join(filter(None, [panel.of, setting, f"at {panel.edit}" if panel.edit is not None else "",
     panel.view if panel.view != "plain" else "", f"over {panel.over}" if panel.over else ""]))
 
 
 def neededBy(panels):
   """The things and poses that panels show."""
-  return ([name for panel in panels for name in (panel.of, panel.over) if name], [pose for panel in panels for pose in
+  return ([name for panel in panels for name in (panel.of, panel.over, *panel.swap.values()) if name], [pose for panel in panels for pose in
     panel.poses])
 
 

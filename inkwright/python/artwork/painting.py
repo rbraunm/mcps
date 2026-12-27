@@ -54,10 +54,10 @@ class Prepared:
       for areas in (shape.inside, shape.outside))
     self.alpha = None
     self.style = None if shape.kind == "paint" else library.style(shape.style)
-    if shape.soft * window.scale > 0.1:
+    if shape.soft * window.scale > 0.1 and shape.kind != "paint":
       self.soften(shape.soft * window.scale / 2, width, height)
     if shape.kind == "paint":
-      self.picture, self.inverse = library.mediaPicture(shape.media), inverseOf(shape.matrix, window)
+      self.picture, self.inverse = library.mediaPicture(shape.media, shape.soft), inverseOf(shape.matrix, window)
     elif self.style.texture:
       texture = self.style.texture
       cosine, sine = numpy.cos(numpy.radians(texture.turn)), numpy.sin(numpy.radians(texture.turn))

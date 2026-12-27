@@ -4,9 +4,10 @@ import bisect
 import numpy
 
 from artwork.curves import DrawingError
-from artwork.evaluation import combined, evaluated, placing, settingsOf
+from artwork.evaluation import checkSwaps, combined, evaluated, placing, settingsOf, swapsOf
 
 curves = {"even": (0, 0, 1, 1), "ease": (0.42, 0, 0.58, 1), "in": (0.42, 0, 1, 1), "out": (0, 0, 0.58, 1)}
+tracings = 3
 placeMoves = ("x", "y", "scale", "stretch", "turn", "opacity")
 
 
@@ -59,16 +60,23 @@ class ColumnState:
       if name.startswith("set.") and control in controls:
         settings[control] = min(max(value, controls[control].least), controls[control].most)
     self.settings, self.opacity = settings, moves.get("opacity", 1.0)
+    self.swaps = {**swapsOf(library, self.drawing.poses), **self.drawing.swap}
+    placed = {mark.id for mark in library.part(self.drawing.part).marks if mark.kind == "part"}
+    for mark, swaps in column.swaps.items():
+      now = [swap for swap in swaps if swap.frame <= frame]
+      if now and now[-1].part and mark in placed:
+        self.swaps[mark] = now[-1].part
+    self.tracing = frame // column.redrawn % tracings if column.redrawn else 0
     place = [moves.get("x", 0.0), moves.get("y", 0.0)]
     self.matrix = combined(placing(place, moves.get("scale", 1.0), moves.get("stretch", 1.0), moves.get("turn", 0.0),
       column.flip), numpy.array([[1.0, 0, -column.pivot[0]], [0, 1.0, -column.pivot[1]]]))
-    self.key = (column.id, self.drawing.part, tuple(sorted(settings.items())), self.opacity,
-      tuple(self.matrix.ravel().round(6)))
+    self.key = (column.id, self.drawing.part, tuple(sorted(settings.items())), tuple(sorted(self.swaps.items())),
+      self.tracing, self.opacity, tuple(self.matrix.ravel().round(6)))
 
   def shapes(self, library, columnID, tolerance):
     if self.key is None:
       return []
-    evaluation = evaluated(library, self.drawing.part, [], self.settings, tolerance)
+    evaluation = evaluated(library, self.drawing.part, [], self.settings, tolerance, self.swaps, self.tracing)
     return evaluation.shapes(self.matrix, f"{columnID}/")
 
 
@@ -119,6 +127,17 @@ def checkShot(library, name, shot):
     for drawing in column.drawings:
       if drawing.part:
         settingsOf(library, drawing.part, drawing.poses, drawing.set)
+        checkSwaps(library, drawing.part, drawing.swap)
+    for mark, swaps in column.swaps.items():
+      frames = [swap.frame for swap in swaps]
+      if frames != sorted(set(frames)):
+        raise DrawingError(f"the column {column.id} of {name}: the drawings swapped in for {mark} follow one another, got "
+          f"frames {frames}")
+      if not any(mark == placed.id and placed.kind == "part" for part in parts for placed in library.part(part).marks):
+        raise DrawingError(f"the column {column.id} of {name} swaps {mark}, which none of its parts places")
+      for swap in swaps:
+        if swap.part:
+          library.part(swap.part)
     for move, keys in column.moves.items():
       control = move.removeprefix("set.")
       if move not in placeMoves and not (move.startswith("set.") and any(control in library.part(part).controls for part

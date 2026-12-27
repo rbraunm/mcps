@@ -133,7 +133,8 @@ def buildServer(environment):
       states = movies.framesOf(library, stated)
       painted = movies.paintedFrames(library, stated, states, width if movie else sheetWidth, clear)
       path, count = movies.drawingSheet(opened.folder, shot, states, painted, columns, sheetWidth)
-      result = {"sheet": path, "pictures": count, "frames": stated.length, "exposures": movies.chart(stated)}
+      result = {"sheet": path, "pictures": count, "frames": stated.length, "exposures": movies.chart(stated),
+        **({"slidings": found} if (found := movies.slidings(stated, states)) else {})}
       if movie:
         result = {"movie": movies.writeMovie(opened.folder, shot, ffmpeg, stated, states, painted, clear), **result}
       return [Image(path=path), noted(opened, result)]

@@ -4,7 +4,7 @@ from projectHistory import Depended
 
 from artwork import models
 from artwork.curves import DrawingError
-from artwork.evaluation import settingsOf
+from artwork.evaluation import checkSwaps, settingsOf
 from artwork.exposure import checkShot
 from artwork.library import Library, checkDrawn, projectFormat, stylesFile
 
@@ -12,18 +12,21 @@ from artwork.library import Library, checkDrawn, projectFormat, stylesFile
 def namedBy(model):
   """What a thing names: the styles, parts and poses that have to be there for it."""
   if isinstance(model, models.Pose):
-    return {f"parts/{model.part}.json"}
+    return {f"parts/{model.part}.json", *(f"parts/{part}.json" for part in model.swap.values())}
   if isinstance(model, models.Shot):
     drawings = [drawing for column in model.columns for drawing in column.drawings]
     return {*(f"parts/{drawing.part}.json" for drawing in drawings if drawing.part), *(f"poses/{pose}.json" for drawing in
-      drawings for pose in drawing.poses), *([f"styles.{model.ground}"] if model.ground else [])}
+      drawings for pose in drawing.poses), *(f"parts/{part}.json" for drawing in drawings for part in
+      drawing.swap.values()), *(f"parts/{swap.part}.json" for column in model.columns for swaps in column.swaps.values()
+      for swap in swaps if swap.part), *([f"styles.{model.ground}"] if model.ground else [])}
   if not isinstance(model, (models.Part, models.Sheet)):
     return set()
   named = {f"styles.{mark.style}" for mark in model.marks if mark.style}
   named |= {f"pens.{mark.pen}" for mark in model.marks if mark.kind == "stroke" and mark.pen}
   for mark in model.marks:
     if mark.kind == "part":
-      named |= {f"parts/{mark.part}.json", *(f"poses/{pose}.json" for pose in mark.poses)}
+      named |= {f"parts/{mark.part}.json", *(f"poses/{pose}.json" for pose in mark.poses), *(f"parts/{part}.json" for part
+        in mark.swap.values())}
   if isinstance(model, models.Sheet) and model.ground:
     named.add(f"styles.{model.ground}")
   return named
@@ -105,6 +108,7 @@ class Dependencies:
         checkShot(library, path[6:-5], model)
       elif isinstance(model, models.Pose):
         settingsOf(library, model.part, [path[6:-5]], {})
+        checkSwaps(library, model.part, model.swap)
       elif isinstance(model, models.Reference):
         library.mediaPath(model.media)
     except DrawingError as error:
