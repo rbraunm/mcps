@@ -276,8 +276,8 @@ class Played:
       scenes = [self.scene(frame) for frame in sorted({int(key.at), int(key.at + (following - key.at) * 0.5)})]
       meshes = [(numpy.concatenate(solids.places), numpy.concatenate(solids.faces), spots) for solids, spots in scenes]
       asked, spots = self.lookOf(key, scenes[0][1], wide), scenes[0][1]
-      if all(spots[f"{name}.ahead"] @ unit(asked[0] - spots[f"{name}.eyes"]) < -0.5 for name in names):
-        # Who puts the eye behind somebody's head means his back.
+      if abs(sideOf(key.side)[0]) >= 110 and all(spots[f"{name}.ahead"] @ unit(asked[0] - spots[f"{name}.eyes"]) < -0.3 for name in names):
+        # Who goes round behind somebody means his back.
         continue
       best = None
       for aside, lifts in sorted(((aside, lifts) for aside in range(-120, 121, 15) for lifts in ((0, 28, -28, 50) if near else (0,))), key=lambda way: abs(way[0]) + 1.3 * abs(way[1])):
