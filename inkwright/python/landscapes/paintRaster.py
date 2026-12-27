@@ -107,15 +107,17 @@ def sampled(texture, x, y):
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
 def underLight(colour, light):
-  """A colour under so much light: up to 1 as much of it, beyond that flooded."""
+  """A colour under so much light: up to 2 as much of it as there is, so that black stays black; beyond that all is flooded."""
   if light <= 1:
     return colour * light
-  return 1 - (1 - min(colour, 1.0)) * math.exp(1.1 * (1 - light))
+  rest = 1 - min(colour, 0.999)
+  shown = 1 - rest * math.exp(-colour * (min(light, 2.0) - 1) / rest)
+  return shown if light <= 2 else 1 - (1 - shown) * math.exp(1.1 * (2 - light))
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
 def fillShapes(points, starts, boxes, order, colours, washes, washMix, washBoxes, fields, paper, brush, paperTone, brushTone,
-    brushTurns, brushSizes, clips, planes, backs, paperSize, lit, lights, lightStep, canvas, top):
+    brushTurns, brushSizes, clips, planes, backs, paperSize, lit, shown, lights, lightStep, canvas, top):
   """Paints the shapes, in their order, into the rows of a picture that begin at top. backs takes a pixel to the place in
   the painting it shows; planes hold how much of each pixel the areas that shapes are kept within cover."""
   rows, columns = canvas.shape[:2]
@@ -175,16 +177,22 @@ def fillShapes(points, starts, boxes, order, colours, washes, washMix, washBoxes
           lighter += grain * sampled(paper, atX / paperSize, atY / paperSize)
         if tone > 0:
           lighter += tone * sampled(brush, turnAcross * atX + turnDown * atY, turnAcross * atY - turnDown * atX)
+        if shown[shape] == -1:
+          continue
         if lit[shape] >= 0:
           across, down = min(x / lightStep, lights.shape[2] - 1.001), min(y / lightStep, lights.shape[1] - 1.001)
           i, j = int(across), int(down)
           across, down = across - i, down - j
           upper, lower = lights[lit[shape], j], lights[lit[shape], j + 1]
           w0, w1, w2, w3 = (1 - across) * (1 - down), across * (1 - down), (1 - across) * down, across * down
-          r = underLight(r * lighter, upper[i, 0] * w0 + upper[i + 1, 0] * w1 + lower[i, 0] * w2 + lower[i + 1, 0] * w3)
-          g = underLight(g * lighter, upper[i, 1] * w0 + upper[i + 1, 1] * w1 + lower[i, 1] * w2 + lower[i + 1, 1] * w3)
-          b = underLight(b * lighter, upper[i, 2] * w0 + upper[i + 1, 2] * w1 + lower[i, 2] * w2 + lower[i + 1, 2] * w3)
-          lighter = 1.0
+          if shown[shape] == 1:
+            reached = max(upper[i, 1] * w0 + upper[i + 1, 1] * w1 + lower[i, 1] * w2 + lower[i + 1, 1] * w3, 0.0)
+            share *= min(reached, 1.0)
+          else:
+            r = underLight(r * lighter, upper[i, 0] * w0 + upper[i + 1, 0] * w1 + lower[i, 0] * w2 + lower[i + 1, 0] * w3)
+            g = underLight(g * lighter, upper[i, 1] * w0 + upper[i + 1, 1] * w1 + lower[i, 1] * w2 + lower[i + 1, 1] * w3)
+            b = underLight(b * lighter, upper[i, 2] * w0 + upper[i + 1, 2] * w1 + lower[i, 2] * w2 + lower[i + 1, 2] * w3)
+            lighter = 1.0
         rest = 1 - share
         place[column, 0] = place[column, 0] * rest + r * lighter * share
         place[column, 1] = place[column, 1] * rest + g * lighter * share
@@ -224,7 +232,7 @@ def paintOver(canvas, shapes, order):
       > 0) & (shapes.boxes[order, 0] < canvas.shape[1])]
     fillShapes(shapes.points, shapes.starts, shapes.boxes, touching, shapes.colours, shapes.washes, shapes.washMix,
       shapes.washBoxes, shapes.fields, paper, brush, shapes.paperTone, shapes.brushTone, shapes.brushTurns,
-      shapes.brushSizes, shapes.clips, shapes.planes, shapes.backs, shapes.paperSize, shapes.lit, shapes.lights, shapes.lightStep, band, top)
+      shapes.brushSizes, shapes.clips, shapes.planes, shapes.backs, shapes.paperSize, shapes.lit, shapes.shown, shapes.lights, shapes.lightStep, band, top)
   list(pool.map(paintBand, range(0, len(canvas), bandRows)))
 
 

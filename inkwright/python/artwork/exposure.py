@@ -108,7 +108,7 @@ def shiningOf(light, frame, rate):
   breath = 1 + light.flicker * 0.5 * (math.sin(held * 21) * 0.5 + math.sin(held * 34 + 1.7) * 0.5 - 0.4)
   placed = {} if light.x is None else {"at": (valueAt(light.x, frame), valueAt(light.y, frame)), "reach": valueAt(light.reach, frame)}
   return Shining(tuple(light.of), rgbOf(light.colour) * max(valueAt(light.amount, frame), 0) * breath, soft=light.soft, flat=light.flat,
-    depth=light.depth, steps=light.steps, **placed)
+    depth=light.depth, steps=light.steps, name=light.id, **placed)
 
 
 class FrameState:

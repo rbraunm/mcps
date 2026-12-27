@@ -32,7 +32,7 @@ class ShapeList:
   def __init__(self):
     self.points, self.lifts, self.leafLifts, self.counts = [], [], [], []
     self.fields = {name: [] for name in eachShape}
-    self.groups, self.markNames = [Group()], []
+    self.groups, self.markNames, self.shownBy = [Group()], [], []
     self.standing, self.grade = {}, None
 
   def setting(self, **values):
@@ -80,7 +80,7 @@ class Shapes:
     for name in eachShape:
       field = numpy.concatenate(made.fields[name])
       setattr(self, name, field.astype(numpy.int32) if name in wholeNumbers else field.astype(numpy.float64))
-    self.groupList, self.markNames = made.groups, made.markNames
+    self.groupList, self.markNames, self.shownBy = made.groups, made.markNames, made.shownBy
 
   def __len__(self):
     return len(self.starts) - 1
@@ -110,6 +110,7 @@ class Shining:
   flat: float = 1.0
   depth: float | None = None
   steps: int = 0
+  name: str | None = None
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)

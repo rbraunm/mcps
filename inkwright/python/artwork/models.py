@@ -311,7 +311,8 @@ class Light(Strict):
   is brightest there and gone at its reach, over the share of it that soft names. of are the parts, or <part>.<mark>, it falls
   on, all when left out; amount 1 shows their colours as they are, more floods them towards the light's own colour. depth is
   how far away it stands, flat makes it lower than broad, flicker lets it breathe as fire does. steps lets it
-  fall off in so many flat steps with torn edges instead of softly."""
+  fall off in so many flat steps with torn edges instead of softly. Marks of the landscape that name its id are shown by it alone."""
+  id: Name | None = None
   of: list[str] = []
   colour: Colour = "#ffffff"
   amount: Keys

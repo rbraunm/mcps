@@ -34,6 +34,7 @@ class Frame:
   brushSizes: numpy.ndarray
   clips: numpy.ndarray
   lit: numpy.ndarray
+  shown: numpy.ndarray
   paperSize: float = 1.0
   lights: numpy.ndarray = dataclasses.field(default_factory=lambda: numpy.zeros((1, 2, 2, 3), numpy.float32))
   lightStep: float = 1.0
@@ -43,7 +44,7 @@ class Frame:
     first, last = run[0], run[-1] + 1
     begin, end = self.starts[first], self.starts[last]
     own = {name: getattr(self, name)[first:last] for name in ("colours", "washes", "washMix", "paperTone", "brushTone",
-      "brushTurns", "brushSizes", "clips", "lit")}
+      "brushTurns", "brushSizes", "clips", "lit", "shown")}
     return dataclasses.replace(self, lightStep=self.lightStep / times, points=self.points[begin:end] / times, starts=self.starts[first:last + 1] - begin,
       boxes=self.boxes[first:last] / times, backs=self.backs[first:last] * [times, times, 1, times, times, 1], **own)
 
@@ -57,6 +58,8 @@ class Painter:
     self.washBoxes = numpy.array([wash.box for wash in washes], float).reshape(-1, 4)
     self.fields = numpy.array([field if grade is None else graded(field, grade) for field, (_, grade) in
       zip(map(washField, washes), built.washes)], numpy.float32).reshape(-1, washSide, washSide, 3)
+    # What only a light of a shot shows is not there without one.
+    self.unshown = numpy.array([-1 if name else 0 for name in self.shapes.shownBy], numpy.int32)[self.shapes.marks]
     ends = numpy.flatnonzero(numpy.diff(self.shapes.groups)) + 1
     self.runs = numpy.split(numpy.arange(len(self.shapes)), ends)
 
@@ -85,7 +88,7 @@ class Painter:
         float(wind.gustLength)), paper, first, min(first + 4000, count), points, colours, boxes, backs, scale, offset)
     list(paintRaster.pool.map(place, range(0, count, 4000)))
     return Frame(points, shapes.starts, boxes, colours, backs, self.clipPlanes(number, stated, scale, offset, rate, size), shapes.washes, shapes.washMix,
-      self.washBoxes, self.fields, shapes.paperTone, shapes.brushTone, shapes.brushTurns, shapes.brushSizes, shapes.clips, numpy.full(count, -1, numpy.int32))
+      self.washBoxes, self.fields, shapes.paperTone, shapes.brushTone, shapes.brushTurns, shapes.brushSizes, shapes.clips, numpy.full(count, -1, numpy.int32), self.unshown)
 
   def clipPlanes(self, number, camera, scale, offset, rate, size):
     planes = numpy.zeros((max(1, len(self.clipOutlines)), size[1], size[0]), numpy.float32)
@@ -135,8 +138,9 @@ class Painter:
       for name in light.of:
         if (name.partition(".")[0], name.partition(".")[2] or None) not in known:
           raise DrawingError(f"a light falls on {name}, which the landscape does not have")
-    under = [tuple(index for index, light in enumerate(lights) if not light.of or part in light.of or f"{part}.{mark}" in light.of) for
-      part, mark in self.shapes.markNames]
+    under = [tuple(index for index, light in enumerate(lights) if (light.name == shownBy if shownBy else not light.of or part in light.of or
+      f"{part}.{mark}" in light.of)) for (part, mark), shownBy in zip(self.shapes.markNames, self.shapes.shownBy)]
+    shapes.shown = -self.unshown
     sets = sorted(set(under))
     shapes.lit = numpy.array([sets.index(own) for own in under], numpy.int32)[self.shapes.marks]
     across, down = numpy.meshgrid(numpy.arange(size[0] // lightCell + 2) * lightCell, numpy.arange(size[1] // lightCell + 2) * lightCell)

@@ -55,7 +55,8 @@ def risen(sizes):
 
 class Mark(Strict):
   """magnified is the range of magnification a mark is drawn for, up to but not at its second number: a thing drawn anew for
-  the near view stands in for the one of the wide view there. A shot has the magnification it begins with."""
+  the near view stands in for the one of the wide view there. A shot has the magnification it begins with. shownBy names
+  a light of the shot: the mark is what that light draws on things, there only as far as it reaches."""
   id: Name
   seed: Whole = 0
   within: Name | None = None
@@ -64,6 +65,7 @@ class Mark(Strict):
   light: bool = False
   brush: Brush | None = None
   hidden: bool = False
+  shownBy: Name | None = None
   magnified: Annotated[tuple[NotNegative, Size] | None, AfterValidator(risen)] = None
   drawnFrom: Source | None = None
 
@@ -169,6 +171,27 @@ class Grass(Mark):
   fan: NotNegative = 16
   clump: Size = 1
   vary: NotNegative = 0.03
+  stiff: Size = 1
+
+
+class Sward(Mark):
+  """A field of grass seen near: pointed blades in bundles that lean one way, laid from the far ones to the near ones, lit in
+  masses drawn out by the wind and dark between them. patch is how long such a mass is, lit how much of the field is; tips
+  are single blades of another colour, a share of the bundles. length is that at the nearest ground."""
+  kind: Literal["sward"]
+  over: Name
+  colour: Name
+  dark: Name
+  tip: Name | None = None
+  tips: Share = 0.05
+  lit: Share = 0.5
+  patch: Size = 900
+  length: Size
+  breadth: Size = 0.085
+  density: Size = 1
+  lean: Finite = -36
+  fan: NotNegative = 17
+  vary: NotNegative = 0.02
   stiff: Size = 1
 
 
@@ -287,6 +310,17 @@ class Masonry(Mark):
   vary: NotNegative = 0.07
 
 
+class Rim(Mark):
+  """The edge of a thing that is turned to a light, as a strip that is broadest where it faces turn. of names an area before
+  it, or a colour of a drawn thing as <mark>.<colour>; least is the shortest piece worth a stroke."""
+  kind: Literal["rim"]
+  of: str
+  colour: Name
+  turn: Finite
+  width: Size
+  least: NotNegative = 6
+
+
 class Litter(Mark):
   """Leaves lying over an area of ground."""
   kind: Literal["litter"]
@@ -347,7 +381,7 @@ class Fitted(Mark):
   dry: Share = 0.3
 
 
-AnyMark = Annotated[Area | Built | Drawn | Strokes | Grass | Bush | Stone | Crowns | Line | Tree | Trees | Fir | Masonry | Litter | Glow | Crystals
+AnyMark = Annotated[Area | Built | Drawn | Sward | Strokes | Grass | Bush | Stone | Crowns | Line | Tree | Trees | Fir | Masonry | Rim | Litter | Glow | Crystals
   | Ripples | Fitted, Field(discriminator="kind")]
 
 
@@ -407,10 +441,12 @@ class Landscape(Strict):
         if mark.id in {before.id for before in part.marks[:part.marks.index(mark)]}:
           raise ValueError(f"{part.id} has two marks {mark.id}")
         named = {layer.colour for layer in getattr(mark, "layers", [])} | {halo.colour for halo in [getattr(mark, "halo", None)] if halo} | {getattr(mark, field, None) for field in ("colour", "under", "sheen", "lit", "dark", "shade", "crack", "petal",
-          "heart", "bark", "fleck", "leaf", "stone", "edge") if isinstance(getattr(mark, field, None), str)} | set(getattr(mark, "colours", ()))
+          "heart", "bark", "fleck", "tip", "leaf", "stone", "edge") if isinstance(getattr(mark, field, None), str)} | set(getattr(mark, "colours", ()))
         if named - {None} - set(self.palette):
           raise ValueError(f"{where}: the palette has no {', '.join(sorted(named - {None} - set(self.palette)))}")
-        spoken = {getattr(mark, field, None) for field in ("within", "around", "over")} - {None}
+        spoken = {getattr(mark, field, None) for field in ("within", "around", "over")} | ({mark.of.partition(".")[0]} if mark.kind == "rim"
+          else set())
+        spoken -= {None}
         if spoken - known:
           raise ValueError(f"{where}: {part.id} has no area {', '.join(sorted(spoken - known))} before it")
         if mark.kind == "built" and self.eye is None:
