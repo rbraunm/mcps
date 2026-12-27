@@ -53,7 +53,7 @@ class Prepared:
     self.inside, self.outside = ([raster.edgesOf(rings, window.scale, window.origin) for rings in areas]
       for areas in (shape.inside, shape.outside))
     self.alpha = None
-    self.style = None if shape.kind == "paint" else library.style(shape.style, shape.palette)
+    self.style = None if shape.kind == "paint" else library.looks(shape)
     if shape.soft * window.scale > 0.1 and shape.kind != "paint":
       self.soften(shape.soft * window.scale / 2, width, height)
     if shape.kind == "paint":
@@ -117,7 +117,8 @@ def layShape(ready, canvas, left, right, top, bottom):
       area = numpy.zeros_like(mask)
       raster.fillMask(edges, top, area, left)
       mask &= area if keep else 1 - area
-  opacity = ready.shape.opacity
+  # Keys that meet at 0 or 1 leave a little rounding.
+  opacity = round(ready.shape.opacity, 9)
   if not 0 <= opacity <= 1:
     raise DrawingError(f"the mark {ready.shape.mark} comes to an opacity of {opacity:g}, which is from 0 to 1")
   if ready.shape.kind == "paint":

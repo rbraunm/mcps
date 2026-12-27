@@ -24,6 +24,8 @@ class Shape:
   matrix: numpy.ndarray
   media: str = None
   palette: str = None
+  toward: str = None
+  passed: float = 0
 
   def coloured(self, palette):
     return dataclasses.replace(self, palette=palette)
@@ -358,8 +360,17 @@ class Evaluation:
       cuts = [[moved(own, self.pieces(hole).points)] for hole in mark.holes] if mark.kind == "fill" else []
       shapes.append(Shape(prefix + mark.id, mark.kind, mark.style, [moved(own, ring) for ring in self.rings(mark, own)],
         held, cuts, self.number(f"{address}.opacity", mark.opacity), self.number(f"{address}.soft", mark.soft)
-        * scaleOf(matrix), own))
+        * scaleOf(matrix), own, toward=mark.toward, passed=self.passed(address, mark)))
     return shapes
+
+  def passed(self, address, mark):
+    if mark.toward is None:
+      return 0
+    passed = self.number(f"{address}.passed", mark.passed)
+    if not -1e-9 <= passed <= 1 + 1e-9:
+      raise DrawingError(f"{self.partName}'s mark {mark.id} has passed {passed:g} of the way to {mark.toward}, which is "
+        "from 0 to 1")
+    return min(max(passed, 0), 1)
 
 
 def checkSwaps(library, partName, swaps):

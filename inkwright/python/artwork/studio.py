@@ -78,7 +78,7 @@ def told(found):
 def differentMarks(before, after):
   """Which marks are painted otherwise, by comparing the shapes themselves."""
   def looks(shapes, library):
-    return {shape.mark: (shape.kind, library.style(shape.style) if shape.style else shape.media, shape.opacity,
+    return {shape.mark: (shape.kind, library.looks(shape) if shape.style else shape.media, shape.opacity,
       shape.soft, [ring.round(3).tobytes() for area in ([shape.rings], shape.inside, shape.outside) for ring in
       [numpy.concatenate([part.reshape(-1, 2) for part in rings]) if rings else numpy.zeros(0) for rings in area]])
       for shape in shapes}

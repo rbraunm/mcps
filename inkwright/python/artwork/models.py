@@ -133,8 +133,11 @@ Construction = Annotated[Ellipse | Blade | Band | Beside | Between, Field(discri
 
 
 class Mark(Strict):
+  """Its colour may be on the way from its style toward another; how far it has passed is a value a control can drive."""
   id: Name
   style: Name | None = None
+  toward: Name | None = None
+  passed: Share = 0
   clip: list[Name] = []
   soft: NotNegative = 0
   opacity: Share = 1

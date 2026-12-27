@@ -59,7 +59,7 @@ def namedBy(model):
       *([f"landscapes/{model.landscape.of}.json"] if model.landscape else [])}
   if not isinstance(model, (models.Part, models.Sheet)):
     return set()
-  named = {f"styles.{mark.style}" for mark in model.marks if mark.style}
+  named = {f"styles.{style}" for mark in model.marks for style in (mark.style, mark.toward) if style}
   named |= {f"pens.{mark.pen}" for mark in model.marks if mark.kind == "stroke" and mark.pen}
   for mark in model.marks:
     if mark.kind == "part":
@@ -192,6 +192,16 @@ class Library:
       raise DrawingError(f"there is no style {name}; the styles are {', '.join(styles) or 'none yet'}")
     return styles[name]
 
+  def looks(self, shape):
+    """The style of a shape, in the colour it has on its way toward another."""
+    style = self.style(shape.style, shape.palette)
+    if shape.toward is None or shape.passed == 0:
+      return style
+    ends = [[int(end.colour[place:place + 2], 16) for place in (1, 3, 5)] for end in (style, self.style(shape.toward,
+      shape.palette))]
+    return style.model_copy(update={"colour": "#" + "".join(f"{round(first + (last - first) * shape.passed):02x}" for first, last
+      in zip(*ends))})
+
   def pen(self, name):
     pens = self.model(stylesFile).pens
     if name not in pens:
@@ -235,7 +245,7 @@ def checkDrawn(library, name):
   part = library.part(name)
   if name in library.placedIn(name):
     raise DrawingError(f"{name} places itself, by {', '.join(library.placedIn(name))}")
-  styles = {mark.style for mark in part.marks if mark.style}
+  styles = {style for mark in part.marks for style in (mark.style, mark.toward) if style}
   for style in styles:
     library.style(style)
   for palette in {mark.palette for mark in part.marks if mark.kind == "part" and mark.palette}:
@@ -260,7 +270,8 @@ def checkDrawn(library, name):
 
 drivenFields = {"ellipse": ("at", "width", "height", "turn"), "blade": ("at", "turn", "length", "bend", "late", "taperLate",
   "rootWidth", "pointWidth", "pointLength", "pointRoundness", "tipSide"), "band": ("widths",), "beside": ("by",),
-  "between": ("share",), "stroke": ("widths", "weight", "opacity", "soft"), "fill": ("opacity", "soft"),
+  "between": ("share",), "stroke": ("widths", "weight", "opacity", "soft", "passed"),
+  "fill": ("opacity", "soft", "passed"),
   "paint": ("at", "opacity"), "part": ("at", "scale", "stretch", "turn", "opacity")}
 
 
