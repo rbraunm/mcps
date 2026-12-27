@@ -29,7 +29,11 @@ leastTravel, leastGrowth, leastTurn = 0.8, 0.8, 0.5
 # a frame 1920 wide), or in degrees.
 leastShake, leastTremble = 0.08, 0.06
 holdRatio = 3.0
-evenShare = 0.85
+evenShare = 0.75
+evenDrawings = 5
+# A hitch is a break in a motion that is even over this many frames either side and at least this fast, in shares of the
+# width a frame.
+hitchReach, leastHitched = 5, 0.0008
 moverReach = 6
 # The least a region goes in all, in percent of the width added up over its cells: 8 cells that each go 2 percent.
 leastWeight = 16.0
@@ -301,10 +305,10 @@ def otsu(values):
   return (ordered[at - 1] + ordered[at]) / 2, float(best / spread) if spread > 0 else 0.0
 
 
-def cadenceOf(measures, shot, rate):
+def cadenceOf(measures, shot):
   """On which frames of a shot there is a new picture. {"kind": "still" where nothing changes from first to last,
-  "everyFrame", "steps" where new pictures and repeats of the one before are two kinds of frame, or "uneven" where a
-  picture stands now one number of frames and now another, "every": how many
+  "everyFrame", "steps" where new pictures and repeats of the one before are two kinds of frame, "changes" where a shot goes
+  from one such cadence to another ("stretches"), or "uneven" where a picture stands now one number of frames and now another, "every": how many
   frames a picture usually stands, "share": of how many steps that is so, "drawings": the frames with a new picture}.
   What is judged is what the camera's move leaves (a figure on threes over a background that pans on every frame),
   in the cells of the picture that change most; `whole` says the same of the whole picture, the camera's move and all."""
@@ -338,39 +342,63 @@ def steppingOf(change, first):
     return {"kind": "everyFrame", "every": 1, "share": 1.0, "drawings": []}
   every = int(numpy.bincount(gaps).argmax())
   share = float((gaps == every).mean())
+  told = {"every": every, "share": share, "drawings": [int(place) + first for place in drawings], "gaps": numpy.bincount(gaps).tolist()}
+  stretches = evenStretches(gaps, drawings, first)
+  if len(stretches) > 1 and sum(one["frames"] for one in stretches) > evenShare * gaps.sum():
+    return {**told, "kind": "changes", "stretches": stretches}
   # Pictures that stand now one frame and now two or three are neither: the eye sees them stutter.
-  mixed = share < evenShare and float((gaps > 1).mean()) > 1 - evenShare
-  return {"kind": "uneven" if mixed else "steps" if every > 1 else "everyFrame", "every": every, "share": share,
-    "drawings": [int(place) + first for place in drawings], "gaps": numpy.bincount(gaps).tolist()}
+  mixed = share < evenShare and float((gaps != 1).mean()) > 1 - evenShare
+  return {**told, "kind": "uneven" if mixed else "steps" if every > 1 else "everyFrame"}
 
 
-def hitchesOf(measures, shot, rate):
+def evenStretches(gaps, drawings, first):
+  """The stretches of a shot in each of which a picture stands one number of frames, but for one in five: [{"every",
+  "first", "frames"}], of evenDrawings pictures at least, two that follow one another with the same number as one."""
+  usual = ndimage.median_filter(gaps, size=evenDrawings, mode="nearest")
+  edges = [0, *(int(place) + 1 for place in numpy.flatnonzero(numpy.diff(usual))), len(gaps)]
+  found = []
+  for start, stop in zip(edges, edges[1:]):
+    here = gaps[start:stop]
+    every = int(usual[start])
+    if len(here) >= evenDrawings and (here == every).mean() >= 0.8:
+      if found and found[-1]["every"] == every:
+        found[-1]["frames"] += int(here.sum())
+      else:
+        found.append({"every": every, "first": int(drawings[start]) + first, "frames": int(here.sum())})
+  return found
+
+
+def hitchesOf(measures, shot, cadence):
   """Frames that break an even motion: {"doubled": frames that repeat the one before while everything round them moves,
   "missing": frames into which the motion goes twice as far as into those round them, "late": pairs of the one with
-  the other}. Told only where the motion round them is even; on a shot that is drawn in steps there is none to break."""
+  the other}. Told only of a shot with a new picture on every frame, and only where the motion on the hitchReach frames
+  either side is even: a figure that starts and stops, and drawings that are held, break nothing."""
+  none = {"late": [], "doubled": [], "missing": []}
   part = measures.over(shot.clearFirst, shot.clearEnd)
-  if len(part) < 9:
-    return {"doubled": [], "missing": [], "late": []}
+  whole = cadence["whole"]
+  if len(part) < 2 * hitchReach + 2 or whole == "tooShort" or whole["kind"] != "everyFrame" or whole["share"] < 0.9:
+    return none
   cellwise = part["rawGrid"][1:].reshape(len(part) - 1, -1)
   raw = cellwise[:, numpy.argsort(-cellwise.mean(0))[:cellwise.shape[1] // 12]].mean(1)
   camera = numpy.hypot(part["panX"][1:], part["panY"][1:]) + numpy.abs(part["zoom"][1:]) * 0.3 + numpy.abs(numpy.radians(part["roll"][1:])) * 0.3
   moves = numpy.hypot(part["moveXGrid"][1:], part["moveYGrid"][1:]).reshape(len(raw), -1)
   inside = numpy.sort(moves, 1)[:, -max(6, moves.shape[1] // 40):].mean(1)
   speed = camera if numpy.median(camera) > 0.5 * numpy.median(inside) else inside
-  usualRaw, usual = surrounding(raw, 5), surrounding(speed, 5)
-  low, high = surrounding(speed, 5, 0.25), surrounding(speed, 5, 0.75)
-  even = (usual > 0.0008) & (high < 1.35 * low + 1e-4)
-  doubled = {int(place) for place in numpy.flatnonzero((raw < 0.45 * usualRaw) & (speed < 0.15 * usual) & (usualRaw > 0.6)
-    & (usual > 0.0008))}
-  if len(doubled) > max(2, 0.06 * len(raw)):
-    # A repeat every few frames is the shot's cadence, not a hitch in it.
-    doubled = set()
-  leaps = {int(place) for place in numpy.flatnonzero(even & (speed > 1.65 * usual) & (speed < 2.6 * usual))}
-  leaps = {place for place in leaps if not {place - 1, place + 1} & leaps}
-  late = sorted(place for place in doubled if place + 1 in leaps)
-  missing = sorted(place for place in leaps if place - 1 not in doubled)
+  doubled, leaps = set(), set()
+  for place in range(len(speed)):
+    near = [other for other in range(place - hitchReach, place + hitchReach + 1) if 0 <= other < len(speed) and other not in (place - 1, place, place + 1)]
+    round_ = speed[near]
+    usual = float(numpy.median(round_))
+    if usual < leastHitched or float(((round_ > 0.65 * usual) & (round_ < 1.5 * usual)).mean()) < 0.85:
+      continue
+    if speed[place] < 0.15 * usual and raw[place] < 0.45 * numpy.median(raw[near]):
+      doubled.add(place)
+    elif 1.65 * usual < speed[place] < 2.6 * usual:
+      leaps.add(place)
+  late = {place for place in doubled if place + 1 in leaps}
+  missing = {place for place in leaps if place - 1 not in doubled}
   name = lambda places: [place + shot.clearFirst + 1 for place in sorted(places)]
-  return {"doubled": name(doubled - set(late)), "missing": name(missing), "late": name(late)}
+  return {"late": name(late), "doubled": name(doubled - late), "missing": name(missing)}
 
 
 def cellBox(mask):
@@ -435,8 +463,8 @@ def moversOf(measures, shot, rate, most=6):
 
 def suddenChanges(measures, shot, most=8):
   """Places where, from one frame to the next, something is there (or gone, or another) that no movement explains, the
-  strongest first: {"frame", "box", "strength": levels times percent of the picture, "times": how many times what is
-  usual round it}. Judged a cell at a time against the same cell within ten frames, so water, fire and grass that
+  strongest first: {"frame", "box" of the largest place, "others": the boxes of more on that frame, "strength": levels
+  times percent of the picture, "times": how many times what is usual round it}. Judged a cell at a time against the same cell within ten frames, so water, fire and grass that
   change all the time do not count and a thing that pops up does."""
   part = measures.over(shot.clearFirst, shot.clearEnd)
   if len(part) < 5:
@@ -458,18 +486,16 @@ def suddenChanges(measures, shot, most=8):
       break
     if used[frame]:
       continue
-    mask = beyond[frame] > max(1.0, 0.15 * beyond[frame].max())
-    labels, number = ndimage.label(mask, structure=numpy.ones((3, 3)))
-    sizes = ndimage.sum_labels(beyond[frame], labels, range(1, number + 1))
-    for place in numpy.argsort(-sizes)[:3]:
-      piece = labels == place + 1
-      if sizes[place] < 0.25 * sizes.max() or sizes[place] * 100 / (gridRows * gridColumns) < 1.0:
-        continue
-      found.append({"frame": shot.clearFirst + int(frame), "box": cellBox(piece), "cells": piece,
-        "strength": float(sizes[place]) * 100 / (gridRows * gridColumns),
-        "times": float(grid[frame][piece].mean() / max(0.2, near[frame][piece].mean()))})
     used[max(0, frame - 2):frame + 3] = True
-  return sorted(found, key=lambda one: -one["strength"])[:most]
+    labels, number = ndimage.label(beyond[frame] > max(1.0, 0.15 * beyond[frame].max()), structure=numpy.ones((3, 3)))
+    sizes = ndimage.sum_labels(beyond[frame], labels, range(1, number + 1)) * 100 / (gridRows * gridColumns)
+    if sizes.max() < 1.0:
+      continue
+    piece = labels == int(sizes.argmax()) + 1
+    others = [cellBox(labels == place + 1) for place in numpy.argsort(-sizes)[1:4] if sizes[place] > max(1.0, 0.25 * sizes.max())]
+    found.append({"frame": shot.clearFirst + int(frame), "box": cellBox(piece), "others": others, "strength": float(strength[frame]),
+      "times": float(grid[frame][piece].mean() / max(0.2, near[frame][piece].mean()))})
+  return found
 
 
 def lightOf(measures, shot, rate):

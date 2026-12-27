@@ -52,6 +52,9 @@ class Kept:
   def path(self, kind, described):
     return os.path.join(self.folder, kind, f"{digest(described)}.npz")
 
+  def has(self, kind, described):
+    return os.path.exists(self.path(kind, described))
+
   def get(self, kind, described, make):
     """(arrays by name, the described value) of a measurement, from this machine's folder or made and kept now. make
     returns them."""
@@ -149,6 +152,17 @@ class Subject:
         if frame in keep:
           found[frame] = pixels
     return found
+
+  def stateOf(self, first, end):
+    """The state of the pictures of a stretch: another as soon as one of them is."""
+    return digest(self.keyOf(first, end))[:12]
+
+  def soundState(self):
+    return digest(self.soundKey)[:12]
+
+  def originOf(self, first, end):
+    """For a cut, which shots a stretch shows and which frames of which source."""
+    return None
 
   def decodedSound(self):
     raise NotImplementedError
@@ -257,6 +271,20 @@ class SeenCut(Subject):
   def keyOf(self, first, end):
     return {"pieces": [[self.renderer.pieceKey(piece, self.profile), piece.first - first, piece.frames]
       for piece in self.held(first, end)], "frames": end - first}
+
+  def originOf(self, first, end):
+    found = []
+    for piece in self.held(first, end):
+      for entry in piece.entries:
+        take = entry.activeTake
+        if take.source is None or any(one["shot"] == entry.shot for one in found):
+          continue
+        begin, stop = max(first, entry.start), min(end, entry.end)
+        if begin < stop:
+          start = self.context.takeIn(self.timeline, entry, take)
+          shown = self.context.framesShown(self.timeline, entry, take, start, begin, stop)
+          found.append({"shot": entry.shot, "source": take.source, "sourceFrames": {"start": min(shown), "endExclusive": max(shown) + 1}})
+    return found[:4]
 
   def pixels(self, first, end, size):
     pieces = self.held(first, end)
