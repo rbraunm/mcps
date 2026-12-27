@@ -70,7 +70,7 @@ def card(timeline, plan):
 
 def drawnFiles(folder, names):
   """{name in the plan: [the file, the files a, b, ... in order, or the folder of layers that is its picture]} of what a folder
-  holds, and the entries of it that are no slot's. The name is the first word of a file's or a folder's; where a film and a
+  holds, and the entries of it that are no slot's, or of several ("C1 and C2 ..."). The name is the first word of a file's or a folder's; where a film and a
   still have one name, the film is taken."""
   found, strays = {}, []
   for entry in sorted(os.scandir(folder), key=lambda entry: entry.name):
@@ -80,7 +80,9 @@ def drawnFiles(folder, names):
       continue
     word = (entry.name if isLayered else stem).split(" ")[0]
     name, part = (word, "") if word in names else (word[:-1], word[-1:].lower())
-    if name not in names or (part and not ("a" <= part <= "z")):
+    following = (entry.name if isLayered else stem).split(" ")[1:3]
+    isOfSeveral = len(following) == 2 and following[0] == "and" and following[1] in names
+    if name not in names or isOfSeveral or (part and not ("a" <= part <= "z")):
       strays.append(entry.name)
       continue
     held = found.setdefault(name, {})

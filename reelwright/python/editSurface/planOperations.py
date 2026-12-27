@@ -135,7 +135,8 @@ def numberSlots(edit, track: str, off: bool = False):
     if stands != "card":
       text = entry.plan.name + ("   stand-in" if stands == "concept picture" else "")
       title = edits.titleWith(cut, text, timelineModel.TitleFont(family="Segoe UI"), {"size": Fraction(cut.height, 34), "x": Fraction(cut.width, 60),
-        "y": Fraction(cut.height, 50), "align": "left", "verticalAlign": "top", "width": 0, "colour": "#FFFFFF", "outline": Fraction(0), "shadowOpacity": Fraction(4, 5)})
+        "y": Fraction(cut.height, 50), "align": "left", "verticalAlign": "top", "width": 0, "colour": "#FFFFFF", "outline": Fraction(0), "shadowOpacity": Fraction(0),
+        "boxOpacity": Fraction(1, 2), "boxColour": "#000000", "boxPadding": Fraction(cut.height, 135)})
       edits.placeTitle(cut, track, entry.start, entry.length, title, 0, 0)
 
 
@@ -237,10 +238,10 @@ def filmPlan(project, timeline: str, columns: int = 8, tileWidth: int = 240, fir
 
 
 @view("review", "same framing reuse pairs continuity match storyboard side by side")
-def alike(project, timeline: str, like: str | None = None, tileWidth: int = 320, columns: int = 5):
-  """The planned shots that are made like one another, side by side: a row for every shot or framing others name in like, that shot
-  first and then all that follow it, each at its middle, so that eyes, sizes and horizons can be held against each other. like:
-  that one row alone, larger."""
+def alike(project, timeline: str, like: str | None = None, tileWidth: int = 240, columns: int = 8):
+  """The planned shots that are made like one another, side by side: a group for every shot or framing others name in like, that shot
+  first and then all that follow it, parted from the next group by an empty place, each at its middle, so that eyes, sizes and horizons can be held against each other. like:
+  that one group alone."""
   cut = timelineModel.loadTimeline(project.folder, timeline)
   slots = {entry.plan.name: entry for _, entry in shotPlan.slots(cut)}
   rows = {}
@@ -250,12 +251,14 @@ def alike(project, timeline: str, like: str | None = None, tileWidth: int = 320,
   rows = {other: members for other, members in rows.items() if len(members) > 1 and like in (None, other)}
   if not rows:
     raise ProjectError(f"no planned shots are made like {like or 'one another'}; planShot states it with like")
-  frames, cells, notes, line = [], [], [], 0
+  frames, cells, notes, line, column = [], [], [], 0, 0
   for other, members in rows.items():
-    for place, name in enumerate(members):
+    if column and column + len(members) > columns:
+      line, column = line + 1, 0
+    for place, name in enumerate(members, column):
       entry = slots[name]
       frames.append(entry.start + entry.length // 2)
       cells.append((place % columns, line + place // columns))
-      notes.append(f"{name} like {other}: {standsAs(entry)}")
-    line += -(-len(members) // columns)
+      notes.append(f"{name}: {standsAs(entry)}" if name == other else f"{name} like {other}")
+    line, column = line + (column + len(members) - 1) // columns, (column + len(members) - 1) % columns + 2
   return cutReview.cutPicture(project, cut, timeline, frames, tileWidth, cells, f"alike{'' if like is None else '-' + shotPlan.plainTrack(like)}.png", notes)

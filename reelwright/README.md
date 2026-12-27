@@ -100,7 +100,8 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `planFilm`: lays a whole shot list out on an empty track, each shot a slot
 - `planShot`: makes a shot a slot of the film's plan, or changes what its slot says
 - `standIn`: puts a stand-in into the slot name of the plan
-- `bringDrawn`: brings the real pictures of planned shots in from a folder
+- `numberSlots`: writes every slot's number small into the upper left corner of the picture, on a track of its own, with the word stand-in beside it where what stands there does not show the shot itself (a concept picture)
+- `bringDrawn`: brings the pictures drawn for planned shots in, round after round
 
 **layers** (tracks, transforms, opacity, masks, outputs)
 
@@ -125,7 +126,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `setExpression`: has a value follow a line of arithmetic on every frame, on top of the number or keyframes it has, which stand in it as value
 - `linkShot`: links a shot to another, whose position, scale and rotation, and its parent's, then carry it along
 - `setDepth`: stands a shot in space before the timeline's camera
-- `partPicture`: parts a picture for the camera
+- `partPicture`: parts a flat picture for the camera, roughly
 - `setCamera`: gives the timeline a camera that sees the shots that have a depth, or changes its numbers
 - `setShutter`: smears a shot by what its transform, its links and the camera do while the shutter is open
 - `placeDrawing`: places a shot whose picture is a drawing, sharp at every size and transparent elsewhere
@@ -239,6 +240,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 **review** (what changed, what is left to look at)
 
 - `filmPlan`: the film as its plan
+- `alike`: the planned shots that are made like one another, side by side
 - `cuts`: every cut of a stretch as a row, the frames before it on the left and from it on on the right, so the cuts run down the middle
 - `sheet`: the cut as a contact sheet
 - `changes`: only what changed since an edit, the last one of this timeline when left out
@@ -2103,19 +2105,26 @@ the shown timeline's own.
 ## The plan of a film
 
 A timeline can hold a whole film before its pictures exist. `planFilm` lays a shot list out on a track: every planned shot is a
-slot, a shot with a name in the plan, exact frames, what it is to show, its words, and whether it is approved. It holds its place
-with a card of that text, or with a stand-in (`standIn`): a clip or a still in a timeline of its own, `standIn-<name>`, framed,
-slowed and laid over as need be, so that nothing of that stays on the slot when the real picture comes.
+slot, a shot with a name in the plan, exact frames, what it is to show, its words, its staging and kind of animation, what
+happens on which of its frames, which other slots it is made like, whether it is firm, waits for a decision or is a draft, and
+whether its first frame is still open. It holds its place with a card of that text, or with a stand-in (`standIn`): one picture or
+several in turn, in a timeline of its own, `standIn-<name>`, framed, slowed and laid over as need be, so that nothing of that stays
+on the slot when the real picture comes. A stand-in is a `clip` of that very shot, or a `concept picture`, which only shows
+something near it.
 
-`bringDrawn` brings the real pictures in from a folder, by name: a film or a picture whose file's name begins with the slot's
-(`5.3 the thrust.mov`), or a folder so named that holds layers. Each becomes the active take of its slot, whole and at its own
-speed; the stand-in stays as another take; a file that changed is logged again, one that did not is left alone, one that is
-shorter than its slot is named and not put in. Layers may hold transparency (ProRes 4444, PNG) and are stated from the back to the
-front in `layers.json`, with how far behind the frame's plane each stands, which layer's light falls on it, and a camera
-(`videoEdit/shotPlan.py` has the form); they become a timeline `drawn-<name>`, and a camera that would look past what is painted
-is refused with the frames, the edge and the layer.
+`bringDrawn` brings the drawn pictures in, round after round, from two folders: `held`, drawings that stand still for their slot,
+and `moving`, the finished shots. A file or a folder of layers belongs to the slot its name begins with (`5.3 the thrust.mov`);
+`5.3a` and `5.3b` are drawings of one slot, shown in turn; what is named for two slots is left out and named. Each new or changed
+picture becomes a take of its own (`held-1`, `held-2`, `moving-1`), whole and at its own speed, and the best there is stands in the
+slot, a moving one before a held one, a later one before an earlier; what stood there before stays as takes. One that is shorter
+than its slot is named and not put in. Layers may hold transparency (ProRes 4444, PNG) and are stated from the back to the front
+in `layers.json`, with how far behind the frame's plane each stands, which layer's light falls on it, and a camera
+(`videoEdit/shotPlan.py` has the form); a camera that would look past what is painted is refused with the frames, the edge and the
+layer.
 
-The reading `film` tells, slot by slot, what stands there and how much of the film is drawn; the view `filmPlan` shows it.
+The reading `film` counts what stands where, slot by slot; the view `filmPlan` shows it, and `alike` lays the slots that are made
+like one another side by side. `numberSlots` writes every slot's number small into the picture, with the word stand-in beside it
+where what is seen is not the shot itself. `renderCut` with `into` writes the film to a place where others watch it.
 
 ## Transitions
 
