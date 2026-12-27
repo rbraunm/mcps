@@ -88,11 +88,11 @@ class Clothed:
       self.add("trunk", look.coat.belt, loft(belt, l * (w + ease + 0.03)[:, None], f * (d + ease + 0.03)[:, None], 20))
     if look.coat.shirt or look.coat.trim:
       # What shows of the shirt, or the trim down the front.
-      at = numpy.array([0.24, 0.45, 0.66, 0.86, 0.97])
+      at = numpy.array([0.24, 0.45, 0.66, 0.86, 1.0])
       s, w, d, f, l = self.trunkAt(at)
-      half = numpy.array([0.02, 0.06, 0.11, 0.17, 0.2]) if look.coat.shirt else numpy.full(5, 0.05)
-      strip = numpy.stack([s + f * (d + ease + 0.05)[:, None] * numpy.sqrt(1 - (half * side / w) ** 2)[:, None] + l * (half * side)[:, None] for side in (-1, 0, 1)], 1)
-      self.add("trunk", look.coat.shirt or look.coat.trim, (strip.reshape(-1, 3), gridFaces(5, 3, False), numpy.repeat(f, 3, axis=0)))
+      half = numpy.array([0.02, 0.06, 0.11, 0.17, 0.2]) + look.coat.wide * numpy.array([0.2, 0.22, 0.24, 0.24, 0.16]) if look.coat.shirt else numpy.full(5, 0.05)
+      strip = numpy.stack([s + f * (d + ease + 0.09)[:, None] * numpy.sqrt(1 - (half * side / w) ** 2)[:, None] + l * (half * side)[:, None] for side in (-1, -0.5, 0, 0.5, 1)], 1)
+      self.add("trunk", look.coat.shirt or look.coat.trim, (strip.reshape(-1, 3), gridFaces(5, 5, False), numpy.repeat(f, 5, axis=0)))
     neck = self.frames["head"][1]
     self.add("neck", look.skin, tube(self.joints["neck"] - chest[1] * 0.05, self.joints["skull"] + neck * 0.12 + self.frames["head"][0] * 0.03, volumes.neck))
 
@@ -216,6 +216,7 @@ class Clothed:
     look, (inner, outer, whole, opened, breadth, mouth, corners) = self.look, faces[face]
     rows = skull.copy()
     rows[:4, 0] -= mouth * numpy.array([0.75, 0.75, 0.7, 0.35])
+    rows[1:5, 1] += look.jaw * numpy.array([0.05, 0.065, 0.045, 0.02])
     rows[2:6, 1] -= look.gaunt * numpy.array([0.02, 0.05, 0.05, 0.02])
     frame = self.frames["head"]
     centres = self.joints["skull"] + rows[:, 0:1] * frame[1] + rows[:, 2:3] * frame[0]

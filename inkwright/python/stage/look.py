@@ -24,7 +24,8 @@ class Beard(Strict):
 
 
 class Coat(Strict):
-  """skirt: how far it hangs below the belt, 0 for a jacket or a shirt; flare, how wide it falls; ragged, how torn its hem is."""
+  """skirt: how far it hangs below the belt, 0 for a jacket or a shirt; flare, how wide it falls; ragged, how torn its hem is;
+  shirt shows where the coat stands open, wide says how far."""
   colour: Colour
   skirt: NotNegative = 1.6
   flare: NotNegative = 0.3
@@ -33,6 +34,7 @@ class Coat(Strict):
   belt: Colour | None = None
   opens: bool = False
   shirt: Colour | None = None
+  wide: Annotated[float, Field(ge=0, le=1)] = 0
 
 
 class Cloak(Strict):
@@ -42,7 +44,7 @@ class Cloak(Strict):
 
 
 class Look(Strict):
-  """gaunt: how hollow the cheeks are; lines: how deep the folds of the face; burns: eyes and mouth are fire of that colour; noHand: the sleeve ends in an empty cuff; sword: one sheathed at the left hip;
+  """jaw: how broad and square the jaw; gaunt: how hollow the cheeks are; lines: how deep the folds of the face; burns: eyes and mouth are fire of that colour; noHand: the sleeve ends in an empty cuff; sword: one sheathed at the left hip;
   threads: black threads in the whites of the eyes."""
   skin: Colour = "#c98f70"
   hair: Hair | None = None
@@ -54,6 +56,7 @@ class Look(Strict):
   cloak: Cloak | None = None
   eyes: Colour = "#7f95aa"
   burns: Colour | None = None
+  jaw: Annotated[float, Field(ge=0, le=1)] = 0
   gaunt: Annotated[float, Field(ge=0, le=1)] = 0
   lines: Annotated[float, Field(ge=0, le=1)] = 0
   noHand: Literal["left", "right"] | None = None
