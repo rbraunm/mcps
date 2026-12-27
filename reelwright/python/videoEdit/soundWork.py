@@ -226,6 +226,14 @@ def inLines(words):
   return [{"start": f"{line[0]['start']:.2f}", "end": f"{line[-1]['end']:.2f}", "text": " ".join(word["text"] for word in line), "speaker": line[0]["speaker"]} for line in lines]
 
 
+def wordTimes(words, start, stop):
+  """[start, end] of each word of a laid line; one that could not be placed lies evenly between those either side of it."""
+  known = [(place, max(start, min(stop, word.start)), max(start, min(stop, word.stop))) for place, word in enumerate(words) if word.start is not None]
+  starts = numpy.interp(range(len(words) + 1), [place for place, _, _ in known] + [len(words)], [time for _, time, _ in known] + [stop])
+  starts, ends = numpy.maximum.accumulate(starts), {place: end for place, _, end in known}
+  return [[f"{starts[place]:.2f}", f"{max(starts[place], min(starts[place + 1], ends.get(place, stop))):.2f}"] for place in range(len(words))]
+
+
 def lyricsLaid(worker, subject, lyrics, span, replace):
   """Lays lyrics on a stretch of the song and records their times in the song map: those given, a line each, or those
   it holds. Lines outside the stretch are not kept: the map then holds the lines that were laid."""
@@ -258,7 +266,7 @@ def lyricsLaid(worker, subject, lyrics, span, replace):
       raise ProjectError(f"no word of the line {text!r:.60} could be placed; the aligner knows the letters of English: spell numbers out")
     start, stop = max(last, round(placed[0].start, 2)), round(placed[-1].stop, 2)
     stop = min(max(stop, start + 0.05), length)
-    lines.append({"start": f"{start:.2f}", "end": f"{stop:.2f}", "text": text})
+    lines.append({"start": f"{start:.2f}", "end": f"{stop:.2f}", "text": text, "words": wordTimes([word for word in words if word.line == number], start, stop)})
     told.append({"line": number + 1, "start": f"{start:.2f}", "end": f"{stop:.2f}", "text": text[:60], **({"sure": sureOf(placed)} if sureOf(placed) is not None else
       {"loss": round(float(numpy.mean([word.sureness for word in placed])), 2)})})
     last = stop
@@ -269,7 +277,7 @@ def lyricsLaid(worker, subject, lyrics, span, replace):
   return {"job": "alignLyrics", "lyrics": told, **({"doubtfulLines": doubtful} if doubtful else {}), **worker.said(model, paid),
     "limits": "the lines were laid in their order wherever they fit best; a doubtful line is one the singer sings otherwise, or elsewhere: check it with listen, and give start "
       "and end where the lyrics are of a part of the song",
-    "recorded": "the song map's lyric lines now have these times"}
+    "recorded": "the song map's lyric lines now have these times, and each of their words the time it is sung (animateLyrics colours them by it)"}
 
 
 def makeSound(context, kind, text, name, seconds, voice, provider, replace):

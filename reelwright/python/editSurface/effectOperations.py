@@ -3,8 +3,6 @@ depth and the camera, the shutter, drawings, text that moves by its parts, and l
 from fractions import Fraction
 from typing import Literal
 
-import pydantic
-
 from editSurface.layerOperations import Given
 from editSurface.registry import Exact, Point, operation
 from videoEdit import animeLook, layerEffects, layerOperations, sceneSpace, songMap, textMotion
@@ -160,40 +158,45 @@ class Passage(Given):
 
 @operation("text", "kinetic typography lyric video karaoke typewriter letter by letter word by word handwriting reveal")
 def animateText(edit, shot: int, motion: Motion | None = None, leave: Motion | None = None, sung: str | None = None, starts: list[int] | None = None,
-    wander: Exact | None = None, change: Passage | None = None, off: bool = False):
+    ends: list[int] | None = None, wander: Exact | None = None, change: Passage | None = None, off: bool = False):
   """Has a title arrive letter by letter, word by word or line by line, by a motion's name: fade, rise, drop, pop, typewriter,
   words, spin, assemble (from all over), write (its outline draws itself, then fills); and leave by one at the shot's end. sung:
-  the colour its words take from left to right as they are sung, each from its frame of the shot in starts, or evenly over the
-  shot. wander: every word (or part) sways slowly
+  the colour its words take from left to right as they are sung, each from its frame of the shot in starts to that in ends (the
+  next word's start when left out), or evenly over the shot. wander: every word (or part) sways slowly
   about its place by so much of the text's size, 0.03 being plenty. change says more of the arrival: by,
   frames a part takes, between one part and the next, order, easing, start, and where a part comes from: x, y, scatter in the
   text's size, scale, rotation, opacity. off takes the motion away."""
   given = {} if change is None else change.given()
-  layerOperations.animateText(edit.cut, shot, motion, off, **({} if off else {"leave": leave, "sung": sung, "starts": starts, "wander": wander, **given}))
+  layerOperations.animateText(edit.cut, shot, motion, off, **({} if off else {"leave": leave, "sung": sung, "starts": starts, "ends": ends, "wander": wander, **given}))
 
 
 @operation("text", "kinetic typography lyric video karaoke all lines")
 def animateLyrics(edit, motion: Motion | None = None, leave: Motion | None = None, sung: str | None = None, wander: Exact | None = None,
     change: Passage | None = None, track: str | None = None, off: bool = False):
-  """Has every title that placeLyrics placed, on one track or all, move as animateText says. sung goes from word to word by the
-  lengths of the words, from the line's start in the song to its end."""
-  cut, moved, given = edit.cut, [], {} if change is None else change.given()
+  """Has every title that placeLyrics placed, on one track or all, move as animateText says. sung colours each word from the
+  moment it is sung, by the times workOnSound alignLyrics measured; a line without them is coloured evenly and named."""
+  cut, moved, guessed, given = edit.cut, [], [], {} if change is None else change.given()
   song = songMap.loadSong(edit.folder)
   for entry in list(cut.entries):
     if entry.title is None or entry.title.lyricLine is None or (track is not None and entry.shot not in [own.shot for own in cut.track(track).entries]):
       continue
-    starts = None
+    starts, ends = None, None
     if sung is not None and not off:
       line = song.lyrics[entry.title.lyricLine - 1]
       first, end = (float(cut.songStart + time * cut.frameRate) - entry.start for time in (line.start, line.end))
       words = entry.title.text.split()
-      shares = [sum(len(word) + 1 for word in words[:place]) / sum(len(word) + 1 for word in words) for place in range(len(words))]
-      starts = [max(0, round(first + share * (end - first))) for share in shares]
-    layerOperations.animateText(cut, entry.shot, motion, off, **({} if off else {"leave": leave, "sung": sung, "starts": starts, "wander": wander, **given}))
+      if line.words is not None and len(line.words) == len(words):
+        starts, ends = ([max(0, round(float(cut.songStart + word[side] * cut.frameRate) - entry.start)) for word in line.words] for side in (0, 1))
+      else:
+        guessed.append(entry.title.lyricLine)
+        whole = sum(len(word) + 1 for word in words)
+        starts = [max(0, round(first + sum(len(word) + 1 for word in words[:place]) / whole * (end - first))) for place in range(len(words))]
+    layerOperations.animateText(cut, entry.shot, motion, off, **({} if off else {"leave": leave, "sung": sung, "starts": starts, "ends": ends, "wander": wander, **given}))
     moved.append(entry.shot)
   if not moved:
     raise ProjectError("no title there was placed for a lyric line; placeLyrics places them")
-  return {"shots": moved}
+  return {"shots": moved, **({"wordTimesGuessed": guessed, "why": "these lines have no times of their own for their words, which lie over the line by their "
+    "lengths; workOnSound with the job alignLyrics measures them"} if guessed else {})}
 
 
 @operation("colour", "style retro 80s anime cel film dream preset filter")

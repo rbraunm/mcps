@@ -46,6 +46,17 @@ class LyricLine(StrictModel):
   start: ExactTime
   end: ExactTime
   text: str
+  # From when to when each word of the text, parted by spaces, is sung, where that was measured (workOnSound alignLyrics).
+  words: list[list[ExactTime]] | None = None
+
+  @model_validator(mode="after")
+  def wordsAreItsTexts(self) -> Self:
+    times = [time for word in self.words or () for time in word]
+    if self.words is not None and (len(self.words) != len(self.text.split()) or any(len(word) != 2 for word in self.words) or
+        times != sorted(times) or not self.start <= times[0] or not times[-1] <= self.end):
+      raise ValueError(f"the lyric line {self.text[:60]!r} has {len(self.text.split())} words, each with the times it starts and ends at within "
+        f"the line, in order; got {[[formatTime(time) for time in word] for word in self.words][:20]}")
+    return self
 
 
 def requireOrderedSpans(spans, kind, duration):

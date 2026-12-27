@@ -5,9 +5,8 @@ import pydantic
 from pydantic import ConfigDict
 
 from editSurface import briefs
-from editSurface.registry import Exact, operation
+from editSurface.registry import Exact, Point, operation, plain
 from videoEdit import colourGrades, projectHistories, songMap, sourceLibrary, sourceMotion, sourceSync, textStyles, timelineEdits, timelineModel
-from videoEdit.exactTime import formatTime
 from videoEdit.mediaRoots import projectRoot
 from videoEdit.projectFiles import ProjectError, changeModel, checkedProjectFolder, isFile, isSame, readModel, readText
 from videoEdit.timelineModel import Timeline, loadTimeline, timelineNames, timelinePath
@@ -38,11 +37,11 @@ class Line(Given):
   start: Exact
   end: Exact
   text: str
+  words: list[Point] | None = None
 
 
 def written(members):
-  return [{name: formatTime(value) if hasattr(value, "denominator") and not isinstance(value, int) else value for name, value in
-    ((name, getattr(member, name)) for name in type(member).model_fields)} for member in members]
+  return [{name: plain(getattr(member, name)) for name in type(member).model_fields} for member in members]
 
 
 @operation("project", "new timeline sequence start project")

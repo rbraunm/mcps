@@ -428,8 +428,8 @@ order as often). A clip with more interlaced frames than whole ones, and at leas
 interlaced one, with the count in the reason; `logSource` with `fieldOrder` `progressive` states what a look at the
 frames shows, and stands over both.
 
-Refused at logging, each with what was found: interlaced video, video of more than 8 bits (the bit
-depth and pixel format), high dynamic range video (the transfer curve), a display matrix that does more than turn
+Refused at logging, each with what was found: interlaced video, video of more than 16 bits
+a sample or of floating point (the pixel format), high dynamic range video (the transfer curve), a display matrix that does more than turn
 by quarter turns and mirror, a colour matrix nothing here converts, frames whose timestamps do not rise, a file
 that changes while it is being measured, and the kinds of picture named under "Pictures of every kind".
 
@@ -771,8 +771,7 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
   `sourceIn`, which a trim or a split moves as for any clip and which changes nothing. **A still has no head**: its
   shot is trimmed, rolled and rippled at its start as freely as at its end, and its `sourceIn` may come to lie
   before 0, where a clip has nothing. **Speed means nothing for a still, so a still's shot plays at speed 1** and
-  any other is refused, as is a synced take and generated in-betweens. A still of more than 8 bits a channel is
-  refused at logging, as such video is.
+  any other is refused, as is a synced take and generated in-betweens.
 - **Every number is held to what a render can carry**, in the file as in a tool's arguments, and refused beyond it
   with the limits named: a speed from -90000 to 90000, a `sourceIn` within 20,736,000 seconds of 0, and the limits
   of a transform (see "Transforms").
@@ -946,8 +945,7 @@ would make it: a glow spreads, a bright edge keeps its weight when the picture i
 as editors and earlier formats of this one did it, darker and flatter.
 
 **Text** is coverage: how much of a pixel a letter covers is its alpha, and it is laid on by levels whatever `light` says, so
-a text is as bold on a dark picture as on a bright one. Letters are drawn by ffmpeg's `drawtext` at 8 bits ("Titles") and
-handed to the engine as a picture with alpha.
+a text is as bold on a dark picture as on a bright one. Letters are shapes the engine draws ("Titles").
 
 **Groups.** A timeline shown as a clip is composited by itself on opaque black, and the result is one opaque layer: at half
 opacity the whole of it is faded, not each of its layers. An adjustment works on the frame as the layers below it built it
@@ -958,8 +956,8 @@ the deflicker, and of the blend modes whose formula says so. A glow in light is 
 white until the frame leaves.
 
 **What leaves.** Each channel is brought into 0 to 1, turned into the render's matrix at limited range, the colour brought to
-the size it is stored at by the scaler's bicubic weights, and rounded once, to the 8 bits an encoder takes, **with an ordered
-dither**, so that a slow gradient does not break into bands. A picture for review is rounded to 8 bits without dither.
+the size it is stored at by the scaler's bicubic weights, and rounded once, to the bits the encoder takes (8, or 10 for an output that
+states such a `pixelFormat`), **with an ordered dither**, so that a slow gradient does not break into bands. A picture for review is rounded to 8 bits without dither.
 
 ### What "the same" means
 
@@ -1509,29 +1507,17 @@ title that names a style the project lacks cannot be placed, and one whose style
 hand is named by `checkTimeline` and stops a render. A style holds no place and no size: where a text stands and
 how large it is belong to the title, and `placeLyrics` gives all the lines theirs in one call.
 
-**How text is drawn.** The glyphs come from ffmpeg's `drawtext` (FreeType with HarfBuzz); nothing else draws a
-letter. `drawtext` was chosen over libass for two reasons. **Nothing in a text is syntax**: the text reaches
-`drawtext` through a file read with `expansion=none`, so an apostrophe, a quote, a colon, a comma, a percent sign,
-a backslash and a brace are drawn as they are, where a subtitle script has override tags inside the text that no
-escape reliably switches off. **And placement is exact**: `drawtext` puts a text where it is told, to the pixel,
-where a subtitle renderer lays lines out by margins and rules of its own. What `drawtext` lacks, a soft shadow and
-clean edges between colours, is made here: it is asked for four grey planes, each how much of every pixel one thing
-covers (the letters; the letters with their outline, which FreeType's stroker draws; the same moved by the shadow's
-offset and blurred by `gblur`; the box), and the picture is put together from them. With `a = coverage / 255 *
-opacity`, for the box, the shadow, the outline and the letters in that order:
-
-    alpha' = alpha * (1 - a) + a        colour' = (colour * alpha * (1 - a) + own colour * a) / alpha'
-
-in double precision, rounded to the nearest level. A pixel the letters cover wholly is the letters' colour at
-alpha 255; an edge between letters and outline holds their mix and never the black of a canvas. An outline whose
-width is no whole pixel of the drawing (0, or under half a pixel) is none: its layer is left out, and a letter's edge
-holds the letters' colour alone.
+**How text is drawn.** HarfBuzz lays the letters of a line out (its kerning, its ligatures, its marks) and gives their
+outlines (`textOutlines.py`), and the engine draws those as shapes at whatever size they are shown: the box, over it the
+shadow (the letters with their outline, moved by the offset and blurred), then the outlines, then the letters. **Nothing in a
+text is syntax**: an apostrophe, a quote, a colon, a percent sign, a backslash and a brace are drawn as they are. **Nothing is
+rounded to whole pixels**: a size that is keyframed grows evenly, a title scaled up by its shot is drawn at that size, and a
+pixel an edge crosses is covered by exactly the share it covers.
 
 **Which characters.** `text` is 1 to 2000 characters in at most 40 lines parted by line feeds. Every character that
 has a picture is allowed and drawn: punctuation of every kind, accented and non-Latin letters. A tab, a carriage
 return and other control or format characters are refused, having none. **A character the font has no glyph for is
-refused** with the character named: FreeType would draw an empty box in its place without a word. Text is shaped
-by HarfBuzz as `drawtext` does it; scripts that need more than that (text that runs right to left in a line of
+refused** with the character named, for an empty box would stand in its place. Scripts that need more than that (text that runs right to left in a line of
 text that runs left to right) were not looked at.
 
 **Fonts.** `font` names a family of this machine's fonts, `bold` and `italic` choosing among its four faces; the
@@ -1541,16 +1527,13 @@ Consolas, Constantia, Corbel, Courier New, Franklin Gothic Medium, Georgia, Impa
 Tahoma, Times New Roman, Trebuchet MS and Verdana, among others. **A family the machine does not have is refused, with the families it
 has**; no other font is put in its place. `fontFile` names a `.ttf`, `.otf` or `.ttc` file in the project or under a
 media root instead; it is known by its content (SHA-256 and size) from then on, which is the same on every machine,
-and a file that holds other content stops a render. Of a collection (`.ttc`) the first face is used, the only one
-`drawtext` opens. The content of the font file, whichever way it was named, is part of the key of every piece the
-title is in.
+and a file that holds other content stops a render. Of a collection (`.ttc`) the first face is used.
 
 **Where it lies.** `x` and `y` are a point of the timeline's frame in its pixels from the top left corner. The
 lines stand under one another, each as tall as its font says (ascent plus descent at that size) **whatever letters
 it holds**, so lines of different words stand at one height. `align` (`left`, `centre`, `right`) says which of the
 lines' ends, or their middle, lies on `x`, and lines them up with one another; `verticalAlign` (`top`, `middle`,
-`bottom`) whether the first line's top, the lines' middle or the last line's bottom lies on `y`; each to the whole
-pixel at or before it. The box is the lines' rectangle grown by `boxPadding` on every side. The view `frame` with
+`bottom`) whether the first line's top, the lines' middle or the last line's bottom lies on `y`. The box is the lines' rectangle grown by `boxPadding` on every side. The view `frame` with
 `grid` shows where a point lies.
 
 **Lines that break themselves.** `width` is the widest a line may be, in pixels of the timeline's frame (nine tenths
@@ -1558,9 +1541,7 @@ of the frame's width for a new title; null, which `setTitle` takes as `"0"`, for
 line that is wider is broken between words, **after punctuation where that is within reason, and else at the
 balanced break**:
 
-- A line's width is that of its words with a space between each two: the advance widths the font's file states (its
-  `hmtx` table) at the size the letters are drawn at, without kerning and before hinting, so the rule can be worked
-  out from the file alone; a line as `drawtext` then draws it differs from that sum by a pixel or two.
+- A line's width is that of its words, each as its letters are laid out, with a space between each two.
 - The line is put into **the fewest lines** that hold it with none wider than `width`. A word wider than the width
   by itself stands on a line of its own.
 - **The balanced break** is, of all the ways to do that, the one whose widest line is narrowest.
@@ -1628,16 +1609,7 @@ the standard deviation of its blur, all in those pixels.
 **Keyframes.** `size`, and `outline`, `shadowX`, `shadowY`, `shadowBlur`, `shadowOpacity`, `boxPadding` and
 `boxOpacity` where the title states them itself, are keyframed values (`setKeyframes` with `title.size` and so on),
 counted from the shot's first frame; one that the title leaves to its style is refused there with the reason,
-since it follows the size already. **Each is rounded to a whole pixel of the drawing, a half upwards**, as `drawtext` takes them, so a size
-that is keyframed grows in steps of a pixel; a title that grows or moves evenly does so by its shot's `scale` and
-`position`, which place it between pixels like any picture, and it comes in and goes out by the shot's
-opacity. A title whose own numbers change is drawn anew for every frame on which they differ (about 0.2 to 0.4 s
-each at 1920 by 1080) and cut into pieces of at most 96 frames; one whose numbers stay is drawn once a piece.
-
-**Drafts and enlargements.** The text is drawn on a picture of the timeline's frame, or of a whole number of times
-that size where the shot's transform shows the title larger than it is, and is brought to the size a render needs
-by ffmpeg's scaler averaging areas. So a draft shows every line where the final render has it, and a title scaled
-up by its shot is drawn from letters of that size, not enlarged from small ones.
+since it follows the size already.
 
 `setTitle` places a title (with `track`, `start` or `atSongTime`, and `length`) or changes one (with `shot`; what
 is left out stays). Left to itself a new title takes the style `project`, is a twelfth of the frame's height in
@@ -1661,6 +1633,61 @@ first frame, frames) and `replacedShots`: each in full is over a thousand charac
 
 The view `title` shows a title across its life. A title whose font this machine lacks is named under `titles` of
 `checkTimeline` with the reason, and under `sourceProblems` nothing, a title having no source.
+
+**Text that moves by its parts.** `animateText` has the letters, words or lines of a title arrive one after another by a
+motion's name (`fade`, `rise`, `drop`, `pop`, `typewriter`, `words`, `spin`, `assemble`, `write`), leave by one, sway, and take
+a colour as they are sung; every number of a motion can be stated beside its name. `animateLyrics` does that for every title
+`placeLyrics` placed. `sung` runs through each word from the moment it is sung to the moment it ends, by the times
+`workOnSound` `alignLyrics` measured and wrote into the song map beside the lines; a line without such times is coloured
+evenly, by the lengths of its words, and named under `wordTimesGuessed`.
+
+### Drawings
+
+A shot may show a drawing (`placeDrawing`, `setShape`): shapes in the order they are laid on one another, transparent
+elsewhere, drawn anew at every size (`drawings.py`, `vectorPaths.py`). A shape is a path through points, straight or curved,
+open or closed, or a rectangle, an ellipse, a star or a polygon; filled with a colour or a gradient, stroked by a line whose
+width differs from point to point and may taper; shown inside another shape alone where `inside` names one. Its numbers are
+keyframed as `drawing.<shape>.x` and so on; `trimStart` and `trimEnd`, the share of the line that is there, let a line draw
+itself.
+
+### Effects
+
+Beyond its colour and its looks a shot, a track or an adjustment has a list of effects, worked through in order (`setEffect`;
+`layerEffects.py` says what each is, `effectPasses.py` how it is made). Each has a kind, numbers that are keyframed as
+`effect1.amount`, 1 being its place in the list, options that are not, and a space: `picture`, before the shot's transform, so
+that it goes along with the picture, or `frame`, after its colour and looks. The kind alone gives a usual one.
+
+| Kinds | |
+|---|---|
+| `softness`, `halation`, `rays`, `aberration`, `filmGrain` | what lenses and film do: a soft veil over what is darker, the red rim of bright things, light streaming out of them, colours parting towards the corners, soft clumps of grain |
+| `defocus`, `motionStreak`, `trails` | an even disc of blur, a smear along a line, the frames before left behind |
+| `displace`, `wave`, `twirl`, `bulge`, `lens` | the picture bent, by another shot's brightness or a drawn turbulence, by waves, about a point, as a wide lens bends it; past its edge it goes on as in a mirror, or with `edges` `empty` ends |
+| `corners` | the picture's four corners pinned to four points |
+| `pins` | a still bent a little where it is one flat picture, for hair, cloth, breathing or a tilt of the head: a mesh over what is not transparent, carried by its pins as rigidly as it can be, that holds together loosely across ink lines (`pinnedMesh.py`) |
+| `behind` | the picture painted over from around where a part cut out of it was (`partPicture` sets it) |
+
+In light, the light of `halation`, `rays` and a glow shines out over what lies around a title, a drawing or a cut-out layer. An
+adjustment's effects work in the frame. `stylize` writes a look of several parts as ordinary colour settings and effects:
+`anime1988`, hand-painted cels on 35 mm film, and `dreamy`.
+
+### Links, depth, the camera and the shutter
+
+`linkShot` has a shot's position, scale and rotation, and its parent's, carry another along. `setDepth` stands a shot so many
+pixels behind the frame's plane before the timeline's camera (`setCamera`), and tilts it; at the camera's rest it looks as
+before, and when the camera moves what is near moves more. The camera has a place, a direction, a zoom, a depth that is sharp and
+an aperture, keyframed as `camera.x` and so on. `partPicture` parts a still for it: what lies inside an outline goes onto a
+shot of its own at a depth, and the still is painted over behind it. The order of layers stays that of the tracks, whatever
+their depths. `setShutter` smears a shot by what its transform, its links and the camera do while the shutter is open, meaned
+over 32 moments. `holdPictures` holds each picture for two or three frames while the rest goes on frame by frame. `sceneSpace.py`
+holds the arithmetic.
+
+### Expressions
+
+A value may follow a line of arithmetic instead of keyframes, or on top of them (`setExpression`): `value * (1 + 0.04 *
+pulse(beat()))` pushes in on every beat, `shot(12).positionX` is another shot's value on the same frame. The language is a small
+one of its own (`expressions.py` lists it); it knows no clock, no file, no unseeded chance and no memory of the frame before, so
+a frame is the same however the cut is parted. An edit is refused where an expression cannot be worked out on every frame, or
+leaves what its value may be, with the frame and what it gave.
 
 ### Sound
 
@@ -2002,7 +2029,7 @@ else**, each frame proven by its logged checksum before it is touched. In this o
 |---|---|---|
 | `deblock` | 0 to 10 (2) | ffmpeg's `deblock` (weak) over the edges of 8 by 8 blocks, then `nlmeans` of that strength |
 | `denoise` | the noise's standard deviation in levels, 0 to 40 (as measured from the clip; one with too little is refused) | every pixel meaned with its own values on the four frames either side that lie within 4 times the amount of it, as long as they stray no more than 8 times in all (`atadenoise`), then `nlmeans` of half the amount within the frame |
-| `deband` | the largest step taken for a band, in levels, 0 to 32 (3) | ffmpeg's `deband` at 16 bits over 32 pixels, brought back to 8 bits with a dither |
+| `deband` | the largest step taken for a band, in levels, 0 to 32 (3) | ffmpeg's `deband` at 16 bits over 32 pixels, brought back to the clip's bits with a dither |
 | `lines` | 0 to 4 (1.2) | a sharpening (`unsharp`, 5 by 5) through a mask of the drawn edges, so flat colour and what noise it has stay to the level |
 | `deflicker` | the share of the pulse taken out, 0 to 1 (1) | each frame's levels times `exp(-amount * pulse)` |
 
@@ -2024,7 +2051,7 @@ brought to 0.6. The tiles are derived data, kept in `cache/measures`.
 A filter that looks at other frames is handed the clip's frames around the piece's own, so **a cleaned frame is the
 same picture whichever piece shows it**: a test holds that level for level for all five at once, across splits, other
 speeds and backwards. A cleaned shot may be stabilized (the cleaned frames are steadied) and have generated
-in-betweens. A clip not stored in planar Y'CbCr of 8 bits is cleaned in 4:4:4; transparency stays as it was. A shot
+in-betweens. A clip not stored in planar Y'CbCr of 8 or 10 bits is cleaned in 4:4:4; transparency stays as it was. A shot
 that shows no clip takes no cleaning; a track's is for the shots on it that show one.
 
 What looks do not do: grain is one field for the three channels, with no grain of its own in the colours; a
@@ -2388,7 +2415,7 @@ timeline's.
 | `scaler` | `bicubic` | how the timeline's frame is brought to its size in the output: `bicubic`, `lanczos`, `spline` or `bilinear` |
 | `quality` or `bitrate` | quality 16 | H.264 by x264 at a constant rate factor (0 to 51, lower is better and larger; 0 is lossless, which few players take) or at a bitrate in kilobits a second, one of the two |
 | `preset` | `medium` | x264's: `veryfast`, `faster`, `fast`, `medium`, `slow`, `slower`, `veryslow` |
-| `pixelFormat` | `yuv420p` | `yuv420p`, `yuv422p` or `yuv444p`, 8 bits |
+| `pixelFormat` | `yuv420p` | `yuv420p`, `yuv422p` or `yuv444p`, 8 bits; with `10le` after it, 10 bits, which not every player shows |
 | `soundBitrate` | 256 | AAC, kilobits a second, 32 to 512 |
 | `loudness`, `truePeak` | the timeline's own target | a loudness target of the output's own, as `setMix` states one; `none` goes back to the timeline's |
 
@@ -2436,7 +2463,7 @@ ffmpeg here could also write H.265 (libx265), AV1 (libsvtav1, libaom-av1, librav
 (prores_ks), DNxHD, FFV1 and others, could encode through the graphics card (h264_nvenc and its kin), and x264
 itself takes 10-bit formats. None of these is offered: the proofs of the join (decoding order, frame times, the
 reorder depth) were made for libx264's 8-bit streams, a stream of another encoder would need them made again, and
-the sources taken are of 8 bits. A master for
+an encoder of its own would be one more thing that machines have or lack. A master for
 another program is the 4:4:4 output at a low `quality`.
 
 **Sound.** An output's sound is the timeline's mix, encoded as AAC by ffmpeg's own encoder at `soundBitrate` and

@@ -2,8 +2,8 @@
 
 Each part of the text goes, one after another, from where `away` says to its place over `frames` frames (arrive), and back
 out over the last frames of the shot (leave). between is how many frames later each part starts than the one before it, in
-the order said. sung colours the text as it is sung: over each word, from `starts` on (frames of the shot, one a word) or
-evenly over the shot, its colour goes from left to right into another. wander lets every part swing about its place.
+the order said. sung colours the text as it is sung: over each word, from `starts` to `ends` (frames of the shot, one a word; the next word's start where ends are
+left out) or evenly over the shot, its colour goes from left to right into another. wander lets every part swing about its place.
 
 Every number is worked out from the frame alone, so a moving title is the same in every render."""
 import math
@@ -70,6 +70,7 @@ class Passage(StrictModel):
 class Sung(StrictModel):
   colour: str
   starts: list[int] | None = None
+  ends: list[int] | None = None
 
   @field_validator("colour")
   @classmethod
@@ -115,7 +116,7 @@ named = {
 }
 
 
-def motion(name, by=None, leave=None, sung=None, starts=None, wander=None, **given):
+def motion(name, by=None, leave=None, sung=None, starts=None, ends=None, wander=None, **given):
   """A motion by its name, each part of it changed where it is said."""
   if name is not None and name not in named:
     raise ProjectError(f"a text's motion is one of {list(named)}, got {name!r:.40}")
@@ -128,7 +129,7 @@ def motion(name, by=None, leave=None, sung=None, starts=None, wander=None, **giv
     away = {**away, **{key: value for key, value in changed.items() if key in Away.model_fields}}
     return Passage(**{**times, "between": Fraction(times["between"])}, away=Away(**away))
   return TextMotion(by=by or (named[name or leave][0] if name or leave else "word" if wander is not None and sung is None else "letter"), arrive=None if name is None else passage(name, given),
-    leave=None if leave is None else passage(leave, {}), sung=None if sung is None else Sung(colour=sung, starts=starts),
+    leave=None if leave is None else passage(leave, {}), sung=None if sung is None else Sung(colour=sung, starts=starts, ends=ends),
     wander=None if wander is None else Wander(amount=Fraction(wander), turning=Fraction(1, 2), seconds=Fraction(7)))
 
 

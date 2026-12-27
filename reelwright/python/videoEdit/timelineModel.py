@@ -335,6 +335,9 @@ class Title(StrictModel):
     if len(set(named)) != len(named):
       raise ValueError(f"a title has one layout an output, got {[output[:100] for output in named]}")
     sung = None if self.motion is None or self.motion.sung is None else self.motion.sung.starts
+    sungTo = None if self.motion is None or self.motion.sung is None else self.motion.sung.ends
+    if sungTo is not None and (sung is None or len(sungTo) != len(sung) or any(end < start for start, end in zip(sung, sungTo))):
+      raise ValueError("the frames on which words end to be sung (ends) go with those on which they start (starts), one for each, none before its start")
     if sung is not None and len(sung) != len(self.text.split()):
       raise ValueError(f"the title {self.text[:40]!r} has {len(self.text.split())} words and is told {len(sung)} frames on which one "
         "starts to be sung; there is one for each word")
@@ -353,6 +356,7 @@ class Take(StrictModel):
   synced: bool = False
   sourceIn: ExactTime | None = None
   rejected: bool = False
+  standIn: bool = False
   note: str = ""
 
   @property
@@ -1130,6 +1134,25 @@ class Stabilize(StrictModel):
 
 
 mostEffects = 24
+plannedStates = ("draft", "approved")
+plannedNames = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9.-]{0,15}\Z")
+
+
+class Planned(StrictModel):
+  """What a shot is in the plan of the film: its name there, what it is to show, the words sung or said over it, and whether
+  that is approved. A take that is a standIn holds its place until the real one is there."""
+  name: str
+  shows: str
+  words: str = ""
+  state: str = "draft"
+
+  @model_validator(mode="after")
+  def isStated(self) -> Self:
+    if not plannedNames.match(self.name) or not self.shows.strip() or max(len(self.shows), len(self.words)) > 2000:
+      raise ValueError(f"a planned shot has a name of 1 to 16 letters, digits, dots and dashes, and up to 2000 characters of what it shows; got {self.name!r:.40}")
+    if self.state not in plannedStates:
+      raise ValueError(f"a planned shot is one of {list(plannedStates)}, got {self.state!r:.40}")
+    return self
 
 
 def effectValues(effects):
@@ -1181,6 +1204,7 @@ class Entry(StrictModel):
   depth: Depth | None = None
   shutter: Animated = nought
   step: int = 1
+  plan: Planned | None = None
 
   @property
   def end(self):
@@ -1617,6 +1641,8 @@ class Timeline(StrictModel):
         for name in driven(owner):
           owner.value(name).bind(made, start, length, what + name, withinOf(owner, name))
           made._driven.append((owner, owner.value(name)))
+      for entry in copied.values():
+        hold(entry)
       self.__pydantic_private__["_bound"] = made
     return self._bound
 
@@ -1819,6 +1845,9 @@ class Timeline(StrictModel):
       if gone:
         raise ValueError(f"an effect of shot {entry.shot} works by shot {gone[0]}, which is no other shot with a picture on the timeline; "
           "take the effect off first (setEffect with off) to remove that shot")
+    planned = [entry.plan.name for entry in self.allEntries if entry.plan is not None]
+    if len(set(planned)) != len(planned):
+      raise ValueError(f"the plan names a shot twice: {sorted({name for name in planned if planned.count(name) > 1})}")
     linked = {entry.shot: entry.parent for entry in self.allEntries if entry.parent is not None}
     for shot in linked:
       line, other = [shot], linked[shot]

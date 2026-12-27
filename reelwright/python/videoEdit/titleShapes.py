@@ -96,7 +96,7 @@ def sungAt(title, words, frame, length):
   starts = title.motion.sung.starts
   if starts is None:
     return [min(1.0, max(0.0, words * (frame + 1) / length - word)) for word in range(words)]
-  return [min(1.0, max(0.0, (frame - start) / max(1, end - start))) for start, end in zip(starts, [*starts[1:], length])]
+  return [min(1.0, max(0.0, (frame - start) / max(1, end - start))) for start, end in zip(starts, title.motion.sung.ends or [*starts[1:], length])]
 
 
 class Drawing:
