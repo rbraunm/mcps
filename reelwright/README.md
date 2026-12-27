@@ -2521,68 +2521,30 @@ New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\reelwright" | Out-Null
 if (-not (Test-Path "$env:LOCALAPPDATA\reelwright\mediaRoots.json")) { Set-Content -Encoding ascii "$env:LOCALAPPDATA\reelwright\mediaRoots.json" '{}' }
 ```
 
-Tests run real ffmpeg on sources they generate themselves: every frame of a generated clip carries its clip number
-and frame number as colour bands, so a test reads back exactly which frame a picture or a render shows; the clip
-for the analysis has its faults planted on known frames; the colour clips are one known colour turned into YUV with
-a known matrix; the clips with open groups, the stream cut between keyframes and the AVIs are made as a camera or a
-broadcast makes them; the songs for sound placement are clicks over noise that repeats nowhere, so a stretch is
-found to the sample; and the stills for the layer tests hold every level across and down, so that one laid on
-another holds every pair of levels, or hold their own coordinates as colour, so that the place a pixel was taken
-from is read off it, and the composite is read before it is encoded, level for level. They write only into temporary
-folders, with a media cache of their own.
+### Tests
+
+The suite holds the few tests whose failure means the editor cannot be trusted, each of them broad and on real media it
+makes itself: the right frames and the right sound in place (`testCut.py`, `testScene.py`), nothing stale after an edit,
+damaged media refused and a render that was killed picked up again (`testCut.py`), an edit whole or not at all, by hand and
+by several sessions (`testProject.py`), what is taken back and what a dead process leaves (`testProjectHistory.py`), and the
+server over the protocol (`testServer.py`). Every frame of a generated clip carries its clip number and frame number as
+colour bands, so a test reads back which frame a picture shows. The files run side by side, from this folder:
 
 ```powershell
 cd python
 $env:ffmpegFolder = 'C:\Program Files\WinGet\Links'
-..\.venv\Scripts\python.exe -m unittest discover -s tests -p "test*.py"
-```
-
-One area alone is its file's pattern in place of `test*.py`: `testCutRender.py` for the renders and
-the cache, `testCutReview.py` for pictures of the cut, `testTimelineEdits.py`, `testTimelineChecks.py` and
-`testTimelineTools.py` for the timeline, `testKeyframes.py` for keyframed values, `testCutLayers.py` for layers,
-blend modes, opacity and transforms as pixels, `testCutTime.py` for speed, reverse, holds, ramps and generated
-in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their handles, checks and pictures,
-`testCutNested.py` for a timeline shown in another, `testCutMasks.py` for masks, mattes and patches as pixels,
-`testColourFormulas.py` for the colour formulas by themselves, `testCutColour.py` for colour settings, tables,
-adjustments and matches as levels, `testCutGrading.py` for wheels, ranges, grades, balancing, scopes and drift, `testCutTitles.py` for titles
-and lyric lines as pixels (in Consolas, whose every character is as wide as every other, so a title's box is known
-to the pixel), their lines and layout in an output's frame and the project's text styles, `testOTIOExport.py` for
-the OpenTimelineIO file read back, `testCutSound.py` for the mix as samples (sources whose every sample is known, found on their exact
-samples of the mix), `testCutLooks.py` for looks and keys as levels against their stated rules, the seeded
-grain and the shake's keyframes, `testCutCleaning.py` for cleaning against clips whose clean picture is known, and the
-condition measured of a clip, `testCutJoins.py` for joins against pans drawn with a known motion, `testCutOutputs.py` for outputs as pixels and files (windows, reframes, keys of the
-cache, encodings),
-`testEngine.py` for the engine by itself (its scene refused with the line, a card without room, every kernel against its
-rule in double precision and against the processor), `testCutEngine.py` for the cut through it (frames the same to the last
-bit in every parting and order and over a cache from before an edit, a plain piece beside the engine's, and the contract of
-light and alpha as pictures), `testLayerTools.py` for stills, the layer checks, the layer pictures
-and the layer tools through the server, `testSourceProbe.py`,
-`testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,
-`testSourceMotion.py` for motion tracks against clips drawn with a known motion and what follows them,
-`testCutStabilizing.py` for a stabilized shot as pixels and its motion measured, `testSourceMattes.py` for a matte
-as a shot's mask and, where the optional segmentation part is installed, the model's matte against a known outline
-(it fetches the model's weights into the machine's models folder once),
-`testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
-palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
-the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the
-server's tools through the protocol some twenty-one thousand times (eight servers side by side, each in a copy of one project), each time with one argument replaced by a number far
-too large or too small, a text that is no time, no name or four hundred digits long, a list of the wrong length or
-the wrong things, a value of another kind, or nothing, and holds that every refusal says why; what a tool accepts
-of such values and writes into a timeline is then checked and rendered. A tool the server gains fails that test
-until it is given a call that works.
-
-**The whole suite in one command.** The test files share nothing but the programs: each makes its own sources,
-projects and media cache in temporary folders, so they run side by side, which is how the suite is run:
-
-```powershell
 ..\.venv\Scripts\python.exe tests\sideBySide.py
 ```
 
-runs every test file, eight at a time (a number after the script's name sets how many), the longest started
-first; prints each file's time and result as it ends, and last how many files passed, how many tests they ran and
-the time; keeps each file's output in a temporary folder it names, and exits with 1 when any file failed or ran no
-test. **One area alone** is its files' names after the number, `tests\sideBySide.py 4 testCutTitles.py
-testCutSound.py`, or the `unittest` line above with the file's name as its pattern.
+which prints each file's time and result and exits with 1 when any failed; file names after it run those alone. A new
+feature is tried by using it, and gets no test of its own unless it can lose or falsify work.
+
+`testsyFeature` holds tests that help while one part is worked on (the engine against its rules in double precision, the
+song's beats, what ffmpeg reports of files of every kind, joins, tracks, steadying). The suite never runs them:
+
+```powershell
+$env:PYTHONPATH = 'tests'; ..\.venv\Scripts\python.exe -m unittest discover -s testsyFeature -p testEngine.py
+```
 
 Registered for Claude Code at user scope:
 

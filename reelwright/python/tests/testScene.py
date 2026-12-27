@@ -1,0 +1,93 @@
+"""One scene as levels and one mix as samples: layers, colour and a title where the timeline puts them, and every sound on
+its sample at its level."""
+import os
+import struct
+import unittest
+import wave
+from fractions import Fraction
+
+import numpy
+
+from layerCut import LevelTestCase, build, composite, keyed, merged
+from syntheticMedia import layerProject, layerSide, roots, tools
+from videoEdit import cutSound, songMap, sourceLibrary
+from videoEdit import timelineEdits as edits
+from videoEdit.projectContext import ProjectContext
+from videoEdit.timelineModel import TitleFont, changeTimeline, createTimeline, loadTimeline
+
+consolas = TitleFont(family="Consolas", bold=False, italic=False, file=None)
+ramp = lambda count: [(k % 20000) - 10000 for k in range(count)]
+
+
+def writeSound(path, rate, samples):
+  with wave.open(path, "wb") as track:
+    track.setparams((1, 2, rate, 0, "NONE", ""))
+    track.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+  return path
+
+
+class SceneTests(LevelTestCase):
+  def testLayersColourAndATitleAreTheLevelsTheirRulesGive(self):
+    holder, context = layerProject(roots, ramp="ramp.png", white="white.png", blue="blue.png")
+    self.addCleanup(holder.cleanup)
+    build(holder.name, [("V1", 0, 3, "ramp"), ("V2", 0, 3, "white"), ("V3", 0, 3, "blue")])
+    edit = lambda operation: changeTimeline(holder.name, "main", operation)
+    edit(lambda cut: edits.setColour(cut, 1, None, {"exposure": Fraction(-1)}, {}, None, False))
+    keyed(holder.name, "main", "opacity", [(0, "0", "linear"), (2, "1/2", "linear")], shot=2)
+    edit(lambda cut: edits.setMask(cut, 3, None, edits.newMask("rectangle", "add", False, "frame", Fraction(0),
+      [Fraction(56), Fraction(8)], [Fraction(16), Fraction(16)], None, None, None, None, None)))
+    edit(lambda cut: edits.addTrack(cut, "T1"))
+    edit(lambda cut: edits.placeTitle(cut, "T1", 0, 3, edits.titleWith(cut, "M", consolas, {"size": Fraction(20),
+      "colour": "#FFFFFF", "outline": Fraction(0), "shadowOpacity": Fraction(0), "boxOpacity": Fraction(1), "boxPadding": Fraction(2),
+      "boxColour": "#204060", "align": "left", "verticalAlign": "top", "x": Fraction(10), "y": Fraction(34)}), 0, 0))
+    down, across = numpy.mgrid[0:layerSide, 0:layerSide]
+    picture = numpy.stack([4 * across, 4 * down, 0 * across]) * 2 ** (-1 / 2.2)
+    found = composite(ProjectContext(tools, roots, holder.name), "main")
+    box = (slice(None), slice(32, 60), slice(8, 23))
+    for frame, opacity in ((0, 0), (1, 0.25), (2, 0.5)):
+      wanted = merged(picture, 255, opacity)
+      wanted[:, 0:16, 48:64] = numpy.array([0, 0, 255])[:, None, None]
+      seen = found[frame].astype(numpy.float64)
+      self.assertEqual(tuple(seen[:, 32, 8]), (0x20, 0x40, 0x60))
+      self.assertEqual(int(seen[box].min(axis=0).max()), 255)
+      seen[box] = wanted[box]
+      self.assertLevels(seen, wanted, frame)
+
+
+class MixTests(unittest.TestCase):
+  def testEverySoundLiesOnItsSampleAtItsLevelInTheWholeAndInAStretchAlone(self):
+    holder, _ = layerProject(roots, plain="plain.mp4")
+    self.addCleanup(holder.cleanup)
+    media = os.path.join(holder.name, "media")
+    for name, samples in (("ramp", ramp(96000)), ("half", [16384] * 96000), ("quarter", [8192] * 96000)):
+      sourceLibrary.logSource(tools, roots, holder.name, writeSound(os.path.join(media, f"{name}.wav"), 48000, samples), name, False)
+    song = os.path.join(holder.name, "song.wav")
+    writeSound(song, 48000, [3277] * (48000 * 4))
+    songMap.setSong(tools, roots, holder.name, song, False)
+    createTimeline(holder.name, "main", Fraction(30), 192, 108, 0)
+    edit = lambda operation: changeTimeline(holder.name, "main", operation)
+    for name in ("A1", "A2"):
+      edit(lambda cut: edits.addTrack(cut, name, "sound"))
+    for track, start, length, source, sourceIn in (("A1", 5, 20, "ramp", "0.5"), ("A2", 40, 20, "half", "0.5"), ("A2", 60, 20, "quarter", "0.5")):
+      edit(lambda cut: edits.placeShot(cut, track, start, length, edits.newTake("a", source, Fraction(sourceIn), False), Fraction(1), "place",
+        "track"))
+    edit(lambda cut: edits.setTransition(cut, 3, "crossfade", 10, "centred", "linear", None, None, None, None))
+    edit(lambda cut: edits.setSound(cut, 2, None, None, None, 4, None))
+    keyed(holder.name, "main", "gain", [(0, "0", "linear"), (2, "-20", "linear")], shot=1)
+    edit(lambda cut: edits.setMix(cut, None, ["A2"], Fraction(20), 6, 6, None, None))
+    mix = cutSound.Mix(ProjectContext(tools, roots, holder.name), loadTimeline(holder.name, "main"))
+    mix.checkedSources()
+    whole = mix.mixed(0, 90, song).total
+    quiet, frame = 3277 / 32768, 1600
+    known = lambda place: ((24000 + place) % 20000 - 10000) / 32768
+    wanted = {5 * frame - 1: quiet, 5 * frame: quiet + known(0), 6 * frame: quiet + known(frame) * 10 ** (-10 / 20),
+      7 * frame + 5: quiet + known(2 * frame + 5) / 10, 25 * frame: quiet, 37 * frame: quiet * 10 ** (-10 / 20), 40 * frame: quiet / 10,
+      42 * frame: quiet / 10 + 0.25, 50 * frame: quiet / 10 + 0.5, 60 * frame: quiet / 10 + 0.5 ** 0.5 * 0.75, 70 * frame: quiet / 10 + 0.25,
+      83 * frame: quiet * 10 ** (-10 / 20)}
+    for sample, level in wanted.items():
+      self.assertAlmostEqual(whole[sample, 0], level, 6, sample)
+    self.assertTrue((mix.mixed(13, 71, song).total == whole[13 * frame:71 * frame]).all())
+
+
+if __name__ == "__main__":
+  unittest.main()
