@@ -214,7 +214,8 @@ class ProjectContext:
     first = self.takeIn(timeline, entry, take)
     before, after, _, _ = timeline.reach(entry)
     start = self.soundStart(take.source)
-    needed = (first - before / timeline.frameRate, first + (entry.length + after) / timeline.frameRate)
+    times = [first + offset for offset in shotTime.offsets(entry.speed, -before, entry.length + after + 1, timeline.frameRate)]
+    needed = min(times), max(times)
     if needed[0] < start or needed[1] > start + audio.duration:
       beyond = "" if (before, after) == (0, 0) else ", with what its crossfades play of it beyond its own frames"
       raise ProjectError(f"take {take.name} of shot {entry.shot} needs the sound of {take.source} from "

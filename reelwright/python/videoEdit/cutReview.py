@@ -862,10 +862,10 @@ def mixPicture(context, name, first, end, width):
     mixed = mix.mixed(first, end, songPath)
     normalising = None if timeline.loudness is None else renderer.measuredMix(songPath, False,
       timeline.loudness)["normalising"]
-    final = mixed.total * 10 ** ((normalising["gain"] if normalising else 0.0) / 20)
+    final = renderer.finalSound(first, end, songPath, False)
     integrated, truePeak = mix.loudnessOf(final)
     count = len(final)
-    highest = max([1.0, *(float(numpy.max(voice.level)) for voice in mixed.voices),
+    highest = max([1.0, *(float(numpy.max(voice.level)) * float(numpy.max(mixed.levels[voice.row])) for voice in mixed.voices),
       *([float(numpy.max(mixed.songLevel))] if mixed.song is not None else [])])
     levelTop = 2 ** math.ceil(math.log2(highest))
     columnOf = lambda sample: min(width - 1, sample * width // count)
@@ -876,7 +876,8 @@ def mixPicture(context, name, first, end, width):
     for place, (row, kind, samples) in enumerate(ordered):
       top = mixAxisHeight + place * (mixLabelHeight + mixRowHeight)
       voices = [voice for voice in mixed.voices if voice.row == row]
-      levels = [(voice.first - mixed.start, voice.level) for voice in voices]
+      ofRow = lambda voice: mixed.levels[row] if not isinstance(mixed.levels[row], numpy.ndarray) else mixed.levels[row][voice.first - mixed.start:voice.end - mixed.start]
+      levels = [(voice.first - mixed.start, voice.level * ofRow(voice)) for voice in voices]
       if kind == "song":
         levels = [(0, mixed.songLevel)]
       bands += [numpy.full((mixLabelHeight, width, 3), mixColours["lane"], dtype=numpy.uint8), mixRow(width, samples,

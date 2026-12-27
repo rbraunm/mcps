@@ -9,8 +9,9 @@ from editSurface.registry import Exact, Point, operation
 from videoEdit import cutOutputs, keyframes, shotStabilizing, sourceFrames, sourceMattes, sourceMotion, timelineEdits as edits, timelineModel
 from videoEdit.cutLayers import Layers
 from videoEdit.exactTime import formatTime
-from videoEdit.keyframes import Keyframe
+from videoEdit.keyframes import Keyframe, SoundKeyframe
 from videoEdit.projectFiles import ProjectError, setProjectLight
+from videoEdit.timelineModel import isOfSound
 
 Interpolation = Literal["hold", "linear", "easeIn", "easeOut", "easeInOut", "bezier"]
 Light = Literal["linear", "display"]
@@ -21,7 +22,7 @@ class Given(pydantic.BaseModel):
 
 
 class Key(Given):
-  frame: int
+  frame: Exact
   value: Exact | Literal["current"]
   interpolation: Interpolation = "linear"
   bezier: list[Exact] | None = None
@@ -71,15 +72,19 @@ def setValue(edit, value: str, to: Exact, shot: int | list[int] | None = None, t
 @operation("layers", "animate fade in out move ramp automation push in")
 def setKeyframes(edit, value: str, keys: list[Key], shot: int | None = None, track: str | None = None, replace: bool = False):
   """Sets keyframes of a value (setValue names them), beside those it has: each {frame, value, interpolation, bezier}. Frames
-  count from a shot's first; a track's, the song's and an output's are the timeline's. value "current" is what it is there
+  count from a shot's first; a track's, the song's and an output's are the timeline's; those of a sound may lie anywhere, as 12.5.
+  value "current" is what it is there
   now, so a fade out is [{"frame": 40, "value": "current"}, {"frame": 50, "value": 0}]. interpolation is how it goes on to the
   next: linear, hold, easeIn, easeOut, easeInOut, or bezier with bezier [x1, y1, x2, y2]. Before the first keyframe and after
   the last the value stays. A value that was one number needs two keyframes or more: one alone would be that number
   everywhere. replace: the keyframes it has may go, and these alone are left."""
   owned, what = edits.owner(edit.cut, shot, track, value)
   held = owned.value(value)
-  made = [Keyframe(frame=key.frame, value=keyframes.valueAt(held, key.frame) if key.value == "current" else key.value,
-    interpolation=key.interpolation, bezier=key.bezier) for key in keys]
+  isSound = isOfSound(value)
+  if not isSound and any(key.frame.denominator != 1 for key in keys):
+    raise ProjectError(f"{value} is of a picture: its keyframes lie on whole frames; those of a sound may lie between two")
+  made = [(SoundKeyframe if isSound else Keyframe)(frame=key.frame if isSound else int(key.frame), value=keyframes.valueAt(held, key.frame)
+    if key.value == "current" else key.value, interpolation=key.interpolation, bezier=key.bezier) for key in keys]
   if not keyframes.isKeyed(held) and len({key.frame for key in keys}) < 2:
     raise ProjectError(f"{value} of {what} is {formatTime(held)} on every frame, and one keyframe alone would make it one other number on "
       "every frame: give the keyframe it starts from too (value \"current\"), or use setValue")

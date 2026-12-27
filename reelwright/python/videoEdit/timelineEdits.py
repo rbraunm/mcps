@@ -349,6 +349,8 @@ def setShotSpeed(timeline, shot, speed, sourceOut):
         "fit from")
     speed = fittedSpeed(timeline, entry.length, entry.activeTake.sourceIn, sourceOut)
   entry.speed = speed
+  if entry.sound is not None and speed != 1 and entry.sound.retime is None:
+    entry.sound.retime = "withPitch" if speed < 0 else "keepPitch"
   return timeline
 
 
@@ -1139,8 +1141,12 @@ def setSound(timeline, shot, trackName, on, gain, fadeIn, fadeOut):
   if on is None and gain is None and fadeIn is None and fadeOut is None:
     raise ProjectError("give on, a gain or a fade")
   held = plainSound() if owned.sound is None else owned.sound
-  owned.sound = Sound(gain=held.gain if gain is None else gain, fadeIn=held.fadeIn if fadeIn is None else fadeIn,
-    fadeOut=held.fadeOut if fadeOut is None else fadeOut)
+  if not owned.playsAsItIs and held.retime is None:
+    held.retime = "keepPitch"
+  for name, value in (("gain", gain), ("fadeIn", fadeIn), ("fadeOut", fadeOut)):
+    if value is not None:
+      setattr(held, name, value)
+  owned.sound = held
   return timeline
 
 
@@ -1177,13 +1183,21 @@ def setMix(timeline, songGain, duckUnder, duckBy, duckFall, duckRise, loudness, 
   return timeline
 
 
+def describedFilters(filters):
+  return [{"kind": held.kind, **{name: keyframes.described(value) for name, value in held.numbers.items()},
+    **{name: formatTime(value) for name, value in held.settings.items()}} for held in filters]
+
+
 def describedSound(sound):
-  return {"gain": keyframes.described(sound.gain), "fadeIn": sound.fadeIn, "fadeOut": sound.fadeOut}
+  return {"gain": keyframes.described(sound.gain), **{name: getattr(sound, name) for name in ("fadeIn", "fadeOut") if getattr(sound, name)},
+    **{name: keyframes.described(getattr(sound, name)) for name in ("pan", "pitch") if getattr(sound, name) != 0},
+    **({} if sound.retime is None else {"retime": sound.retime}), **({"filters": describedFilters(sound.filters)} if sound.filters else {})}
 
 
 def describedMix(timeline):
   """What a timeline's mix does beyond adding its sounds up, for a result."""
   return {"songGain": keyframes.described(timeline.songGain),
+    **{name: describedFilters(getattr(timeline, name)) for name in ("songFilters", "mixFilters") if getattr(timeline, name)},
     "ducking": None if timeline.ducking is None else timeline.ducking.model_dump(mode="json"),
     "loudness": None if timeline.loudness is None else timeline.loudness.model_dump(mode="json")}
 
@@ -1218,7 +1232,8 @@ def describedTrack(track):
     **({} if track.light is None else {"light": track.light}),
     **({} if isNeutral(track.colour) else {"colour": describedColour(track.colour)}),
     **({} if track.look == neutralLook() else {"look": describedLook(track.look)}),
-    **({} if track.gain == 0 else {"gain": keyframes.described(track.gain)})}
+    **{name: keyframes.described(getattr(track, name)) for name in ("gain", "pan") if getattr(track, name) != 0},
+    **({"filters": describedFilters(track.filters)} if track.filters else {})}
 
 
 def nested(take):

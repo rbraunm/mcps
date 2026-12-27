@@ -48,6 +48,7 @@ def loadLinks(folder):
 
 def valuesOf(entry, fields):
   told = json.loads(entry.line)
+  told["sound.filters"] = (told.get("sound") or {}).get("filters")
   return {field: str(entry.value(field)) if field in entry.valueNames else told.get(field) for field in fields}
 
 

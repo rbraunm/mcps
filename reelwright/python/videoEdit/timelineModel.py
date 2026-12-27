@@ -41,9 +41,10 @@ opacity, transform, masks, colour settings, blend mode and transitions.
 
 Sound (cutSound.py). Beside the tracks of pictures a timeline has sound tracks, whose shots play the sound of a
 logged source and show nothing, and a shot of a picture track may have its own source's sound on. Either is the
-shot's `sound`: a gain in decibels, keyframed, and the frames over which it fades in and out. A track has a gain
-too, the song has one (songGain), the song may duck under the shots of chosen tracks, and the whole mix may be
-brought to a loudness.
+shot's `sound`: a gain in decibels and a pan, the frames over which it fades in and out, and what is done to it, in order
+(soundFilters.py). A track has a gain, a pan and filters too, the song and the whole mix have filters, the song or a track may
+duck under others, and the whole mix may be brought to a loudness. The values of sounds are keyframed at any time, not on whole
+frames alone.
 
 Looks (shotLooks.py). An entry and a track each have a look: a blur, a sharpening, a glow, film grain, a vignette
 and a key, each with keyframed numbers, applied to the entry's picture after its colour settings, the entry's own
@@ -72,7 +73,7 @@ from pydantic import PrivateAttr, ValidationError, model_validator
 from videoEdit.blendModes import blendModes
 from videoEdit.drawings import Drawing
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime, parseTime
-from videoEdit.keyframes import Animated, easings, isDriven, isKeyed, levelsOf, mostFrames
+from videoEdit.keyframes import Animated, AnimatedSound, ofSound, easings, isDriven, isKeyed, levelsOf, mostFrames
 from videoEdit.layerEffects import Effect
 from videoEdit.mediaRoots import MediaReference
 from videoEdit.projectFiles import (ProjectError, changeModel, isPlainName, lights, namesIn, plainNameRule, problemsOf, readModel,
@@ -126,6 +127,29 @@ curvePoints = (2, 64)
 # A gain in decibels: 96 down is under the last bit of 16-bit sound, 24 up is sixteen times the level.
 gainRange = (-96, 24)
 trackKinds = ("picture", "sound")
+# What can be done to a sound (soundFilters.py): per filter its numbers, each keyframed, as (what it is when nothing else is
+# said, least, most), and its settings, which stay. Frequencies are hertz, levels and gains decibels, times seconds.
+allFrequencies = (10, 20000)
+soundNumbers = {"highPass": {"frequency": (80, *allFrequencies)}, "lowPass": {"frequency": (8000, *allFrequencies)},
+  "lowShelf": {"frequency": (150, *allFrequencies), "gain": (0, -48, 24), "resonance": (Fraction(7, 10), Fraction(1, 10), 10)},
+  "highShelf": {"frequency": (5000, *allFrequencies), "gain": (0, -48, 24), "resonance": (Fraction(7, 10), Fraction(1, 10), 10)},
+  "bell": {"frequency": (1000, *allFrequencies), "gain": (0, -48, 24), "resonance": (1, Fraction(1, 10), 60)},
+  "notch": {"frequency": (50, *allFrequencies), "resonance": (30, Fraction(1, 2), 200)},
+  "gate": {"threshold": (-45, -96, 0), "floor": (-60, -96, 0), "attack": (Fraction(1, 500), 0, 1), "hold": (Fraction(1, 10), 0, 5),
+    "release": (Fraction(3, 20), 0, 5)},
+  "expander": {"threshold": (-40, -96, 0), "ratio": (2, 1, 20), "floor": (-24, -96, 0), "attack": (Fraction(1, 200), 0, 1), "release": (Fraction(1, 5), 0, 5)},
+  "compressor": {"threshold": (-20, -96, 0), "ratio": (3, 1, 100), "attack": (Fraction(1, 100), 0, 1), "release": (Fraction(3, 20), 0, 5), "knee": (6, 0, 40),
+    "makeup": (0, -48, 48)},
+  "limiter": {"ceiling": (-1, -60, 0), "release": (Fraction(2, 25), 0, 5)},
+  "deEsser": {"frequency": (6000, 1000, 16000), "threshold": (-35, -96, 0), "most": (10, 0, 48)},
+  "denoise": {"amount": (12, 0, 60)}, "declick": {}, "declip": {},
+  "drive": {"amount": (6, 0, 48)}, "width": {"amount": (1, 0, 4)},
+  "echo": {"delay": (Fraction(3, 10), Fraction(1, 1000), 3), "feedback": (Fraction(3, 10), 0, Fraction(19, 20)), "wet": (-10, -96, 12), "frequency": (6000, *allFrequencies)}}
+soundSettings = {"highPass": {"slope": (24, 12, 48)}, "lowPass": {"slope": (24, 12, 48)}, "notch": {"harmonics": (1, 1, 20)},
+  "denoise": {"noiseStart": (None, 0, 86400), "noiseEnd": (None, 0, 86400)}, "declick": {"sensitivity": (Fraction(1, 2), 0, 1)}, "declip": {"level": (None, -60, 0)}}
+mostFilters = 16
+retimeKinds = ("keepPitch", "withPitch")
+duckingKinds = ("shots", "level")
 maskShapes = ("rectangle", "ellipse", "outline", "matte")
 # How a mask changes what the masks before it left of the picture; the levels are 0 to 255, m the mask's own and M
 # what was left: add max(M, m), subtract min(M, 255 - m), intersect min(M, m).
@@ -556,7 +580,7 @@ class Colour(StrictModel):
 
   def value(self, name):
     holder, own = self.owned(name)
-    return holder.value(own) if isinstance(holder, Effect) else getattr(holder, own)
+    return holder.value(own) if isinstance(holder, (Effect, SoundFilter)) else getattr(holder, own)
 
   @model_validator(mode="after")
   def numbersAreInRange(self) -> Self:
@@ -929,16 +953,100 @@ def identityTransform():
   return Transform()
 
 
+class SoundFilter(StrictModel):
+  """One thing done to a sound: its kind, its numbers that are not as usual, each keyframed at any time, and its settings."""
+  kind: str
+  numbers: dict[str, AnimatedSound] = {}
+  settings: dict[str, ExactRatio] = {}
+
+  def value(self, name):
+    if name not in soundNumbers[self.kind]:
+      raise ProjectError(f"the numbers of the filter {self.kind} are {list(soundNumbers[self.kind])}, got {name!r:.60}")
+    return self.numbers.get(name, Fraction(soundNumbers[self.kind][name][0]))
+
+  def setValue(self, name, value):
+    self.value(name)
+    self.numbers = {**self.numbers, name: value}
+
+  def setting(self, name):
+    usual = soundSettings[self.kind][name][0]
+    return self.settings.get(name, None if usual is None else Fraction(usual))
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    if self.kind not in soundNumbers:
+      raise ValueError(f"a filter of a sound is one of {list(soundNumbers)}, got {self.kind!r:.60}")
+    for held, ranges in ((self.numbers, soundNumbers[self.kind]), (self.settings, soundSettings.get(self.kind, {}))):
+      for name, value in held.items():
+        if name not in ranges:
+          raise ValueError(f"the filter {self.kind} has the numbers {list(soundNumbers[self.kind])} and the settings {list(soundSettings.get(self.kind, {}))}, "
+            f"got {name!r:.60}")
+        requireLevels(f"the {name} of a {self.kind}", value, *ranges[name][1:], f"from {formatTime(Fraction(ranges[name][1]))} to {formatTime(Fraction(ranges[name][2]))}")
+    if self.settings.get("slope", 24) not in (12, 24, 48) or self.settings.get("harmonics", Fraction(1)).denominator != 1:
+      raise ValueError("a slope is 12, 24 or 48 decibels an octave, and harmonics a whole number")
+    if ("noiseStart" in self.settings) != ("noiseEnd" in self.settings):
+      raise ValueError("a stretch of nothing but noise has a noiseStart and a noiseEnd, in seconds of the source")
+    return self
+
+
+def requireFilters(what, filters):
+  if len(filters) > mostFilters:
+    raise ValueError(f"{what} has at most {mostFilters} filters, got {len(filters)}")
+
+
+filterValue = re.compile(r"\A(filter|songFilter|mixFilter)([1-9][0-9]?)\.([a-zA-Z]+)\Z")
+
+
+def isOfSound(name):
+  """Whether a value is one of a sound, whose keyframes may lie between two frames."""
+  return name in ("gain", "pan", "pitch", "songGain") or filterValue.match(name) is not None
+
+
+def filterNames(prefix, filters):
+  return tuple(f"{prefix}{number}.{name}" for number, held in enumerate(filters, 1) for name in soundNumbers[held.kind])
+
+
+def filterNamed(lists, name):
+  """(the filter, the name of its number) that a value's name means among {prefix: filters}, or None."""
+  found = filterValue.match(name) if isinstance(name, str) else None
+  if found is None or found.group(1) not in lists or not int(found.group(2)) <= len(lists[found.group(1)]):
+    return None
+  return lists[found.group(1)][int(found.group(2)) - 1], found.group(3)
+
+
+def setSoundOr(holder, name, value):
+  """Sets a value of what holds it: of a sound, whose keyframes may lie between two frames, or of anything else."""
+  if isinstance(holder, SoundFilter):
+    holder.setValue(name, ofSound(value))
+  else:
+    setattr(holder, name, ofSound(value) if isinstance(holder, Sound) or name in ("gain", "pan", "songGain") else value)
+
+
 class Sound(StrictModel):
-  """The sound of a shot: its gain in decibels, a keyframed value counted from the shot's first frame, and the
-  frames over which it comes in from silence at its start and goes out to silence at its end."""
-  gain: Animated = nought
+  """The sound of a shot: its gain in decibels and where it lies from left (-1) to right (1), keyframed values counted from the
+  shot's first frame; the frames over which it comes in from silence at its start and goes out to silence at its end; what is
+  done to it, in order; how a shot that does not play at speed 1 sounds, at its own pitch (keepPitch) or with the pitch going
+  along (withPitch); and by how many semitones its pitch is moved."""
+  gain: AnimatedSound = nought
+  pan: AnimatedSound = nought
   fadeIn: int = 0
   fadeOut: int = 0
+  filters: list[SoundFilter] = []
+  retime: str | None = None
+  pitch: AnimatedSound = nought
+
+  @property
+  def isWorked(self):
+    return bool(self.filters) or self.retime is not None or self.pitch != 0
 
   @model_validator(mode="after")
   def numbersAreInRange(self) -> Self:
     requireLevels("a sound's gain", self.gain, *gainRange, f"from {gainRange[0]} to {gainRange[1]} decibels")
+    requireLevels("a sound's pan", self.pan, -1, 1, "from -1, left, to 1, right")
+    requireLevels("a sound's pitch", self.pitch, -36, 36, "from -36 to 36 semitones")
+    requireFilters("a sound", self.filters)
+    if self.retime is not None and self.retime not in retimeKinds:
+      raise ValueError(f"a sound is played at another speed by one of {list(retimeKinds)}, got {self.retime!r:.60}")
     if not 0 <= self.fadeIn <= mostFrames or not 0 <= self.fadeOut <= mostFrames:
       raise ValueError(f"a sound fades in and out over 0 to {mostFrames} frames, got {self.fadeIn} and {self.fadeOut}")
     return self
@@ -949,26 +1057,34 @@ def plainSound():
 
 
 class Ducking(StrictModel):
-  """The song goes down by amount decibels under every shot with sound on the tracks named: it falls over the fall
-  frames before such a shot starts and rises again over the rise frames after it ends."""
+  """What is ducked (the song, or other tracks by name) goes down by amount decibels under the tracks named: under every shot with
+  sound on them (by shots), or while they are heard over threshold (by level). It falls there over the fall frames before and
+  rises again over the rise frames after."""
   tracks: list[str]
   amount: ExactRatio
   fall: int
   rise: int
+  by: str = "shots"
+  threshold: ExactRatio = parseTime("-40")
+  ducked: list[str] = ["song"]
 
   @model_validator(mode="after")
   def numbersAreInRange(self) -> Self:
-    if not self.tracks or len(set(self.tracks)) != len(self.tracks):
-      raise ValueError(f"the song ducks under one or more tracks, each named once, got {self.tracks[:8]}")
+    if not self.tracks or len(set(self.tracks)) != len(self.tracks) or not self.ducked or len(set(self.ducked)) != len(self.ducked):
+      raise ValueError(f"the song or a track ducks under one or more tracks, each named once, got {self.ducked[:8]} under {self.tracks[:8]}")
+    if set(self.ducked) & set(self.tracks):
+      raise ValueError(f"a track does not duck under itself, got {self.ducked[:8]} under {self.tracks[:8]}")
     if not 0 < self.amount <= -gainRange[0] or not 0 <= self.fall <= mostFrames or not 0 <= self.rise <= mostFrames:
-      raise ValueError(f"the song ducks by more than 0 and at most {-gainRange[0]} decibels, falling and rising over 0 "
+      raise ValueError(f"a ducking is by more than 0 and at most {-gainRange[0]} decibels, falling and rising over 0 "
         f"to {mostFrames} frames, got {formatTime(self.amount)}, {self.fall} and {self.rise}")
+    if self.by not in duckingKinds or not -96 <= self.threshold <= 0:
+      raise ValueError(f"a ducking is by {' or '.join(duckingKinds)}, with a threshold from -96 to 0 decibels, got {self.by!r:.40} and {formatTime(self.threshold)}")
     return self
 
 
 class Loudness(StrictModel):
-  """What the mix is brought to: an integrated loudness in LUFS, by one gain for the whole cut, which is held back
-  where it would lift the true peak above truePeak, in decibels of full scale."""
+  """What the mix is brought to: an integrated loudness in LUFS, by one gain for the whole cut, with a limiter that takes down
+  only the peaks the gain would lift above truePeak, in decibels of full scale."""
   target: ExactRatio
   truePeak: ExactRatio
 
@@ -1113,7 +1229,7 @@ class Entry(StrictModel):
     return (*shotValues, *self.colour.valueNames, *self.look.valueNames, *(f"mask{number}.{name}"
       for number, mask in enumerate(self.masks, 1) for name in mask.valueNames),
       *(f"title.{name}" for name in (self.title.ownValues if self.title is not None else ())),
-      *(("gain",) if self.sound is not None else ()), "shutter", *effectValues(self.effects),
+      *(("gain", "pan", "pitch", *filterNames("filter", self.sound.filters)) if self.sound is not None else ()), "shutter", *effectValues(self.effects),
       *(f"depth.{name}" for name in (self.depth.valueNames if self.depth is not None else ())),
       *(f"drawing.{name}" for name in (self.activeTake.drawing.valueNames if self.activeTake.drawing is not None else ())),
       *(f"reframe.{reframe.output}.{name}" for reframe in self.reframes for name in framingValues))
@@ -1126,10 +1242,11 @@ class Entry(StrictModel):
     """(what holds one of the shot's keyframed values, the value's name there)."""
     if self.colour.owned(name) is not None:
       return self.colour.owned(name)
-    if name == "gain":
+    if name in ("gain", "pan", "pitch") or (isinstance(name, str) and name.startswith("filter")):
       if self.sound is None:
-        raise ProjectError(f"shot {self.shot} has no sound on, so no gain; setSound turns its own sound on")
-      return self.sound, name
+        raise ProjectError(f"shot {self.shot} has no sound on, so no {name}; setSound turns its own sound on")
+      if (found := (self.sound, name) if not name.startswith("filter") else filterNamed({"filter": self.sound.filters}, name)) is not None:
+        return found
     if name in shotValues or name == "shutter":
       return (self if name in ("opacity", "speed", "shutter") else self.transform), name
     if isinstance(name, str) and name.startswith("effect"):
@@ -1157,14 +1274,14 @@ class Entry(StrictModel):
   def value(self, name):
     """One of the shot's keyframed values: a number or keyframes."""
     holder, own = self.owned(name)
-    return holder.value(own) if isinstance(holder, (Mask, Effect, Depth, Drawing)) else getattr(holder, own)
+    return holder.value(own) if isinstance(holder, (Mask, Effect, Depth, Drawing, SoundFilter)) else getattr(holder, own)
 
   def setValue(self, name, keyframes):
     holder, own = self.owned(name)
     if isinstance(holder, (Mask, Effect, Depth, Drawing)):
       holder.setValue(own, keyframes)
     else:
-      setattr(holder, own, keyframes)
+      setSoundOr(holder, own, keyframes)
 
   @property
   def matteShots(self):
@@ -1222,11 +1339,11 @@ class Entry(StrictModel):
       if self.activeTake.source is None:
         raise ValueError(f"shot {self.shot} has its sound on and shows no logged source: a title, an adjustment and "
           "a timeline shown as a clip have no sound")
-      if not self.playsAsItIs or self.inBetweens != "none":
-        raise ValueError(f"shot {self.shot} has its sound on and does not simply play at speed 1: sound follows its "
-          "picture sample for sample, and at another speed it would change its pitch or have to be stretched, "
-          "backwards it would play backwards, and a held picture has none; turn the sound off (setSound), or place "
-          "the clip's sound as a shot of its own on a sound track")
+      if not self.playsAsItIs and self.sound.retime is None:
+        raise ValueError(f"shot {self.shot} has its sound on and does not play at speed 1: setSound with retime says how it sounds then, "
+          "keepPitch (stretched at its own pitch) or withPitch (as a tape run faster or slower), or turns it off")
+      if self.sound.retime == "keepPitch" and any(level < 0 for level in levelsOf(self.speed)):
+        raise ValueError(f"shot {self.shot} runs backwards: its sound does so with its pitch (retime withPitch)")
     if self.stabilize is not None and (len(self.takes) > 1 or self.activeTake.source is None or self.inBetweens != "none"):
       raise ValueError(f"shot {self.shot} is stabilized: it is the run of one clip's frames steadied as one, so it has "
         "one take, of a logged clip, and no pictures generated between its frames")
@@ -1248,17 +1365,21 @@ class Track(StrictModel):
   light: str | None = None
   colour: Colour = Colour()
   look: Look = Look()
-  gain: Animated = nought
+  gain: AnimatedSound = nought
+  pan: AnimatedSound = nought
+  filters: list[SoundFilter] = []
   effects: list[Effect] = []
   entries: list[Entry] = []
 
   @property
   def valueNames(self):
-    return ("opacity", *self.colour.valueNames, "gain", *self.look.valueNames, *effectValues(self.effects))
+    return ("opacity", *self.colour.valueNames, "gain", "pan", *filterNames("filter", self.filters), *self.look.valueNames, *effectValues(self.effects))
 
   def owned(self, name):
-    if name in ("opacity", "gain"):
+    if name in ("opacity", "gain", "pan"):
       return self, name
+    if (found := filterNamed({"filter": self.filters}, name)) is not None:
+      return found
     if self.colour.owned(name) is not None:
       return self.colour.owned(name)
     if isinstance(name, str) and name.startswith("effect"):
@@ -1269,15 +1390,15 @@ class Track(StrictModel):
 
   def value(self, name):
     holder, own = self.owned(name)
-    return holder.value(own) if isinstance(holder, Effect) else getattr(holder, own)
+    return holder.value(own) if isinstance(holder, (Effect, SoundFilter)) else getattr(holder, own)
 
   def setValue(self, name, keyframes):
     holder, own = self.owned(name)
-    holder.setValue(own, keyframes) if isinstance(holder, Effect) else setattr(holder, own, keyframes)
+    holder.setValue(own, keyframes) if isinstance(holder, Effect) else setSoundOr(holder, own, keyframes)
 
   def opened(self):
     return self.model_copy(update={"entries": list(self.entries), "colour": self.colour.model_copy(deep=True),
-      "look": self.look.model_copy(deep=True), "effects": copy.deepcopy(self.effects)})
+      "look": self.look.model_copy(deep=True), "effects": copy.deepcopy(self.effects), "filters": copy.deepcopy(self.filters)})
 
   @model_validator(mode="after")
   def layerIsValid(self) -> Self:
@@ -1286,6 +1407,8 @@ class Track(StrictModel):
     requireOpacity(f"track {self.name}", self.opacity)
     requireBlend(f"track {self.name}", self.blend)
     requireLight(f"track {self.name}", self.light)
+    requireLevels(f"track {self.name}'s pan", self.pan, -1, 1, "from -1, left, to 1, right")
+    requireFilters(f"track {self.name}", self.filters)
     requireLevels(f"track {self.name}'s gain", self.gain, *gainRange, f"from {gainRange[0]} to {gainRange[1]} decibels")
     return self
 
@@ -1353,7 +1476,9 @@ class Timeline(StrictModel):
   nextShot: int = 1
   tracks: list[Track] = []
   soundTracks: list[Track] = []
-  songGain: Animated = nought
+  songGain: AnimatedSound = nought
+  songFilters: list[SoundFilter] = []
+  mixFilters: list[SoundFilter] = []
   ducking: Ducking | None = None
   loudness: Loudness | None = None
   outputs: list[Output] = []
@@ -1407,12 +1532,14 @@ class Timeline(StrictModel):
   def valueNames(self):
     """The names of the timeline's own keyframed values: the song's gain, and each output's framing, as
     output.vertical.centreX."""
-    return ("songGain", *(f"output.{output.name}.{name}" for output in self.outputs for name in framingValues),
+    return ("songGain", *filterNames("songFilter", self.songFilters), *filterNames("mixFilter", self.mixFilters), *(f"output.{output.name}.{name}" for output in self.outputs for name in framingValues),
       *(f"camera.{name}" for name in (self.camera.valueNames if self.camera is not None else ())))
 
   def owned(self, name):
     if name == "songGain":
       return self, name
+    if (found := filterNamed({"songFilter": self.songFilters, "mixFilter": self.mixFilters}, name)) is not None:
+      return found
     if name not in self.valueNames:
       raise ProjectError(f"the timeline's own keyframed values are {list(self.valueNames)}, got {name!r:.120}; name a "
         "shot or a track for theirs" + (" (the timeline has no camera yet)" if str(name).startswith("camera.") else ""))
@@ -1422,11 +1549,11 @@ class Timeline(StrictModel):
 
   def value(self, name):
     holder, own = self.owned(name)
-    return holder.value(own) if isinstance(holder, Effect) else getattr(holder, own)
+    return holder.value(own) if isinstance(holder, (Effect, SoundFilter)) else getattr(holder, own)
 
   def setValue(self, name, keyframes):
     holder, own = self.owned(name)
-    holder.setValue(own, keyframes) if isinstance(holder, Effect) else setattr(holder, own, keyframes)
+    holder.setValue(own, keyframes) if isinstance(holder, Effect) else setSoundOr(holder, own, keyframes)
 
   def songPlace(self, kind, frame, every=1.0):
     """How far the song has gone on a moment of the timeline from its last beat, or bar, to its next, 0 to 1, or over every
@@ -1480,7 +1607,7 @@ class Timeline(StrictModel):
     """A copy an edit may change; the shots in it are the held ones until located() or mine() gives one out."""
     cut = self.model_copy(update={"tracks": [track.opened() for track in self.tracks], "soundTracks": [track.opened()
       for track in self.soundTracks], "outputs": copy.deepcopy(self.outputs), "ducking": copy.deepcopy(self.ducking),
-      "loudness": copy.deepcopy(self.loudness), "camera": copy.deepcopy(self.camera)})
+      "loudness": copy.deepcopy(self.loudness), "songFilters": copy.deepcopy(self.songFilters), "mixFilters": copy.deepcopy(self.mixFilters), "camera": copy.deepcopy(self.camera)})
     object.__setattr__(cut, "own", {})
     return cut
 
@@ -1573,9 +1700,11 @@ class Timeline(StrictModel):
     outputs = [output.name for output in self.outputs]
     if len({name.lower() for name in outputs}) != len(outputs):
       raise ValueError(f"each output's name is used once, whatever its letter case, got {outputs}")
-    if self.ducking is not None and any(name not in names for name in self.ducking.tracks):
-      raise ValueError(f"the song ducks under the tracks {self.ducking.tracks}, and the timeline's tracks are {names}; "
+    if self.ducking is not None and any(name not in names for name in (*self.ducking.tracks, *(name for name in self.ducking.ducked if name != "song"))):
+      raise ValueError(f"{self.ducking.ducked} duck under the tracks {self.ducking.tracks}, and the timeline's tracks are {names}; "
         "setMix names other tracks or takes the ducking off")
+    requireFilters("the song", self.songFilters)
+    requireFilters("the mix", self.mixFilters)
     requireLevels("the song's gain", self.songGain, *gainRange, f"from {gainRange[0]} to {gainRange[1]} decibels")
     for track in self.soundTracks:
       if track.opacity != 1 or track.blend != "normal" or track.colour != neutralColour() or track.look != neutralLook():

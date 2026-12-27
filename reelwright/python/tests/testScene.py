@@ -1,5 +1,6 @@
 """One scene as levels and one mix as samples: layers, colour and a title where the timeline puts them, and every sound on
 its sample at its level."""
+import math
 import os
 import struct
 import unittest
@@ -12,8 +13,9 @@ from layerCut import LevelTestCase, build, composite, keyed, merged
 from syntheticMedia import layerProject, layerSide, roots, tools
 from videoEdit import cutSound, songMap, sourceLibrary
 from videoEdit import timelineEdits as edits
+from videoEdit.cutRender import CutRenderer
 from videoEdit.projectContext import ProjectContext
-from videoEdit.timelineModel import TitleFont, changeTimeline, createTimeline, loadTimeline
+from videoEdit.timelineModel import SoundFilter, TitleFont, changeTimeline, createTimeline, loadTimeline
 
 consolas = TitleFont(family="Consolas", bold=False, italic=False, file=None)
 ramp = lambda count: [(k % 20000) - 10000 for k in range(count)]
@@ -59,7 +61,8 @@ class MixTests(unittest.TestCase):
     holder, _ = layerProject(roots, plain="plain.mp4")
     self.addCleanup(holder.cleanup)
     media = os.path.join(holder.name, "media")
-    for name, samples in (("ramp", ramp(96000)), ("half", [16384] * 96000), ("quarter", [8192] * 96000)):
+    for name, samples in (("ramp", ramp(96000)), ("half", [16384] * 96000), ("quarter", [8192] * 96000),
+        ("tone", [int((4000 if k // 9600 % 2 else 20000) * math.sin(k / 7)) for k in range(96000)])):
       sourceLibrary.logSource(tools, roots, holder.name, writeSound(os.path.join(media, f"{name}.wav"), 48000, samples), name, False)
     song = os.path.join(holder.name, "song.wav")
     writeSound(song, 48000, [3277] * (48000 * 4))
@@ -87,6 +90,24 @@ class MixTests(unittest.TestCase):
     for sample, level in wanted.items():
       self.assertAlmostEqual(whole[sample, 0], level, 6, sample)
     self.assertTrue((mix.mixed(13, 71, song).total == whole[13 * frame:71 * frame]).all())
+    # A filter remembers, a stretched sound is laid together grain by grain, and a limiter looks ahead: a stretch of all that is
+    # still the same stretch of the whole.
+    filters = lambda *kinds: [SoundFilter(kind=kind) for kind in kinds]
+
+    def worked(cut):
+      cut.located(1)[1].sound.filters = filters("echo", "deEsser")
+      cut.track("A2").filters = filters("lowPass", "compressor")
+      cut.mixFilters = filters("highPass", "gate")
+      edits.placeShot(cut, "A1", 30, 50, edits.newTake("a", "tone", Fraction(0), False), Fraction(1), "place", "track")
+      return edits.setMix(edits.setShotSpeed(cut, 1, Fraction(3, 4), None), None, None, None, None, None, Fraction(-9), Fraction(-6))
+    edit(worked)
+    made = CutRenderer(ProjectContext(tools, roots, holder.name), loadTimeline(holder.name, "main"))
+    together = made.finalSound(0, 80, song, False)
+    cutSound.worked.held.clear()
+    self.assertTrue((made.finalSound(13, 71, song, False) == together[13 * frame:71 * frame]).all())
+    told = made.measuredMix(song, False, made.timeline.loudness)["normalising"]
+    self.assertAlmostEqual(told["integratedLoudness"], -9, delta=0.15)
+    self.assertLessEqual(told["truePeak"], -6)
 
 
 if __name__ == "__main__":

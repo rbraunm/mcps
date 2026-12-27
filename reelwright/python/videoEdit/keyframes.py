@@ -25,9 +25,10 @@ import bisect
 from fractions import Fraction
 from typing import Annotated, Self
 
-from pydantic import AfterValidator, Discriminator, Tag, model_validator
+import numpy
+from pydantic import AfterValidator, BeforeValidator, Discriminator, PlainSerializer, Tag, model_validator
 
-from videoEdit.exactTime import ExactRatio, formatTime
+from videoEdit.exactTime import ExactRatio, formatTime, parseTime
 from videoEdit.expressions import Followed
 from videoEdit.projectFiles import ProjectError
 from videoEdit.strictModel import StrictModel
@@ -92,6 +93,32 @@ Animated = Annotated[Annotated[ExactRatio, Tag("number")] | Annotated[list[Keyfr
   if isinstance(value, (dict, Driven)) else "number"), AfterValidator(inOrder)]
 
 
+def moment(frame):
+  return Fraction(frame) if isinstance(frame, int) and not isinstance(frame, bool) else parseTime(frame)
+
+
+def momentStated(frame):
+  return int(frame) if frame.denominator == 1 else formatTime(frame)
+
+
+class SoundKeyframe(Keyframe):
+  """A keyframe of a sound's value, whose frame may be any time between two frames of the picture."""
+  frame: Annotated[Fraction, BeforeValidator(moment), PlainSerializer(momentStated)]
+
+
+AnimatedSound = Annotated[Annotated[ExactRatio, Tag("number")] | Annotated[list[SoundKeyframe], Tag("keyframes")]
+  | Annotated[Driven, Tag("expression")], Discriminator(lambda value: "keyframes" if isKeyed(value) else "expression"
+  if isinstance(value, (dict, Driven)) else "number"), AfterValidator(inOrder)]
+
+
+def ofSound(value):
+  """A value for a sound: keyframes set on whole frames as those of a sound, which may lie between two."""
+  if not isKeyed(value):
+    return value
+  return [key if isinstance(key, SoundKeyframe) else SoundKeyframe(frame=key.frame, value=key.value, interpolation=key.interpolation, bezier=key.bezier)
+    for key in value]
+
+
 def bezierShare(curve, share):
   x1, y1, x2, y2 = curve
   along = lambda t, first, second: 3 * (1 - t) ** 2 * t * first + 3 * (1 - t) * t ** 2 * second + t ** 3
@@ -139,7 +166,7 @@ def valuesOver(value, first, end):
   """The value on each of the frames first to end - 1."""
   if isDriven(value):
     return [valueAt(value, frame) for frame in range(first, end)]
-  if not isKeyed(value) or end <= value[0].frame or first >= value[-1].frame:
+  if not isKeyed(value) or end - 1 <= value[0].frame or first >= value[-1].frame:
     return [valueAt(value, first)] * (end - first)
   return [valueAt(value, frame) for frame in range(first, end)]
 
@@ -198,6 +225,38 @@ def described(keyframes):
       **({} if keyframes.shift == 0 else {"shift": keyframes.shift})}
   if not isKeyed(keyframes):
     return formatTime(keyframes)
-  return [{"frame": keyframe.frame, "value": formatTime(keyframe.value), "interpolation": keyframe.interpolation,
+  return [{"frame": momentStated(keyframe.frame), "value": formatTime(keyframe.value), "interpolation": keyframe.interpolation,
     **({} if keyframe.bezier is None else {"bezier": [formatTime(number) for number in keyframe.bezier]})}
     for keyframe in keyframes]
+
+
+def levelsAt(value, positions):
+  """A value at many places at once, in frames and parts of one, in double precision: a number where it never changes. An
+  expression is worked out on whole frames, and between two it goes evenly."""
+  if isDriven(value):
+    first = int(numpy.floor(positions[0]))
+    levels = [float(level) for level in valuesOver(value, first, int(numpy.ceil(positions[-1])) + 2)]
+    return numpy.interp(positions, numpy.arange(first, first + len(levels)), levels)
+  if not isKeyed(value) or len(value) == 1:
+    return float(levelsOf(value)[0])
+  frames, levels = numpy.array([float(key.frame) for key in value]), numpy.array([float(key.value) for key in value])
+  if all(key.interpolation == "linear" for key in value):
+    return numpy.interp(positions, frames, levels)
+  place = numpy.clip(numpy.searchsorted(frames, positions, side="right") - 1, 0, len(value) - 1)
+  found = levels[place]
+  for number in numpy.unique(place[(positions >= frames[0]) & (place < len(value) - 1)]):
+    inside = (place == number) & (positions >= frames[0])
+    share = (positions[inside] - frames[number]) / (frames[number + 1] - frames[number])
+    found[inside] = levels[number] + (levels[number + 1] - levels[number]) * easedShares(value[number], share)
+  return found
+
+
+def easedShares(keyframe, share):
+  if keyframe.interpolation == "hold":
+    return numpy.zeros(len(share))
+  if keyframe.interpolation != "bezier":
+    return easings[keyframe.interpolation](share)
+  x1, y1, x2, y2 = (float(number) for number in keyframe.bezier)
+  t = numpy.linspace(0, 1, 4097)
+  along = lambda first, second: 3 * (1 - t) ** 2 * t * first + 3 * (1 - t) * t ** 2 * second + t ** 3
+  return numpy.interp(share, along(x1, x2), along(y1, y2))

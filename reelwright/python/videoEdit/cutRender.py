@@ -649,26 +649,31 @@ class CutRenderer:
   def soundFolder(self, readWhole):
     return derivedFolder(self.context.folder, cacheFolderName, "sound", "whole" if readWhole else "seen")
 
+  def finalMix(self, songPath, readWhole, loudness):
+    """(the whole cut's mix at its loudness target, what was measured of it and what brought it there)."""
+    key = {"measured": self.mix.described(0, self.timeline.length), "loudness": loudness.model_dump(mode="json"), "readWhole": readWhole}
+    return cutSound.worked.of(key, lambda: self.mix.brought(self.mix.mixed(0, self.timeline.length, songPath,
+      self.requireWhole if readWhole else None).total, loudness))
+
   def measuredMix(self, songPath, readWhole, loudness):
-    """What ffmpeg's ebur128 measured of the whole cut's mix, and what brings it to a loudness target: measured
-    once and kept in the cache, since every stretch of the cut is rendered with the whole cut's gain."""
+    """What was measured of the whole cut's mix and what brings it to a loudness target, kept in the cache."""
     key, folder = self.measuredKey(loudness), self.soundFolder(readWhole)
 
     def measure(partial):
-      whole = self.mix.mixed(0, self.timeline.length, songPath, self.requireWhole if readWhole else None)
-      integrated, truePeak = self.mix.loudnessOf(whole.total)
       with open(partial, "w", encoding="utf-8") as measured:
-        json.dump({"integratedLoudness": integrated, "truePeak": truePeak,
-          "normalising": self.mix.normalising(integrated, truePeak, loudness)}, measured)
+        json.dump(self.finalMix(songPath, readWhole, loudness)[1], measured)
     files, _, failed = kept(folder, [key], readWhole, lambda missing: {key: keep(folder, key, ".json", measure) for key in missing})
     self.measuresFailed += len(failed)
     with open(files[key], encoding="utf-8") as measured:
       return json.load(measured)
 
-  def loudnessGain(self, songPath, readWhole, loudness):
-    """The decibels every sample of the mix is changed by to bring the whole cut to a loudness target; none
-    without a target."""
-    return 0.0 if loudness is None else self.measuredMix(songPath, readWhole, loudness)["normalising"]["gain"]
+  def finalSound(self, first, end, songPath, readWhole, output=None):
+    """The mix of a stretch as it is encoded: the part of the whole cut's at its loudness, where it has a target."""
+    loudness = self.loudnessOf(output)
+    if loudness is None:
+      return self.mix.mixed(first, end, songPath, self.requireWhole if readWhole else None).total
+    start = self.mix.sample(0)
+    return self.finalMix(songPath, readWhole, loudness)[0][self.mix.sample(first) - start:self.mix.sample(end) - start]
 
   def soundFile(self, first, end, checkedSong, readWhole, output=None):
     """(the mix of a stretch as a file of the cache, whether the file the cache held failed its proof and was made
@@ -678,8 +683,7 @@ class CutRenderer:
     key = self.soundKey(first, end, output)
 
     def encode(partial):
-      mixed = self.mix.mixed(first, end, songPath, self.requireWhole if readWhole else None)
-      samples = mixed.total * 10 ** (self.loudnessGain(songPath, readWhole, self.loudnessOf(output)) / 20)
+      samples = self.finalSound(first, end, songPath, readWhole, output)
       with tempfile.TemporaryDirectory() as folder:
         raw = os.path.join(folder, "mix.f32")
         samples.astype(numpy.float32).tofile(raw)
