@@ -235,6 +235,16 @@ class Library:
       raise DrawingError(f"the media folder holds no picture {media}")
     return path
 
+  def outlinesOf(self, layer):
+    """The outlines of a layer of a landscape's drawn mark: its own, or those it had taken from a reference."""
+    return layer.outlines if layer.taken is None else readOutlines(self.keptPath(layer.taken))
+
+  def keptPath(self, name):
+    path = os.path.join(self.folder, mediaFolder, name)
+    if not os.path.isfile(path):
+      raise DrawingError(f"the media folder holds no outlines {name}")
+    return path
+
   def mediaPicture(self, media, soft=0):
     """A picture's colours multiplied by their alpha; soft spreads it over that many of its own pixels."""
     return softMedia(self.mediaPath(media), round(soft, 2)) if soft else readMedia(self.mediaPath(media))
@@ -255,6 +265,25 @@ class Library:
           found.append(mark.part)
           waiting.append(mark.part)
     return found
+
+
+@functools.lru_cache(maxsize=256)
+def readOutlines(path):
+  """One outline to a line."""
+  with open(path, encoding="utf-8") as file:
+    return file.read().splitlines()
+
+
+def kept(folder, content, ending):
+  """Puts content into a project's media folder under the name it gives itself, which it returns."""
+  name = f"{hashlib.sha256(content).hexdigest()}{ending}"
+  path = os.path.join(folder, mediaFolder, name)
+  if not os.path.exists(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".partial", "wb") as file:
+      file.write(content)
+    os.replace(path + ".partial", path)
+  return name
 
 
 def pathOf(name):

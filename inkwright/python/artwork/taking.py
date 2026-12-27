@@ -15,6 +15,7 @@ from scipy import ndimage
 from artwork import models
 from artwork.curves import DrawingError, cubicPieces, parseKnot, parsePlace
 from artwork.fitting import widthPairs
+from artwork.library import kept
 from landscapes.outlines import curvedThrough, outwards
 from landscapes.recipes import Drawn
 
@@ -553,7 +554,7 @@ def ringsOf(library, address):
   mark = next((mark for mark in part.marks if mark.id == words[3]), None) if part else None
   if mark is None or mark.kind != "drawn":
     raise DrawingError(f"{address}: behind names parts, or drawn marks as in landscapes.hill.parts.near.marks.stone")
-  return [curvedThrough(outline, True, mark.curved) for layer in mark.layers for outline in layer.outlines]
+  return [curvedThrough(outline, True, mark.curved) for layer in mark.layers for outline in library.outlinesOf(layer)]
 
 
 def checkedFor(change, view, area, count):
@@ -615,12 +616,13 @@ def takenIntoPart(part, change, made):
   part["marks"][place:place] = marks
 
 
-def takenIntoMark(mark, change, made):
+def takenIntoMark(mark, change, made, folder):
   """A landscape's mark drawn from what was taken; how it stands and sways stays."""
   if change.ink:
     raise DrawingError(f"{change.at}: a landscape's mark takes areas; ink is for the lines of a part")
   for field in set(mark) - set(Drawn.model_fields):
     del mark[field]
   mark["kind"] = "drawn"
-  mark["layers"] = [{"colour": tone.style or tone.id, "outlines": [" ".join(knotTexts(shape)) for shape in shapes]} for tone, shapes, _ in
+  mark["layers"] = [{"colour": tone.style or tone.id, "taken": kept(folder, "\n".join(" ".join(knotTexts(shape)) for shape in
+    shapes).encode(), ".txt")} for tone, shapes, _ in
     made if shapes]

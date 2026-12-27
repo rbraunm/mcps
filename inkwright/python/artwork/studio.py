@@ -1,6 +1,5 @@
 """A project of drawings: a folder of small files with its history, and the ways to change it."""
 import contextlib
-import hashlib
 import json
 import os
 
@@ -13,7 +12,7 @@ from artwork import models
 from artwork.curves import DrawingError
 from artwork.dependencies import Dependencies
 from artwork.edits import Draft, Put, splitAddress
-from artwork.library import Library, filePatterns, markerFile, mediaFolder, projectFormat, stylesFile
+from artwork.library import Library, filePatterns, kept, markerFile, projectFormat, stylesFile
 
 longestList = 12
 longestValue = 70
@@ -166,15 +165,7 @@ class Studio:
     return self.edit(reason, [Put(do="put", at=f"references.{name}", value=reference)])[0]
 
   def keepPicture(self, picture):
-    content = cv2.imencode(".png", picture)[1].tobytes()
-    media = f"{hashlib.sha256(content).hexdigest()}.png"
-    path = os.path.join(self.folder, mediaFolder, media)
-    if not os.path.exists(path):
-      os.makedirs(os.path.dirname(path), exist_ok=True)
-      with open(path + ".partial", "wb") as file:
-        file.write(content)
-      os.replace(path + ".partial", path)
-    return media
+    return kept(self.folder, cv2.imencode(".png", picture)[1].tobytes(), ".png")
 
 
 def fileOf(name):

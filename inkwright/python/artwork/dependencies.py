@@ -7,6 +7,7 @@ from artwork.curves import DrawingError
 from artwork.evaluation import checkSwaps, settingsOf
 from artwork.exposure import checkShot
 from artwork.library import Library, checkDrawn, namedBy, projectFormat, stylesFile
+from landscapes.recipes import Landscape
 
 
 def offered(path, model):
@@ -94,6 +95,9 @@ class Dependencies:
         checkSwaps(library, model.part, model.swap)
       elif isinstance(model, models.Reference):
         library.mediaPath(model.media)
+      elif isinstance(model, Landscape):
+        for layer in (layer for part in model.parts for mark in part.marks if mark.kind == "drawn" for layer in mark.layers):
+          library.outlinesOf(layer)
     except DrawingError as error:
       message = str(error)
       raise Depended(message if message.startswith(path) else f"{path}: {message}", [path]) from error

@@ -411,7 +411,7 @@ class Draft:
       if mark is None:
         mark = {"id": steps[3]}
         holder.insert(placeIn(holder, change.before, change.at) if change.before else len(holder), mark)
-      takenIntoMark(mark, change, made)
+      takenIntoMark(mark, change, made, self.library.folder)
       mark["drawnFrom"], colours = source, self.value(path)["palette"]
       missing = {tone.style or tone.id: colour for tone, shapes, colour in made if shapes and (tone.style or tone.id) not in colours}
       colours.update(missing)

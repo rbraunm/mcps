@@ -24,8 +24,8 @@ class Builder:
   """Works out one landscape's shapes. What a mark draws by chance hangs on its own name and seed alone, so a change to
   one mark leaves every other as it was."""
 
-  def __init__(self, landscape, fits):
-    self.landscape, self.shapes, self.fits = landscape, ShapeList(), fits
+  def __init__(self, landscape, fits, outlinesOf):
+    self.landscape, self.shapes, self.fits, self.outlinesFor = landscape, ShapeList(), fits, outlinesOf
     self.washes = []
     self.clipOutlines = []
     left, top, width, height = landscape.frame
@@ -185,7 +185,7 @@ def drawArea(builder, mark):
 def drawDrawn(builder, mark):
   """The lowest layer's outlines are also the area others may be kept within or stand around."""
   drawn = [(layer.colour, [edged(builder.moved(curvedThrough(outline, True, mark.curved,
-    stepFor(layer.edge, 24))), layer.edge, builder.random) for outline in layer.outlines]) for layer in mark.layers]
+    stepFor(layer.edge, 24))), layer.edge, builder.random) for outline in builder.outlinesFor(layer)]) for layer in mark.layers]
   builder.areas[mark.id], builder.areaColours[mark.id] = drawn[0][1], mark.layers[0].colour
   for name, outlines in drawn:
     builder.areas[f"{mark.id}.{name}"] = outlines

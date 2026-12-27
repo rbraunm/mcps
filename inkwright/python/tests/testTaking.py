@@ -6,9 +6,10 @@ import unittest
 import cv2
 import numpy
 
-from artwork import studio
+from artwork import pictures, studio
 from artwork.curves import DrawingError
-from artwork.edits import Take
+from artwork.edits import Put, Take
+from artwork.painting import Window
 
 ground, light, dark, ink = (200, 200, 90), (60, 160, 220), (30, 90, 140), (20, 20, 20)
 
@@ -27,8 +28,7 @@ class Taking(unittest.TestCase):
     project = os.path.join(self.folder.name, "project")
     studio.createProject(project)
     self.project = studio.openProject(project)
-    self.project.importReference("concept", path, None, (0, 0), 2, "", "", "a concept") if False else \
-      self.project.importReference("concept", path, None, (0, 0), 2, "", "a concept")
+    self.project.importReference("concept", path, None, (0, 0), 2, "", "a concept")
 
   def take(self, **given):
     self.project.edit("taken", [Take(do="take", at="thing", reference="concept", **given)])
@@ -50,6 +50,19 @@ class Taking(unittest.TestCase):
     with self.assertRaisesRegex(DrawingError, "runs out of the window at the right"):
       self.take(**asked)
     self.assertEqual(len(self.take(**asked, open=["right"])[0].marks), 1)
+
+  def testWhatALandscapeTookLiesBesideItsRecipeAndIsPaintedFromThere(self):
+    put = Put(do="put", at="landscapes.shore", value={"frame": [0, 0, 160, 120], "paper": 0, "palette": {"grey": "#808080"}, "parts": [{"id": "far",
+      "depth": 9, "marks": [{"id": "ground", "kind": "area", "colour": "grey", "outlines": ["-9,-9 170,-9 170,130 -9,130"]}]}]})
+    self.project.edit("taken", [put, Take(do="take", at="landscapes.shore.parts.far.marks.sun", reference="concept", window=(10, 20, 80, 80),
+      leaveOut=["#5ac8c8"], tones=[{"id": "light", "like": ["50,45"]}, {"id": "dark", "like": ["50,68"]}])])
+    with self.project.library() as library:
+      layers = library.landscape("shore").parts[0].marks[1].layers
+      picture = pictures.drawnPicture(pictures.Panel(of="landscapes.shore"), library, Window(0, 0, 160, 120, 1))
+    self.assertEqual([layer.outlines for layer in layers], [None, None])
+    # The colours of the concept are written as blue, green and red.
+    for place, colour in (((50, 45), light), ((50, 68), dark), ((120, 100), (128, 128, 128))):
+      self.assertLess(max(abs(round(float(value) * 255) - tone) for value, tone in zip(picture[place[1], place[0]], colour[::-1])), 3)
 
   def testInkIsOneStrokeAcrossItsGap(self):
     asked = {"window": (90, 20, 65, 20), "tones": [{"id": "line", "like": ["#141414"]}], "ink": True}

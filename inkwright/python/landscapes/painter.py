@@ -52,9 +52,9 @@ class Frame:
 
 
 class Painter:
-  def __init__(self, landscape, library=None):
+  def __init__(self, landscape, library):
     self.landscape = landscape
-    built = Builder(landscape, lambda mark, outline: fittedTo(library, mark, outline))
+    built = Builder(landscape, lambda mark, outline: fittedTo(library, mark, outline), library.outlinesOf)
     self.shapes, self.middle, self.eye, self.clipOutlines = built.shapes.finished(), built.middle, built.eye, built.clipOutlines
     washes = [landscape.palette[name] for name, _ in built.washes]
     self.washBoxes = numpy.array([wash.box for wash in washes], float).reshape(-1, 4)

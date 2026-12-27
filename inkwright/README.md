@@ -167,7 +167,7 @@ again into the same folder, a shot keeps what `layers.json` says besides: blend 
 The project's history is a private git repository inside it (`history.git`) with a line for each edit; it takes about the
 same few milliseconds however large the project is. A file changed by hand is taken in at the next call as an edit of its
 own, and one that no longer reads is told. `inkwright.json`, `styles.json` and the folders `parts`, `poses`, `sheets`,
-`shots`, `landscapes`, `fires`, `references` and `characters` are the project; `media` holds the pictures by their content, `cache` what can be worked out again, and `review` what
+`shots`, `landscapes`, `fires`, `references` and `characters` are the project; `media` holds the pictures, and the outlines a landscape's marks have taken from them, by their content, `cache` what can be worked out again, and `review` what
 was made to look at.
 
 ## Setup

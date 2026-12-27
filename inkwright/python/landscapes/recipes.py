@@ -80,10 +80,18 @@ class Area(Mark):
 
 
 class Layer(Strict):
-  """edge gives the outlines another character than they were drawn with, such as streaks torn along the wind."""
+  """edge gives the outlines another character than they were drawn with, such as streaks torn along the wind. Outlines set by
+  hand are written here; those taken from a reference, too many to be read, lie in the media folder, and taken names them."""
   colour: Name
   edge: Edge | None = None
-  outlines: Annotated[list[Outline], Field(min_length=1)]
+  outlines: Annotated[list[Outline], Field(min_length=1)] | None = None
+  taken: Annotated[str, Field(pattern=r"^[0-9a-f]{64}\.txt$")] | None = None
+
+  @model_validator(mode="after")
+  def hasOutlines(self):
+    if (self.outlines is None) == (self.taken is None):
+      raise ValueError("a layer has either outlines or taken")
+    return self
 
 
 class Halo(Strict):
