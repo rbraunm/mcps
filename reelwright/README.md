@@ -93,6 +93,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `markTake`: records a verdict on a take, with the reason
 - `removeTake`: takes an alternate off a shot
 - `setSongStart`: sets the frame of the timeline on which the song's time 0 plays, below 0 for a cut that starts inside the song
+- `holdPictures`: has a shot hold each of its pictures for step frames, as animation on twos (2) and threes (3) does
 
 **layers** (tracks, transforms, opacity, masks, outputs)
 
@@ -113,9 +114,18 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `setOutput`: makes a named output of the timeline, or changes one
 - `removeOutput`: takes an output off, and with it every shot's reframe and every title's layout for it
 - `reframeShot`: says where an output's window lies on one shot, in place of the output's own framing
+- `setEffect`: puts an effect on a shot or a track
+- `setExpression`: has a value follow a line of arithmetic on every frame, on top of the number or keyframes it has, which stand in it as value
+- `linkShot`: links a shot to another, whose position, scale and rotation, and its parent's, then carry it along
+- `setDepth`: stands a shot in space before the timeline's camera
+- `setCamera`: gives the timeline a camera that sees the shots that have a depth, or changes its numbers
+- `setShutter`: smears a shot by what its transform, its links and the camera do while the shutter is open
+- `placeDrawing`: places a shot whose picture is a drawing, sharp at every size and transparent elsewhere
+- `setShape`: changes what is stated of a shape of a shot's drawing, by its name (placeDrawing says what a shape has), or adds it, over the others or just before the one named
 
 **colour** (colour, looks, cleaning, keys)
 
+- `stylize`: gives a shot or a track a look made of several things at once, written as the ordinary colour settings and effects it is made of, each of which can then be changed
 - `setColour`: sets colour settings of a shot, of several shots or of a track
 - `setColourRange`: changes one range of colour alone
 - `matchColour`: brings a shot's colours to another shot's by measurement, as curves in place of its settings
@@ -124,6 +134,8 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 
 **text** (titles and lyric lines)
 
+- `animateText`: has a title arrive letter by letter, word by word or line by line, by a motion's name
+- `animateLyrics`: has every title that placeLyrics placed, on one track or all, move as animateText says
 - `placeTitle`: places a title
 - `changeTitle`: changes a title
 - `layoutTitle`: gives a title a place of its own in one output
