@@ -272,7 +272,7 @@ class Fire(Strict):
   density: Size = 1
   rise: Size = 2.2
   towards: Finite = -90
-  sway: Share = 0.17
+  sway: Share = 0.2
   tones: Annotated[list[Name], Field(min_length=2, max_length=4)]
   cycle: Annotated[int, Field(ge=4, le=240)] = 12
   seed: Annotated[int, Field(ge=0)] = 0

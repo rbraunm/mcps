@@ -110,6 +110,22 @@ path onto the picture's ink or edge), `register` (a reference laid under a part 
 over to the next key by a few dozen spots), `between` (a drawing between two that are drawn alike), `sway` (controls that
 move hair or cloth as one field), `bring` (things of another project with all they need).
 
+## Fire
+
+A living fire is one file, `fires/<name>.json`, and lies on a column of its own (`"drawings": [{"frame": 0, "fire": "camp"}]`), without
+any glow round it: that is made in the finish, and the light it throws is a light of the shot.
+
+```json
+{"shapes": ["0,300! 20,240 200,225 390,245 400,300!"], "size": 180, "tones": ["orange", "yellow", "pale"], "cycle": 12, "seed": 3}
+```
+
+What burns is `shapes`, the outline of a part (`"of": "blade"`), or one narrow `flame` (`at`, `height`, `width`). `size` is how high the
+tallest tongues shoot, `broad` how broad they are of that, `density` how many, `towards` which way, `rise` how many times its size
+it climbs in a second, `sway` how far tongues bend. `tones` go from the outermost to the heart. A drawing is a twelfth of a
+second, and after `cycle` of them the fire begins again. What is slender keeps its shape, its tones laid round it. The column
+moves it as anything else; what has risen from it stays where it was then, so a swung blade drags its fire behind it. The
+move `left`, 1 to 0, puts it out.
+
 ## Landscapes
 
 A painted place is one file, `landscapes/<name>.json`: a `frame`, a `palette` (a colour, or a wash: rows of colours over a box), a
@@ -127,7 +143,6 @@ What a mark draws by chance hangs on its own name and seed, so a change to one l
 mark inside another, `soft` spreads it, `magnified` is the range of magnification it is drawn for: a thing drawn anew for the near
 view stands in for the one of the wide view. A part's `grade` puts it in another light. The wind bends what is rooted (`sway`,
 `stir`, blades) in gusts that travel, held on `on` frames; `drift` slides a part, as clouds do.
-A `drawn` thing may `burn`: it licks upwards as fire does, held at its `root`; its `halo` is light spread from its own shapes.
 `built` gives flat faces by their corners in space, `"x,y,z"` seen from the landscape's `eye`, for halls and what a camera passes.
 
 A shot takes a place by `"landscape": {"of": "hill", "front": ["fence"], "soft": ["valley", 4]}`: the parts named in `front` stand
@@ -141,7 +156,7 @@ through the place, and a column with a `depth` moves as what stands there does. 
 The project's history is a private git repository inside it (`history.git`) with a line for each edit; it takes about the
 same few milliseconds however large the project is. A file changed by hand is taken in at the next call as an edit of its
 own, and one that no longer reads is told. `inkwright.json`, `styles.json` and the folders `parts`, `poses`, `sheets`,
-`shots`, `landscapes`, `references` and `characters` are the project; `media` holds the pictures by their content, `cache` what can be worked out again, and `review` what
+`shots`, `landscapes`, `fires`, `references` and `characters` are the project; `media` holds the pictures by their content, `cache` what can be worked out again, and `review` what
 was made to look at.
 
 ## Setup

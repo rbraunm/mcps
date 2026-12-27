@@ -11,7 +11,7 @@ eachShape = {"colours": (4, 1.0), "sheens": (3, 0.0), "sheenShare": (0, 0.0), "w
   "paperTone": (0, 0.0), "brushTone": (0, 0.0), "brushTurns": (0, 0.0), "brushSizes": (0, 1.0), "clips": (0, -1),
   "groups": (0, 0), "planesOfDepth": (3, 0.0), "roots": (2, 0.0), "swings": (0, 0.0), "lags": (0, 0.0), "leafRoots": (2, 0.0),
   "leafSwings": (0, 0.0), "phases": (0, 0.0), "steps": (0, 1), "drifts": (2, 0.0),
-  "blinks": (0, 0.0), "flickers": (0, 0.0), "stirs": (0, 0.0), "burns": (0, 0.0), "marks": (0, 0)}
+  "blinks": (0, 0.0), "flickers": (0, 0.0), "stirs": (0, 0.0), "marks": (0, 0)}
 # How far away one depth is, in the units of the nearest ground.
 groundUnits = 1900
 wholeNumbers = ("washes", "clips", "groups", "steps", "marks")
@@ -137,7 +137,7 @@ def seenFrom(x, y, near, eye, aside, rise, forward, lookX, lookY, zoom):
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
-def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, blinks, flickers, stirs, burns, planes, colours, sheens,
+def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, blinks, flickers, stirs, planes, colours, sheens,
     sheenShare, middle, eye, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale, offset):
   """The shapes from first to last as the wind and the camera leave them on a frame, in pixels. offset is where the middle
   of what the camera sees lies."""
@@ -184,12 +184,6 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
         play = stirs[shape] * here * strength * windAt(field, (x - middle[0]) / here, 1 / here, held, speed, gustLength)
         x, y = x + play * math.sin(x * 0.071 + y * 0.043 - held * 9.0) * math.cos(y * 0.09 - held * 4.1), y + 0.45 * play * math.sin(
           x * 0.052 - y * 0.083 + held * 7.3)
-      if burns[shape] != 0 and lifts[corner] != 0:
-        # Waves that run up the flame, wider and quicker towards its tips, the same for all layers of it.
-        lick = burns[shape] * lifts[corner]
-        across, high = x, y * 0.034 + held * 8.4
-        x += lick * (0.62 * math.sin(high + across * 0.011) + 0.38 * math.sin(high * 1.9 - across * 0.027 + 1.3))
-        y += lick * 0.55 * math.sin(held * 6.7 + across * 0.045 + y * 0.012)
       if sway != 0 and lifts[corner] != 0:
         angle = sway * lifts[corner]
         across, down = x - roots[shape, 0], y - roots[shape, 1]

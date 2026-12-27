@@ -83,7 +83,7 @@ class Painter:
 
     def place(first):
       placed(shapes.points, shapes.starts, shapes.lifts, shapes.leafLifts, shapes.roots, shapes.swings, shapes.lags,
-        shapes.leafRoots, shapes.leafSwings, shapes.phases, shapes.steps, shapes.drifts, shapes.blinks, shapes.flickers, shapes.stirs, shapes.burns, shapes.planesOfDepth, shapes.colours,
+        shapes.leafRoots, shapes.leafSwings, shapes.phases, shapes.steps, shapes.drifts, shapes.blinks, shapes.flickers, shapes.stirs, shapes.planesOfDepth, shapes.colours,
         shapes.sheens, shapes.sheenShare, self.middle, self.eye, stated, number, float(rate), (wind.strength, float(wind.speed),
         float(wind.gustLength)), paper, first, min(first + 4000, count), points, colours, boxes, backs, scale, offset)
     list(paintRaster.pool.map(place, range(0, count, 4000)))
