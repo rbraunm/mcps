@@ -4,7 +4,7 @@ import math
 
 import numpy
 
-from artwork.curves import linesRemembered, steadyInterpolation
+from artwork.curves import Line, linesRemembered, steadyInterpolation
 from artwork.raster import mottleAt
 
 sharpestCorner = 4
@@ -20,7 +20,25 @@ def drawnStroke(line, profile, weight, pen, seed, turned, tolerance):
   widths = steadyInterpolation([share for share, _ in profile], [width for _, width in profile], line.shares) * weight
   if pen:
     widths = penned(line, widths, pen, seed, numpy.reshape(turned, (2, 2)))
+  if pen and pen.dry:
+    line, widths = frayed(line, widths, pen, seed)
   return sweptOutline(line, widths / 2, tolerance)
+
+
+def frayed(line, widths, pen, seed):
+  """The line pushed off its middle here and there, which with its uneven width frays both edges differently, and the
+  widths at its points."""
+  count = max(len(line.points), min(4000, math.ceil(line.length / (pen.spots / 12))))
+  shares = numpy.unique(numpy.concatenate([line.shares, numpy.linspace(0, 1, count)]))
+  places = numpy.stack([numpy.interp(shares, line.shares, line.points[:, axis]) for axis in (0, 1)], axis=1)
+  steps = numpy.gradient(places, axis=0)
+  steps /= numpy.maximum(numpy.hypot(*steps.T), 1e-12)[:, None]
+  push = numpy.array([mottleAt(share * line.length / pen.spots * 4, 3.5, seed) for share in shares])
+  widths = numpy.interp(shares, line.shares, widths)
+  # Both ends stay where they are, so that a closed line closes.
+  push *= widths * pen.dry * numpy.sin(numpy.pi * shares) ** 0.25
+  corners = tuple(int(numpy.searchsorted(shares, line.shares[corner])) for corner in line.corners)
+  return Line(places + numpy.stack([-steps[:, 1], steps[:, 0]], axis=1) * push[:, None], corners=corners), widths
 
 
 def penned(line, widths, pen, seed, matrix):

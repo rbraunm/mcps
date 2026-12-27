@@ -227,7 +227,8 @@ class Pen(Strict):
   """How a hand draws: the widths of a stroke are its own times what the pen does to them. Lean makes a line heavier
   where its right side faces the light, which is where an outline drawn clockwise lies in the shadow, and lighter on
   the other side. At corners and at its ends a line comes down to a share of its width, over a reach, and uneven lets
-  it swell and thin by itself, over spots of a size."""
+  it swell and thin by itself, over spots of a size. Dry frays its two edges, each by itself, by a share of its width, as
+  a brush running out of ink on rough paper."""
   model_config = ConfigDict(extra="forbid", frozen=True)
 
   weight: NotNegative = 1
@@ -238,6 +239,7 @@ class Pen(Strict):
   reach: Size = 10
   uneven: Share = 0
   spots: Size = 20
+  dry: Share = 0
 
 
 class Sheet(Strict):

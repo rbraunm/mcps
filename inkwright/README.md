@@ -42,7 +42,8 @@ its address: `eye` is a part, `eye.marks.lid.weight` a value in it, `styles.skin
 `"inner+2,-1"`, a spot on a line `"lid@0.4"`; after it `!` for a corner, `>angle` for the direction, `~1.5` for a
 straighter curve. **A mark** is a stroke along lines with a width for each share of its length, a fill within lines, a
 placed part, or a painted picture; `clip` keeps it inside other marks, `soft` spreads its edge over that many units.
-Colours are named styles, and a palette gives them others for another light. **A control** says what values are when it
+A pen says how a hand
+draws a stroke: heavier away from the light, thinner at corners and ends, `uneven` in width, `dry` at its edges. Colours are named styles, with a texture where they are to be grained, and a palette gives them others for another light. **A control** says what values are when it
 stands at a number (`"keys": {"1": {"paths.lid.knots": [...]}}`) and passes evenly between.
 
 **A shot** is an exposure sheet: a `frame` in units, `rate`, `length`, a `camera` with keys of x, y, zoom and turn, and
