@@ -261,7 +261,8 @@ class Flame(Strict):
 class Fire(Strict):
   """A living fire. What burns is shapes, closed outlines "x,y x,y! ...", or the outline of a part, and a flame if there is
   one. size is how high the tallest tongues shoot, broad how broad a tongue is of that, density how many there are, rise how
-  many times its size the fire climbs in a second, towards which way it goes, sway how far tongues bend. tones are styles from
+  many times its size the fire climbs in a second, towards which way it goes, sway how far tongues bend. most is a place where most of them
+  stand, as the point of a blade. tones are styles from
   the outermost to the heart. After cycle drawings, twelve to a second, it begins again."""
   about: str = ""
   shapes: list[Annotated[str, checked(parsedOutline)]] = []
@@ -273,8 +274,9 @@ class Fire(Strict):
   rise: Size = 2.2
   towards: Finite = -90
   sway: Share = 0.2
+  most: tuple[Finite, Finite] | None = None
   tones: Annotated[list[Name], Field(min_length=2, max_length=4)]
-  cycle: Annotated[int, Field(ge=4, le=240)] = 12
+  cycle: Annotated[int, Field(ge=4, le=240)] = 36
   seed: Annotated[int, Field(ge=0)] = 0
 
   @model_validator(mode="after")

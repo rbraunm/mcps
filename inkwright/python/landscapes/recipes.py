@@ -86,6 +86,13 @@ class Layer(Strict):
   outlines: Annotated[list[Outline], Field(min_length=1)]
 
 
+class Halo(Strict):
+  """Light round a thing that shines: its own lowest shapes spread over a reach and added to what is behind it."""
+  colour: Name
+  reach: Size
+  amount: Share = 0.6
+
+
 class Drawn(Mark):
   """A thing drawn shape by shape, as read off a concept or set by hand: layers of flat colour from the lowest to the
   uppermost, each a list of outlines with curves between their places and corners at the ones marked !. With a root it
@@ -96,6 +103,7 @@ class Drawn(Mark):
   root: Place | None = None
   sway: NotNegative = 0
   stir: NotNegative = 0
+  halo: Halo | None = None
 
 
 def spaced(text):
@@ -430,7 +438,7 @@ class Landscape(Strict):
         where = f"{part.id}.{mark.id}"
         if mark.id in {before.id for before in part.marks[:part.marks.index(mark)]}:
           raise ValueError(f"{part.id} has two marks {mark.id}")
-        named = {layer.colour for layer in getattr(mark, "layers", [])} | {getattr(mark, field, None) for field in ("colour", "under", "sheen", "lit", "dark", "shade", "crack", "petal",
+        named = {layer.colour for layer in getattr(mark, "layers", [])} | {halo.colour for halo in [getattr(mark, "halo", None)] if halo} | {getattr(mark, field, None) for field in ("colour", "under", "sheen", "lit", "dark", "shade", "crack", "petal",
           "heart", "bark", "fleck", "tip", "leaf", "stone", "edge") if isinstance(getattr(mark, field, None), str)} | set(getattr(mark, "colours", ()))
         if named - {None} - set(self.palette):
           raise ValueError(f"{where}: the palette has no {', '.join(sorted(named - {None} - set(self.palette)))}")

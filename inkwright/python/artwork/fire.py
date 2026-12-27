@@ -14,10 +14,12 @@ from landscapes.outlines import curvedThrough
 perSecond, spots, edgeStep = 12, 20, 0.02
 mostPixels, enlarged = 2600, 1.5
 # The kinds of tongues: how many of them there are, how tall of the fire's size, how broad against the fire's own.
-kinds = ((0.34, 0.8, 1.15, 1.0), (0.38, 0.48, 0.74, 1.15), (0.28, 0.26, 0.42, 1.7))
-crowd = 3.6
-# What is thinner than this share of the fire's size keeps its shape clean, its tones laid round it.
-thin = 0.12
+kinds = ((0.4, 0.85, 1.25, 0.92), (0.32, 0.5, 0.78, 1.05), (0.28, 0.2, 0.36, 1.6))
+crowd = 2.2
+# Along what is slender so many tongues stand on a length as long as the fire is high, while nothing moves it.
+calm = 0.7
+# What is less broad to each side than this share of the fire's size keeps its shape clean, its tones laid round it.
+thin = 0.1
 
 
 def innerOf(tone, tones):
@@ -68,15 +70,20 @@ def outlinesOf(library, fire, settings):
 class Tongue:
   """One tongue: where and when it is born, how it is built and how it bends."""
 
-  def __init__(self, random, fire, birth, foot, outward, thick):
+  def __init__(self, random, fire, birth, foot, outward, thick, stands):
+    # One that does not stand comes up only where what burns is moved quickly.
+    self.stands = stands
     self.birth, self.foot, self.outward, self.tones = birth, foot, outward, len(fire.tones)
     kind = kinds[int(numpy.searchsorted(numpy.cumsum([kind[0] for kind in kinds]), random.random()).clip(0, len(kinds) - 1))]
     share = random.uniform(kind[1], kind[2])
+    if stands and thick < thin * fire.size:
+      # Few and unlike one another, none of them small.
+      share = random.uniform(0.5, 1.2)
     self.tall, self.life = fire.size * share, 0.6 + 0.45 * share
-    self.wide = min(self.tall * fire.broad * kind[3] * random.uniform(0.85, 1.2), thick * 3.2)
+    self.wide = min(self.tall * fire.broad * kind[3] * random.uniform(0.85, 1.2), thick * 5)
     self.lean, self.phase, self.speed = random.uniform(-0.1, 0.1), random.uniform(-0.7, 0.7), random.uniform(0.9, 1.2)
     # Some burn only within the others: slender ones of the inner tones.
-    self.within = random.random() < 0.3
+    self.within = random.random() < 0.3 and thick > thin * fire.size
     if self.within:
       self.tall, self.wide = self.tall * 0.72, self.wide * 0.55
     self.hearts = share > 0.45 and thick > thin * fire.size
@@ -88,7 +95,7 @@ class Tongue:
   def aside(self, share, age, shared):
     """How far the middle of it lies beside its foot, of its height: a wave that runs up it, much the same for its
     neighbours, so that they bend together."""
-    return self.lean * share ** 1.6 + self.sway * share ** 0.8 * math.sin(6.283 * (0.8 * share - shared) + self.phase)
+    return self.lean * share ** 1.6 + self.sway * share ** 0.7 * math.sin(6.283 * (0.95 * share - shared) + self.phase)
 
   def pieces(self, age, tone, left):
     """[(heights, half the breadth at each, how far it has risen of itself, how far each lies aside)] of what there is of a
@@ -110,7 +117,7 @@ class Tongue:
       wave = 1 + 0.2 * math.sin(6.283 * (1.05 * share - 1.2 * self.speed * age) + self.phase) * share ** 0.5
       flare = 1 + 0.7 * max(0.0, 1 - share / 0.25) ** 2
       pinch = 1 - tear * math.exp(-((share - self.neck) / 0.12) ** 2)
-      return (1 - own) ** 1.15 * (1 + 1.15 * own) * wave * flare * pinch * broad * self.wide / 2 * grown ** 0.5
+      return (1 - own) ** 1.5 * (1 + 1.75 * own) * wave * flare * pinch * broad * self.wide / 2 * grown ** 0.5
     if gone <= 0 or not self.tears:
       sunk = 1 - gone ** 1.4
       shares = numpy.linspace(0, high, spots)
@@ -156,11 +163,22 @@ class Fire:
     self.deepest, self.thick = self.thickness()
     feet, outward = self.edges()
     mean = sum(many * (low + high) / 2 * broad for many, low, high, broad in kinds) * fire.size * fire.broad
-    count = max(3, round(fire.density * crowd * len(feet) * fire.size * edgeStep / mean * self.cycle / 0.85))
-    for index in range(count):
-      place = int((index * 0.618034 + random.uniform(-0.3, 0.3) / count) % 1 * len(feet))
-      self.tongues.append(Tongue(random, fire, (index + random.uniform(-0.3, 0.3)) / count * self.cycle, feet[place], outward[place],
-        self.thick))
+    long = len(feet) * fire.size * edgeStep
+    count = max(3, round(fire.density * crowd * long / mean * self.cycle / 0.85))
+    self.slender = slender = 1 - smooth(0.5, 1.5, self.thick / (thin * fire.size))
+    count = round(count * (1 - 0.45 * slender))
+    standing = min(count, max(3, round(count * (1 - slender) + slender * fire.density * calm * long / fire.size * self.cycle / 0.85)))
+    likely = numpy.ones(len(feet))
+    if fire.most is not None:
+      away = numpy.hypot(*(feet - fire.most).T)
+      likely = 0.35 + numpy.exp(-away / (0.3 * away.max()))
+    likely = numpy.cumsum(likely) / likely.sum()
+    # Each kind is spread over the edges and over the cycle by itself, or those that stand would come up side by side.
+    for many, stands in ((standing, True), (count - standing, False)):
+      for index in range(many):
+        place = int(numpy.searchsorted(likely, (index * 0.618034 + random.uniform(-0.3, 0.3) / many) % 1).clip(0, len(feet) - 1))
+        self.tongues.append(Tongue(random, fire, (index + random.uniform(-0.3, 0.3)) / many * self.cycle, feet[place], outward[place],
+          self.thick, stands))
 
   def edges(self):
     """Places at even steps along the edges of what burns, and which way each looks."""
@@ -178,7 +196,7 @@ class Fire:
     return numpy.concatenate(feet), numpy.concatenate(outward)
 
   def thickness(self):
-    """How far the innermost place lies from the edge, and how far the middle of it mostly does."""
+    """How far the innermost place lies from the edge, and half of how broad it mostly is."""
     low, high = (numpy.concatenate(self.outlines).min(0), numpy.concatenate(self.outlines).max(0))
     scale = 600 / float((high - low).max())
     mask = numpy.zeros(numpy.ceil((high - low) * scale + 4).astype(int)[::-1], numpy.uint8)
@@ -187,7 +205,7 @@ class Fire:
       cv2.fillPoly(mask, [numpy.round((outline - low) * scale + 2).astype(numpy.int32)], 1)
     area = sum(abs(cv2.contourArea(outline.astype(numpy.float32))) for outline in self.outlines)
     around = sum(float(numpy.hypot(*(numpy.roll(outline, -1, axis=0) - outline).T).sum()) for outline in self.outlines)
-    return float(cv2.distanceTransform(mask, cv2.DIST_L2, 5).max()) / scale, 2 * area / around
+    return float(cv2.distanceTransform(mask, cv2.DIST_L2, 5).max()) / scale, area / around
 
   def drawing(self, number, left, where, resolution):
     """[(tone, rings)] of one drawing; left is how much of the fire there is, 0 to 1, resolution the pixels to a unit it is
@@ -212,6 +230,9 @@ class Fire:
     for tongue in self.tongues:
       # Tongues stand where the edge looks the way the fire goes, and lower ones along it.
       facing = smooth(-0.3, 0.45, float(turning @ tongue.outward @ self.up))
+      if not tongue.stands:
+        facing *= smooth(0.35, 1.1, max(numpy.hypot(*(moved(where(-first), tongue.foot) - moved(where(-first - 0.1), tongue.foot))) / 0.1
+          for first in (0, 0.1, 0.2)) / (fire.rise * fire.size))
       if facing < 0.1:
         continue
       for turn in range(math.ceil(tongue.life / self.cycle) + 1):
@@ -234,7 +255,7 @@ class Fire:
         cv2.fillPoly(masks[tone], [numpy.round((shape - low) * scale * 16).astype(numpy.int32)], 255, cv2.LINE_AA, 4)
       if tone:
         # No tone comes nearer to the edge of the one round it than this.
-        margin = max(1, round((fire.size * 0.03 * min(1, self.thick / (0.2 * fire.size)) if body else fire.flame.width * 0.05) * scale)) * 2 + 1
+        margin = max(1, round((fire.size * 0.03 * min(1, self.thick / (0.1 * fire.size)) if body else fire.flame.width * 0.05) * scale)) * 2 + 1
         masks[tone] = numpy.minimum(masks[tone], cv2.erode(masks[tone - 1], cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin, margin)),
           borderValue=255))
       made.append((tone, [ring / scale + low for ring in ringsOf(masks[tone], fire.size * scale)]))
@@ -245,8 +266,8 @@ class Fire:
     fire, middles, outward = self.fire, [], turning @ tongue.outward
     beyond = 0.28 * (1 - max(0.0, float(outward @ self.up)))
     # The wave of the whole fire: a turn in about a second, whole ones to a cycle, and a little later further aside.
-    turns = max(1, round(1.15 * self.cycle)) / self.cycle
-    shared = turns * (age + tongue.birth) - float(tongue.foot @ self.side) / fire.size * 0.22
+    turns, time = max(1, round(1.1 * self.cycle)) / self.cycle, age + tongue.birth
+    shared = turns * time + 0.16 * math.sin(6.283 * time / self.cycle) - float(tongue.foot @ self.side) / fire.size * 0.22
     for height, beside in zip(heights, besides):
       ahead = (height + risen) * tongue.tall
       foot = moved(where(-round(ahead / (fire.rise * fire.size), 3)), tongue.foot)
@@ -255,7 +276,7 @@ class Fire:
         + outward * beyond * tongue.tall * height * (1 - 0.4 * height))
     if heights[0] == 0 and self.outlines:
       # Its foot runs out within the body, as deep as the body's own tones begin.
-      deep = self.up * min(self.thick * 1.4, fire.size * 0.42)
+      deep = self.up * min(self.thick * (2.8 - 2 * self.slender), fire.size * 0.42)
       middles, halves = [middles[0] - deep, middles[0] - deep * 0.55, *middles], [0.0, halves[0] * 0.75, *halves]
     middles, halves = numpy.array(middles), numpy.array(halves)
     # What a quick move draws out is a sheet more than a thread.
@@ -275,8 +296,10 @@ class Fire:
     middles, halves = [], []
     for share in numpy.linspace(0, 1, 34):
       own = share * high
-      sway = own ** 1.7 * flame.height * left * (0.055 * math.sin(6.283 * (0.55 * own - turns(0.9) * now)) + 0.03 * math.sin(6.283 * (1.15 * own
-        - turns(1.9) * now) + 1.1)) * (1.5 - 0.5 * left)
+      # Beside its quick waves it bends slowly to one side and back, now more and now less.
+      slow = math.sin(6.283 * turns(0.33) * now) + 0.6 * math.sin(6.283 * turns(0.67) * now + 2.1)
+      sway = flame.height * left * (0.085 * slow * share ** 1.5 + own ** 1.7 * (0.055 * math.sin(6.283 * (0.55 * own - turns(0.9) * now))
+        + 0.035 * math.sin(6.283 * (1.15 * own - turns(1.9) * now) + 1.1)) * (1.5 - 0.5 * left))
       ahead = lift + share * max(tall - lift, tall * 0.4)
       foot = moved(where(-round(ahead / (self.fire.rise * self.fire.size), 3)), numpy.array(flame.at))
       middles.append(foot + self.up * ahead + self.side * sway)
@@ -288,13 +311,9 @@ class Fire:
     """The burning thing itself, a mask for each tone: each begins further in than the one before, by an edge that boils
     upwards."""
     fire = self.fire
-    solid = numpy.zeros(size[::-1], numpy.uint8)
-    for outline in body:
-      cv2.fillPoly(solid, [numpy.round((outline - low) * scale * 16).astype(numpy.int32)], 1, cv2.LINE_8, 4)
-    depth = (cv2.distanceTransform(solid, cv2.DIST_L2, 5) - cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5)) / scale
-    slender = 1 - smooth(0.5, 1.5, self.thick / (thin * fire.size))
-    thick = min(self.thick, fire.size * 0.3)
-    rough = min(thick * 0.5, fire.size * 0.06) * (1 - 0.5 * slender)
+    slender = self.slender
+    thick = slender * self.thick + (1 - slender) * min(2 * self.thick, fire.size * 0.3)
+    rough = min(thick * 0.5, fire.size * 0.06) * (1 - 0.75 * slender)
     spread, risen = max(rough * 3, fire.size * 0.08), fire.rise * fire.size * 0.55
     # The boil is broad enough to be worked out on a coarse grid.
     coarse = max(1, int(scale * spread / 8))
@@ -310,11 +329,19 @@ class Fire:
     field = (boil(now) * (1 - share) + boil(now - self.cycle) * share) / math.hypot(share, 1 - share)
     field = cv2.resize(field.astype(numpy.float32), None, fx=coarse, fy=coarse, interpolation=cv2.INTER_LINEAR)[:size[1], :size[0]]
     gone = (1 - left) * (self.deepest + thick + 2.2 * rough)
-    masks = []
-    for tone in range(len(fire.tones)):
-      way = tone / (len(fire.tones) - 1)
-      begins = slender * thick * (0.95 * way - 0.95) + (1 - slender) * (thick * 1.25 * way - (0.4 * rough if tone == 0 else 0))
-      masks.append((depth + field * rough * (0.6 + 0.3 * min(tone, 1)) * (1 - 0.75 * slender * way) > begins + gone) * numpy.uint8(255))
+    masks = [numpy.zeros(size[::-1], numpy.uint8) for _ in fire.tones]
+    for index, outline in enumerate(body):
+      solid = numpy.zeros(size[::-1], numpy.uint8)
+      cv2.fillPoly(solid, [numpy.round((outline - low) * scale * 16).astype(numpy.int32)], 1, cv2.LINE_8, 4)
+      depth = (cv2.distanceTransform(solid, cv2.DIST_L2, 5) - cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5)) / scale
+      for tone, mask in enumerate(masks):
+        way = tone / (len(fire.tones) - 1)
+        begins = slender * thick * (0.95 * way - 0.95) + (1 - slender) * (thick * 1.25 * way - (0.4 * rough if tone == 0 else 0)) + gone
+        edge = depth + field * rough * (0.6 + 0.3 * min(tone, 1)) * (1 - 0.75 * slender * way)
+        if index and tone and slender:
+          # Where one slender thing lies on another its rim is drawn, or the two would be one.
+          mask[(edge <= begins) & (edge > begins - 0.55 * thick)] = 0
+        mask[edge > begins] = 255
     return masks
 
 
@@ -334,7 +361,7 @@ def ringsOf(mask, size):
     cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1, 2 * reach + 1)))
   solid = (cv2.GaussianBlur(mask, (0, 0), 1.3) > 110).astype(numpy.uint8)
   found, within = cv2.findContours(solid, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
-  made, least, hole = [], max(6.0, (size * 0.014) ** 2), (size * 0.06) ** 2
+  made, least, hole = [], max(6.0, (size * 0.024) ** 2), (size * 0.06) ** 2
   for contour, (_, _, _, parent) in zip(found, within[0] if found else ()):
     if cv2.contourArea(contour) < (least if parent < 0 else hole):
       continue
