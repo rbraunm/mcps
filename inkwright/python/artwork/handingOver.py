@@ -1,6 +1,6 @@
 """A shot handed to an editor: every column, and the landscape behind and before them, as a film of its own, clear where it shows
-nothing, with layers.json to say how they lie. What gives light (a column that says so or shows a fire, a part of the landscape with a halo) lies by
-itself and without its painted halo, for the editor spreads the light. The shot's camera is in every film, so that they fit as they are."""
+nothing, with layers.json to say how they lie. A column that gives light (it says so, or shows a fire) is named as one: the editor spreads its
+light. A part of the landscape that is haze, light alone, lies apart, to be added to what is behind it. The shot's camera is in every film, so that they fit as they are."""
 import dataclasses
 import json
 import os
@@ -42,10 +42,9 @@ def layersOf(library, shot):
         layers.append(Layer(f"{name}{count + 1 if count else ''}", parts=tuple(together), soft=soft))
         together.clear()
     for part in parts:
-      isLight, isHaze = any(getattr(mark, "halo", None) for mark in part.marks), all(mark.light for mark in part.marks)
-      if isLight or isHaze:
+      if all(mark.light for mark in part.marks):
         close()
-        layers.append(Layer(part.id if part.id not in taken else f"{part.id}OfPlace", parts=(part.id,), isLight=isLight, isHaze=isHaze and not isLight, soft=soft))
+        layers.append(Layer(part.id if part.id not in taken else f"{part.id}OfPlace", parts=(part.id,), isHaze=True, soft=soft))
       else:
         together.append(part.id)
     close()
@@ -74,7 +73,7 @@ def pictureOf(library, shot, state, layer, window):
   if layer.column is not None:
     return painted(state.shapes(0.05 / window.scale, layer.column), library, window)
   picture = painterOf(library, shot.landscape.of).painted(window, state.number, state.standing, shot.rate, layer.parts, layer.soft,
-    state.magnification, state.lights, halos=not layer.isLight)
+    state.magnification, state.lights)
   if layer.isHaze:
     picture[..., 3] = 1
   return picture
@@ -106,7 +105,11 @@ def handOver(library, shot, states, folder, width, ffmpeg):
         written.write(cv2.imencode(".png", frames[0][..., [2, 1, 0, 3]])[1].tobytes())
     else:
       file = f"{layer.name}.mov"
-      encoded(os.path.join(folder, file), ffmpeg, shot.rate, frames, True)
+      made = os.path.join(folder, f"{layer.name}.made.mov")
+      if os.path.exists(made):
+        os.remove(made)
+      encoded(made, ffmpeg, shot.rate, frames, True)
+      os.replace(made, os.path.join(folder, file))
     own = {"file": file, "name": layer.name, **({"isLight": True} if layer.isLight else {}), **({"blend": "add"} if layer.isHaze else {})}
     stated.append({**{name: value for name, value in known.get(layer.name, {}).items() if name not in ("file", "isLight")}, **own})
   for name in {layer["file"] for layer in earlier["layers"]} - {layer["file"] for layer in stated}:

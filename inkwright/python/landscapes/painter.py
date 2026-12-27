@@ -63,13 +63,13 @@ class Painter:
     ends = numpy.flatnonzero(numpy.diff(self.shapes.groups)) + 1
     self.runs = numpy.split(numpy.arange(len(self.shapes)), ends)
 
-  def runsOf(self, parts, magnification, halos=True):
-    """The runs of some parts, or of all, drawn for a magnification, each with its group; without halos, none that only adds light."""
+  def runsOf(self, parts, magnification):
+    """The runs of some parts, or of all, drawn for a magnification, each with its group."""
     known = [part.id for part in self.landscape.parts]
     if parts is not None and set(parts) - set(known):
       raise DrawingError(f"the landscape has no part {', '.join(sorted(set(parts) - set(known)))}; it has {', '.join(known)}")
     groups = [(run, self.shapes.groupList[self.shapes.groups[run[0]]]) for run in self.runs]
-    return [(run, group) for run, group in groups if (parts is None or group.part in parts) and (halos or not group.light) and (group.magnified is None or
+    return [(run, group) for run, group in groups if (parts is None or group.part in parts) and (group.magnified is None or
       group.magnified[0] <= magnification < group.magnified[1])]
 
   def frame(self, number, camera, scale, offset, rate, size):
@@ -105,11 +105,11 @@ class Painter:
     list(paintRaster.pool.map(fill, range(len(self.clipOutlines))))
     return planes
 
-  def painted(self, window, number=0, camera=Camera(), rate=24, parts=None, soft=None, magnification=1.0, lights=(), halos=True):
+  def painted(self, window, number=0, camera=Camera(), rate=24, parts=None, soft=None, magnification=1.0, lights=()):
     """What a window of the frame shows, as colours multiplied by their alpha: all parts or some. soft (a part, how
     softly) puts the parts up to that one out of focus; magnification is how many times larger the picture is taken than
     it was painted: its paper is not, and things drawn for that size stand in for others. lights, each a
-    Shining, take the place of the light it was painted in. Without halos no light is added to what lies there."""
+    Shining, take the place of the light it was painted in."""
     size, scale = window.pixels(), window.scale
     offset = (self.middle - window.origin) * scale
     shapes = self.frame(number, camera, scale, offset, rate, size)
@@ -121,7 +121,7 @@ class Painter:
     if soft and soft[0] not in order:
       raise DrawingError(f"the landscape has no part {soft[0]}; it has {', '.join(order)}")
     blurred = soft is None
-    for run, group in self.runsOf(parts, magnification, halos):
+    for run, group in self.runsOf(parts, magnification):
       if not blurred and order.index(group.part) > order.index(soft[0]):
         canvas, blurred = softly(canvas, soft[1] * scale), True
       softness = group.soft * scale * camera.zoom

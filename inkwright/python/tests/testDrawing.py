@@ -139,8 +139,7 @@ class DrawingTests(unittest.TestCase):
       [f"{left},{top} {right},{top} {right},{bottom} {left},{bottom}"]}
     place = {"frame": [0, 0, 160, 90], "palette": {"night": "#203060", "hill": "#406020", "fence": "#a08040", "ember": "#ff8000"}, "parts": [
       {"id": "sky", "depth": 400, "marks": [area("air", "night", -60, -60, 220, 150)]},
-      {"id": "fire", "depth": 9, "marks": [{"id": "blaze", "kind": "drawn", "layers": [{"colour": "ember", "outlines": ["20,40! 40,40! 40,60! 20,60!"]}],
-        "halo": {"colour": "ember", "reach": 9}}]},
+      {"id": "haze", "depth": 9, "marks": [{**area("glow", "ember", 100, 40, 140, 60), "light": True, "soft": 6, "opacity": 0.5}]},
       {"id": "hill", "depth": 8, "marks": [area("slope", "hill", -60, 55, 220, 150)]}, {"id": "near", "depth": 2, "marks": [area("bar", "fence", -60, 74, 220, 80)]}]}
     key = lambda *values: [{"frame": frame, "value": value, "way": "even"} for frame, value in values]
     column = lambda name, x, **more: {"id": name, "drawings": [{"frame": 0, "part": "square"}], "moves": {"x": key((0, x)), "y": key((0, 50)),
@@ -154,7 +153,7 @@ class DrawingTests(unittest.TestCase):
       states = movies.framesOf(library, shot)
       layers = handingOver.handOver(library, shot, states, folder, 320, ffmpeg)
       whole = [pictures.framePicture(library, shot, state, Window(0, 0, 160, 90, 2), None) for state in states]
-    self.assertEqual([(layer["name"], layer.get("isLight", False)) for layer in layers], [("placeBehind", False), ("fire", True), ("placeBehind2", False),
+    self.assertEqual([(layer["name"], layer.get("isLight", False)) for layer in layers], [("placeBehind", False), ("haze", False), ("placeBehind2", False),
       ("far", False), ("he", False), ("lamp", True), ("placeBefore", False)])
 
     def film(layer):
@@ -164,14 +163,27 @@ class DrawingTests(unittest.TestCase):
     films = {layer["name"]: film(layer) for layer in layers}
     centres = lambda name: [float((picture[..., 3].sum(0) * numpy.arange(320)).sum() / picture[..., 3].sum()) for picture in films[name]]
     self.assertGreater(abs((centres("he")[2] - centres("he")[0]) - (centres("far")[2] - centres("far")[0])), 5)
-    away = numpy.s_[:, 160:]
     for frame in range(3):
       laid = numpy.zeros((180, 320, 3))
       for layer in layers:
         shown = films[layer["name"]]
         picture = shown[min(frame, len(shown) - 1)]
-        laid = laid * (1 - picture[..., 3:]) + picture[..., :3] * picture[..., 3:]
-      self.assertLess(float(abs(laid - whole[frame][..., :3])[away].mean()), 0.006)
+        laid = laid + picture[..., :3] if layer.get("blend") == "add" else laid * (1 - picture[..., 3:]) + picture[..., :3] * picture[..., 3:]
+      self.assertLess(float(abs(laid - whole[frame][..., :3]).mean()), 0.006)
+    listing = os.path.join(folder, "layers.json")
+    with open(listing, encoding="utf-8") as held:
+      stated = json.load(held)
+    stated["layers"][4]["opacity"], stated["operations"] = "1/2", [{"op": "addTrack", "name": "over"}]
+    with open(listing, "w", encoding="utf-8") as held:
+      json.dump(stated, held)
+    self.edit({"do": "remove", "at": "shots.push.columns.far"})
+    with self.project.library() as library:
+      shot = library.shot("push")
+      handingOver.handOver(library, shot, movies.framesOf(library, shot), folder, 320, ffmpeg)
+    with open(listing, encoding="utf-8") as held:
+      again = json.load(held)
+    self.assertEqual(again, {"layers": [layer for layer in stated["layers"] if layer["name"] != "far"], "operations": stated["operations"]})
+    self.assertEqual(sorted(os.listdir(folder)), sorted(["layers.json", *(layer["file"] for layer in again["layers"])]))
 
   def testAShotRefusesAnotherVersionOfItsCast(self):
     self.edit({"do": "put", "at": "characters.smith", "value": {"versions": {"young": {"never": ["scar"]}, "old": {}}}},
