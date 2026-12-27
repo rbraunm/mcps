@@ -15,7 +15,7 @@ from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
 from stage.scenery import Scene, View, rgbOf, triangles, viewed
 from stage.shots import Lit, marksOf, readCues, readPlace, readStage, stageNames
-from stage.staging import Played, eased, strange
+from stage.staging import Played, eased
 
 rate, step = 24, 2
 # Putting a shot together costs more than a picture of it, so a process gets some at once.
@@ -29,13 +29,8 @@ plainSky = "#26335c", "#8fa3c4"
 class Shot:
   def __init__(self, folder, places, name, sung, version="stages"):
     self.name = name
-    stage, self.round, self.leftOut = readStage(os.path.join(folder, version, f"{name}.json"), sung)
-    self.places, self.missing = [], []
-    for at, place in ([(0, self.round.place)] if self.round.place else []) + self.round.places:
-      found = readPlace(places, place)
-      if found is None:
-        self.missing.append(place)
-      self.places.append((at, found))
+    stage, self.round = readStage(os.path.join(folder, version, f"{name}.json"), sung)
+    self.places = [(at, readPlace(places, place)) for at, place in ([(0, self.round.place)] if self.round.place else []) + self.round.places]
     if not self.places or self.places[0][0] > 0:
       self.places.insert(0, (0, None))
     self.length, self.grounds = stage.length, {}
@@ -47,9 +42,7 @@ class Shot:
         key.on = f"{key.on}.chest"
     self.played = Played(folder, stage, marks)
     known = [part for _, place in self.places if place for part in place.parts] + list(self.played.somebodies) + [thing.id or thing.what for thing in [*self.round.things, *stage.things]]
-    self.steps, self.aparts, self.cracks, unknown = stepsOf(self.round.goes, list(dict.fromkeys(known)), next(iter(self.played.somebodies), ""))
-    people = {os.path.join(folder, "people", f"{one.who}.json") for one in stage.people}
-    self.leftOut += unknown + [f"{os.path.basename(path)[:-5]}: {line}" for path in sorted(people) for line in strange.get(path, ())]
+    self.steps, self.aparts, self.cracks = stepsOf(self.round.goes, list(dict.fromkeys(known)), next(iter(self.played.somebodies), ""))
     for each in self.steps:
       requireSpot(each.comes)
     self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark)]
@@ -354,8 +347,8 @@ def besideOneAnother(into, names, ffmpeg):
 
 
 def remarks(shot):
-  """What nobody understood, which places are missing, and where the line is crossed."""
-  lines = [f"left out {line}" for line in shot.leftOut] + [f"the place {place} is not there yet" for place in dict.fromkeys(shot.missing)] + shot.played.told
+  """Where the eye went by itself, and where the line is crossed."""
+  lines = list(shot.played.told)
   if shot.round.line is None:
     return lines
   left, right = shot.round.line

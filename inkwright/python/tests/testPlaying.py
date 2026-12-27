@@ -1,9 +1,10 @@
-"""A staged shot in its place: who is nearer covers the other, what goes is gone, and what nobody understands is told and left out."""
+"""A staged shot in its place: who is nearer covers the other, what goes is gone, and what nobody understands is refused."""
 import json
 import os
 import tempfile
 import unittest
 
+from artwork.curves import DrawingError
 from stage.playing import Shot
 from stage.shots import Sung
 
@@ -51,10 +52,12 @@ class Placed(unittest.TestCase):
     picture = self.shot(goes=[{"what": "wall", "at": 0, "over": 20, "how": "black from left"}]).picture(8, 160)
     self.assertEqual((picture[4, 4].tolist(), picture[4, 155].tolist()), ([0, 0, 0], [255, 0, 0]))
 
-  def testWhatNobodyUnderstandsIsToldAndLeftOut(self):
-    shot = self.shot(smells="of smoke", things=[{"what": "cloud", "at": [0, 0, 0]}], goes=[{"what": "roof"}])
-    self.assertEqual([line.split(" ")[0] for line in shot.leftOut], ["things.0:", "smells:", "goes:"])
-    self.assertEqual(self.middle(shot, 0), [0, 0, 255])
+  def testAnUnknownFieldAThingOrANameIsRefusedWithThoseThereAre(self):
+    for said, told in (({"floods": [{"at": 2, "smells": 1}]}, "floods.0.smells is no field; there are at, over, colour, much"),
+        ({"things": [{"what": "cloud", "at": [0, 0, 0]}]}, "there is no thing cloud"), ({"goes": [{"what": "roof"}]}, "there is no roof; there are everything, wall, slab, smith")):
+      with self.assertRaises(DrawingError) as refused:
+        self.shot(**said)
+      self.assertIn(told, str(refused.exception))
 
 
 if __name__ == "__main__":

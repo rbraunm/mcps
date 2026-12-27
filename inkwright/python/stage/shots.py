@@ -3,10 +3,11 @@ going over to a colour, who stands left and who right; and moments said as words
 import json
 import os
 import re
+import typing
 from typing import Annotated, Literal
 
 import numpy
-from pydantic import Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from artwork.curves import DrawingError
 from artwork.library import problemsOf
@@ -137,12 +138,12 @@ def frameOf(moment, sung, length):
 
 
 def readStage(path, sung):
-  """The people and the eye of a stage file, what is round them, and what of it nobody here understands, which is left out."""
+  """The people and the eye of a stage file, and what is round them."""
   with open(path, encoding="utf-8") as file:
     given = json.load(file)
-  length, leftOut = given.get("length"), []
+  length, where = given.get("length"), os.path.basename(path)
   if not isinstance(length, int):
-    raise DrawingError("a stage says its length in frames")
+    raise DrawingError(f"{where}: a stage says its length in frames")
   moment = lambda value: frameOf(value, sung, length)
   for part in [*given.get("eye", []), *(does for one in given.get("people", []) for does in one.get("does", []))]:
     if "at" in part:
@@ -158,6 +159,9 @@ def readStage(path, sung):
   if isinstance(given.get("light"), dict) and "color" in given["light"]:
     given["light"]["colour"] = given["light"].pop("color")
   things, own["things"] = given.get("things", []), []
+  strange = [str(thing.get("what")) for thing in things if thing.get("what") not in (*drawnHere, "ribbon", "ball", "rod", "bow")]
+  if strange:
+    raise DrawingError(f"{where}: there is no thing {', '.join(strange)}; there are ribbon, ball, rod, bow, {', '.join(drawnHere)}")
   for thing in things:
     for old, new in (("shines", "glows"), ("color", "colour")):
       if old in thing:
@@ -176,47 +180,38 @@ def readStage(path, sung):
       thing.setdefault("at", [0, 0, 0])
   isHere = lambda thing: thing.get("what") in drawnHere or thing.get("what") in ("ribbon", "ball", "rod") and (thing.get("glows") or "moves" in thing or "grows" in thing)
   own["things"], given["things"] = [thing for thing in things if isHere(thing)], [thing for thing in things if not isHere(thing)]
-  return understood(Stage, given, leftOut), understood(Round, own, leftOut), leftOut
+  return checked(Stage, given, where), checked(Round, own, where)
 
 
-def understood(model, given, leftOut):
-  """The model of what is given, without the parts that it does not know; a thing it cannot take goes as a whole."""
-  for _ in range(200):
-    try:
-      return model.model_validate(given)
-    except ValidationError as error:
-      problem = error.errors()[0]
-      place = list(problem["loc"])
-      if problem["type"] != "extra_forbidden":
-        cut = max((index for index, part in enumerate(place) if isinstance(part, int) and isinstance(reached(given, place[:index]), list)), default=None)
-        if cut is None or place[0] not in ("things", "floods", "lights", "goes"):
-          raise DrawingError(problemsOf(error)) from error
-        place = place[:cut + 1]
-      holder = reached(given, place[:-1])
-      if not isinstance(holder, dict | list):
-        raise DrawingError(problemsOf(error)) from error
-      leftOut.append(f"{'.'.join(str(part) for part in place)}: {json.dumps(holder[place[-1]])[:90]} ({problem['msg']})")
-      del holder[place[-1]]
-  raise DrawingError("more than two hundred things of it are not understood")
+def checked(model, given, where):
+  """The model of what a file says; what it does not know is refused with the file, the field and the fields there are."""
+  try:
+    return model.model_validate(given)
+  except ValidationError as error:
+    unknown = [f"{'.'.join(str(part) for part in problem['loc'])} is no field; there are {', '.join(fieldsAt(model, problem['loc'][:-1]))}"
+      for problem in error.errors() if problem["type"] == "extra_forbidden"]
+    raise DrawingError(f"{where}: {'; '.join(unknown) or problemsOf(error)}") from error
 
 
-def reached(value, place):
+def fieldsAt(model, place):
+  """The names of the fields of what lies at a place in a model."""
+  def modelsIn(kind):
+    if isinstance(kind, type) and issubclass(kind, BaseModel):
+      return [kind]
+    return [found for inner in typing.get_args(kind) for found in modelsIn(inner)]
   for part in place:
-    if isinstance(value, dict) and part not in value or isinstance(value, list) and not (isinstance(part, int) and part < len(value)) or not isinstance(value, dict | list):
-      return None
-    value = value[part]
-  return value
+    named = {field.alias or name: field for name, field in model.model_fields.items()}
+    if part in named:
+      model = next(iter(modelsIn(named[part].annotation)), model)
+  return [field.alias or name for name, field in model.model_fields.items()]
 
 
 def readPlace(places, name):
   path = os.path.join(places, f"{name}.json")
   if not os.path.isfile(path):
-    return None
-  try:
-    with open(path, "rb") as file:
-      return Place.model_validate_json(file.read())
-  except ValidationError as error:
-    raise DrawingError(f"places/{name}.json: {problemsOf(error)}") from error
+    raise DrawingError(f"there is no place {name}; there are {', '.join(sorted(file[:-5] for file in os.listdir(places) if file.endswith('.json')))}")
+  with open(path, encoding="utf-8") as file:
+    return checked(Place, json.load(file), f"the place {name}")
 
 
 def readCues(folder):

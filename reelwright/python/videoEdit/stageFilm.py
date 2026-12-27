@@ -300,21 +300,27 @@ def lineOf(watched, pieces, every, path):
 
 
 def besideConcepts(middles, concepts, stem):
-  """Each slot's middle frame with the concept pictures of its name under it, concepts/<slot>.png or <slot>a.png, <slot>b.png."""
-  files, cells = sorted(os.listdir(concepts)), []
-  for slot, picture in middles.items():
-    for file in files:
-      name = os.path.splitext(file)[0]
-      if name == slot or name[:-1] == slot and name[-1].isalpha():
-        concept = cv2.imdecode(numpy.fromfile(os.path.join(concepts, file), numpy.uint8), cv2.IMREAD_COLOR)
-        share = min(beside[0] / concept.shape[1], beside[1] / concept.shape[0])
-        small, under = cv2.resize(concept, None, fx=share, fy=share, interpolation=cv2.INTER_AREA), numpy.zeros((beside[1], beside[0], 3), numpy.uint8)
-        under[:small.shape[0], :small.shape[1]] = small
-        cell = numpy.vstack([cv2.resize(picture, beside, interpolation=cv2.INTER_AREA), under, numpy.zeros((8, beside[0], 3), numpy.uint8)])
-        cells.append(text(cell, name, (5, 16), 0.5))
+  """The middle frame of each slot with the pictures that hold for it under it."""
+  with open(concepts, encoding="utf-8") as file:
+    held, cells = json.load(file), []
+  for name, picture in middles.items():
+    pictures = [cv2.imdecode(numpy.fromfile(path, numpy.uint8), cv2.IMREAD_COLOR) for path in held.get(name.partition(",")[0], [])]
+    if pictures:
+      under = numpy.hstack([placedIn(each, (beside[0] // len(pictures), beside[1])) for each in pictures])
+      under = numpy.hstack([under, numpy.zeros((beside[1], beside[0] - under.shape[1], 3), numpy.uint8)])
+      cells.append(text(numpy.vstack([placedIn(picture, beside), under, numpy.zeros((8, beside[0], 3), numpy.uint8)]), name, (5, 16), 0.5))
   paths, across, down = [], 6, 3
   for start in range(0, len(cells), across * down):
     part = cells[start:start + across * down]
     part += [numpy.zeros_like(part[0])] * (-len(part) % across)
     paths.append(written(f"{stem} {start // (across * down) + 1}.jpg", numpy.vstack([numpy.hstack(part[row:row + across]) for row in range(0, len(part), across)])))
   return paths
+
+
+def placedIn(picture, size):
+  """The whole picture in the middle of a room."""
+  share = min(size[0] / picture.shape[1], size[1] / picture.shape[0])
+  small, room = cv2.resize(picture, None, fx=share, fy=share, interpolation=cv2.INTER_AREA), numpy.zeros((size[1], size[0], 3), numpy.uint8)
+  top, left = (size[1] - small.shape[0]) // 2, (size[0] - small.shape[1]) // 2
+  room[top:top + small.shape[0], left:left + small.shape[1]] = small
+  return room

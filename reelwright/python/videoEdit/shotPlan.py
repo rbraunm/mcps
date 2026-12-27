@@ -22,6 +22,7 @@ once they lie there, a layer's shot and track named as {"ref": "figure.shot"} an
 out of its layers stands beside them, and a layer drawn anew falls into it. A folder or several drawings become a
 timeline. The files are copied into the project's folder drawn. Every picture brought in is a take of its own, moving-2 the second moving one; what changed in the folder since is a
 new take, and the older ones stay."""
+import dataclasses
 import hashlib
 import json
 import os
@@ -62,6 +63,64 @@ def standing(entry):
   """What stands in a slot: moving, a rough drawing, or what kind of stand-in; final for a take that is neither."""
   take = entry.activeTake
   return drawnAs[take.stage] if take.stage in drawnStages else "final" if take.stage == "" else "card" if take.title is not None else take.note or "stand-in"
+
+
+@dataclasses.dataclass
+class Row:
+  """A row of the plan's tables: when it starts and ends, and what it says by the fields of a planned shot."""
+  start: Fraction
+  end: Fraction
+  said: dict
+
+
+# How the heading of a column begins, and what it holds.
+columns = {"#": "name", "in": "in", "out": "out", "lyric": "words", "words": "words", "picture": "shows", "staging": "staging", "animation": "animation", "state": "state", "like": "like"}
+timePattern = re.compile(r"(\d+):(\d\d(?:\.\d+)?)")
+
+
+def timeOf(text, where):
+  found = timePattern.search(text)
+  if not found:
+    raise ProjectError(f"{where} has no time such as 1:05.82, but {text!r:.40}")
+  return int(found[1]) * 60 + Fraction(found[2])
+
+
+def rowsOf(path):
+  """The shots of a plan, from every table of the file that has a #, an In, an Out and a picture."""
+  if not os.path.isabs(path) or not isFile(path):
+    raise ProjectError(f"the plan is a Markdown file by its full path, got {path!r:.200}")
+  rows, heads = [], None
+  with open(path, encoding="utf-8") as file:
+    for line in file:
+      cells = [cell.strip().replace("**", "") for cell in line.strip().strip("|").split("|")] if line.startswith("|") else []
+      if not cells:
+        heads = None
+      elif heads is None:
+        heads = [next((field for start, field in columns.items() if cell.lower().startswith(start)), None) for cell in cells]
+      elif {"name", "in", "out", "shows"} <= set(heads) and not set("".join(cells)) <= set(":- "):
+        said = {field: cell for field, cell in zip(heads, cells) if field}
+        start, end = (timeOf(said.pop(edge), f"{said['name']}, {edge}") for edge in ("in", "out"))
+        if "like" in said:
+          said["like"] = [name.strip() for name in said["like"].split(",") if name.strip()]
+        rows.append(Row(start, end, said))
+  if not rows:
+    raise ProjectError(f"{path} has no table with the columns #, In, Out and picture")
+  late = [after.said["name"] for before, after in zip(rows, rows[1:]) if after.start < before.start or after.end <= after.start]
+  if late or len({row.said["name"] for row in rows}) != len(rows):
+    raise ProjectError(f"the plan gives its shots in order, each once, and longer than nothing: look at {late or 'names that come twice'}")
+  return rows
+
+
+def plannedOf(row, timeline, first, length, before):
+  """The slot as the plan has it, with what the plan has no column for as it was."""
+  points = []
+  for sentence in re.split(r"(?<=[.;:!?])\s+", row.said["shows"]):
+    for found in re.finditer(r"\((\d+:\d\d(?:\.\d+)?)\)", sentence):
+      frame = timeline.songStart + round(timeOf(found[1], row.said["name"]) * timeline.frameRate) - first
+      if 0 <= frame < length:
+        points.append(timelineModel.PlannedPoint(frame=frame, says=sentence))
+  kept = {} if before is None else before.model_dump(include={"like", "state", "isStartOpen"})
+  return timelineModel.Planned(**{**kept, **row.said}, points=points or (before.points if before else []))
 
 
 def card(timeline, plan):

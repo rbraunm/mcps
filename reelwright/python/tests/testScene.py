@@ -81,7 +81,12 @@ class HandedOverTests(LevelTestCase):
     def brought(*first):
       told = run(ProjectContext(tools, roots, holder.name), "main", [*first, {"op": "bringDrawn", "moving": os.path.dirname(folder)}])
       return told["made"][-1]["brought"], composite(ProjectContext(tools, roots, holder.name), "main")[0]
-    name, picture = brought({"op": "planShot", "shot": 1, "name": "1.1", "shows": "a lamp"})
+    plan = os.path.join(holder.name, "plan.md")
+    with open(plan, "w", encoding="utf-8") as stated:
+      stated.write("| # | In | Out | Picture and action |\n|---|---|---|---|\n| 1.1 | 0:00 | 0:00.1 | A lamp. |\n| 1.2 | 0:00.1 | 0:01.10 | It goes out (0:00.6). Dark. |\n")
+    name, picture = brought({"op": "readPlan", "track": "V1", "plan": plan})
+    second = [entry for entry in loadTimeline(holder.name, "main").tracks[0].entries if entry.plan and entry.plan.name == "1.2"][0]
+    self.assertEqual((second.start, second.length, second.active, [(point.frame, point.says) for point in second.plan.points]), (3, 30, "card", [(15, "It goes out (0:00.6).")]))
     self.assertEqual(name, {"1.1": "moving-1"})
     self.assertEqual([track.name for track in loadTimeline(holder.name, "moving-1.1-1").tracks], ["ground", "lampGlow", "lamp", "figure"])
     self.assertEqual([round(float(level)) for level in picture[:, 32, 32]], [255, 128, 0])

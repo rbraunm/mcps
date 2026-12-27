@@ -217,8 +217,8 @@ def buildServer(environment):
   def playStages(folder: str, places: str, names: list[str] | None = None, sideBySide: bool = False, width: int = 640) -> list:
     """Plays staged shots: folder/stages/<name>.json, with the people of folder/people and the places <place>.json in the folder places. Each
     becomes a small film on twos, folder/played/<name>.mp4, with <name>.json beside it, how far the eye goes from drawing to drawing; without names all
-    are played. A stage that cannot be played is a red card that says why. Returns by name what was left out because nobody understands it, where the
-    line between two people is crossed, where the eye had to go elsewhere, and for up to six shots a sheet of them a third of a second
+    are played. A stage that cannot be played is a red card that says why. Returns by name where the line between two people is
+    crossed and where the eye had to go elsewhere, and for up to six shots a sheet of them a third of a second
     apart. sideBySide: also one film with the named ones beside each other, for unlike stagings of a shot (6.4 and 6.4b)."""
     with told():
       crew.gather()

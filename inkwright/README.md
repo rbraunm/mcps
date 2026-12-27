@@ -154,7 +154,7 @@ light a stage file says:
 | `line` | `["jones", "smith"]`, who is left and who right; where that is broken is told |
 | `things` | also `flame`, `sword`, `staff`, `statue`, `leaf`, `cord`, `beam`, `stream`, `ring`, `light`, `cloudsPass`, `box`, `column`, with `moves` `[[frame, [x, y, z]], ...]` and `grows` `[from, until]` |
 
-What nobody understands is told and left out; it never stops a playing. A place, `places/<name>.json`, is flat faces in plain colours:
+A field, a name or a word that is not known is refused with those that are: the shot shows a red board that says so. A place, `places/<name>.json`, is flat faces in plain colours:
 
 ```json
 {"colours": {"wall": "#7a4a58"}, "marks": {"door": [4, 0, 9]}, "parts": {

@@ -1,8 +1,9 @@
 """The tools beside the six: the project, its library, its song and its history, and what leaves it."""
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 from editSurface import looks, past
-from videoEdit import clipCondition, cutReview, otioExport, projectFiles, songMap, sourceAnalysis, sourceLibrary, sourceMattes, sourceMotion, sourceSync
+from videoEdit import clipCondition, cutReview, otioExport, projectFiles, songMap, sourceAnalysis, sourceLibrary, sourceMattes, sourceMotion, sourceSync, stageFilm
 from videoEdit.exactTime import formatTime, parseTime
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
@@ -207,6 +208,23 @@ def register(tool, answered, inProject, context, tools, roots, projectsHere, wit
     titles, keyframes, the mix, outputs) is listed under notCarried. It is read back and compared before it is kept; no other editor
     has opened it."""
     return inProject("exportOTIO", projectFolder, lambda folder: otioExport.exportOTIO(context(folder), timeline))
+
+  @tool
+  def playFilm(projectFolder: str, stages: str, timeline: str = "main", into: str | None = None, cuesOnly: bool = False, start: str | None = None, end: str | None = None,
+      versions: list[str] | None = None, concepts: str | None = None) -> dict:
+    """Joins the planned film from its stages, before anything is drawn. stages: the folder inkwright's playStages plays; its films lie in stages/played.
+    First cuesOnly: writes stages/cues.json, what is sung in each slot on which frame, by which stages name their moments. Then, played: one film with the song,
+    into (a full path .mp4), all of it or from start to end (seconds), with what nobody chooses to look at: strips of the whole a third of a second
+    apart, a line of how much moves, for each slot what share stands still, the longest stretch without change and how much of it the eye moves, the
+    two weakest, where one flat colour fills the picture. A film with a refused slot is named NOT WHOLE. versions: folders in stages/played with
+    other stagings ("" the usual ones), one after another. concepts: a file {"slot": ["picture.png", ...]}, full paths: each slot beside its pictures."""
+    def played(folder):
+      if cuesOnly:
+        return stageFilm.writeCues(folder, context(folder).timeline(timeline), stages)
+      if into is None or not os.path.isabs(into) or not into.lower().endswith(".mp4"):
+        raise ProjectError(f"into is the full path of a file .mp4, got {into!r:.200}")
+      return stageFilm.joined(context(folder), timeline, stages, into, concepts, optionalTime(start), optionalTime(end), tuple(versions or ("",)))
+    return inProject("playFilm", projectFolder, played)
 
   @tool
   def pruneCache(projectFolder: str) -> dict:

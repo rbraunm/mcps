@@ -98,9 +98,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `removeTake`: takes an alternate off a shot
 - `setSongStart`: sets the frame of the timeline on which the song's time 0 plays, below 0 for a cut that starts inside the song
 - `holdPictures`: has a shot hold each of its pictures for step frames, as animation on twos (2) and threes (3) does
-- `planFilm`: lays a whole shot list out on an empty track, each shot a slot
-- `planShot`: makes a shot a slot of the film's plan, or changes what its slot says, its card with it
-- `standIn`: puts a stand-in into the slot name of the plan
+- `readPlan`: reads the film's plan, a Markdown file by its full path, and makes the track hold it
 - `numberSlots`: writes every slot's number small into the upper left corner of the picture, on a track of its own, with the word stand-in beside it where what stands there does not show the shot itself (a concept picture)
 - `bringDrawn`: brings the pictures drawn for planned shots in, round after round
 
@@ -2113,13 +2111,20 @@ the shown timeline's own.
 
 ## The plan of a film
 
-A timeline can hold a whole film before its pictures exist. `planFilm` lays a shot list out on a track: every planned shot is a
-slot, a shot with a name in the plan, exact frames, what it is to show, its words, its staging and kind of animation, what
-happens on which of its frames, which other slots it is made like, whether it is firm, waits for a decision or is a draft, and
-whether its first frame is still open. It holds its place with a card of that text, or with a stand-in (`standIn`): one picture or
-several in turn, in a timeline of its own, `standIn-<name>`, framed, slowed and laid over as need be, so that nothing of that stays
-on the slot when the real picture comes. A stand-in is a `clip` of that very shot, or a `concept picture`, which only shows
-something near it.
+A timeline can hold a whole film before its pictures exist. `readPlan` reads the film's plan, a Markdown file with tables of shots (`#`,
+`In`, `Out`, the picture, and if there are any words, staging, animation, state and like), and makes a track hold it: every row is a
+slot, a shot with its name, exact frames and all that is said of it; a time in brackets inside a picture's text is a point on
+which that sentence happens. Read again after the plan was changed, it changes what the slots say, and tells what lies elsewhere than the
+plan has it. A slot holds its place with a card of its text, or with a stand-in (`standIns`): one picture or several in turn, in
+a timeline of its own, `standIn-<name>`, framed, slowed and laid over as need be, so that nothing of that stays on the slot when the
+real picture comes. A stand-in is a `clip` of that very shot, or a `concept picture`, which only shows something near it.
+
+`playFilm` plays the whole film from its stages (inkwright), before anything is drawn: with `cuesOnly` it writes what is sung in each
+slot on which frame, `cues.json`, by which the stages name their moments; then inkwright's `playStages` plays the slots, and `playFilm` joins
+them to one film with the song. With it come strips of the whole film a third of a second apart, one line of how much moves at each
+moment, for every slot how much of it stands still, how long at the longest and how much of it the eye moves, the two in which least
+happens, and where one flat colour fills the picture for half a second. A film with a refused slot is written as `..., NOT WHOLE.mp4` and
+says so first. `versions` plays a stretch once for each folder of other stagings, one after another.
 
 `bringDrawn` brings the drawn pictures in, round after round, from two folders: `held`, drawings that stand still for their slot,
 and `moving`, the finished shots. A file or a folder of layers belongs to the slot its name begins with (`5.3 the thrust.mov`);

@@ -12,70 +12,6 @@ from videoEdit import cutReview, shotPlan, timelineEdits as edits, timelineModel
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
 
-State = Literal[timelineModel.plannedStates]
-
-
-class PointGiven(Given):
-  at: Exact
-  says: str
-
-
-class Slot(Given):
-  name: str
-  start: Exact
-  shows: str
-  words: str = ""
-  staging: str = ""
-  animation: str = ""
-  points: list[PointGiven] = []
-  like: list[str] = []
-  state: State = "draft"
-  isStartOpen: bool = False
-  colour: str | None = None
-
-
-@operation("timing", "storyboard shot list film plan slots placeholders animatic")
-def planFilm(edit, track: str, shots: list[Slot], until: Exact):
-  """Lays a whole shot list out on an empty track, each shot a slot: name (as "5.3"), start (its time in the song, or in the film
-  without one), shows (what it is to show), words, staging, animation, points (what happens inside it,
-  each at a time of the song), like (the slots, or framings by any name, it is made
-  like: the view alike lays them side by side), state (firm, waiting for a decision, or draft), isStartOpen (its first frame is
-  still open). A slot runs to the next one's start, the last to
-  until. Each holds its place with a card of its name and text, or with colour, #RRGGBB, where a plain colour is what the plan
-  has. standIn puts something better there; bringDrawn the real picture."""
-  cut, made = edit.cut, {}
-  frames = [frameNear(cut, shot.start) for shot in shots] + [frameNear(cut, until)]
-  if any(later <= earlier for earlier, later in zip(frames, frames[1:])):
-    raise ProjectError("the shots of a plan are given in order, each starting a frame or more after the one before it")
-  for shot, first, end in zip(shots, frames, frames[1:]):
-    plan = timelineModel.Planned(**{name: held for name, held in shot.model_dump().items() if name not in ("start", "colour", "points")},
-      points=[timelineModel.PlannedPoint(frame=frameNear(cut, point.at) - first, says=point.says) for point in shot.points])
-    outside = [point.says for point in plan.points if not 0 <= point.frame < end - first]
-    if outside:
-      raise ProjectError(f"the points {outside} of {shot.name} do not lie inside it")
-    take = shotPlan.card(cut, plan) if shot.colour is None else timelineModel.Take(name="plain", fill=shot.colour, sourceIn=Fraction(0))
-    made[shot.name] = cut.nextShot
-    edits.placeShot(cut, track, first, end - first, take, Fraction(1), "place", "track")
-    cut.located(made[shot.name])[1].plan = plan
-  return {"shots": made}
-
-
-@operation("timing", "storyboard slot approve description rename placeholder")
-def planShot(edit, shot: int, name: str | None = None, shows: str | None = None, words: str | None = None, staging: str | None = None,
-    animation: str | None = None, points: list[PointGiven] | None = None, like: list[str] | None = None, state: State | None = None,
-    isStartOpen: bool | None = None, off: bool = False):
-  """Makes a shot a slot of the film's plan, or changes what its slot says, its card with it; off takes it out of the plan."""
-  entry = edit.cut.located(shot)[1]
-  if off:
-    entry.plan = None
-    return
-  held = {} if entry.plan is None else entry.plan.model_dump()
-  if points is not None:
-    held["points"] = [timelineModel.PlannedPoint(frame=frameNear(edit.cut, point.at) - entry.start, says=point.says) for point in points]
-  entry.plan = timelineModel.Planned(**{**held, **{field: value for field, value in (("name", name), ("shows", shows), ("words", words), ("staging", staging),
-    ("animation", animation), ("like", like), ("state", state), ("isStartOpen", isStartOpen)) if value is not None}})
-  entry.takes = [shotPlan.card(edit.cut, entry.plan) if take.name == "card" else take for take in entry.takes]
-
 
 class Picture(Given):
   source: str
@@ -85,15 +21,54 @@ class Picture(Given):
   toFraming: list[Exact] | None = None
 
 
-@operation("timing", "placeholder temporary animatic board panel previz concept")
-def standIn(edit, name: str, pictures: list[Picture] | None = None, kind: Literal[shotPlan.standInKinds] = "concept picture"):
-  """Puts a stand-in into the slot name of the plan: one picture, or several shown in turn for equal times, a before and an after.
-  Each is a logged clip or still, from sourceIn on at a speed, framed as animateFraming does from fromFraming to toFraming ([left,
-  top, width]). They lie in a timeline of their own, standIn-<name>, where anything else can be laid on them without touching the
-  slot. kind: clip, where the clip is of the shot itself, or concept picture, which shows something near it. Without pictures the
-  card stands there again. What stood there before stays as another take."""
+@operation("timing", "storyboard shot list film plan table slots placeholders animatic stand-in concept board card")
+def readPlan(edit, track: str, plan: str, standIns: dict[str, list[Picture]] = {}, kind: Literal[shotPlan.standInKinds] = "concept picture"):
+  """Reads the film's plan, a Markdown file by its full path, and makes the track hold it: every row of its shot tables is a slot, a shot with
+  its name, exact frames and what is said of it. The tables have the columns #, In and Out (times of the song, or of the film without one, as 1:05.82), picture, and may
+  have lyric or words, staging, animation, state (firm, waiting, draft) and like. A time in brackets inside a picture's text is a point on which that sentence happens. Called again it changes what
+  the slots say to what the plan says now; a shot that starts where a slot does becomes it; what lies elsewhere than the plan has it is told and stays. A slot
+  holds its place with a card of its name and text, or with a stand-in: standIns names for a slot one picture, or several shown in turn for
+  equal times, each a logged clip or still from sourceIn on at a speed, framed as animateFraming does from fromFraming to toFraming ([left, top, width]);
+  an empty list puts the card back. kind: clip, where they are of the shot itself, or concept picture. bringDrawn brings the real picture."""
+  cut, told = edit.cut, {"made": {}, "changed": [], "elsewhere": [], "notInThePlan": []}
+  rows = shotPlan.rowsOf(plan)
+  held = {entry.plan.name: entry for _, entry in shotPlan.slots(cut)}
+  for row in rows:
+    first, end = frameNear(cut, row.start), frameNear(cut, row.end)
+    entry = held.get(row.said["name"]) or next((other for other in cut.track(track).entries if other.plan is None and other.start == first), None)
+    if entry is None:
+      covering = next((name for name, other in held.items() if other.start < end and first < other.start + other.length), None)
+      if covering is not None:
+        told["elsewhere"].append(f"{row.said['name']} lies in the slot {covering}")
+        continue
+      number = cut.nextShot
+      planned = shotPlan.plannedOf(row, cut, first, end - first, None)
+      edits.placeShot(cut, track, first, end - first, shotPlan.card(cut, planned), Fraction(1), "place", "track")
+      entry = cut.located(number)[1]
+      entry.plan = planned
+      told["made"][planned.name] = number
+    else:
+      entry = cut.located(entry.shot)[1]
+      planned = shotPlan.plannedOf(row, cut, entry.start, entry.length, entry.plan)
+      if planned != entry.plan:
+        entry.plan = planned
+        entry.takes = [shotPlan.card(cut, planned) if take.name == "card" else take for take in entry.takes]
+        told["changed"].append(planned.name)
+      if (entry.start, entry.start + entry.length) != (first, end):
+        told["elsewhere"].append(f"{planned.name} lies on {entry.start} to {entry.start + entry.length}, the plan has {first} to {end}")
+    held[planned.name] = entry
+  named = {row.said["name"] for row in rows}
+  told["notInThePlan"] = [name for name in held if name not in named]
+  for name, pictures in standIns.items():
+    standsIn(edit, name, pictures, kind)
+  return {name: found for name, found in told.items() if found}
+
+
+def standsIn(edit, name, pictures, kind):
+  """The pictures lie in a timeline of their own, standIn-<name>, where anything else can be laid on them without touching the slot; what stood
+  there before stays as another take."""
   entry = shotPlan.slot(edit.cut, name)[1]
-  if pictures is None:
+  if not pictures:
     entry.takes = [take for take in entry.takes if take.name != "card"] + [shotPlan.card(edit.cut, entry.plan)]
     entry.active = "card"
     return
@@ -118,7 +93,6 @@ def standIn(edit, name: str, pictures: list[Picture] | None = None, kind: Litera
   entry.takes = [take for take in entry.takes if take.timeline != own] + [timelineModel.Take(name=shotPlan.standInName, timeline=own, sourceIn=Fraction(0),
     stage="standIn", note=kind)]
   entry.active = shotPlan.standInName
-  return {"timeline": own}
 
 
 @operation("timing", "shot numbers burn in slate label corner mark stand-in")
@@ -212,7 +186,7 @@ def film(project, timeline: str, only: Literal["all", "moving", "rough drawing",
   cut = project.timeline(timeline)
   slots = [entry for _, entry in shotPlan.slots(cut)]
   if not slots:
-    raise ProjectError(f"timeline {timeline} has no plan; planFilm lays one out, planShot makes a shot a slot of it")
+    raise ProjectError(f"timeline {timeline} has no plan; readPlan lays one out from its table")
   told = [{"name": entry.plan.name, "shot": entry.shot, "start": entry.start, "time": formatTime(cut.timeOf(entry.start)), "frames": entry.length,
     "state": entry.plan.state, **({"isStartOpen": True} if entry.plan.isStartOpen else {}), "stands": shotPlan.standing(entry),
     **{name: held for name in ("words", "staging", "animation", "like") if (held := getattr(entry.plan, name))},

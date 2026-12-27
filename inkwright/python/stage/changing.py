@@ -29,12 +29,14 @@ class Step:
 
 
 def stepsOf(goes, known, first):
-  """The goes of a shot as steps in the order of their frames, those in which something flies apart, and what is not understood of them."""
-  steps, aparts, cracks, strange = [], [], [], []
+  """The goes of a shot as steps in the order of their frames, and those in which something flies apart or cracks."""
+  steps, aparts, cracks = [], [], []
   for go in sorted(goes, key=lambda go: go.at):
     asked = [go.what] if isinstance(go.what, str) else go.what
     names = tuple(known) if "everything" in asked else tuple(name for name in asked if name in known)
-    strange += [f"goes: there is no {name}" for name in asked if name not in known and name != "everything"]
+    strange = [name for name in asked if name not in known and name != "everything"]
+    if strange:
+      raise DrawingError(f"goes: there is no {', '.join(strange)}; there are everything, {', '.join(known)}")
     word, _, where = go.how.partition(" from ")
     where = where.removeprefix("the ")
     if where == "hand":
@@ -50,9 +52,9 @@ def stepsOf(goes, known, first):
       steps.append(Step(names, styles[word], where or "whole", go.at, go.over))
     else:
       if go.how != "fades":
-        strange.append(f"goes: {go.how!r} is not known and fades instead")
+        raise DrawingError(f"goes: something fades, goes to light, cracks, flies apart (from below), or is {', '.join(styles)} from somewhere, not {go.how!r}")
       steps.append(Step(names, "gone", "whole", go.at, go.over))
-  return sorted(steps, key=lambda step: step.at), aparts, cracks, strange
+  return sorted(steps, key=lambda step: step.at), aparts, cracks
 
 
 def coveredBy(comes, share, height, width, frame, spot):

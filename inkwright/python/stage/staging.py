@@ -15,7 +15,7 @@ from stage.becoming import become
 from stage.figure import Clothed, coloured, flip, parts
 from stage.model import Does, EyeKey, Stage
 from stage.render import Eye, Solids, awayAt, tube
-from stage.shots import understood
+from stage.shots import checked
 
 taken = {"sudden": 4, "steady": 12, "cut": 0}
 extents = {"far": 30, "wide": 16, "whole": 10, "knee": 6.6, "waist": 4.7, "bust": 2.9, "face": 1.55, "eyes": 0.62}
@@ -25,15 +25,10 @@ held = {"left": -0.2, "center": 0, "right": 0.2}
 everyone = "everyone"
 
 
-strange = {}
-
-
 @functools.lru_cache(maxsize=256)
 def readAs(model, path, changed):
   with open(path, encoding="utf-8") as file:
-    # A look somebody is still working on must not stop a playing: what is not known of it is told and left out.
-    strange[path] = []
-    return understood(model, json.load(file), strange[path])
+    return checked(model, json.load(file), os.path.basename(path))
 
 
 def personIn(folder, name):
