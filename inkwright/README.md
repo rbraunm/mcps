@@ -14,6 +14,7 @@ named parts, and Claude works by reading pictures and writing lines.
 |---|---|
 | `python/artwork` | Curves and constructions, the model of a project's files (`models.py`), evaluation, the painter, edits, fitting to pictures, exposure sheets, movies |
 | `python/landscapes` | Painted places: recipes, the rules of what is far and repeated, depth, wind, the painter |
+| `python/people` | A person as a body in space: bones, limits, volumes; poses solved, seen from any side, measured |
 | `python/inkwrightMcp` | The `inkwright` MCP server: its tools |
 | [`../reelwright/python/projectHistory`](../reelwright/python/projectHistory) | The history of a project folder, shared with reelwright |
 
@@ -26,6 +27,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `read` | What there is, a line each; one thing by its names; one value; a reference's colour at a place (`references.face@120,40`) |
 | `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
 | `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
+| `tryPoses` | Many poses of a person in one picture, black and small, as bodies, half way between, from several sides, with facts of each |
 | `closeUp` | A drawing beside the picture it was drawn from, 3 to 4 times enlarged, region by region, with hints where to look; `play` and `export` tell what never was |
 | `play` | A shot as a movie (with an alpha channel if `clear`), a sheet of its different drawings, and its exposure sheet in text; with `into`, the shot handed to an editor in its layers |
 | `export` | One thing as a PNG, clear where nothing is drawn |
@@ -69,6 +71,28 @@ keys sways hair, cloak and grass together.
 ["scar"]}}}`. A part made for one version says so (`"version": "smith.old"`). A shot whose `cast` names a version refuses
 drawings of another and what is never seen on that one, and `play` tells what the version always has and the shot does
 not show.
+
+## A person in space
+
+`people/<name>.json` holds how someone is built, in head lengths: `bones`, `limits`, `volumes`, and the `poses` he is known in.
+What is left out is that of a man of seven and a half heads. A pose says what is meant, and the joints are worked out from it:
+
+```json
+{"id": "pull", "facing": "left", "hips": 60, "twist": 20, "lean": [-6, 0],
+ "feet": {"right": {"at": [1.7, 0]}, "left": {"at": [-1.8, 0.4], "toes": 75}}, "pelvis": {"forward": -0.3},
+ "hands": {"right": {"toward": [1, 0, 0]}, "left": {"at": "neck+0.4,0,0.25", "elbow": "out"}}}
+{"id": "strike", "like": "pull", "hips": -20, "hands": {"left": {"toward": [1, 0, 0]}}}
+```
+
+`facing` is the way of the action; places and directions of the stage are `[forward, up, to his left]` from it. `hips` turns the
+pelvis from there to his left, `twist` the chest from the pelvis. A hand reaches `toward` a direction with a share of its length
+(`stretch`), or is `at` a place: of the stage, or of the body with an offset forward, up and out as the chest stands. The
+pelvis is as high as the feet allow, less `sink`. A bone is never stretched and a joint never goes beyond its limit: such a
+pose is refused with what is missing.
+
+`tryPoses` comes before any drawing. Black and small, a pose has to say to a stranger what the person does; `blind` gives
+that picture without names. The facts tell what the eye passes over: how much of an arm is lost in the body's outline, whether the
+head stands clear, where the weight falls, whether an arm passes before the face half way to the next pose.
 
 ## Drawing from a picture
 

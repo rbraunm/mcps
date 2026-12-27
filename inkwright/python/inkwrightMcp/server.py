@@ -17,6 +17,8 @@ from artwork.edits import Change
 from artwork.exposure import unseenOf
 from artwork.pictures import Panel
 from inkwrightMcp.dailyLog import configureLogging
+from people import trying
+from people.model import BodyPose
 
 serverName = "inkwright"
 ffmpegVariable = "ffmpegFolder"
@@ -35,13 +37,14 @@ instructions = (
   "named styles, and a palette gives them others for another light; poses are named settings of a part, with drawings "
   "swapped in; sheets place parts in a frame. A shot is an exposure sheet: columns, each with drawings (a part at a setting) from a frame on and moves (x, y, scale, turn, opacity, set.<control>) by keys, looked up on ones, twos or threes, under a camera. play makes it a movie and a sheet of its pictures. Addresses: eye, "
   "eye.marks.upperLine.weight, eye.paths.upper.knots.peak, eye.constructions.iris.width, styles.skin, poses.shout, "
-  "sheets.heads, references.front, characters.rand. edit makes several changes as one entry of the history and reports what each "
+  "sheets.heads, references.front, characters.smith, people.smith. edit makes several changes as one entry of the history and reports what each "
   "touched, what stayed, and where a part is placed; read before it only what the change needs; picture shows "
   "things and references side by side in one window. The quick way to a drawing: importReference a concept picture, "
   "picture it with a grid, and draw all layers in one change with seen, the knots read off that picture in its pixels; "
   "then picture both side by side. take draws one thing as it lies in the reference: point at it, name its tones and "
   "what lies beside it. warp takes a drawing over to the next key by a few dozen spots, sway gives hair and "
-  "cloth to the wind. A character has versions; a shot's cast refuses drawings of another; history lists, compares, takes back and names points.")
+  "cloth to the wind. A person (people.smith) is a body in space: bones of fixed length, joints with limits, volumes; "
+  "tryPoses puts it into poses said by what is meant and measures them, before anything is drawn on it. A character has versions; a shot's cast refuses drawings of another; history lists, compares, takes back and names points.")
 
 
 @contextlib.contextmanager
@@ -126,6 +129,28 @@ def buildServer(environment):
       opened = studio.openProject(projectFolder)
       path, shown = pictures.makePicture(opened, panels, columns, width, window)
       return [Image(path=path), noted(opened, {"picture": path, "panels": shown})]
+
+  @server.tool(structured_output=False)
+  def tryPoses(projectFolder: str, person: str, poses: list[BodyPose] = [],
+      turns: Annotated[list[float], Field(min_length=1, max_length=8)] = [0], rise: float = 0, halfway: bool = False,
+      blind: bool = False, height: Annotated[int, Field(ge=60, le=1400)] = 330,
+      columns: Annotated[int, Field(ge=1, le=12)] = 6) -> list:
+    """Puts a person into poses and shows them together: small and black, as a stranger would have to read them, and as
+    bodies, his left side warm and his right cool, a standing man height pixels tall, seen from each of turns (degrees the
+    viewer has gone round to the right) and from rise degrees above. Lengths are heads. With each pose come facts, measured
+    from the first of turns. halfway adds the body between each pose and the next; blind a picture of the black figures
+    alone, shuffled, and which is which. Without poses, those the person has. A pose out of reach is refused alone and says
+    by how much."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      with opened.library() as library:
+        known = library.person(person)
+      picture, facts, sheet = trying.tried(known, poses or known.poses, turns, rise, halfway, height, columns)
+      path = pictures.writePNG(opened.folder, picture, "poses")
+      result = {"picture": path, "poses": facts}
+      if blind:
+        result["blind"] = {"picture": pictures.writePNG(opened.folder, sheet[0], "blind"), "order": sheet[1]}
+      return [Image(path=path), noted(opened, result)]
 
   @server.tool(structured_output=False)
   def closeUp(projectFolder: str, of: str, names: list[str] = [], reference: str | None = None, times: float = 3.5,

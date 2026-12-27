@@ -1,0 +1,161 @@
+"""A person as a body in space, and the poses he is put into. Lengths are in head lengths, angles in degrees."""
+from typing import Annotated, Literal
+
+from pydantic import Field, model_validator
+
+from artwork.models import Finite, Name, NotNegative, Profile, Size, Strict
+
+Triple = tuple[Finite, Finite, Finite]
+Pair = tuple[Finite, Finite]
+Angle = Annotated[float, Field(ge=0, le=180)]
+Side = Literal["left", "right"]
+
+
+class Bones(Strict):
+  """What never changes its length. The shoulders lie below and beside the foot of the neck, the hips beside the middle of the pelvis."""
+  ankle: Size = 0.32
+  heel: Size = 0.2
+  foot: Size = 0.62
+  toes: Size = 0.24
+  shin: Size = 1.72
+  thigh: Size = 1.86
+  hip: Size = 0.36
+  loin: Size = 1.0
+  chest: Size = 1.25
+  shoulder: tuple[Size, Size] = (0.26, 0.86)
+  upperArm: Size = 1.38
+  forearm: Size = 1.12
+  hand: Size = 0.46
+  neck: Size = 0.44
+
+
+class Limits(Strict):
+  """How far joints go. A shoulder gives by a length towards what the arm reaches for."""
+  hipTurn: Angle = 90
+  twist: Angle = 50
+  lean: Angle = 75
+  leanAside: Angle = 40
+  arch: Angle = 45
+  curl: Angle = 70
+  elbow: Angle = 148
+  knee: Angle = 145
+  headTurn: Angle = 85
+  headUp: Angle = 65
+  headDown: Angle = 60
+  shoulderGives: NotNegative = 0.3
+  armBack: Angle = 55
+  armAcross: Angle = 40
+
+
+class Volumes(Strict):
+  """What lies round the bones: for a limb its half thickness at shares of its length, for the trunk how far it goes aside
+  and forward at shares of the way from the hips to the foot of the neck, for the head half axes aside, up and forward."""
+  neck: Profile = [(0, 0.25), (1, 0.215)]
+  girdle: Profile = [(0, 0.24), (1, 0.21)]
+  upperArm: Profile = [(0, 0.275), (0.4, 0.24), (1, 0.165)]
+  forearm: Profile = [(0, 0.165), (0.25, 0.2), (1, 0.115)]
+  thigh: Profile = [(0, 0.4), (0.35, 0.37), (1, 0.23)]
+  shin: Profile = [(0, 0.225), (0.28, 0.245), (1, 0.13)]
+  foot: Profile = [(0, 0.17), (0.7, 0.15), (1, 0.1)]
+  trunk: Annotated[list[tuple[Finite, Size, Size]], Field(min_length=2)] = [(-0.08, 0.42, 0.36), (0.06, 0.57, 0.42), (0.22, 0.52, 0.38), (0.38, 0.46, 0.34),
+    (0.6, 0.65, 0.43), (0.8, 0.74, 0.45), (0.93, 0.6, 0.34), (1, 0.3, 0.26)]
+  skull: tuple[Size, Size, Size] = (0.37, 0.41, 0.46)
+  jaw: tuple[Size, Size, Size] = (0.25, 0.35, 0.27)
+
+
+class Hand(Strict):
+  """Where a hand is, or which way the arm reaches and how much of its length it uses. at is a place of the body with an
+  offset, "head+0,0.2,0.7": forward, up and out to the hand's own side, as the chest stands; or a place of the stage,
+  forward, up and to his left of where he stands. toward is a direction of the stage. elbow says which way it points:
+  out and in as the chest stands, the others by the way he faces."""
+  at: str | Triple | None = None
+  toward: Triple | None = None
+  stretch: Annotated[float, Field(gt=0.2, le=1)] = 0.99
+  elbow: Literal["down", "up", "out", "in", "back", "forward"] | Triple = "down"
+  shape: Literal["fist", "open"] = "fist"
+
+  @model_validator(mode="after")
+  def isSomewhere(self):
+    if self.at is not None and self.toward is not None:
+      raise ValueError("a hand is at a place or reaches toward one")
+    return self
+
+
+class Foot(Strict):
+  """Where the ankle stands, forward and to his left of where he stands; toes: which way they point, from the way he faces
+  to his left; heel: how far it is lifted; up: how high the foot is in the air."""
+  at: Pair | None = None
+  toes: Finite | None = None
+  heel: Annotated[float, Field(ge=0, le=80)] = 0
+  up: NotNegative = 0
+
+
+class Pelvis(Strict):
+  """sink: how much lower than the legs allow; forward and left: how far from the middle between the feet."""
+  sink: NotNegative = 0.05
+  forward: Finite = 0
+  left: Finite = 0
+
+
+class BodyPose(Strict):
+  """A pose by what is meant. facing is the way of the action, a side of the picture or an angle from the viewer to the
+  picture's right; "forward" is that way everywhere below. hips turns the pelvis from it to his left, twist the chest from
+  the pelvis. lean is of the trunk, forward and to his left; arch throws the chest out, below 0 it curls in. look is a way or
+  a place of the body; tilt lays the head to his left. like takes everything not said here from another pose."""
+  id: Name
+  like: Name | None = None
+  about: str = ""
+  facing: Literal["left", "right", "viewer", "away"] | Finite = "viewer"
+  hips: Finite = 0
+  twist: Finite = 0
+  feet: dict[Side, Foot] = {}
+  pelvis: Pelvis = Pelvis()
+  lean: Pair = (0, 0)
+  arch: Finite = 0
+  look: str | Triple = "forward"
+  tilt: Annotated[float, Field(ge=-40, le=40)] = 0
+  hands: dict[Side, Hand] = {}
+
+  @model_validator(mode="after")
+  def staysHimself(self):
+    if self.like == self.id:
+      raise ValueError("a pose is like another one")
+    return self
+
+
+class Person(Strict):
+  """A person: how he is built, and the poses he is known in. What is left out is that of a man of seven and a half heads."""
+  about: str = ""
+  headLength: Size = 100
+  bones: Bones = Bones()
+  limits: Limits = Limits()
+  volumes: Volumes = Volumes()
+  poses: list[BodyPose] = []
+
+
+def merged(pose, others):
+  """The pose with what it takes over from the one it is like: a hand, a foot or the pelvis changes field by field."""
+  seen, chain = {pose.id}, [pose]
+  while chain[-1].like is not None:
+    other = others.get(chain[-1].like)
+    if other is None or other.id in seen:
+      raise ValueError(f"{chain[-1].id} is like {chain[-1].like}, which {'is not there' if other is None else 'is like it in turn'}")
+    seen.add(other.id)
+    chain.append(other)
+  result = {}
+  for link in reversed(chain):
+    for name, value in link.model_dump(exclude_unset=True).items():
+      if name == "hands":
+        value = {**result.get(name, {}), **{side: placed(result.get(name, {}).get(side, {}), hand) for side, hand in value.items()}}
+      elif name == "feet":
+        value = {**result.get(name, {}), **{side: {**result.get(name, {}).get(side, {}), **foot} for side, foot in value.items()}}
+      elif name == "pelvis":
+        value = {**result.get(name, {}), **value}
+      result[name] = value
+  result.pop("like", None)
+  return BodyPose.model_validate(result)
+
+
+def placed(before, now):
+  kept = {name: value for name, value in before.items() if name not in ("at", "toward") or not {"at", "toward"} & set(now)}
+  return {**kept, **now}

@@ -14,10 +14,11 @@ from artwork.curves import DrawingError
 from artwork.evaluation import evaluated
 from artwork.raster import softened
 from landscapes.recipes import Landscape
+from people.model import Person
 
 markerFile, stylesFile = "inkwright.json", "styles.json"
 kinds = {"poses": models.Pose, "sheets": models.Sheet, "shots": models.Shot, "references": models.Reference,
-  "characters": models.Character, "landscapes": Landscape, "fires": models.Fire}
+  "characters": models.Character, "landscapes": Landscape, "fires": models.Fire, "people": Person}
 filePatterns = (markerFile, stylesFile, "parts/*.json", *(f"{folder}/*.json" for folder in kinds))
 projectFormat = 1
 mediaFolder = "media"
@@ -194,6 +195,9 @@ class Library:
 
   def fire(self, name):
     return self.model(f"fires/{name}.json", f"fire {name}")
+
+  def person(self, name):
+    return self.model(f"people/{name}.json", f"person {name}")
 
   def landscape(self, name):
     return self.model(f"landscapes/{name}.json", f"landscape {name}")
