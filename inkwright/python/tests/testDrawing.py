@@ -190,6 +190,19 @@ class DrawingTests(unittest.TestCase):
     self.assertEqual(again, {"layers": [layer for layer in stated["layers"] if layer["name"] != "far"], "operations": stated["operations"]})
     self.assertEqual(sorted(os.listdir(folder)), sorted(["layers.json", *(layer["file"] for layer in again["layers"])]))
 
+  def testAFloorIsCutWhereItPassesTheCamera(self):
+    self.edit({"do": "put", "at": "landscapes.room", "value": {"frame": [0, 0, 100, 100], "paper": 0, "eye": {"at": [50, 40], "height": 60},
+      "palette": {"red": "#c00000"}, "parts": [{"id": "floor", "depth": 10, "marks": [{"kind": "built", "id": "floor", "colour": "red",
+        "faces": ["-900,0,1 900,0,1 900,0,60 -900,0,60"]}]}]}}, {"do": "put", "at": "shots.push", "value": {"frame": [0, 0, 100, 100],
+      "length": 1, "landscape": {"of": "room"}, "camera": {"forward": [{"frame": 0, "value": 5}]}}})
+    with self.project.library() as library:
+      shot = library.shot("push")
+      picture = pictures.framePicture(library, shot, FrameState(library, shot, 0), Window(0, 0, 100, 100, 1), None)
+    # Its far edge, 60 away, is now 55 away: 60 / 55 under the horizon at 40.
+    covered = picture[:, 50, 3]
+    self.assertAlmostEqual(float(covered[41]), 1 - 5 / 55, places=2)
+    self.assertEqual([float(covered[40]), float(covered[42:].min())], [0, 1])
+
   def testAShotRefusesAnotherVersionOfItsCast(self):
     self.edit({"do": "put", "at": "characters.smith", "value": {"versions": {"young": {"never": ["scar"]}, "old": {}}}},
       {"do": "set", "at": "square.version", "to": "smith.old"})

@@ -136,6 +136,33 @@ def seenFrom(x, y, near, eye, aside, rise, forward, lookX, lookY, zoom):
     - lookY) * zoom
 
 
+# Nothing is seen that is nearer to the camera than this share of how far it lay from it in the painting.
+nearest = 0.02
+
+
+@numba.njit(cache=True, nogil=True, fastmath=True)
+def cutBefore(points, near, most):
+  """Slides the corners of a polygon that lie nearer than most along its edges to where these pass that nearness; near is
+  that of each corner. A corner between two seen ones needs a double of itself to be cut to both. False when none is seen."""
+  count = len(points)
+  hidden = near > most
+  if hidden.all():
+    return False
+  places = points.copy()
+  for corner in range(count):
+    if not hidden[corner]:
+      continue
+    other, seen = corner, (corner - 1) % count
+    # Within a run of hidden ones it goes to where the run ends.
+    if hidden[seen]:
+      seen = (corner + 1) % count
+      while hidden[seen]:
+        other, seen = seen, (seen + 1) % count
+    share = (most - near[seen]) / (near[other] - near[seen])
+    points[corner] = places[seen] + (places[other] - places[seen]) * share
+  return True
+
+
 @numba.njit(cache=True, nogil=True, fastmath=True)
 def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, blinks, flickers, stirs, planes, colours, sheens,
     sheenShare, middle, eye, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale, offset):
@@ -144,6 +171,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
   aside, rise, forward, lookX, lookY, zoom, turn = camera
   strength, speed, gustLength = wind
   cosine, sine = math.cos(turn), math.sin(turn)
+  most = (1 - nearest) / forward if forward > 0 else 1e30
   for shape in range(first, last):
     a, b, c = planes[shape]
     begin, end = starts[shape], starts[shape + 1]
@@ -171,6 +199,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
           madeColours[shape, channel] += (sheens[shape, channel] - colours[shape, channel]) * shown
     slidX, slidY = drifts[shape, 0] * frame / rate, drifts[shape, 1] * frame / rate
     left, top, right, bottom = 1e30, 1e30, -1e30, -1e30
+    closest = -1e30
     for corner in range(begin, end):
       x, y = points[corner]
       if flutter != 0 and leafLifts[corner] != 0:
@@ -189,14 +218,26 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
         across, down = x - roots[shape, 0], y - roots[shape, 1]
         x = roots[shape, 0] + across * math.cos(angle) - down * math.sin(angle)
         y = roots[shape, 1] + across * math.sin(angle) + down * math.cos(angle)
+      made[corner, 0], made[corner, 1] = x, y
+      closest = max(closest, a + b * x + c * y)
+    # The way back is that of the plane of the middle of the shape, good to a pixel or so for a plane that leans.
+    middleX, middleY = (points[begin, 0] + points[(begin + end) // 2, 0]) / 2, (points[begin, 1] + points[(begin + end) // 2, 1]) / 2
+    if closest > most:
+      corners = made[begin:end]
+      if not cutBefore(corners, a + b * corners[:, 0] + c * corners[:, 1], most):
+        made[begin:end] = -1e6
+        boxes[shape] = -1e6
+        backs[shape] = 0
+        continue
+      middleX, middleY = corners[:, 0].mean(), corners[:, 1].mean()
+    for corner in range(begin, end):
+      x, y = made[corner]
       near = a + b * x + c * y
       x, y = seenFrom(x + slidX, y + slidY, near, eye, aside, rise, forward, lookX, lookY, zoom)
       x, y = (cosine * x - sine * y) * scale + offset[0], (sine * x + cosine * y) * scale + offset[1]
       made[corner, 0], made[corner, 1] = x, y
       left, top, right, bottom = min(left, x), min(top, y), max(right, x), max(bottom, y)
     boxes[shape, 0], boxes[shape, 1], boxes[shape, 2], boxes[shape, 3] = left, top, right, bottom
-    # The way back is that of the plane of the middle of the shape, good to a pixel or so for a plane that leans.
-    middleX, middleY = (points[begin, 0] + points[(begin + end) // 2, 0]) / 2, (points[begin, 1] + points[(begin + end) // 2, 1]) / 2
     seen = numpy.empty((3, 2))
     for place in range(3):
       x, y = middleX + (50.0 if place == 1 else 0.0), middleY + (50.0 if place == 2 else 0.0)

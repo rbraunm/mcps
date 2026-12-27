@@ -152,7 +152,8 @@ def drawBuilt(builder, mark):
       points = edged(evenly(points, stepFor(mark.edge, 4), True), mark.edge, builder.random)
     builder.areas[mark.id].append(points)
     if not mark.hidden:
-      builder.shapes.add(points[None], colour, planesOfDepth=plane, **paint)
+      # Each corner twice, so that one behind the camera can be cut to both its edges.
+      builder.shapes.add(numpy.repeat(points, 2, axis=0)[None], colour, planesOfDepth=plane, **paint)
 
 
 def stepFor(edge, plain):
