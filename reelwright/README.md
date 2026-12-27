@@ -124,7 +124,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Path | Holds |
 |---|---|
-| `reelwright.json` | The marker that makes the folder a project, with the format of all its files and the space blur, glow and resampling work in ("Colour and alpha in a composite"): `{"format": 9, "light": "linear"}` |
+| `reelwright.json` | The marker that makes the folder a project, with the format of all its files and the space blur, glow and resampling work in ("Colour and alpha in a composite"): `{"format": 10, "light": "linear"}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
 | `mattes/` | Matte clips made by `segmentSource`, each logged as a source; derived, so it keeps itself out of git |
 | `motion/<source>.json` | The motion tracks measured on one logged clip, with the content they were measured on |
@@ -135,7 +135,8 @@ project's own folder, never a pile of trimmed clips:
 | `review/` | Pictures made for review |
 | `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch; the same of each of its outputs under `outputs/<output>/` |
 | `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/`, what vidstab measured of stabilized clips in `stabilize/`, the tiles measured of every frame of a clip in `measures/` |
-| `locks/` | The lock file of each project file that has been changed, and `derived.lock`, which every maker of pictures and renders holds |
+| `history.git/` | The project's history: every edit as an entry of its own, which the owner's git never sees |
+| `locks/` | `derived.lock`, which every maker of pictures and renders holds |
 
 `review/`, `renders/`, `cache/` and `locks/` are derived, so each holds a `.gitignore` that keeps it out of git; all
 but `locks/` can be deleted at any time.
@@ -148,7 +149,7 @@ A folder is a project only once `createProject` has written its marker; every ot
 it, so a mistyped path stops the tool instead of starting an empty second project. `createProject` takes an existing
 folder, or makes the folder when the one that holds it exists.
 
-Every file is checked whole each time it is read: a field of the wrong type, an unknown field, a range outside its
+Every file is checked whole when it is read: a field of the wrong type, an unknown field, a range outside its
 clip or beats out of order stop the tool with the file and field named. A project of another format than this
 server's is refused; see "The format of a project's files".
 
@@ -159,13 +160,15 @@ would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### The format of a project's files
 
-**A project has one format number**, in its marker: `{"format": 9, "light": "linear"}`. It speaks for every file of the project. A
+**A project has one format number**, in its marker: `{"format": 10, "light": "linear"}`. It speaks for every file of the project. A
 project's files are read together (a render reads the timeline, the sources it names and the song) and by one
 version of this code, so they change shape together; one number is checked at the door of every tool, and git
 shows the marker change in the same commit as the files it speaks for. A number in each file would allow a
 project half in one format and half in another, which no tool could work on.
 
-Reading stays strict: a file must hold every field of the format, of its exact type, and nothing else. **Every
+Reading stays strict: a field has its exact type, and one the format does not know is refused. A timeline leaves out
+every field that changes nothing (an opacity of 1, a shot without masks) and has one line for every shot, so a plain shot
+is about a hundred characters and an edit changes the lines of the shots it touched. **Every
 tool refuses a project whose marker states another format than this server's**, with both numbers, and leaves it
 as it is. There is no upgrade tool and no reader of an older shape: nothing here has a consumer whose files must
 be kept readable, so when a file's shape changes the number is raised (`projectFiles.projectFormat`), the old
@@ -174,26 +177,34 @@ scripts.
 
 ### Changing a project's files
 
-Claude Code runs the tool calls of one message side by side, and two sessions may work in one project, so every
-change to a project file is one read, change and write under that file's lock. The lock is a byte of
-`locks/<the file's path>.lock` locked through Windows, which holds across server processes and ends with the process
-that holds it; inside one server a lock per file keeps its threads in line without polling. A call waits up to 60
-seconds for a lock and then fails, saying so. The roots file is changed the same way, under a lock file beside it.
+**Every change is an edit**: of one file or several, kept together as one entry of the project's history, or not at all.
+Whatever a tool or an operation changes inside one edit (`projectFiles.changeProject`) stands in memory until the edit
+ends well; then the history takes it, one record in its journal and the files moved into place. A process that dies in
+between leaves an edit that is either wholly there when the project is next opened, or was never made; the history says
+which. Git is written behind it, many edits at a time.
 
-A write is a new file of a name no other write has, moved over the old one, so a reader sees the old content or the
-new and never part of either. Windows refuses the move while another program holds the file open, and refuses to
-open a file at the moment it is replaced; both are tried again for up to 10 seconds. A write that ends, well or not,
-leaves no partial file behind; one that a stopped process left is removed by the next write of the same file, which
-holds the file's lock and so knows that nobody is writing it.
+**The work of an edit is done without holding the project.** What it read is noted with the time and size the disk gave
+each file; if another session, a script or a hand changed one of them meanwhile, the work is done once more, this time
+holding the project, so two sessions lose nothing. A change made by a hand becomes an entry of its own before the edit
+that follows it.
 
-Pictures, renders and the files of the cache are made the same way, under a name of their own that becomes the real
+**The server keeps what it read.** A file is read again only when the disk shows another time or size than before, and of a
+timeline then only the shots whose lines differ. A timeline in memory is held: nobody changes it, an edit works on a copy
+that shares every shot it does not touch, and what is checked afterwards is what it touched: the shots changed, the shots
+beside them on their track, and, where a synced take moved against the song, that take. So an edit costs about the same
+whether the cut has thirty shots or three thousand.
+
+Windows refuses to replace a file while another program holds it open, and to open one at the moment it is replaced; both
+are tried again for up to 10 seconds.
+
+Pictures, renders and the files of the cache are made under a name of their own that becomes the real
 one only when the result is proven. Every call that makes any holds `locks/derived.lock` while it does, shared with
 every other such call, in this server or another. A call that finds itself alone with that lock first removes every
 file of `review/`, `renders/` and `cache/` that still carries the name it was being made under: with nobody making
 any, each is what a stopped process left. A file another call is making at that moment is never touched.
 
-Measuring is done outside the lock: `logSource`, `analyseSource`, `setSong`, `mapSong` and `trackSongRange` measure
-first and then read, decide and write under the lock. What a measurement was made from is checked there: findings of
+`logSource`, `analyseSource`, `setSong`, `mapSong` and `trackSongRange` measure first and then make their edit. What a
+measurement was made from is checked in it: findings of
 a clip that was logged again from other content in the meantime are not written, and a stretch of beats is put into
 the song as it stands at that moment, so sections recorded while it was tracked stay.
 

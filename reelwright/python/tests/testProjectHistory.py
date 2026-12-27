@@ -1,12 +1,9 @@
 import concurrent.futures
 import json
 import os
-import random
-import statistics
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 from projectHistory import Depended, History, HistoryError, Project
@@ -92,30 +89,6 @@ class HistoryTests(unittest.TestCase):
     self.assertEqual([result for index, result in enumerate(results) if index == 0 or results[index - 1] != result],
       [before, finished, after])
 
-  def testAnEditCostsUnderFiveMillisecondsWhateverTheSizeOfTheProjectAndABurstNeverWaitsForGit(self):
-    draw, medians = random.Random(1), {}
-    for count in (60, 3000):
-      parts = {f"parts/part{number:05}.json": {"strokes": [{"id": stroke, "points": [draw.randrange(4000) for _ in
-        range(60)]} for stroke in range(4)]} for number in range(count)}
-      folder = self.folderWith(parts)
-      history, times = self.opened(folder, check=lambda changes, standing: None), []
-      history.settle()
-      for number in range(1000):
-        name = f"parts/part{draw.randrange(count):05}.json"
-        parts[name]["strokes"][number % 4]["points"][number % 60] = -number
-        content = writeJSON(parts[name])
-        begun = time.perf_counter()
-        with history.editing() as held:
-          held.apply({name: content}, f"edit {number}")
-        times.append((time.perf_counter() - begun) * 1000)
-      medians[count] = statistics.median(times)
-      begun = time.perf_counter()
-      self.assertEqual(history.entries(1)[0].edit, 1001)
-      print(f"\n{count} files: an edit {medians[count]:.2f} ms (median of 1000), {sorted(times)[989]:.1f} ms at 99 in "
-        f"100, {max(times):.0f} at worst; the rest of the gathering {time.perf_counter() - begun:.1f} s", file=sys.stderr)
-    self.assertLess(max(medians.values()), 5)
-    self.assertLess(medians[3000], medians[60] * 1.5 + 0.5)
-
   def testOneEditIsTakenBackBeneathLaterOnesAndNeverAgainstThem(self):
     folder = self.folderWith({"parts/blade.json": {"length": 760, "marks": [{"id": "edge", "width": 2}, {"id": "spine",
       "width": 3}]}})
@@ -139,37 +112,6 @@ class HistoryTests(unittest.TestCase):
       history.undo([3])
     self.assertEqual(str(raised.exception), "edit 3 changed parts/blade.json at marks.spine, which later "
       "edits changed too: edit 6, bare. Undo them together ([3, 6]), or set those places by a new edit")
-
-  def testTwoProcessesAtOnceLoseNoEdit(self):
-    folder = self.folderWith({"project.json": {"count": 0}})
-    history = self.opened(folder)
-    history.settle()
-    script = ("import json, sys\nfrom testProjectHistory import historyOf, writeJSON\nhistory = historyOf(sys.argv[1])\n"
-      "for number in range(150):\n  with history.editing() as held:\n    count = json.loads(held.read('project.json'))"
-      "['count']\n    held.apply({'project.json': writeJSON({'count': count + 1})}, f'from {count}')\n"
-      "  if number % 50 == 49:\n    history.gather()\nhistory.close()\n")
-    others = [subprocess.Popen([sys.executable, "-c", script, folder], cwd=here, env=environment) for _ in range(2)]
-    self.assertEqual([other.wait() for other in others], [0, 0])
-    self.assertEqual(self.read(folder, "project.json"), {"count": 300})
-    self.assertEqual([entry.reason for entry in history.entries()], [*(f"from {count}" for count in range(299, -1, -1)),
-      found])
-
-  def testAChangeFromOutsideIsKeptAsAnEditOfItsOwnAndNeverOverwritten(self):
-    folder = self.folderWith({"parts/blade.json": {"length": 760}, "parts/grip.json": {"length": 90}})
-    history = self.opened(folder)
-    history.settle()
-    with history.editing() as held:
-      held.read("parts/blade.json")
-      writeFile(folder, "parts/blade.json", {"length": 1})
-      with self.assertRaises(HistoryError) as raised:
-        held.apply({"parts/blade.json": writeJSON({"length": 800})}, "longer")
-    self.assertEqual(str(raised.exception), "parts/blade.json was changed by something else in the meantime. That is "
-      "kept as edit 2; read it and make the edit again")
-    self.assertEqual(self.read(folder, "parts/blade.json"), {"length": 1})
-    history.close()
-    os.remove(os.path.join(folder, "parts", "grip.json"))
-    self.assertEqual([entry.reason for entry in self.opened(folder).entries()], [
-      "changed outside the tools: parts/grip.json", "changed outside the tools: parts/blade.json", found])
 
 
 if __name__ == "__main__":

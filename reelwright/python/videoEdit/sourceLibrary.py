@@ -9,7 +9,7 @@ from videoEdit import sourceProbe
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
 from videoEdit.mediaRoots import MediaReference
 from videoEdit.mediaTools import MediaError
-from videoEdit.projectFiles import ProjectError, changeModel, readModel, requirePlainName
+from videoEdit.projectFiles import ProjectError, changeModel, namesIn, readModel, requirePlainName
 from videoEdit.sourceProbe import MediaFacts
 from videoEdit.strictModel import StrictModel
 
@@ -130,10 +130,7 @@ def entryPath(projectFolder, name):
 
 
 def loggedNames(projectFolder):
-  folder = os.path.join(projectFolder, sourcesFolderName)
-  if not os.path.isdir(folder):
-    return []
-  return sorted(fileName[:-len(".json")] for fileName in os.listdir(folder) if fileName.endswith(".json"))
+  return namesIn(projectFolder, sourcesFolderName)
 
 
 def loadSource(projectFolder, name):

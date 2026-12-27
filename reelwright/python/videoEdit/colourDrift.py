@@ -40,8 +40,8 @@ from videoEdit.keyframes import Keyframe, valueAt
 from videoEdit.layerPictures import checkered, clipOf, taken
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
 from videoEdit.sourceFrames import Tile, writePicture
-from videoEdit.timelineEdits import changesBetween
-from videoEdit.timelineModel import loadTimeline, neutralWheels
+
+from videoEdit.timelineModel import loadTimeline, neutralWheels, tried
 
 startFrames = 4
 knotFrames = 24
@@ -298,10 +298,8 @@ def correctDrift(context, name, shot, still, toShot, region, toRegion, method, m
     if still is not None or toShot is not None:
       after = referenceLines(context, CutRenderer(context, before), entry, entry.start, still, toShot, region, toRegion, method)
   wheels = wheelsOf(knots, movement, after)
-  if measure:
-    changed = (before, setWheels(before.model_copy(deep=True), shot, wheels))
-  else:
-    changed = context.editTimeline(name, lambda cut: setWheels(cut, shot, wheels))
+  change = lambda cut: setWheels(cut, shot, wheels)
+  changed = tried(before, change) if measure else context.editTimeline(name, change)
   # What is left once the correction is on, measured the same way: without the line that brings the start elsewhere.
   own = wheelsOf(knots, movement, [(1.0, 0.0)] * 3)
   mended = numpy.stack([corrected(tiles, own, frame) for frame, tiles in enumerate(seen)])
@@ -312,5 +310,4 @@ def correctDrift(context, name, shot, still, toShot, region, toRegion, method, m
     "after": round(amountOf(left), 2)}, "middleTile": {"atTheStart": [round(float(level), 1) for level in start],
       "atTheEnd": [round(float(level), 1) for level in end]}, "knots": [int(knot) for knot in knots],
     "framesThatShowOtherThings": [[first, last - 1] for first, last, silent in runsOf([not said for said in says], 0) if silent],
-    "picture": driftPicture(context, name, changed[0], changed[1], shot, seen, wheels, reference, tileWidth),
-    **({} if measure else changesBetween(*changed))}
+    "picture": driftPicture(context, name, changed.before, changed.after, shot, seen, wheels, reference, tileWidth)}

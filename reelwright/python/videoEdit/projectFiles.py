@@ -1,13 +1,15 @@
-"""A video project is a folder that holds a marker file; its files are JSON that git tracks, read and written whole
-and checked on every read. Every change to one is a read, a change and a write under that file's lock, which holds
-across threads and across server processes, and a write is a new file moved over the old one, so a reader sees the
-old content or the new and never part of either.
+"""A video project is a folder that holds a marker file; its files are JSON, each written as a new file moved over the old
+one, so a reader sees the old content or the new and never part of either. This process keeps what it read of them and
+reads a file again only when the disk shows it changed. Every change is an edit (changeProject): of as many files as it
+takes, kept together as one entry of the project's history or not at all.
 
 What is made from those files (pictures, renders, the render cache) is made under a name of its own that becomes
 the real one when the result is proven. A process stopped halfway leaves such a file behind; the lock every maker
 of derived files shares tells when nobody is making any, and then what is left half made is removed."""
 import contextlib
+import contextvars
 import ctypes
+import dataclasses
 import json
 import msvcrt
 import os
@@ -18,14 +20,16 @@ import time
 import uuid
 from ctypes import wintypes
 
-from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
+from pydantic import ValidationError, field_validator
 
-from videoEdit.strictModel import StrictModel
+from projectHistory import HistoryError
+from videoEdit import projectHistories
+from videoEdit.strictModel import StrictModel, hold
 
 markerFileName = "reelwright.json"
 # The shape of every file of a project. Whoever changes what a project file holds raises it: a project of any
 # other format is refused, never read in an older shape or brought up to this one.
-projectFormat = 9
+projectFormat = 10
 # The spaces what light does to a picture is worked out in: on amounts of light, or on the levels as they are shown.
 lights = ("linear", "display")
 reviewFolderName = "review"
@@ -54,17 +58,21 @@ class ProjectError(Exception):
   pass
 
 
-class FormatStated(BaseModel):
-  """The one field of a marker that every format has."""
-  model_config = ConfigDict(extra="ignore", strict=True)
-  format: int
-
-
 class ProjectMarker(StrictModel):
   """What the marker file holds: the format of the project's files, and the space blur, glow and resampling work in
   wherever no track and no shot states another."""
   format: int
   light: str
+
+  @classmethod
+  def read(cls, text, before):
+    """The marker of a text, whose format is looked at before anything else: every format has that one field."""
+    stated = json.loads(text)
+    if isinstance(stated, dict) and isinstance(stated.get("format"), int) and stated["format"] != projectFormat:
+      raise ProjectError(f"this is a reelwright project of format {stated['format']}, and this server reads and writes format "
+        f"{projectFormat} alone: no other format is read or converted; the project is left as it is, to be built again in "
+        "this format or opened by the reelwright that wrote it")
+    return cls.model_validate_json(text)
 
   @field_validator("light")
   @classmethod
@@ -150,12 +158,6 @@ def lockedFile(lockPath, what, waitSeconds=lockWaitSeconds):
     threadLock.release()
 
 
-def projectLock(projectFolder, path):
-  """The lock of one file of a project. Lock files live in a folder of their own that keeps itself out of git."""
-  relative = os.path.relpath(path, projectFolder)
-  return lockedFile(os.path.join(derivedFolder(projectFolder, locksFolderName), f"{relative}.lock"), path)
-
-
 def readText(path):
   def read():
     with open(path, encoding="utf-8") as projectFile:
@@ -185,33 +187,183 @@ def writeText(path, text):
       os.remove(partial)
 
 
-def readModel(path, model):
+@dataclasses.dataclass
+class Held:
+  """A file as this process last read or wrote it: the time and size the disk gave it then, and what it holds."""
+  seen: tuple
+  content: object
+
+
+heldFiles = {}
+heldFolders = {}
+running = contextvars.ContextVar("running", default=None)
+
+
+def look(path):
+  """The time and size of a file, or None when it is not there."""
   try:
-    return model.model_validate_json(readText(path))
+    found = os.stat(path)
+  except FileNotFoundError:
+    return None
+  return found.st_mtime_ns, found.st_size
+
+
+class ProjectEdit:
+  """What one edit of a project has changed so far and what it went by; nothing of it is on the disk before it ends.
+  deferred, for an edit of several steps: the timelines whose check as a whole waits for the last."""
+
+  def __init__(self, folder):
+    self.folder, self.staged, self.read, self.number, self.deferred = folder, {}, {}, None, None
+
+  def nameOf(self, path):
+    return os.path.relpath(path, self.folder).replace(os.sep, "/")
+
+  def isCurrent(self):
+    return all(look(path) == seen for path, seen in self.read.items())
+
+
+def stagedFor(path):
+  """(whether a running edit has changed a file, what it made of it)."""
+  edit = running.get()
+  if edit is None or (name := edit.nameOf(path)) not in edit.staged:
+    return False, None
+  return True, edit.staged[name]
+
+
+def isFile(path):
+  isStaged, content = stagedFor(path)
+  if isStaged:
+    return content is not None
+  seen, edit = look(path), running.get()
+  if edit is not None:
+    edit.read.setdefault(path, seen)
+  return seen is not None
+
+
+def namesIn(projectFolder, folderName):
+  """The names, without their ending, of the JSON files in a folder of a project, as they are spelled."""
+  folder = os.path.join(projectFolder, folderName)
+  seen = look(folder)
+  held = heldFolders.get(folder)
+  if held is None or held.seen != seen:
+    held = heldFolders[folder] = Held(seen, frozenset() if seen is None else frozenset(fileName[:-len(".json")]
+      for fileName in os.listdir(folder) if fileName.endswith(".json")))
+  names, edit = held.content, running.get()
+  if edit is not None:
+    changed = {name[len(folderName) + 1:-len(".json")]: content for name, content in edit.staged.items()
+      if name.startswith(f"{folderName}/")}
+    names = (names | {name for name, content in changed.items() if content is not None}) - {
+      name for name, content in changed.items() if content is None}
+  return sorted(names)
+
+
+def parsed(model, text, before):
+  return model.read(text, before) if hasattr(model, "read") else model.model_validate_json(text)
+
+
+def readModel(path, model):
+  """What a project's file holds, as a running edit has it or as the disk does: read again only when the file is
+  another than this process last saw."""
+  isStaged, content = stagedFor(path)
+  if isStaged:
+    if content is None:
+      raise ProjectError(f"{path} does not exist")
+    return content
+  seen, held, edit = look(path), heldFiles.get(path), running.get()
+  if edit is not None:
+    edit.read.setdefault(path, seen)
+  if held is not None and held.seen == seen and isinstance(held.content, model):
+    return held.content
+  try:
+    content = parsed(model, readText(path), held.content if held is not None and isinstance(held.content, model) else None)
   except FileNotFoundError as error:
     raise ProjectError(f"{path} does not exist") from error
   except UnicodeDecodeError as error:
     raise ProjectError(f"{path} is not valid: it is not text in UTF-8 ({error})") from error
   except ValidationError as error:
     raise ProjectError(f"{path} is not valid: {problemsOf(error)}") from error
+  except json.JSONDecodeError as error:
+    raise ProjectError(f"{path} is not valid: it is not JSON ({error})") from error
+  heldFiles[path] = Held(seen, hold(content))
+  return content
 
 
-def writeModel(path, content):
-  writeText(path, json.dumps(content.model_dump(mode="json"), indent=2, ensure_ascii=False) + "\n")
+def textOf(content):
+  return content.written() if hasattr(content, "written") else json.dumps(content.model_dump(mode="json"), indent=2,
+    ensure_ascii=False) + "\n"
 
 
-def changeModel(projectFolder, path, model, change, accept=None):
-  """One read-change-write of a project file under its lock. change is given the file's content (None when there is
-  no file) and returns the new content, which is checked whole and written whole; accept(before, after), where
-  given, sees the checked content before it is written and raises to refuse it. Returns (before, after); a change
-  that raises leaves the file as it was."""
-  with projectLock(projectFolder, path):
-    before = readModel(path, model) if os.path.exists(path) else None
-    after = model.model_validate(change(None if before is None else before.model_copy(deep=True)).model_dump(mode="json"))
-    if accept is not None:
-      accept(before, after)
-    writeModel(path, after)
-  return before, after
+def changeModel(projectFolder, path, model, change):
+  """Changes one file of a project within the running edit, or as an edit of its own. change is given the file's content
+  (None when there is no file) and returns the new content, a new one and never the given one changed, or None to remove
+  the file. Returns (before, after); a change that raises leaves everything as it was."""
+  def changed(edit):
+    before = readModel(path, model) if isFile(path) else None
+    after = change(before)
+    if after is before or after == before:
+      return before, before
+    if after is not None and not getattr(after, "held", False):
+      after = hold(after if hasattr(after, "written") else model.model_validate_json(textOf(after)))
+    edit.staged[edit.nameOf(path)] = after
+    return before, after
+  return changeProject(projectFolder, changed)[0]
+
+
+def changeProject(projectFolder, work, reason=None, expected=None, isKept=lambda edit: True):
+  """Runs work(edit), which changes files of a project by changeModel, as one edit: all of it is kept, as one entry of
+  the project's history, or nothing. The work is done without holding the project; if another session changed what it
+  went by meanwhile it is done once more, this time holding it. expected: the edit the project must still be at. Within
+  a running edit the work is a part of that one. Returns (what the work returned, the edit)."""
+  outer = running.get()
+  if outer is not None:
+    return work(outer), outer
+
+  def attempt():
+    edit = ProjectEdit(projectFolder)
+    token = running.set(edit)
+    try:
+      return work(edit), edit
+    finally:
+      running.reset(token)
+
+  def keep(standing, edit):
+    changes = {name: None if content is None else textOf(content).encode("utf-8") for name, content in edit.staged.items()}
+    changes = {name: content for name, content in changes.items() if content != standing.read(name)} if len(changes) > 1 else changes
+    if changes:
+      with projectHistories.proven():
+        edit.number = standing.apply(changes, reason or because.get() or f"changed {', '.join(sorted(edit.staged))}")
+      for name in changes:
+        path = os.path.normpath(os.path.join(projectFolder, name))
+        if edit.staged[name] is None:
+          heldFiles.pop(path, None)
+        else:
+          heldFiles[path] = Held(look(path), edit.staged[name])
+  result, edit = attempt()
+  if not edit.staged or not isKept(edit):
+    return result, edit
+  try:
+    with projectHistories.historyOf(projectFolder).editing(expected) as standing:
+      # Asking for a file's version makes what a hand did to it an entry of its own, so that no edit is laid over it.
+      for name in edit.staged:
+        standing.version(name)
+      if expected not in (None, standing.edit):
+        raise ProjectError(f"the project was at edit {expected} and is at {standing.edit}: {'; '.join(notesOf(projectFolder))}")
+      if not edit.isCurrent():
+        result, edit = attempt()
+        if not isKept(edit):
+          return result, edit
+      keep(standing, edit)
+  except HistoryError as error:
+    raise ProjectError(str(error)) from error
+  return result, edit
+
+
+def notesOf(projectFolder):
+  """What the project's history found and settled since this was last asked, a line for each thing."""
+  return projectHistories.historyOf(projectFolder).takeNotes()
+
+
+because = contextvars.ContextVar("because", default=None)
 
 
 def createProject(folder):
@@ -224,11 +376,10 @@ def createProject(folder):
   if not os.path.isdir(folder):
     os.mkdir(folder)
 
-  def marked(before):
-    if before is not None:
-      raise ProjectError(f"{folder} is already a reelwright project")
-    return ProjectMarker(format=projectFormat, light="linear")
-  changeModel(folder, os.path.join(folder, markerFileName), ProjectMarker, marked)
+  if os.path.exists(os.path.join(folder, markerFileName)):
+    raise ProjectError(f"{folder} is already a reelwright project")
+  changeModel(folder, os.path.join(folder, markerFileName), ProjectMarker,
+    lambda before: ProjectMarker(format=projectFormat, light="linear"))
   return folder
 
 
@@ -240,11 +391,6 @@ def checkedProjectFolder(folder):
   if not os.path.isfile(markerPath):
     raise ProjectError(f"{folder} is not a reelwright project: it holds no {markerFileName}; createProject makes a "
       "folder a project")
-  marker = readModel(markerPath, FormatStated)
-  if marker.format != projectFormat:
-    raise ProjectError(f"{folder} is a reelwright project of format {marker.format}, and this server reads and writes "
-      f"format {projectFormat} alone: no other format is read or converted; the project is left as it is, to be built "
-      "again in this format or opened by the reelwright that wrote it")
   readModel(markerPath, ProjectMarker)
   return folder
 
@@ -256,7 +402,7 @@ def projectLight(folder):
 def setProjectLight(folder, light):
   """Sets the space blur, glow and resampling work in throughout a project; returns (before, after)."""
   before, after = changeModel(folder, os.path.join(folder, markerFileName), ProjectMarker,
-    lambda marker: marker.model_copy(update={"light": light}))
+    lambda marker: ProjectMarker(format=marker.format, light=light))
   return before.light, after.light
 
 

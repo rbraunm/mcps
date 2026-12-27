@@ -49,7 +49,7 @@ from pydantic import model_validator
 from videoEdit import keyframes
 from videoEdit.exactTime import ExactRatio, formatTime
 from videoEdit.keyframes import Keyframe
-from videoEdit.projectFiles import (ProjectError, changeModel, isPlainName, makingDerived, readModel, requirePlainName,
+from videoEdit.projectFiles import (ProjectError, changeModel, isFile, isPlainName, makingDerived, readModel, requirePlainName,
   reviewFolder, unfinished)
 from videoEdit.sourceFrames import clipOf, displaySize, provenPixels
 from videoEdit.sourceProbe import Identity
@@ -151,7 +151,7 @@ def tracksOf(context, source):
   """{name: track} of a source's motion tracks; those measured on other content than the source now names are
   refused."""
   path = motionPath(context.folder, source)
-  if not os.path.exists(path):
+  if not isFile(path):
     return {}
   held = readModel(path, SourceMotion)
   if held.measuredFrom != context.source(source).measured.identity:
@@ -388,7 +388,6 @@ def trackMotion(context, source, name, kind, frame, point, corners, size, agains
   def changed(held):
     tracks = {} if held is None or held.measuredFrom != identity else dict(held.tracks)
     return SourceMotion(measuredFrom=identity, tracks={**tracks, name: track})
-  os.makedirs(os.path.join(context.folder, motionFolderName), exist_ok=True)
   changeModel(context.folder, motionPath(context.folder, source), SourceMotion, changed)
   return track
 

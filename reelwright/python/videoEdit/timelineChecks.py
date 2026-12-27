@@ -436,7 +436,7 @@ def nestedOf(context, layers, timeline, entry, take):
   differences = [f"its {what} is {own} and this timeline's {outer}" for what, own, outer in (
     ("rate", formatTime(inner.frameRate), formatTime(timeline.frameRate)),
     ("frame", f"{inner.width}x{inner.height}", f"{timeline.width}x{timeline.height}")) if own != outer]
-  broken = context.brokenTakes(inner, [shown.shot for shown in inner.entries])
+  broken = context.brokenTakes(inner, inner.entries)
   return {"shot": entry.shot, "timeline": take.timeline, "frames": [min(frames), max(frames)],
     "timelineFrames": inner.length, "differences": differences,
     "problems": [{"shot": shot, "take": name, "problem": problem} for (shot, name), problem in broken.items()]}

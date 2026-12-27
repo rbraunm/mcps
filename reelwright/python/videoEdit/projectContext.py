@@ -1,14 +1,13 @@
 """One tool call's view of a project: its folder, the machine's tools and roots, and the library entries, verified
 clips and song it has read so far."""
-import os
 
 from videoEdit import colourGrades, cutSound, keyframes, shotStabilizing, shotTime, shotTitles, songMap, sourceLibrary, textStyles
 from videoEdit.cutLayers import fittedBox, largestPictureSide, rounded
 from videoEdit.exactTime import formatTime
-from videoEdit.projectFiles import ProjectError, projectLight
+from videoEdit.projectFiles import ProjectError, isFile, projectLight
 from videoEdit.timelineEdits import touchedShots
 from videoEdit.sourceFrames import displaySize
-from videoEdit.timelineModel import Timeline, changeTimeline, loadTimeline
+from videoEdit.timelineModel import Timeline, changeTimeline, entriesOf, loadTimeline
 
 
 # The pixel formats ffmpeg's minterpolate takes as they are; any other it would first convert, by assumptions of
@@ -115,7 +114,7 @@ class ProjectContext:
   def song(self):
     """The project's song, or None for a project without one."""
     if not self.songRead:
-      hasSong = os.path.exists(songMap.songPath(self.folder))
+      hasSong = isFile(songMap.songPath(self.folder))
       self.songFile = songMap.loadSong(self.folder) if hasSong else None
       self.songRead = True
     return self.songFile
@@ -140,7 +139,7 @@ class ProjectContext:
     of the take's source to show. A still has one frame, which is on screen at every time from 0 on: it fills a
     shot of any length, and its shot plays at speed 1, a still being no other picture faster or slower. A take that
     shows a timeline needs that timeline's frames as a clip's are needed: it runs from 0 to its length."""
-    if entry.shot in timeline.soundShots:
+    if timeline.isOnSound(entry):
       return self.requireSoundFits(timeline, entry, take)
     if entry.transition is not None and entry.transition.pattern is not None:
       if self.source(entry.transition.pattern).kind != "still":
@@ -243,12 +242,12 @@ class ProjectContext:
       raise ProjectError(f"take {take.name} of shot {entry.shot} uses {take.source}, whose pixels are stored as "
         f"{source.measured.video.pixelFormat}; pictures between frames are generated for {list(generatedFormats)}")
 
-  def brokenTakes(self, timeline, shots):
+  def brokenTakes(self, timeline, entries):
     """{(shot, take name): why the take cannot fill its shot's frames} for the takes of the given shots, active or
     not, that cannot."""
     broken = {}
-    for shot in shots:
-      _, entry = timeline.located(shot)
+    for entry in entries:
+      shot = entry.shot
       for take in entry.takes:
         try:
           self.requireFits(timeline, entry, take)
@@ -257,27 +256,34 @@ class ProjectContext:
     return broken
 
   def editTimeline(self, name, operation):
-    """Applies an editing operation (timeline -> timeline) to a timeline file under its lock and returns the
-    timeline (before, after). An edit may not leave a take unable to fill its shot's frames that could fill them
-    before, and may not make such a take the active one; it is then refused with the reason, and the file stays as
-    it was. A take that already could not (its clip was logged again from a shorter file, or is logged no more)
-    stands in no edit's way, so the shot can be repaired: by another active take, by removing or slipping the
+    """Applies an editing operation (opened timeline -> timeline) to a timeline and returns the Change."""
+    return changeTimeline(self.folder, name, operation, lambda change: self.accept(name, change))
+
+  def accept(self, name, change):
+    """Stops an edit that leaves a take unable to fill its shot's frames that could fill them before, or makes such a
+    take the active one. A take that already could not (its clip was logged again from a shorter file, or is logged no
+    more) stands in no edit's way, so the shot can be repaired: by another active take, by removing or slipping the
     take, by trimming the shot."""
-    def accept(before, after):
-      touched = touchedShots(before, after)
-      for shot in touched:
-        for take in after.located(shot)[1].takes:
-          if take.timeline is not None and name in {take.timeline} | self.shownWithin(take.timeline):
-            raise ProjectError(f"take {take.name} of shot {shot} shows the timeline {take.timeline}, which shows "
-              f"{name} itself; a timeline is not shown inside itself")
-      activeBefore = {entry.shot: entry.active for entry in before.allEntries}
-      brokenBefore = self.brokenTakes(before, [shot for shot in touched if shot in activeBefore])
-      for (shot, takeName), problem in self.brokenTakes(after, touched).items():
-        if (shot, takeName) not in brokenBefore:
-          raise ProjectError(problem)
-        if after.located(shot)[1].active == takeName != activeBefore[shot]:
-          raise ProjectError(f"{problem}; a take that cannot fill its shot is not made the active one")
-    return changeTimeline(self.folder, name, operation, accept)
+    before, after = change.before, change.after
+    self.timelines[name] = after
+    touched = touchedShots(change)
+    for take in [take for entry in touched for take in entry.takes if take.timeline is not None]:
+      if name in {take.timeline} | self.shownWithin(take.timeline):
+        raise ProjectError(f"take {take.name} shows the timeline {take.timeline}, which shows {name} itself; a timeline is "
+          "not shown inside itself")
+    broken = self.brokenTakes(after, touched)
+    if not broken:
+      return
+    self.timelines[name] = before
+    earlier = entriesOf(before, {shot for shot, _ in broken})
+    activeBefore = {entry.shot: entry.active for entry in earlier}
+    brokenBefore = self.brokenTakes(before, earlier)
+    self.timelines[name] = after
+    for (shot, takeName), problem in broken.items():
+      if (shot, takeName) not in brokenBefore:
+        raise ProjectError(problem)
+      if after.located(shot)[1].active == takeName != activeBefore[shot]:
+        raise ProjectError(f"{problem}; a take that cannot fill its shot is not made the active one")
 
   def frameOf(self, take, time):
     """The frame of what a take shows that is on screen at a time of it: of its source's video, or of the

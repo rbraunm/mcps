@@ -1,5 +1,6 @@
-"""The editing operations. Each takes a timeline and returns it changed; none touches a file. Frames count timeline
-frames; a positive count moves later. Where an entry's first frame moves while its picture stays put (a trim or roll
+"""The editing operations. Each takes an opened timeline and returns it changed; none touches a file. A shot is changed
+only once located() or mine() gave it out, and one that only moves along is replaced by itself elsewhere (movedTo). Frames
+count timeline frames; a positive count moves later. Where an entry's first frame moves while its picture stays put (a trim or roll
 of its head, the later half of a split), every unsynced take's sourceIn moves with it, by the source time the entry's
 speed covers over those frames, and the entry's keyframes, which count from its first frame, move the other way, so
 each alternate keeps showing the same picture, at the same speed, placed and blended the same, on the same timeline
@@ -9,6 +10,7 @@ A transition belongs to the cut between its two shots and goes where that cut go
 ripple carries it, and a split of the outgoing shot hands it to the later half. Removing either of its shots takes
 it off. An edit that would part its two shots, put another shot between them or leave it without room in them is
 refused by the timeline's own check."""
+import bisect
 import hashlib
 import math
 from fractions import Fraction
@@ -20,7 +22,7 @@ from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
 from videoEdit.textStyles import styleFields
 from videoEdit.timelineModel import (Change, Channels, Clean, ColourRange, Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Reframe, Sound,
-  Take, Title, TitleFont, TitleLayout, Track, Transition, Vignette, changeRanges, cleanRanges, colourRanges, colourValues, curveNames, framingValues, identityTransform,
+  Take, Title, TitleFont, TitleLayout, Track, Transition, Vignette, changeRanges, cleanRanges, colourRanges, colourValues, curveNames, entriesOf, framingValues,
   largestOffset, lookParts, maskShapes,
   neutralColour, neutralLook, neutralWheels, plainSound, shotValues, trackKinds, straightCurve, titleColours, titleValues,
   transitionReach, wheelChannels, wheelRanges, wipeKinds)
@@ -63,8 +65,8 @@ def newShot(timeline):
   return timeline.nextShot - 1
 
 
-def sortTrack(track):
-  track.entries.sort(key=lambda entry: entry.start)
+def putOn(track, entry):
+  bisect.insort(track.entries, entry, key=lambda other: other.start)
 
 
 def rippled(timeline, track, scope):
@@ -73,9 +75,21 @@ def rippled(timeline, track, scope):
 
 def shiftFrom(tracks, frame, frames):
   for track in tracks:
-    for entry in track.entries:
+    for place, entry in enumerate(track.entries):
       if entry.start >= frame:
-        entry.start += frames
+        if getattr(entry, "held", False):
+          track.entries[place] = entry.movedTo(entry.start + frames)
+        else:
+          entry.start += frames
+
+
+def followedBy(track, shot):
+  """The shot that comes in by a transition from a shot, or None."""
+  return next((entry for entry in track.entries if entry.transition is not None and entry.transition.fromShot == shot), None)
+
+
+def takeOff(track, entry):
+  track.entries = [other for other in track.entries if other is not entry]
 
 
 def splitEntry(timeline, track, entry, frame):
@@ -83,6 +97,7 @@ def splitEntry(timeline, track, entry, frame):
   if not entry.start < frame < entry.end:
     raise ProjectError(f"shot {entry.shot} runs from frame {entry.start} to {entry.end - 1}; it can be split at a "
       f"frame after its first, got {frame}")
+  entry = timeline.mine(track, entry)
   later = entry.model_copy(deep=True)
   later.shot, later.transition = newShot(timeline), None
   moveHead(timeline, later, frame - entry.start)
@@ -94,11 +109,10 @@ def splitEntry(timeline, track, entry, frame):
         "could hold whole: split outside the fades, or set them again first (setSound)")
     # The sound goes on across the cut: it fades in at the earlier half's start and out at the later half's end.
     entry.sound.fadeOut, later.sound.fadeIn = 0, 0
-  for following in track.entries:
-    if following.transition is not None and following.transition.fromShot == entry.shot:
-      following.transition.fromShot = later.shot
-  track.entries.append(later)
-  sortTrack(track)
+  following = followedBy(track, entry.shot)
+  if following is not None:
+    timeline.mine(track, following).transition.fromShot = later.shot
+  putOn(track, later)
   return later
 
 
@@ -112,16 +126,15 @@ def clearRange(timeline, track, first, end):
     if entry.end <= first or entry.start >= end:
       continue
     if entry.start < first:
-      moveTail(entry, first - entry.end)
+      moveTail(timeline.mine(track, entry), first - entry.end)
     elif entry.end <= end:
-      track.entries.remove(entry)
+      takeOff(track, entry)
     else:
-      moveHead(timeline, entry, end - entry.start)
+      moveHead(timeline, timeline.mine(track, entry), end - entry.start)
 
 
 def newTrack(name):
-  return Track(name=name, opacity=Fraction(1), blend=normal, light=None, colour=neutralColour(), look=neutralLook(), gain=Fraction(0),
-    entries=[])
+  return Track(name=name)
 
 
 def addTrack(timeline, name, kind="picture"):
@@ -173,11 +186,8 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
     makeRoom(timeline, track, start, length, ripple)
   elif mode != "place":
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
-  track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, inBetweens="none", takes=[take],
-    active=take.name, opacity=Fraction(1), blend=None, light=None, transform=identityTransform(), transition=None,
-    masks=[], colour=neutralColour(), look=neutralLook(), sound=plainSound() if timeline.isSoundTrack(track) else None,
-    reframes=[], stabilize=None))
-  sortTrack(track)
+  putOn(track, Entry(shot=shot, start=start, length=length, speed=speed, takes=[take], active=take.name,
+    sound=plainSound() if timeline.isSoundTrack(track) else None))
   return timeline
 
 
@@ -217,28 +227,27 @@ def freezeFrame(timeline, shot, frame, frames, ripple):
     held.setValue(name, keyframes.valueAt(entry.value(name), place))
   held.speed, held.start, held.length = Fraction(0), frame, frames
   makeRoom(timeline, track, frame, frames, ripple)
-  track.entries.append(held)
-  sortTrack(track)
+  putOn(track, held)
   return timeline
 
 
 def removeShot(timeline, shot, closeGap, ripple):
   requireScope(ripple, closeGap)
   track, entry = timeline.located(shot)
-  track.entries.remove(entry)
-  for following in track.entries:
-    if following.transition is not None and following.transition.fromShot == shot:
-      following.transition = None
+  takeOff(track, entry)
+  following = followedBy(track, shot)
+  if following is not None:
+    timeline.mine(track, following).transition = None
   if closeGap:
     shiftFrom(rippled(timeline, track, ripple), entry.end, -entry.length)
   return timeline
 
 
-def neighbour(track, entry, side):
-  """The entry that touches an entry's start (side -1) or end (side 1), or None."""
+def neighbour(timeline, track, entry, side):
+  """The entry that touches an entry's start (side -1) or end (side 1), the caller's to change, or None."""
   for other in track.entries:
     if (side == -1 and other.end == entry.start) or (side == 1 and other.start == entry.end):
-      return other
+      return timeline.mine(track, other)
   return None
 
 
@@ -250,7 +259,7 @@ def trimShot(timeline, shot, edge, frames, mode, ripple):
   if edge not in ("start", "end") or mode not in ("trim", "ripple", "roll"):
     raise ProjectError(f"edge is 'start' or 'end' and mode is 'trim', 'ripple' or 'roll', got {edge!r} and {mode!r}")
   if mode == "roll":
-    other = neighbour(track, entry, -1 if edge == "start" else 1)
+    other = neighbour(timeline, track, entry, -1 if edge == "start" else 1)
     if other is None:
       raise ProjectError(f"shot {shot} has no shot touching its {edge} to roll against")
     if edge == "start":
@@ -286,7 +295,7 @@ def slideShot(timeline, shot, frames):
   """Moves a shot between its neighbours without changing what it shows: a neighbour that touches it gives or takes
   the frames, and where there is a gap instead the gap does."""
   track, entry = timeline.located(shot)
-  before, after = neighbour(track, entry, -1), neighbour(track, entry, 1)
+  before, after = neighbour(timeline, track, entry, -1), neighbour(timeline, track, entry, 1)
   if before is not None:
     moveTail(before, frames)
   if after is not None:
@@ -298,10 +307,9 @@ def slideShot(timeline, shot, frames):
 def moveShot(timeline, shot, start, trackName):
   track, entry = timeline.located(shot)
   target = track if trackName is None else timeline.track(trackName)
-  track.entries.remove(entry)
+  takeOff(track, entry)
   entry.start = start
-  target.entries.append(entry)
-  sortTrack(target)
+  putOn(target, entry)
   return timeline
 
 
@@ -372,7 +380,7 @@ def setTransition(timeline, shot, kind, frames, place, easing, softness, pattern
   it had. A handle left out is the source going on, where the transition shows that shot beyond its own frames,
   and a wipe's softness left out is 0."""
   track, entry = timeline.located(shot)
-  before = neighbour(track, entry, -1)
+  before = neighbour(timeline, track, entry, -1)
   if before is None:
     raise ProjectError(f"no shot of track {track.name} ends where shot {shot} starts, at frame {entry.start}; a "
       "transition lies between two shots that touch")
@@ -574,7 +582,7 @@ def matteFromSource(timeline, shot, number, source, channel, inverted, combine):
   matte.takes = [take.model_copy(update={"source": source})]
   matte.opacity, matte.blend, matte.transition, matte.sound, matte.masks = Fraction(0), None, None, None, []
   matte.colour, matte.look, matte.reframes = neutralColour(), neutralLook(), []
-  trackAbove(timeline, track, entry.start, entry.end - 1, None).entries.append(matte)
+  putOn(trackAbove(timeline, track, entry.start, entry.end - 1, None), matte)
   return setMask(timeline, shot, number, newMask("matte", combine, inverted, None, None, None, None, None, None, None,
     matte.shot, channel))
 
@@ -673,8 +681,7 @@ def patchShot(timeline, shot, mask, takenFrom, heldFrame, trackName, firstFrame=
         patch.masks[0].setValue(name, [Keyframe(frame=frame, value=value, interpolation="linear", bezier=None)
           for frame, value in ((0, mask.value(name)), (patch.length - 1, end))])
     below = trackAbove(timeline, below, first, last, trackName if side == 1 else None)
-    below.entries.append(patch)
-    sortTrack(below)
+    putOn(below, patch)
   return timeline
 
 
@@ -915,7 +922,11 @@ def setOutput(timeline, name, shape, size, width, height, given, loudness, trueP
 def removeOutput(timeline, name):
   """Takes an output off a timeline, and with it every shot's reframe and every title's layout for it."""
   timeline.outputs.remove(timeline.output(name))
-  for entry in timeline.allEntries:
+  for track, entry in [(track, entry) for track in timeline.allTracks for entry in track.entries]:
+    if not any(reframe.output == name for reframe in entry.reframes) and not any(layout.output == name for take in entry.takes
+        if take.title is not None for layout in take.title.layouts):
+      continue
+    entry = timeline.mine(track, entry)
     entry.reframes = [reframe for reframe in entry.reframes if reframe.output != name]
     for take in entry.takes:
       if take.title is not None:
@@ -1043,8 +1054,7 @@ def setTitleLayout(timeline, shot, output, given):
 
 def placeTitle(timeline, trackName, start, length, title, fadeIn, fadeOut):
   """Puts a new shot that shows a title on free frames of a track; it comes in and goes out by its opacity."""
-  placeShot(timeline, trackName, start, length, Take(name="a", source=None, timeline=None, title=title, fill=None, synced=False,
-    sourceIn=Fraction(0), rejected=False, note=""), Fraction(1), "place", "track")
+  placeShot(timeline, trackName, start, length, Take(name="a", title=title, sourceIn=Fraction(0)), Fraction(1), "place", "track")
   timeline.located(timeline.nextShot - 1)[1].opacity = fadeKeyframes(length, fadeIn, fadeOut)
   return timeline
 
@@ -1076,9 +1086,9 @@ def placeLyrics(timeline, trackName, lines, titled, lead, hold, fadeIn, fadeOut,
     raise ProjectError(f"track {trackName} holds no titles that placeLyrics placed for lyric lines, so there are none "
       "to take away")
   track.entries = [entry for entry in track.entries if entry.shot not in earlier]
-  for entry in track.entries:
+  for entry in list(track.entries):
     if entry.transition is not None and entry.transition.fromShot in earlier:
-      entry.transition = None
+      timeline.mine(track, entry).transition = None
   spans = [(number, max(0, first - lead), end + hold, text) for number, first, end, text in lines]
   for place, (number, first, end, text) in enumerate(spans):
     end = min(end, spans[place + 1][1]) if place + 1 < len(spans) else end
@@ -1249,48 +1259,55 @@ def describedMask(mask):
     **{name: keyframes.described(mask.value(name)) for name in mask.valueNames}}
 
 
-def touchedShots(before, after, difference=None):
-  """The shots of after whose pictures an edit may have changed: those it added or changed (difference, where the
-  caller already has what changesBetween found), and when the song moved against the timeline, every shot with a
-  synced take."""
-  difference = changesBetween(before, after) if difference is None else difference
-  touched = {found["shot"] for found in difference["added"] + difference["changed"]}
-  # A transition shows frames of the shot it comes from beyond that shot's own, so the shot is touched with it.
-  touched |= {entry.transition.fromShot for entry in after.allEntries if entry.shot in touched and entry.transition is not None}
-  if before.songStart != after.songStart:
-    touched |= {entry.shot for entry in after.allEntries if any(take.synced for take in entry.takes)}
-  return sorted(touched)
+def touchedShots(change):
+  """The shots, as they are after an edit, whose pictures or sound it may have changed: those it added or changed, those a
+  transition shows beside them, and, where a synced take moved against the song, every shot with one."""
+  touched = {shot: change.latter[shot][1] for shot in (*change.added, *change.changed)}
+  beside = {entry.transition.fromShot for entry in touched.values() if entry.transition is not None} - touched.keys()
+  touched.update({entry.shot: entry for entry in entriesOf(change.after, beside)})
+  isSynced = lambda entry: any([take.synced for take in entry.takes])
+  if change.before.songStart != change.after.songStart:
+    touched.update({entry.shot: entry for entry in change.after.allEntries if isSynced(entry)})
+  else:
+    touched.update({shot: change.latter[shot][1] for shot in change.moved if isSynced(change.latter[shot][1])})
+  return list(touched.values())
 
 
-def changesBetween(before, after):
-  """What an edit did, by shot number: shots added, removed, and changed with only the fields that differ; and the
-  tracks and the song's start when the edit changed them."""
-  held = {entry.shot: (track, entry) for track in before.allTracks for entry in track.entries}
-  holds = {entry.shot: (track, entry) for track in after.allTracks for entry in track.entries}
-  # A shot that is the same on the same track is described the same: only the others are described, which is what
-  # keeps an edit of a timeline of hundreds of shots from costing by its length here.
-  same = {shot for shot in set(held) & set(holds) if held[shot][0].name == holds[shot][0].name
-    and held[shot][1] == holds[shot][1]}
-  earlier = {shot: described(*found) for shot, found in held.items() if shot not in same}
-  later = {shot: described(*found) for shot, found in holds.items() if shot not in same}
-  changed = []
-  for shot in sorted(set(earlier) & set(later)):
-    fields = {field: {"before": earlier[shot].get(field), "after": later[shot].get(field)}
-      for field in dict.fromkeys([*earlier[shot], *later[shot]]) if earlier[shot].get(field) != later[shot].get(field)}
-    if fields:
-      changed.append({"shot": shot, **fields})
-  settings = {name: {"before": was, "after": now} for name, was, now in (
+def settingsBetween(before, after):
+  """What differs between two states of a timeline beside its shots, {name: {before, after}}."""
+  return {name: {"before": was, "after": now} for name, was, now in (
     ("tracks", [describedTrack(track) for track in before.tracks], [describedTrack(track) for track in after.tracks]),
     ("soundTracks", [describedTrack(track) for track in before.soundTracks],
       [describedTrack(track) for track in after.soundTracks]),
     ("songStart", before.songStart, after.songStart), ("mix", describedMix(before), describedMix(after)),
     ("outputs", [cutOutputs.described(output) for output in before.outputs],
       [cutOutputs.described(output) for output in after.outputs])) if was != now}
-  return {"added": [{"shot": shot, **later[shot]} for shot in sorted(set(later) - set(earlier))],
-    "removed": [{"shot": shot, **earlier[shot]} for shot in sorted(set(earlier) - set(later))], "changed": changed,
-    **settings}
+
+
+def changesOf(change):
+  """What an edit did, by shot number: shots added, removed, moved along, and changed with only the fields that differ; and
+  the tracks, the mix, the outputs and the song's start when the edit changed them."""
+  earlier = {shot: described(*change.former[shot]) for shot in (*change.changed, *change.removed)}
+  later = {shot: described(*change.latter[shot]) for shot in (*change.changed, *change.added)}
+  changed = []
+  for shot in change.changed:
+    was, now = earlier[shot], later[shot]
+    changed.append({"shot": shot, **{field: {"before": was.get(field), "after": now.get(field)}
+      for field in dict.fromkeys([*was, *now]) if was.get(field) != now.get(field)}})
+  return {"added": [{"shot": shot, **later[shot]} for shot in change.added],
+    "removed": [{"shot": shot, **earlier[shot]} for shot in change.removed], "changed": changed, "moved": movedOf(change),
+    **settingsBetween(change.before, change.after)}
+
+
+def movedOf(change):
+  """The shots an edit only moved along: by how many frames, and which, in runs of the timeline's order."""
+  found = {}
+  for shot in change.moved:
+    track, entry = change.latter[shot]
+    found.setdefault((track.name, entry.start - change.former[shot][1].start), []).append(shot)
+  return [{"track": track, "by": by, "count": len(shots), "firstShot": shots[0], "lastShot": shots[-1]}
+    for (track, by), shots in found.items()]
 
 
 def newTake(name, source, sourceIn, synced, timeline=None, fill=None):
-  return Take(name=name, source=source, timeline=timeline, title=None, fill=fill, synced=synced, sourceIn=sourceIn,
-    rejected=False, note="")
+  return Take(name=name, source=source, timeline=timeline, fill=fill, synced=synced, sourceIn=sourceIn)

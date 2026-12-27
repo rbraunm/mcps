@@ -601,9 +601,9 @@ def buildServer(environment):
     gives what else the result states."""
     def inFolder(folder):
       project = context(folder)
-      before, after = project.editTimeline(timeline, operation)
-      difference = timelineEdits.changesBetween(before, after)
-      broken = project.brokenTakes(after, timelineEdits.touchedShots(before, after, difference))
+      change = project.editTimeline(timeline, operation)
+      before, after, difference = change.before, change.after, timelineEdits.changesOf(change)
+      broken = project.brokenTakes(after, timelineEdits.touchedShots(change))
       return {"timeline": timeline, "frames": after.length, **({} if named is None else named(before)),
         **difference, "brokenTakes": [{"shot": shot, "take": take,
           "isActive": after.located(shot)[1].active == take, "problem": problem}
@@ -985,13 +985,15 @@ def buildServer(environment):
     share of the mean: near 0 the picture comes to a stand at the join, near 1 the motion runs on."""
     def mended(folder):
       project, before = context(folder), timelineModel.loadTimeline(folder, timeline)
-      operation = lambda cut: cutJoins.joined(project, cut, shot, drop, length, ease, inBetweens)[0]
-      count = cutJoins.joined(project, before.model_copy(deep=True), shot, drop, length, ease, inBetweens)
-      after, difference = count[0], {}
-      if not measure:
-        _, after = project.editTimeline(timeline, operation)
-        difference = timelineEdits.changesBetween(before, after)
-      return shortened({"timeline": timeline, "written": not measure, "droppedFrames": count[1], "frames": after.length,
+      counts = []
+
+      def operation(cut):
+        mended, count = cutJoins.joined(project, cut, shot, drop, length, ease, inBetweens)
+        counts[:] = [count]
+        return mended
+      change = timelineModel.tried(before, operation) if measure else project.editTimeline(timeline, operation)
+      after, difference = change.after, {} if measure else timelineEdits.changesOf(change)
+      return shortened({"timeline": timeline, "written": not measure, "droppedFrames": counts[0], "frames": after.length,
         **difference, "picture": cutJoins.joinPicture(project, timeline, before, after, shot, tileWidth)})
     return inProject("mendJoin", projectFolder, mended)
 
@@ -1032,7 +1034,7 @@ def buildServer(environment):
 
     def measured(folder):
       stabilizeReview.requirePicture(tiles, tileWidth)
-      cut = steadied(timelineModel.loadTimeline(folder, timeline))
+      cut = steadied(timelineModel.loadTimeline(folder, timeline).opened())
       return {"timeline": timeline, "written": False, "stabilize": None if cut.located(shot)[1].stabilize is None
         else cut.located(shot)[1].stabilize.model_dump(mode="json"),
         **stabilizeReview.stabilizePicture(context(folder), cut, timeline, shot, tiles, tileWidth)}
@@ -1642,9 +1644,9 @@ def buildServer(environment):
           found.append({"shot": other, **({"before": report["before"]["distance"], "after": report["after"]["distance"]}
             if method != "measure" else {"asItRenders": report["asItRenders"]["distance"]}), "measured": report["measured"]})
         return {"timeline": timeline, "toShot": toShot, "method": method, "matched": found}
-      (before, after), report = colourReview.matchColour(project, timeline, shot, toShot, method, frames, frame, toFrame,
+      change, report = colourReview.matchColour(project, timeline, shot, toShot, method, frames, frame, toFrame,
         numbers(region), numbers(toRegion))
-      return {"timeline": timeline, **report, **timelineEdits.changesBetween(before, after)}
+      return {"timeline": timeline, **report, **({} if change is None else timelineEdits.changesOf(change))}
     return inProject("matchColour", projectFolder, matched)
 
   @server.tool()
@@ -1671,8 +1673,8 @@ def buildServer(environment):
       if off:
         if still is not None or toShot is not None or region is not None or toRegion is not None or measure:
           raise ProjectError("off takes the correction off and goes with the shot alone")
-        before, after = context(folder).editTimeline(timeline, lambda cut: colourDrift.setWheels(cut, shot, None))
-        return {"timeline": timeline, **timelineEdits.changesBetween(before, after)}
+        return {"timeline": timeline, **timelineEdits.changesOf(context(folder).editTimeline(timeline,
+          lambda cut: colourDrift.setWheels(cut, shot, None)))}
       return shortened(colourDrift.correctDrift(context(folder), timeline, shot, still, toShot, numbers(region),
         numbers(toRegion), method, measure, tileWidth))
     return inProject("correctDrift", projectFolder, corrected)

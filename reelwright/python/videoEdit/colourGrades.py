@@ -8,7 +8,7 @@ from typing import Self
 from pydantic import model_validator
 
 from videoEdit.keyframes import isKeyed
-from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plainNameRule, readModel, requirePlainName
+from videoEdit.projectFiles import ProjectError, changeModel, isFile, isPlainName, plainNameRule, readModel, requirePlainName
 from videoEdit.strictModel import StrictModel
 from videoEdit.timelineModel import Colour, loadTimeline, neutralColour, timelineNames
 
@@ -39,7 +39,7 @@ def gradesPath(projectFolder):
 
 def loadGrades(projectFolder):
   """{name: colour settings} of a project's grades."""
-  return readModel(gradesPath(projectFolder), Grades).grades if os.path.exists(gradesPath(projectFolder)) else {}
+  return readModel(gradesPath(projectFolder), Grades).grades if isFile(gradesPath(projectFolder)) else {}
 
 
 def gradeNamed(projectFolder, name):

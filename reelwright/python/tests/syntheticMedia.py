@@ -14,7 +14,7 @@ import tempfile
 import wave
 import zlib
 
-from videoEdit import projectFiles, sourceLibrary
+from videoEdit import projectFiles, projectHistories, sourceLibrary
 from videoEdit.mediaCache import MediaCache
 from videoEdit.mediaRoots import MediaRoots
 from videoEdit.projectContext import ProjectContext
@@ -190,9 +190,17 @@ def damage(source, target):
     damaged.write(content)
 
 
+class ProjectFolder(tempfile.TemporaryDirectory):
+  """A temporary folder that is a project: its history is let go of before the folder goes."""
+
+  def cleanup(self):
+    projectHistories.close(self.name)
+    super().cleanup()
+
+
 def projectWith(*fileNames):
   """A new project folder holding copies of the named standard sources in its media folder."""
-  project = tempfile.TemporaryDirectory()
+  project = ProjectFolder()
   projectFiles.createProject(project.name)
   os.makedirs(os.path.join(project.name, "media"))
   for fileName in fileNames:
@@ -377,8 +385,9 @@ def loggedProject(roots, **sources):
     atexit.register(template.cleanup)
     for name, fileName in sources.items():
       sourceLibrary.logSource(tools, roots, template.name, os.path.join(template.name, "media", fileName), name, False)
+    projectHistories.close(template.name)
     loggedTemplates[wanted] = template
-  holder = tempfile.TemporaryDirectory()
+  holder = ProjectFolder()
   shutil.copytree(loggedTemplates[wanted].name, holder.name, dirs_exist_ok=True)
   return holder, ProjectContext(tools, roots, holder.name)
 
@@ -455,7 +464,7 @@ def layerProject(roots, **sources):
   """loggedProject for sources of layerSources(), standardSources() and sourceKinds() alike."""
   wanted = ("layers", *sorted(sources.items()))
   if wanted not in loggedTemplates:
-    template = tempfile.TemporaryDirectory()
+    template = ProjectFolder()
     atexit.register(template.cleanup)
     projectFiles.createProject(template.name)
     os.makedirs(os.path.join(template.name, "media"))
@@ -464,8 +473,9 @@ def layerProject(roots, **sources):
         if os.path.exists(os.path.join(folder, fileName))]
       path = shutil.copyfile(os.path.join(found[0], fileName), os.path.join(template.name, "media", fileName))
       sourceLibrary.logSource(tools, roots, template.name, path, name, False)
+    projectHistories.close(template.name)
     loggedTemplates[wanted] = template
-  holder = tempfile.TemporaryDirectory()
+  holder = ProjectFolder()
   shutil.copytree(loggedTemplates[wanted].name, holder.name, dirs_exist_ok=True)
   return holder, ProjectContext(tools, roots, holder.name)
 

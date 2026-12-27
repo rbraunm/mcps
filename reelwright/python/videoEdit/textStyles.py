@@ -19,7 +19,7 @@ from pydantic import model_validator
 
 from videoEdit import keyframes
 from videoEdit.exactTime import ExactRatio, formatTime
-from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plainNameRule, readModel
+from videoEdit.projectFiles import ProjectError, changeModel, isFile, isPlainName, plainNameRule, readModel
 from videoEdit.strictModel import StrictModel
 from videoEdit.timelineModel import TitleFont, colourText, loadTimeline, timelineNames, titleColours
 
@@ -84,7 +84,7 @@ def stylesPath(projectFolder):
 
 def loadStyles(projectFolder):
   """{name: style} of a project's text styles, the style named project among them."""
-  held = readModel(stylesPath(projectFolder), TextStyles).styles if os.path.exists(stylesPath(projectFolder)) else {}
+  held = readModel(stylesPath(projectFolder), TextStyles).styles if isFile(stylesPath(projectFolder)) else {}
   return {projectStyle: usual(), **held}
 
 

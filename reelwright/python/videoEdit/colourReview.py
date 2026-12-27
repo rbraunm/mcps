@@ -279,13 +279,13 @@ def matchColour(context, name, shot, toShot, method, frameCount, frame, toFrame,
     picture = measuredPicture(context, renderer, name, [("as measured", target, frames[0], region, asItRenders),
       ("as measured", reference, toFrames[0], toRegion, True)])
   if asItRenders:
-    return (timeline, timeline), {"shot": shot, "toShot": toShot, "method": method, "frames": frames,
+    return None, {"shot": shot, "toShot": toShot, "method": method, "frames": frames,
       "toFrames": toFrames, "measured": picture, "reference": described(wanted),
       "asItRenders": {**described(before), **apart(before, wanted)}}
   curves = dict(zip(shotColour.channels, shotColour.matchingCurves(before, wanted, method)))
   changed = context.editTimeline(name, lambda cut: timelineEdits.setColour(cut, shot, None, {}, curves, None, True))
   with makingDerived(context.folder):
-    after = measured(context, CutRenderer(context, changed[1]), changed[1].located(shot)[1], frames, region, True)
+    after = measured(context, CutRenderer(context, changed.after), changed.after.located(shot)[1], frames, region, True)
   return changed, {"shot": shot, "toShot": toShot, "method": method, "frames": frames, "toFrames": toFrames,
     "measured": picture,
     "reference": described(wanted), "before": {**described(before), **apart(before, wanted)},

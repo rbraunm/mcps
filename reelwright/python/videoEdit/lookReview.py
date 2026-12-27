@@ -102,7 +102,7 @@ def lookPicture(context, name, shot, time, frame, tileWidth, region=None):
   found = (entry.start + entry.end - 1) // 2 if time is None and frame is None else cutFrame(timeline, time, frame)
   if not entry.start <= found < entry.end:
     raise ProjectError(f"frame {found} is not one of shot {shot}'s, which are {entry.start} to {entry.end - 1}")
-  bare = timeline.model_copy(deep=True)
+  bare = timeline.opened()
   bareTrack, bareEntry = bare.located(shot)
   bareTrack.look, bareEntry.look = neutralLook(), neutralLook()
   size = renderSize(timeline, Profile(tileWidth, False, "draft", False))

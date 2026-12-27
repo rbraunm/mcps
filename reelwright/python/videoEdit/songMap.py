@@ -13,7 +13,7 @@ from pydantic import model_validator
 from videoEdit import beatAnalysis, sourceProbe
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
 from videoEdit.mediaRoots import MediaReference
-from videoEdit.projectFiles import ProjectError, changeModel, readModel
+from videoEdit.projectFiles import ProjectError, changeModel, isFile, readModel
 from videoEdit.sourceLibrary import requireAsLogged
 from videoEdit.sourceProbe import MediaFacts
 from videoEdit.strictModel import StrictModel
@@ -145,7 +145,7 @@ def songPath(projectFolder):
 
 
 def loadSong(projectFolder):
-  if not os.path.exists(songPath(projectFolder)):
+  if not isFile(songPath(projectFolder)):
     raise ProjectError(noSong)
   return readModel(songPath(projectFolder), SongMap)
 
@@ -220,7 +220,7 @@ def mapSong(tools, roots, projectFolder, beatsPerBar, tempo, note, confirmed):
   beats = analysis["beats"]
 
   def mapped(song):
-    song = unchanged(song, measuredSong, "its beats were being tracked")
+    song = unchanged(song, measuredSong, "its beats were being tracked").model_copy()
     song.beatMap = BeatMap(tempos=[TempoStretch(start=Fraction(0), beatsPerMinute=analysis["tempo"])], beats=beats,
       bars=[BarStretch(start=beats[accents.index(max(accents))], beatsPerBar=beatsPerBar)], note=note,
       confirmed=confirmed)
@@ -258,7 +258,7 @@ def trackSongRange(tools, roots, projectFolder, start, end, beatsPerBar, tempo, 
   def retracked(song):
     """The song as it is when the tracking is done, with the stretch's beats, tempo and bars replaced: what another
     call wrote in the meantime outside the stretch stays."""
-    song = unchanged(song, measuredSong, "this stretch was being tracked")
+    song = unchanged(song, measuredSong, "this stretch was being tracked").model_copy()
     beatMap = requireBeatMap(song)
     beats = [beat for beat in beatMap.beats if beat < start] + tracked + [
       beat for beat in beatMap.beats if beat >= stretchEnd]
