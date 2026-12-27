@@ -1,4 +1,5 @@
 """A shot as a movie to play and as a chart and a sheet of its drawings to read."""
+import itertools
 import os
 import subprocess
 import time
@@ -6,32 +7,30 @@ import time
 import cv2
 import numpy
 
+from artwork.crew import Job, crew
 from artwork.curves import DrawingError
 from artwork.exposure import FrameState
-from artwork.painting import Window, asBytes
-from artwork.pictures import framePicture, labelInk, labelRows, onPaper, reviewFolder, writePNG
+from artwork.painting import Window
+from artwork.pictures import labelInk, labelRows, reviewFolder, writePNG
 
 mostOnSheet = 40
 
 
-def framesOf(library, shot):
-  """Every frame's state; frames that look alike share one."""
+def framesOf(library, shot, step=1):
+  """Every frame's state, or that of every step-th held until the next; frames that look alike share one."""
   known, states = {}, []
   for frame in range(shot.length):
-    state = FrameState(library, shot, frame)
+    state = FrameState(library, shot, frame // step * step)
     states.append(known.setdefault(state.key, state))
   return states
 
 
-def paintedFrames(library, shot, states, width, clear):
+def paintedFrames(library, name, states, width, clear):
   """Each different frame once, by its state, in eight bits a channel: with its alpha if clear, else on paper."""
-  left, top, across, down = shot.frame
+  left, top, across, down = library.shot(name).frame
   window = Window(left, top, across, down, width / across)
-  pictures = {}
-  for state in {id(state): state for state in states}.values():
-    picture = framePicture(library, shot, state, window, None if clear else shot.ground)
-    pictures[id(state)] = asBytes(picture) if clear else (onPaper(picture) * 255 + 0.5).clip(0, 255).astype(numpy.uint8)
-  return pictures
+  different = {id(state): state for state in states}
+  return dict(zip(different, crew.painted(library, [Job(name, state.number, window, clear) for state in different.values()])))
 
 
 def writeMovie(folder, name, ffmpeg, shot, states, pictures, clear):
@@ -43,7 +42,9 @@ def writeMovie(folder, name, ffmpeg, shot, states, pictures, clear):
 
 def encoded(path, ffmpeg, rate, frames, clear):
   """Writes pictures as a film, with their alpha if clear."""
-  height, width = frames[0].shape[:2]
+  frames = iter(frames)
+  first = next(frames)
+  height, width = first.shape[:2]
   if width % 2 or height % 2:
     raise DrawingError(f"a movie has an even width and height, and this one would be {width} by {height}")
   coding = ["-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le"] if clear else ["-c:v", "libx264", "-crf",
@@ -53,7 +54,7 @@ def encoded(path, ffmpeg, rate, frames, clear):
     "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", path]
   process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
   try:
-    for frame in frames:
+    for frame in itertools.chain([first], frames):
       process.stdin.write(frame.tobytes())
   except OSError:
     pass

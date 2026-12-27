@@ -176,8 +176,9 @@ def layColour(canvas, firstColumn, mask, colour, alpha, mottle, strength):
 
 
 @numba.njit(cache=True, nogil=True)
-def layPicture(canvas, firstColumn, firstPixelRow, mask, picture, inverse, opacity):
-  """Lays a picture, its colours multiplied by its alpha, over the samples the mask holds."""
+def layPicture(canvas, canvasColumn, firstColumn, firstPixelRow, mask, picture, inverse, opacity):
+  """Lays a picture, its colours multiplied by its alpha, over the samples the mask holds, on a canvas that
+  begins at a column of its own."""
   rows, columns = mask.shape
   height, width = picture.shape[:2]
   for row in range(rows):
@@ -190,7 +191,7 @@ def layPicture(canvas, firstColumn, firstPixelRow, mask, picture, inverse, opaci
         down = inverse[1, 0] * x + inverse[1, 1] * y + inverse[1, 2] - 0.5
         left, top = int(math.floor(across)), int(math.floor(down))
         partAcross, partDown = across - left, down - top
-        place = canvas[row, firstColumn + column]
+        place = canvas[row, firstColumn + column - canvasColumn]
         total = numpy.zeros(4)
         for stepDown in range(2):
           for stepAcross in range(2):

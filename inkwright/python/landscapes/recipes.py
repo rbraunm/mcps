@@ -6,9 +6,9 @@ from pydantic import AfterValidator, Field, model_validator
 
 from artwork.curves import DrawingError
 from artwork.models import Colour, Finite, Name, NotNegative, Share, Size, Source, Strict, checked
-from landscapes.outlines import parsedOutline
+from landscapes.outlines import checkOutline
 
-Outline = Annotated[str, checked(parsedOutline)]
+Outline = Annotated[str, checked(checkOutline)]
 Whole = Annotated[int, Field(ge=0)]
 Place = tuple[Finite, Finite]
 
@@ -445,11 +445,12 @@ class Landscape(Strict):
     if len({part.id for part in self.parts}) != len(self.parts):
       raise ValueError("two parts have one id")
     for part in self.parts:
-      known = set()
+      known, before = set(), set()
       for mark in part.marks:
         where = f"{part.id}.{mark.id}"
-        if mark.id in {before.id for before in part.marks[:part.marks.index(mark)]}:
+        if mark.id in before:
           raise ValueError(f"{part.id} has two marks {mark.id}")
+        before.add(mark.id)
         named = {layer.colour for layer in getattr(mark, "layers", [])} | {halo.colour for halo in [getattr(mark, "halo", None)] if halo} | {getattr(mark, field, None) for field in ("colour", "under", "sheen", "lit", "dark", "shade", "crack", "petal",
           "heart", "bark", "fleck", "tip", "leaf", "stone", "edge") if isinstance(getattr(mark, field, None), str)} | set(getattr(mark, "colours", ()))
         if named - {None} - set(self.palette):

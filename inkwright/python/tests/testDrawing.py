@@ -153,7 +153,7 @@ class DrawingTests(unittest.TestCase):
     with self.project.library() as library:
       shot = library.shot("push")
       states = movies.framesOf(library, shot)
-      layers = handingOver.handOver(library, shot, states, folder, 320, ffmpeg)
+      layers = handingOver.handOver(library, "push", folder, 320, ffmpeg)
       whole = [pictures.framePicture(library, shot, state, Window(0, 0, 160, 90, 2), None) for state in states]
     self.assertEqual([(layer["name"], layer.get("isLight", False)) for layer in layers], [("placeBehind", False), ("haze", False), ("fire", True), ("placeBehind2", False),
       ("far", False), ("he", False), ("lamp", True), ("placeBefore", False)])
@@ -183,8 +183,7 @@ class DrawingTests(unittest.TestCase):
       json.dump(stated, held)
     self.edit({"do": "remove", "at": "shots.push.columns.far"})
     with self.project.library() as library:
-      shot = library.shot("push")
-      handingOver.handOver(library, shot, movies.framesOf(library, shot), folder, 320, ffmpeg)
+      handingOver.handOver(library, "push", folder, 320, ffmpeg)
     with open(listing, encoding="utf-8") as held:
       again = json.load(held)
     self.assertEqual(again, {"layers": [layer for layer in stated["layers"] if layer["name"] != "far"], "operations": stated["operations"]})

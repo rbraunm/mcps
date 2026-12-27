@@ -12,7 +12,7 @@ named parts, and Claude works by reading pictures and writing lines.
 
 | Package | Role |
 |---|---|
-| `python/artwork` | Curves and constructions, the model of a project's files (`models.py`), evaluation, the painter, edits, fitting to pictures, exposure sheets, movies |
+| `python/artwork` | Curves and constructions, the model of a project's files (`models.py`), evaluation, the painter, edits, fitting to pictures, exposure sheets, movies; `crew.py` paints the frames of a shot in up to 12 processes that wait 5 minutes for the next one |
 | `python/landscapes` | Painted places: recipes, the rules of what is far and repeated, depth, wind, the painter |
 | `python/people` | A person as a body in space: bones, limits, volumes; poses solved, seen from any side, measured |
 | `python/inkwrightMcp` | The `inkwright` MCP server: its tools |
@@ -29,7 +29,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
 | `tryPoses` | Many poses of a person in one picture, black and small, as bodies, half way between, from several sides, with facts of each |
 | `closeUp` | A drawing beside the picture it was drawn from, 3 to 4 times enlarged, region by region, with hints where to look; `play` and `export` tell what never was |
-| `play` | A shot as a movie (with an alpha channel if `clear`), a sheet of its different drawings, and its exposure sheet in text; with `into`, the shot handed to an editor in its layers |
+| `play` | A shot as a movie, a sheet of its different drawings, and its exposure sheet in text: first a quick look, small and on twos at most, whole with `quick` false; with an alpha channel if `clear`; with `into`, handed to an editor in its layers |
 | `export` | One thing as a PNG, clear where nothing is drawn |
 | `history` | The edits, what differs between two states, edits taken back, points named |
 

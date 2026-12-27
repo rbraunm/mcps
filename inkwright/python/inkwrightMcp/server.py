@@ -12,6 +12,7 @@ from pydantic import Field
 
 from artwork import closeUp as closeUps
 from artwork import handingOver, movies, pictures, reading, studio
+from artwork.crew import crew
 from artwork.curves import DrawingError
 from artwork.edits import Change
 from artwork.exposure import unseenOf
@@ -22,6 +23,7 @@ from people.model import BodyPose
 
 serverName = "inkwright"
 ffmpegVariable = "ffmpegFolder"
+quickWidth, quickStep, fullWidth = 480, 2, 960
 log = logging.getLogger("inkwrightMcp")
 instructions = (
   "Drawing for Claude. A project is a folder of small JSON files; every tool takes it as projectFolder. A part is a "
@@ -168,27 +170,30 @@ def buildServer(environment):
       return [Image(path=path), noted(opened, {"picture": path, "regions": regions, **({"notShown": rest} if rest else {})})]
 
   @server.tool(structured_output=False)
-  def play(projectFolder: str, shot: str, width: int = 960, sheetWidth: int = 300, columns: int = 6, movie: bool = True,
-      clear: bool = False, into: str | None = None) -> list:
+  def play(projectFolder: str, shot: str, quick: bool = True, width: int | None = None, sheetWidth: int = 300, columns: int = 6,
+      movie: bool = True, clear: bool = False, into: str | None = None) -> list:
     """Works a shot out: a movie of it, a sheet of every different picture with its frame and how long it stays, and
-    its exposure sheet as text. clear makes the movie a .mov with an alpha channel, to lay over something else. into, a
+    its exposure sheet as text. quick shows it small, 480 pixels wide, and a new picture on every second frame at most, to judge
+    the movement by; without it every frame is painted, 960 wide unless width says otherwise. clear makes the movie a .mov with an alpha channel, to lay over something else. into, a
     folder, hands the shot over in place of the movie: every column, and the landscape behind and before them, as a film of
     its own at that width with an alpha channel, and layers.json, which an editor lays them by. What gives light (a
     column with isLight or a fire, a part with a halo) is named there and comes without its halo; the camera is in every film."""
     with told():
+      crew.gather()
       opened = studio.openProject(projectFolder)
       with opened.library() as library:
         unseen = unseenOf(library, shot)
         library.sealed([f"shots.{shot}"], [])
       stated = library.shot(shot)
-      states = movies.framesOf(library, stated)
-      painted = movies.paintedFrames(library, stated, states, width if movie and into is None else sheetWidth, clear)
+      isQuick = quick or into is not None
+      states = movies.framesOf(library, stated, quickStep if isQuick else 1)
+      painted = movies.paintedFrames(library, shot, states, (width or (quickWidth if quick else fullWidth)) if movie and into is None else sheetWidth, clear)
       path, count = movies.drawingSheet(opened.folder, shot, states, painted, columns, sheetWidth)
       result = {"sheet": path, "pictures": count, "frames": stated.length, "exposures": movies.chart(stated),
-        **uncheckedOf(opened, library, f"shots.{shot}"), **({"slidings": found} if (found := movies.slidings(stated, states)) else {}), **({"notSeen": unseen} if unseen
+        **uncheckedOf(opened, library, f"shots.{shot}"), **({"slidings": found} if (found := movies.slidings(stated, movies.framesOf(library, stated))) else {}), **({"notSeen": unseen} if unseen
         else {})}
       if into is not None:
-        result = {"into": into, "layers": handingOver.handOver(library, stated, states, into, width, ffmpeg), **result}
+        result = {"into": into, "layers": handingOver.handOver(library, shot, into, width or fullWidth, ffmpeg), **result}
       elif movie:
         result = {"movie": movies.writeMovie(opened.folder, shot, ffmpeg, stated, states, painted, clear), **result}
       return [Image(path=path), noted(opened, result)]

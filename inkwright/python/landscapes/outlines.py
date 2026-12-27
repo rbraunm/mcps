@@ -1,10 +1,22 @@
 """Outlines written as text, and the characters an edge can have: torn as cloud, broken as rock, lobed as crowns."""
 import math
+import re
 
 import numpy
 from scipy import ndimage
 
 from artwork.curves import DrawingError, lineThrough, parseKnot
+
+
+plainPlace = r"-?[0-9]+(?:\.[0-9]+)?,-?[0-9]+(?:\.[0-9]+)?!?"
+plainKnot = re.compile(plainPlace)
+plainOutline = re.compile(rf"{plainPlace}(?: {plainPlace})+")
+
+
+def checkOutline(text):
+  """That a text is an outline. A landscape holds hundreds of thousands of places, nearly all of them plain numbers."""
+  if not plainOutline.fullmatch(text):
+    parsedOutline(text)
 
 
 def parsedOutline(text):
@@ -29,14 +41,13 @@ def curvedThrough(text, closed, smooth, step=6.0):
 
 def evenly(points, step, closed):
   """Points at steps along a line, its corners among them."""
-  following = numpy.roll(points, -1, axis=0) if closed else points[1:]
-  made = []
-  for one, two in zip(points, following):
-    count = max(1, round(numpy.hypot(*(two - one)) / step))
-    made.append(one + (two - one) * (numpy.arange(count) / count)[:, None])
-  if not closed:
-    made.append(points[-1:])
-  return numpy.concatenate(made)
+  points = numpy.asarray(points)
+  begins = points if closed else points[:-1]
+  ways = (numpy.roll(points, -1, axis=0) if closed else points[1:]) - begins
+  counts = numpy.maximum(1, numpy.round(numpy.hypot(*ways.T) / step)).astype(int)
+  within = numpy.arange(counts.sum()) - numpy.repeat(numpy.cumsum(counts) - counts, counts)
+  made = numpy.repeat(begins, counts, axis=0) + numpy.repeat(ways, counts, axis=0) * (within / numpy.repeat(counts, counts))[:, None]
+  return made if closed else numpy.concatenate([made, points[-1:]])
 
 
 def outwards(points, closed=True):

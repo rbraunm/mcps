@@ -88,25 +88,28 @@ def painted(shapes, library, window, ground=None):
   width, height = window.pixels()
   prepared = [Prepared(shape, library, window, width, height) for shape in shapes]
   prepared = [ready for ready in prepared if ready.box[0] < ready.box[1] and ready.box[2] < ready.box[3]]
-  picture = numpy.empty((height, width, 4), numpy.float32)
+  picture = numpy.zeros((height, width, 4), numpy.float32)
+  # Beside what is drawn there is only the ground.
+  near, far, above, below = (0, width, 0, height) if ground is not None else (0, 0, 0, 0) if not prepared else     tuple(least(ready.box[side] for ready in prepared) for side, least in enumerate((min, max, min, max)))
 
   def paintBand(first):
-    last = min(first + raster.bandRows, height)
-    canvas = numpy.zeros(((last - first) * raster.samples, width, 4), numpy.float32)
+    last = min(first + raster.bandRows, below)
+    canvas = numpy.zeros(((last - first) * raster.samples, far - near, 4), numpy.float32)
     if ground is not None:
       canvas[:] = [*colourOf(library.style(ground)), 1]
     for ready in prepared:
       left, right, top, bottom = ready.box
       top, bottom = max(top, first), min(bottom, last)
       if top < bottom:
-        layShape(ready, canvas[(top - first) * raster.samples:(bottom - first) * raster.samples], left, right, top, bottom)
-    picture[first:last] = raster.averaged(canvas)
+        layShape(ready, canvas[(top - first) * raster.samples:(bottom - first) * raster.samples], near, left, right, top, bottom)
+    picture[first:last, near:far] = raster.averaged(canvas)
   with concurrent.futures.ThreadPoolExecutor(raster.threads) as pool:
-    list(pool.map(paintBand, range(0, height, raster.bandRows)))
+    list(pool.map(paintBand, range(above, below, raster.bandRows)))
   return picture
 
 
-def layShape(ready, canvas, left, right, top, bottom):
+def layShape(ready, canvas, near, left, right, top, bottom):
+  """Lays a shape on a canvas whose first column is near."""
   mask = numpy.zeros(((bottom - top) * raster.samples, right - left), numpy.uint8)
   if ready.alpha is None:
     raster.fillMask(ready.edges, top, mask, left)
@@ -122,14 +125,14 @@ def layShape(ready, canvas, left, right, top, bottom):
   if not 0 <= opacity <= 1:
     raise DrawingError(f"the mark {ready.shape.mark} comes to an opacity of {opacity:g}, which is from 0 to 1")
   if ready.shape.kind == "paint":
-    raster.layPicture(canvas, left, top, mask, ready.picture, ready.inverse, opacity)
+    raster.layPicture(canvas, near, left, top, mask, ready.picture, ready.inverse, opacity)
     return
   shape = (bottom - top, right - left)
   alpha = numpy.full(shape, opacity, numpy.float32) if ready.alpha is None else ready.alpha[top:bottom, left:right] * opacity
   texture = ready.style.texture
   mottle = raster.mottleField(left, top, shape[1], shape[0], ready.inverse, texture.seed) if texture else \
     numpy.zeros(shape, numpy.float32)
-  raster.layColour(canvas, left, mask, colourOf(ready.style), alpha.astype(numpy.float32), mottle,
+  raster.layColour(canvas, left - near, mask, colourOf(ready.style), alpha.astype(numpy.float32), mottle,
     texture.strength if texture else 0.0)
 
 

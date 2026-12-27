@@ -8,7 +8,7 @@ import numpy
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from artwork.curves import DrawingError, parseKnot, parsePiece, parsePlace
-from landscapes.outlines import parsedOutline
+from landscapes.outlines import checkOutline, plainKnot
 
 nameRule = "letters and digits, starting with a letter"
 namePattern = re.compile(r"\A[A-Za-z][A-Za-z0-9]{0,63}\Z")
@@ -59,7 +59,8 @@ NotNegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 Share = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[str, AfterValidator(named)]
 Place = Annotated[str, checked(parsePlace)]
-Knot = Annotated[str, checked(parseKnot)]
+# Nearly every knot is two plain numbers, which one look tells.
+Knot = Annotated[str, checked(lambda text: plainKnot.fullmatch(text) or parseKnot(text))]
 Piece = Annotated[str, checked(parsePiece)]
 Profile = Annotated[list[tuple[Finite, Finite]], AfterValidator(rising)]
 Colour = Annotated[str, AfterValidator(coloured)]
@@ -265,7 +266,7 @@ class Fire(Strict):
   stand, as the point of a blade. tones are styles from
   the outermost to the heart. After cycle drawings, twelve to a second, it begins again."""
   about: str = ""
-  shapes: list[Annotated[str, checked(parsedOutline)]] = []
+  shapes: list[Annotated[str, checked(checkOutline)]] = []
   of: Name | None = None
   flame: Flame | None = None
   size: Size
