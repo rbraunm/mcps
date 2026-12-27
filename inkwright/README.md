@@ -122,8 +122,9 @@ any glow round it: that is made in the finish, and the light it throws is a ligh
 What burns is `shapes`, the outline of a part (`"of": "blade"`), or one narrow `flame` (`at`, `height`, `width`). `size` is how high the
 tallest tongues shoot, `broad` how broad they are of that, `density` how many, `towards` which way, `rise` how many times its size
 it climbs in a second, `sway` how far tongues bend. `tones` go from the outermost to the heart. A drawing is a twelfth of a
-second, and after `cycle` of them the fire begins again. What is slender keeps its shape, its tones laid round it: at rest a torn edge and few tongues, most of them near the
-place `most` names, and a torn sail behind it when it is swung. The column
+second, and after `cycle` of them the fire begins again. What is slender
+keeps its own shape with a thin rim and burns on one side alone, the first of its outlines, with a few unequal tongues, most of them
+near the place `most` names; swung, it draws a short torn trail. The column
 moves it as anything else; what has risen from it stays where it was then, so a swung blade drags its fire behind it. The
 move `left`, 1 to 0, puts it out.
 

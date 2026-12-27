@@ -17,11 +17,13 @@ mostPixels, enlarged = 2600, 1.5
 kinds = ((0.4, 0.85, 1.25, 0.92), (0.32, 0.5, 0.78, 1.05), (0.28, 0.2, 0.36, 1.6))
 crowd = 2.2
 # Along what is slender so many tongues stand on a length as long as the fire is high, while nothing moves it.
-calm = 3.4
+calm = 2.4
 # How many cuts there are in what trails from a slender thing, and how broad the broadest is, of its length.
-cuts, cutWide = 4, 0.12
-# At either end of a slender thing so much of its length bears no tongues.
-bare = 0.07
+cuts, cutWide = 6, 0.09
+# At the broad end of a slender thing so much of its length bears no tongues, at its point two and a half times as much.
+bare = 0.06
+# How broad all that is laid round a slender thing is, of its own thickness: its edge is drawn clean.
+rim = 0.32
 # What is less broad to each side than this share of the fire's size keeps its shape clean, its tones laid round it.
 thin = 0.1
 
@@ -81,8 +83,8 @@ class Tongue:
     kind = kinds[int(numpy.searchsorted(numpy.cumsum([kind[0] for kind in kinds]), random.random()).clip(0, len(kinds) - 1))]
     share = random.uniform(kind[1], kind[2])
     if thick < thin * fire.size:
-      # A torn fringe, a few of them longer; what a swing drags along is not much longer than that.
-      share = random.uniform(0.35, 0.9) if not stands else random.uniform(0.2, 0.46) if random.random() < 0.82 else random.uniform(0.5, 0.8)
+      # Unlike one another, most of them short, a few long; what a swing drags along is short.
+      share = random.uniform(0.1, 0.26) if not stands and random.random() < 0.55 else random.uniform(0.3, 0.6) if not stands else random.uniform(*((0.12, 0.26), (0.3, 0.6), (0.75, 1.3))[random.choice(3, p=(0.45, 0.33, 0.22))])
     self.tall, self.life = fire.size * share, 0.6 + 0.45 * share
     self.wide = min(self.tall * fire.broad * kind[3] * random.uniform(0.85, 1.2), thick * 5)
     self.lean, self.phase, self.speed = random.uniform(-0.1, 0.1), random.uniform(-0.7, 0.7), random.uniform(0.9, 1.2)
@@ -92,7 +94,12 @@ class Tongue:
       self.tall, self.wide = self.tall * 0.72, self.wide * 0.55
     self.hearts = share > 0.45 and thick > thin * fire.size
     self.neck, self.sway = random.uniform(0.46, 0.62), fire.sway * random.uniform(0.8, 1.2)
-    self.tears = share > 0.45 and random.random() < 0.45
+    isSlender = thick < thin * fire.size
+    self.tears = random.random() < (0.45 if share > 0.45 else 0) or isSlender and share > 0.2 and random.random() < 0.5
+    if isSlender:
+      self.wide *= random.uniform(0.6, 1.25)
+    # How far one lies down along a slender thing, and how much what is swung spreads it.
+    self.lies, self.spreads = (random.uniform(0.8, 2.6), 1.9) if isSlender else (0.0, 3.0)
     self.spur = random.choice((-1, 1)) * random.uniform(0.5, 0.8) if share > 0.6 and random.random() < 0.65 else 0.0
     self.forks = random.uniform(0.3, 0.45)
 
@@ -186,10 +193,25 @@ class Fire:
       clear = numpy.minimum(clear, abs(feet @ axis - (feet @ axis).min() - middle * length) - wide * length / 2)
     if not slender:
       clear[:] = numpy.inf
-    # The ends of a slender thing stay clear, or its point would not be seen.
-    ends = numpy.minimum(feet @ axis - (feet @ axis).min(), (feet @ axis).max() - feet @ axis) / length
-    likely = likely * numpy.where(ends < bare, 1 - slender, 1)
-    chances = [numpy.cumsum(share) / share.sum() for share in (likely, numpy.where(clear > 0, 1, 1 - slender) * likely)]
+    # Of slender things only the first bears tongues: not at its ends, or its point would not be seen, and not everywhere.
+    self.along = axis
+    if slender:
+      few = max(0.0, 1 - 2 * slender)
+      own = numpy.arange(len(feet)) < len(self.edgesOf(self.outlines[0])[0])
+      place = feet @ axis
+      ends = [numpy.ptp((feet @ [-axis[1], axis[0]])[own & part]) for part in (place < place[own].min() + 0.05 * length, place > place[own].max() - 0.05 * length)]
+      self.along = axis if ends[1] < ends[0] else -axis
+      share = (place - place[own].min()) / numpy.ptp(place[own])
+      share = share if ends[1] < ends[0] else 1 - share
+      likely = likely * numpy.where(own & (share > bare) & (share < 1 - 2.5 * bare), 1, few)
+      bareOnes = numpy.zeros(len(feet), bool)
+      for index in range(3):
+        bareOnes |= abs(share - (index + random.uniform(0.25, 0.75)) / 3) < random.uniform(0.04, 0.08)
+      rooted = numpy.where(bareOnes, few, 1) * likely
+      swung = numpy.where((clear > 0) & (share > 0.2), 1, few) * likely
+    else:
+      rooted = swung = likely
+    chances = [numpy.cumsum(share) / share.sum() for share in (rooted, swung)]
     # Each kind is spread over the edges and over the cycle by itself, or those that stand would come up side by side.
     for many, stands in ((standing, True), (count - standing, False)):
       for index in range(many):
@@ -199,18 +221,19 @@ class Fire:
 
   def edges(self):
     """Places at even steps along the edges of what burns, and which way each looks."""
-    feet, outward = [], []
-    for outline in self.outlines:
-      ring = numpy.concatenate([outline, outline[:1]])
-      way = ring[1:] - ring[:-1]
-      long = numpy.hypot(*way.T)
-      turn = 1 if (ring[:-1, 0] * ring[1:, 1] - ring[1:, 0] * ring[:-1, 1]).sum() > 0 else -1
-      places = numpy.arange(0, long.sum(), self.fire.size * edgeStep)
-      before = numpy.concatenate([[0], numpy.cumsum(long)])
-      piece = (numpy.searchsorted(before, places, side="right") - 1).clip(0, len(long) - 1)
-      feet.append(ring[piece] + way[piece] * ((places - before[piece]) / numpy.maximum(long[piece], 1e-9))[:, None])
-      outward.append(numpy.stack([way[piece, 1], -way[piece, 0]], axis=1) * turn / numpy.maximum(long[piece], 1e-9)[:, None])
+    feet, outward = zip(*(self.edgesOf(outline) for outline in self.outlines))
     return numpy.concatenate(feet), numpy.concatenate(outward)
+
+  def edgesOf(self, outline):
+    ring = numpy.concatenate([outline, outline[:1]])
+    way = ring[1:] - ring[:-1]
+    long = numpy.hypot(*way.T)
+    turn = 1 if (ring[:-1, 0] * ring[1:, 1] - ring[1:, 0] * ring[:-1, 1]).sum() > 0 else -1
+    places = numpy.arange(0, long.sum(), self.fire.size * edgeStep)
+    before = numpy.concatenate([[0], numpy.cumsum(long)])
+    piece = (numpy.searchsorted(before, places, side="right") - 1).clip(0, len(long) - 1)
+    return (ring[piece] + way[piece] * ((places - before[piece]) / numpy.maximum(long[piece], 1e-9))[:, None],
+      numpy.stack([way[piece, 1], -way[piece, 0]], axis=1) * turn / numpy.maximum(long[piece], 1e-9)[:, None])
 
   def thickness(self):
     """How far the innermost place lies from the edge, and half of how broad it mostly is."""
@@ -248,8 +271,7 @@ class Fire:
       # Tongues stand where the edge looks the way the fire goes, and lower ones along it.
       facing = smooth(-0.3, 0.45, float(turning @ tongue.outward @ self.up))
       if not tongue.stands:
-        facing *= smooth(0.35, 1.1, max(numpy.hypot(*(moved(where(-first), tongue.foot) - moved(where(-first - 0.1), tongue.foot))) / 0.1
-          for first in (0, 0.1, 0.2)) / (fire.rise * fire.size))
+        facing *= smooth(0.35, 1.1, self.quickness(tongue.foot, where))
       if facing < 0.1:
         continue
       for turn in range(math.ceil(tongue.life / self.cycle) + 1):
@@ -272,8 +294,12 @@ class Fire:
     for burn in burns[:under]:
       burn(masks)
     for tone in tones:
+      tongues = numpy.zeros(size[::-1], numpy.uint8)
       for shape in shapes[tone]:
-        cv2.fillPoly(masks[tone], [numpy.round((shape - low) * scale * 16).astype(numpy.int32)], 255, cv2.LINE_AA, 4)
+        cv2.fillPoly(tongues, [numpy.round((shape - low) * scale * 16).astype(numpy.int32)], 255, cv2.LINE_AA, 4)
+      if body and self.slender > 0.5:
+        tongues[self.ahead(body[0], [shape for own in shapes for shape in own], low, scale, size)] = 0
+      masks[tone] = numpy.maximum(masks[tone], tongues)
     for burn in burns[under:]:
       burn(masks)
     made = []
@@ -286,9 +312,33 @@ class Fire:
       made.append((tone, [ring / scale + low for ring in ringsOf(masks[tone], fire.size * scale)]))
     return [(tone, rings) for tone, rings in made if rings]
 
+  def quickness(self, foot, where):
+    """How fast a place of what burns has just been moved, against how fast the fire rises."""
+    return max(numpy.hypot(*(moved(where(-first), foot) - moved(where(-first - 0.1), foot))) / 0.1 for first in (0, 0.1, 0.2)) / (
+      self.fire.rise * self.fire.size)
+
+  def ahead(self, outline, tongues, low, scale, size):
+    """The places on the side of a slender thing that its tongues do not go to: the side it cuts with stays clean."""
+    axis = numpy.linalg.svd(outline - outline.mean(0), full_matrices=False)[2][0]
+    outline = self.edgesOf(outline)[0]
+    across, along = numpy.array([-axis[1], axis[0]]), outline @ axis
+    # Its middle line, a little smoothed, from what lies on both sides of it.
+    grid = numpy.linspace(along.min(), along.max(), 24)
+    middle = numpy.array([(lambda near: (near.min() + near.max()) / 2)((outline @ across)[abs(along - spot) < numpy.ptp(along) / 20]) for spot in
+      grid])
+    offsets = [(shape @ across - numpy.interp(shape @ axis, grid, middle)) for shape in tongues if len(shape)]
+    side = numpy.sign(sum(float(offset.sum()) for offset in offsets)) or 1.0
+    rows, columns = numpy.mgrid[:size[1], :size[0]]
+    x, y = columns / scale + low[0], rows / scale + low[1]
+    return (x * across[0] + y * across[1] - numpy.interp(x * axis[0] + y * axis[1], grid, middle)) * side < 0
+
   def placed(self, tongue, piece, age, where, turning):
     heights, halves, risen, besides = piece
-    fire, middles, outward = self.fire, [], turning @ tongue.outward
+    fire, middles, outward, up = self.fire, [], turning @ tongue.outward, self.up
+    if tongue.lies:
+      along = turning @ self.along
+      up = up + along * tongue.lies * (1 if along @ self.up > -0.35 else -1)
+      up = up / numpy.hypot(*up)
     beyond = 0.28 * (1 - max(0.0, float(outward @ self.up)))
     # The wave of the whole fire: a turn in about a second, whole ones to a cycle, and a little later further aside.
     turns, time = max(1, round(1.1 * self.cycle)) / self.cycle, age + tongue.birth
@@ -297,18 +347,26 @@ class Fire:
       ahead = (height + risen) * tongue.tall
       foot = moved(where(-round(ahead / (fire.rise * fire.size), 3)), tongue.foot)
       aside = tongue.aside(height + risen * 0.5, age, shared) +  beside
-      middles.append(foot + self.up * (ahead - 0.03 * fire.size) + self.side * aside * tongue.tall
+      middles.append(foot + up * (ahead - 0.03 * fire.size) + self.side * aside * tongue.tall
         + outward * beyond * tongue.tall * height * (1 - 0.4 * height))
+    if self.outlines and self.slender:
+      # What is drawn out along the way of a swing is the shorter the quicker it is.
+      kept = 1 - self.slender * (1 - 1 / (1 + 1.5 * min(1.5, self.quickness(tongue.foot, where)) * tongue.tall / fire.size))
+      middles = [moved(where(-round((height + risen) * kept * tongue.tall / (fire.rise * fire.size), 3)), tongue.foot) + (middle - moved(where(-round((
+        height + risen) * tongue.tall / (fire.rise * fire.size), 3)), tongue.foot)) * kept for middle, height in zip(middles, heights)]
     if heights[0] == 0 and self.outlines:
       # Its foot runs out within the body, as deep as the body's own tones begin.
       deep = self.up * min(self.thick * (2.8 - 2 * self.slender), fire.size * 0.42)
+      # On a slender thing it begins as a point, or it would stand out beside it.
+      grown = [1 - self.slender * (1 - smooth(0, 0.35, height / max(heights[-1], 1e-6))) for height in heights]
+      halves = [half * share for half, share in zip(halves, grown)]
       middles, halves = [middles[0] - deep, middles[0] - deep * 0.55, *middles], [0.0, halves[0] * 0.75, *halves]
     middles, halves = numpy.array(middles), numpy.array(halves)
     # What a quick move draws out is a sheet more than a thread.
     drawn = numpy.hypot(*numpy.diff(middles, axis=0).T).sum() / max((heights[-1] - heights[0]) * tongue.tall, 1e-6)
     # At its foot it is no broader, or it would stand out ahead of what it trails from.
     away = numpy.hypot(*(middles - middles[0]).T) / fire.size
-    wider = halves * (1 + (min(max(drawn, 1.0) ** 0.7, 3.0) - 1) * numpy.minimum(1, away * 2.5))
+    wider = halves * (1 + (min(max(drawn, 1.0) ** 0.7, tongue.spreads) - 1) * numpy.minimum(1, away * 2.5))
     return outlineAbout(middles, numpy.maximum(halves, numpy.minimum(wider, tongue.clear)))
 
   def flame(self, now, tone, left, where):
@@ -357,10 +415,6 @@ class Fire:
       made = (field(now) * (1 - share) + field(now - self.cycle) * share) / math.hypot(share, 1 - share)
       return cv2.resize(made.astype(numpy.float32), None, fx=coarse, fy=coarse, interpolation=cv2.INTER_LINEAR)[:size[1], :size[0]]
     field = through(boil)
-    if slender:
-      # The edge of a slender thing is torn into small points that run up it; it keeps its own shape as the heart.
-      points = numpy.maximum(-0.6, 1 - 2.4 * abs(through(lambda time: boiling(self.lattice, across / (thick * 2.2) + 5, (ahead - risen * 1.2 * time) / (thick * 4.5),
-        time * 3 + 3))))
     gone = (1 - left) * (self.deepest + thick + 2.2 * rough)
 
     def burn(index, outline, masks):
@@ -378,13 +432,11 @@ class Fire:
         full = numpy.where((at < 0) | (at > 256), 0, (profile / (0.8 * thick)).clip(0, 1)[at.clip(0, 256)] ** 0.8 * (numpy.minimum(at, 256 - at) / 28).clip(0, 1) ** 0.7)
       for tone, mask in enumerate(masks):
         way = tone / (len(fire.tones) - 1)
-        begins = slender * thick * (0.95 * way - 0.95) * full + (1 - slender) * (thick * 1.25 * way - (0.4 * rough if tone == 0 else 0)) + gone
-        edge = depth + field * rough * (0.6 + 0.3 * min(tone, 1)) * (1 - slender * way)
-        if slender:
-          edge = edge + slender * thick * full * (1 - way) * (0.9 * points - 0.25)
+        begins = slender * thick * rim * (way - 1) * full + (1 - slender) * (thick * 1.25 * way - (0.4 * rough if tone == 0 else 0)) + gone
+        edge = depth + field * rough * (0.6 + 0.3 * min(tone, 1)) * (1 - slender)
         if index and tone and slender:
           # Where one slender thing lies on another its rim is drawn, or the two would be one.
-          mask[(edge <= begins) & (edge > begins - 0.45 * thick * full)] = 0
+          mask[(edge <= begins) & (edge > begins - 0.4 * thick * full)] = 0
         mask[edge > begins] = 255
     return [functools.partial(burn, index, outline) for index, outline in enumerate(body)]
 
