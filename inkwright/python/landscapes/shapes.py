@@ -1,0 +1,174 @@
+"""The shapes a landscape comes to: polygons with their paint, what they are rooted in and how far away they lie, and
+where the wind and the camera put them."""
+import dataclasses
+import math
+
+import numba
+import numpy
+
+from landscapes.paintRaster import paperTexture
+
+# Fields that hold one value for each polygon, with what they are when a rule does not say.
+eachShape = {"colours": (4, 1.0), "sheens": (3, 0.0), "sheenShare": (0, 0.0), "washes": (0, -1), "washMix": (0, 1.0),
+  "paperTone": (0, 0.0), "brushTone": (0, 0.0), "brushTurns": (0, 0.0), "brushSizes": (0, 1.0), "clips": (0, -1),
+  "groups": (0, 0), "planesOfDepth": (3, 0.0), "roots": (2, 0.0), "swings": (0, 0.0), "lags": (0, 0.0), "leafRoots": (2, 0.0),
+  "leafSwings": (0, 0.0), "phases": (0, 0.0), "steps": (0, 1), "drifts": (2, 0.0)}
+# How far away one depth is, in the units of the nearest ground.
+groundUnits = 1900
+wholeNumbers = ("washes", "clips", "groups", "steps")
+
+
+@dataclasses.dataclass
+class Group:
+  """Consecutive shapes painted as one: spread softly as a whole, laid over what is there or added to it as light."""
+  soft: float = 0.0
+  light: bool = False
+  opacity: float = 1.0
+
+
+class ShapeList:
+  def __init__(self):
+    self.points, self.lifts, self.leafLifts, self.counts = [], [], [], []
+    self.fields = {name: [] for name in eachShape}
+    self.groups = [Group()]
+    self.standing = {}
+
+  def setting(self, **values):
+    """What the shapes added from here on have unless they say otherwise."""
+    self.standing = values
+
+  def add(self, points, colours, lifts=None, leafLifts=None, **values):
+    """Adds shapes of one number of corners: points [shape, corner, 2], colours a row for each shape or one for all."""
+    points = numpy.asarray(points, float)
+    count, corners = points.shape[:2]
+    if not count:
+      return
+    self.points.append(points.reshape(-1, 2))
+    self.counts.append(numpy.full(count, corners))
+    for held, lift in ((self.lifts, lifts), (self.leafLifts, leafLifts)):
+      held.append(numpy.zeros(count * corners) if lift is None else numpy.broadcast_to(lift, (count, corners)).reshape(-1))
+    colours = numpy.atleast_2d(numpy.asarray(colours, float))
+    if colours.shape[1] == 3:
+      colours = numpy.concatenate([colours, numpy.ones((len(colours), 1))], axis=1)
+    given = {**self.standing, **values, "colours": colours, "groups": len(self.groups) - 1}
+    if set(given) - set(eachShape):
+      raise ValueError(f"shapes have no {sorted(set(given) - set(eachShape))}")
+    for name, (width, usual) in eachShape.items():
+      value = numpy.asarray(given.get(name, usual), float)
+      self.fields[name].append(numpy.broadcast_to(value, (count, width) if width else (count,)).copy())
+
+  def finished(self):
+    return Shapes(self)
+
+
+class Shapes:
+  """All shapes at rest, each field one array."""
+
+  def __init__(self, made):
+    self.points = numpy.concatenate(made.points)
+    self.lifts, self.leafLifts = numpy.concatenate(made.lifts), numpy.concatenate(made.leafLifts)
+    self.starts = numpy.concatenate([[0], numpy.cumsum(numpy.concatenate(made.counts))]).astype(numpy.int64)
+    for name in eachShape:
+      field = numpy.concatenate(made.fields[name])
+      setattr(self, name, field.astype(numpy.int32) if name in wholeNumbers else field.astype(numpy.float64))
+    self.groupList = made.groups
+
+  def __len__(self):
+    return len(self.starts) - 1
+
+
+@dataclasses.dataclass(frozen=True)
+class Camera:
+  """Where the camera stands: moved aside, up and forward from where the painting was made, in the units of the nearest
+  ground, and how much of the frame it takes in."""
+  aside: float = 0.0
+  rise: float = 0.0
+  forward: float = 0.0
+  zoom: float = 1.0
+  turn: float = 0.0
+
+
+@numba.njit(cache=True, nogil=True, fastmath=True)
+def windAt(field, x, away, time, speed, gustLength):
+  """How hard it blows at a place of the ground, from 0 to about 1: gusts that travel, a broad and a narrow one."""
+  side = field.shape[0]
+  total = 0.0
+  for length, share, slower in ((gustLength, 0.7, 1.0), (gustLength * 0.4, 0.3, 0.8)):
+    column, row = (x - time * speed * slower) / (length * 0.35), away * groundUnits / (length * 0.7)
+    i, j = math.floor(column), math.floor(row)
+    across, down = column - i, row - j
+    across, down = across * across * (3 - 2 * across), down * down * (3 - 2 * down)
+    corner = [field[int(j + b) * 7 & (side - 1), int(i + a) * 5 & (side - 1)] for b in (0, 1) for a in (0, 1)]
+    total += share * ((corner[0] * (1 - across) + corner[1] * across) * (1 - down) + (corner[2] * (1 - across) + corner[3]
+      * across) * down)
+  return min(max(0.38 + total * 0.95, 0.0), 1.4)
+
+
+@numba.njit(cache=True, nogil=True, fastmath=True, parallel=False)
+def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, planes, colours, sheens,
+    sheenShare, middle, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale):
+  """The shapes from first to last as the wind and the camera leave them on a frame, in pixels."""
+  aside, rise, forward, zoom, turn = camera
+  strength, speed, gustLength = wind
+  cosine, sine = math.cos(turn), math.sin(turn)
+  for shape in range(first, last):
+    a, b, c = planes[shape]
+    begin, end = starts[shape], starts[shape + 1]
+    for channel in range(4):
+      madeColours[shape, channel] = colours[shape, channel]
+    sway, flutter = 0.0, 0.0
+    if strength > 0 and (swings[shape] != 0 or leafSwings[shape] != 0):
+      near = max(a + b * roots[shape, 0] + c * roots[shape, 1], 1e-4)
+      time = frame // steps[shape] * steps[shape] / rate
+      ground = (roots[shape, 0] - middle[0]) / near
+      gust = strength * windAt(field, ground, 1 / near, time - lags[shape], speed, gustLength)
+      beat = math.sin(6.2832 * (time * 1.7 + phases[shape]) - ground / gustLength * 9)
+      sway = swings[shape] * (1 - math.exp(-1.3 * gust)) + 0.09 * gust * beat * min(abs(swings[shape]) * 2, 1)
+      flutter = leafSwings[shape] * gust * (0.45 + 0.75 * math.sin(6.2832 * (time * 2.3 + phases[shape] * 7)))
+      if sheenShare[shape] > 0:
+        shown = min(max((gust - 0.55) * 2.4, 0.0), 1.0) * sheenShare[shape]
+        for channel in range(3):
+          madeColours[shape, channel] += (sheens[shape, channel] - colours[shape, channel]) * shown
+    slidX, slidY = drifts[shape, 0] * frame / rate, drifts[shape, 1] * frame / rate
+    left, top, right, bottom = 1e30, 1e30, -1e30, -1e30
+    for corner in range(begin, end):
+      x, y = points[corner]
+      if flutter != 0 and leafLifts[corner] != 0:
+        angle = flutter * leafLifts[corner]
+        across, down = x - leafRoots[shape, 0], y - leafRoots[shape, 1]
+        x = leafRoots[shape, 0] + across * math.cos(angle) - down * math.sin(angle)
+        y = leafRoots[shape, 1] + across * math.sin(angle) + down * math.cos(angle)
+      if sway != 0 and lifts[corner] != 0:
+        angle = sway * lifts[corner]
+        across, down = x - roots[shape, 0], y - roots[shape, 1]
+        x = roots[shape, 0] + across * math.cos(angle) - down * math.sin(angle)
+        y = roots[shape, 1] + across * math.sin(angle) + down * math.cos(angle)
+      near = a + b * x + c * y
+      size = zoom / (1 - forward * near)
+      x, y = (x + slidX - middle[0] - aside * near) * size, (y + slidY - middle[1] - rise * near) * size
+      x, y = (cosine * x - sine * y + middle[0]) * scale, (sine * x + cosine * y + middle[1]) * scale
+      made[corner, 0], made[corner, 1] = x, y
+      left, top, right, bottom = min(left, x), min(top, y), max(right, x), max(bottom, y)
+    boxes[shape, 0], boxes[shape, 1], boxes[shape, 2], boxes[shape, 3] = left, top, right, bottom
+    # The way back is that of the plane of the middle of the shape, good to a pixel or so for a plane that leans.
+    middleX, middleY = (points[begin, 0] + points[(begin + end) // 2, 0]) / 2, (points[begin, 1] + points[(begin + end) // 2, 1]) / 2
+    seen = numpy.empty((3, 2))
+    for place in range(3):
+      x, y = middleX + (50.0 if place == 1 else 0.0), middleY + (50.0 if place == 2 else 0.0)
+      near = a + b * x + c * y
+      size = zoom / (1 - forward * near)
+      x, y = (x + slidX - middle[0] - aside * near) * size, (y + slidY - middle[1] - rise * near) * size
+      seen[place, 0], seen[place, 1] = (cosine * x - sine * y + middle[0]) * scale, (sine * x + cosine * y + middle[1]) * scale
+    m00, m10 = (seen[1, 0] - seen[0, 0]) / 50, (seen[1, 1] - seen[0, 1]) / 50
+    m01, m11 = (seen[2, 0] - seen[0, 0]) / 50, (seen[2, 1] - seen[0, 1]) / 50
+    whole = m00 * m11 - m01 * m10
+    backs[shape, 0], backs[shape, 1] = m11 / whole, -m01 / whole
+    backs[shape, 3], backs[shape, 4] = -m10 / whole, m00 / whole
+    backs[shape, 2] = middleX - backs[shape, 0] * seen[0, 0] - backs[shape, 1] * seen[0, 1]
+    backs[shape, 5] = middleY - backs[shape, 3] * seen[0, 0] - backs[shape, 4] * seen[0, 1]
+
+
+@numba.njit(cache=True, nogil=True)
+def gathered(points, starts, order, starting, made):
+  for place, shape in enumerate(order):
+    made[starting[place]:starting[place + 1]] = points[starts[shape]:starts[shape + 1]]
