@@ -13,6 +13,8 @@ from landscapes.rules import Builder, rgbOf
 from landscapes.shapes import Camera, graded, placed
 
 washSide = 33
+# How deep the edge of a stepped light is torn at least, in units of the landscape.
+leastTear = 62
 # So many pixels lie between the places light is worked out at; less where it ends at hard edges.
 lightCell, hardLightCell = 4, 1
 
@@ -165,7 +167,8 @@ class Painter:
     away = numpy.hypot(across - x, (down - y) / light.flat) / (light.reach * grown * camera.zoom * scale)
     if light.steps:
       torn = paintRaster.tornTexture()
-      away = away + 0.11 * torn[(down / scale).astype(int) % len(torn), (across / scale).astype(int) % len(torn)]
+      # A small light is torn as deep as a large one, or it would end round.
+      away = away + max(0.11, leastTear / light.reach) * torn[(down / scale).astype(int) % len(torn), (across / scale).astype(int) % len(torn)]
     share = ((1 - away) / light.soft).clip(0, 1)
     if light.steps:
       share = numpy.ceil(share * light.steps - 1e-6) / light.steps
