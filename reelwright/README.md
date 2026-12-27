@@ -27,7 +27,7 @@ project's own folder, never a pile of trimmed clips:
 | `python/videoEdit`, seeing and hearing | What is looked at or listened to and what is kept of it (`perceivedMedia.py`), the measures of every frame step and what they come to (`eyeMeasures.py`, `eyeFindings.py`, `eyeCuts.py`, `eyeRemakes.py`, `eyeSlides.py`, `eyeThings.py`), the sound's (`earMeasures.py`, `earMusic.py`, `earParts.py`, `earWords.py`), both together (`eyeAndEar.py`), the form of findings and answers (`evidence.py`), the answers (`eyeAccount.py`, `earAccount.py`, `momentAccount.py`, `comparison.py`, `momentFinder.py`, `cutCritique.py`), their pictures (`drawing.py`, `eyePictures.py`, `earPictures.py`), the models and the process that runs them (`modelRunner.py`, `modelWorker.py`), work on sound, ElevenLabs and its ledger (`soundWork.py`, `paidWork`), the other AI (`secondOpinion.py`) |
 | `python/editSurface` | What can be asked: the registry (`registry.py`), the operations by what they are about (`timingOperations.py`, `layerOperations.py`, `colourOperations.py`, `textOperations.py`, `soundOperations.py`, `musicOperations.py`, `projectOperations.py`), what operations on sound go by (`soundMeasures.py`), an edit run whole or not at all (`editing.py`), the views (`views.py`) and their budget (`looks.py`), the readings (`readings.py`), what helps with the work itself (`editorialReadings.py`), what was worked out from what (`links.py`), what was looked at (`seen.py`), a check sorted (`findings.py`), the project as it was (`past.py`), its brief (`briefs.py`), finding things (`discovery.py`), and the lists in this file (`documentation.py`) |
 | `python/paidWork` | Paid services, for every server of this repository: ElevenLabs (`elevenLabs.py`), pictures (`pictures.py`), the ledger and its limits (`ledger.py`) |
-| `python/projectHistory` | The history of a project folder, shared with other servers of this repository |
+| [`../projectHistory`](../projectHistory/README.md) | The history of a project folder, a package of its own |
 | `python/reelwrightMcp` | The `reelwright` MCP server: its tools |
 | `engine` | The compositing engine: its host for the graphics card and the reference on the processor (`host`, C++), its kernels (`shaders`, Slang), and the script that builds them (`build.ps1`) |
 
@@ -2961,7 +2961,7 @@ folder:
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -e .
+.venv\Scripts\python.exe -m pip install -e ..\projectHistory -e .
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\reelwright" | Out-Null
 if (-not (Test-Path "$env:LOCALAPPDATA\reelwright\mediaRoots.json")) { Set-Content -Encoding ascii "$env:LOCALAPPDATA\reelwright\mediaRoots.json" '{}' }
 ```
@@ -2971,8 +2971,7 @@ if (-not (Test-Path "$env:LOCALAPPDATA\reelwright\mediaRoots.json")) { Set-Conte
 The suite holds the few tests whose failure means the editor cannot be trusted, each of them broad and on real media it
 makes itself: the right frames and the right sound in place (`testCut.py`, `testScene.py`), nothing stale after an edit,
 damaged media refused and a render that was killed picked up again (`testCut.py`), an edit whole or not at all, by hand and
-by several sessions (`testProject.py`), what is taken back and what a dead process leaves (`testProjectHistory.py`), and the
-server over the protocol (`testServer.py`). Every frame of a generated clip carries its clip number and frame number as
+by several sessions (`testProject.py`), and the server over the protocol (`testServer.py`). Every frame of a generated clip carries its clip number and frame number as
 colour bands, so a test reads back which frame a picture shows. The files run side by side, from this folder:
 
 ```powershell

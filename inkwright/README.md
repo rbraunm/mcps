@@ -16,7 +16,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `python/landscapes` | Painted places: recipes, the rules of what is far and repeated, depth, wind, the painter |
 | `python/people` | A person as a body in space: bones, limits, volumes; poses solved, seen from any side, measured |
 | `python/inkwrightMcp` | The `inkwright` MCP server: its tools |
-| [`../reelwright/python/projectHistory`](../reelwright/python/projectHistory) | The history of a project folder, shared with reelwright |
+| [`../projectHistory`](../projectHistory/README.md) | The history of a project folder, a package of its own |
 
 ## Tools
 
@@ -212,7 +212,7 @@ Python 3.14 and ffmpeg.
 
 ```powershell
 python -m venv inkwright\.venv
-inkwright\.venv\Scripts\python -m pip install -e reelwright -e inkwright
+inkwright\.venv\Scripts\python -m pip install -e projectHistory -e inkwright
 ```
 
 The server is registered for no session. It belongs to the agent `artist` ([`agents/artist.md`](agents/artist.md)): Claude Code starts

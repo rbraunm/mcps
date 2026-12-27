@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "projecthistorytools"
+version = "0.1.0"
+description = "The history of a folder of small text files: every edit an entry in a private git repository inside it."
+requires-python = ">=3.14"
+
+[tool.setuptools.packages.find]
+where = ["python"]
+include = ["projectHistory"]
