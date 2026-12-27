@@ -40,6 +40,14 @@ def brushTexture():
   return evened(ndimage.gaussian_filter(field, 0.8, mode="wrap"))
 
 
+@functools.cache
+def tornTexture():
+  """Lumps of every size, from about -1 to 1, repeating at its edges: what is cut off at a height in them has a torn edge."""
+  noise = numpy.random.default_rng(14).standard_normal((textureSide, textureSide))
+  layers = [ndimage.gaussian_filter(noise, spread, mode="wrap") for spread in (44, 17, 6, 2)]
+  return evened(sum(layer / layer.std() * share for layer, share in zip(layers, (0.5, 0.3, 0.2, 0.1))))
+
+
 def evened(field):
   return ((field - field.mean()) / (2 * field.std())).clip(-1.5, 1.5).astype(numpy.float32)
 

@@ -12,7 +12,9 @@ from landscapes.fits import fittedTo
 from landscapes.rules import Builder, rgbOf
 from landscapes.shapes import Camera, graded, placed
 
-washSide, lightCell = 33, 4
+washSide = 33
+# So many pixels lie between the places light is worked out at; less where it ends at hard edges.
+lightCell, hardLightCell = 4, 1
 
 
 @dataclasses.dataclass
@@ -144,10 +146,11 @@ class Painter:
     shapes.shown = -self.unshown
     sets = sorted(set(under))
     shapes.lit = numpy.array([sets.index(own) for own in under], numpy.int32)[self.shapes.marks]
-    across, down = numpy.meshgrid(numpy.arange(size[0] // lightCell + 2) * lightCell, numpy.arange(size[1] // lightCell + 2) * lightCell)
+    cell = hardLightCell if any(light.steps for light in lights) else lightCell
+    across, down = numpy.meshgrid(numpy.arange(size[0] // cell + 2) * cell, numpy.arange(size[1] // cell + 2) * cell)
     fields = [self.fieldOf(light, across, down, camera, scale, offset) for light in lights]
     shapes.lights = numpy.stack([sum((fields[index] for index in own), numpy.zeros((*across.shape, 3))) for own in sets]).astype(numpy.float32)
-    shapes.lightStep = float(lightCell)
+    shapes.lightStep = float(cell)
 
   def fieldOf(self, light, across, down, camera, scale, offset):
     if light.at is None:
@@ -161,8 +164,8 @@ class Painter:
       * camera.zoom * scale + offset)
     away = numpy.hypot(across - x, (down - y) / light.flat) / (light.reach * grown * camera.zoom * scale)
     if light.steps:
-      torn = paintRaster.brushTexture()
-      away = away + 0.07 * torn[(down * 1.6 / scale).astype(int) % len(torn), (across * 0.8 / scale).astype(int) % len(torn)]
+      torn = paintRaster.tornTexture()
+      away = away + 0.11 * torn[(down / scale).astype(int) % len(torn), (across / scale).astype(int) % len(torn)]
     share = ((1 - away) / light.soft).clip(0, 1)
     if light.steps:
       share = numpy.ceil(share * light.steps - 1e-6) / light.steps
