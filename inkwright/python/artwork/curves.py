@@ -102,6 +102,12 @@ def parseKnot(text):
   return Knot(match["name"] or standsOn(place), place, corner, into, out, tension)
 
 
+def withPlace(text, place):
+  """A place's or a knot's text with its place exchanged and the rest kept."""
+  name, given, rest = text.rpartition("=")
+  return name + given + place + rest[len(re.split(r"[!<>~]", rest, maxsplit=1)[0]):]
+
+
 @functools.lru_cache(maxsize=linesRemembered)
 def parsePiece(text):
   match = piecePattern.match(text)

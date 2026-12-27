@@ -1,0 +1,108 @@
+# inkwright
+
+Drawing and animation made for Claude instead of for a person. There is no canvas and no brush: a drawing is data with
+named parts, and Claude works by reading pictures and writing lines.
+
+- **Every line keeps its name.** A drawing is changed by naming what is wrong ("the upper lid", "the shadow of the
+  cheek"), and everything built on it follows. Nothing is ever painted over.
+- **A picture is evidence, never paint.** Concept pictures are laid under a drawing to read places and colours from.
+- **A project is a folder** of small JSON files with a history of its own: every edit is an entry with its reason, can be
+  taken back, and says what it touched and what stayed.
+- **What is shown is what is made.** Pictures, sheets and movies come from the same painter at any size.
+
+| Package | Role |
+|---|---|
+| `python/artwork` | Curves and constructions, the model of a project's files (`models.py`), evaluation, the painter, edits, fitting to pictures, exposure sheets, movies |
+| `python/inkwrightMcp` | The `inkwright` MCP server: its tools |
+| [`../reelwright/python/projectHistory`](../reelwright/python/projectHistory) | The history of a project folder, shared with reelwright |
+
+## Tools
+
+| Tool | Does |
+|---|---|
+| `createProject` | Makes a folder a project |
+| `importReference` | Copies a picture or its crop into the project to draw from |
+| `read` | What there is, a line each; one thing by its names; one value; a reference's colour at a place (`references.face@120,40`) |
+| `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
+| `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
+| `play` | A shot as a movie (with an alpha channel if `clear`), a sheet of its different drawings, and its exposure sheet in text |
+| `export` | One thing as a PNG, clear where nothing is drawn |
+| `history` | The edits, what differs between two states, edits taken back, points named |
+
+## How things are described
+
+Units are the drawing's own, x to the right and y down; angles are degrees clockwise from the right. A thing is named by
+its address: `eye` is a part, `eye.marks.lid.weight` a value in it, `styles.skin`, `pens.outline`, `palettes.dusk`,
+`poses.shout`, `sheets.heads`, `shots.C2`, `references.face`, `characters.rand` the things of the other kinds.
+
+**A part** is a drawing: `points` (landmarks), `paths`, `constructions` (ellipse, blade, band, beside, between),
+`controls`, and `marks` painted in their order. **A path** is knots a curve runs through: `"x,y"`, `"tip=x,y"`, a landmark
+`"inner+2,-1"`, a spot on a line `"lid@0.4"`; after it `!` for a corner, `>angle` for the direction, `~1.5` for a
+straighter curve. **A mark** is a stroke along lines with a width for each share of its length, a fill within lines, a
+placed part, or a painted picture; `clip` keeps it inside other marks, `soft` spreads its edge over that many units.
+Colours are named styles, and a palette gives them others for another light. **A control** says what values are when it
+stands at a number (`"keys": {"1": {"paths.lid.knots": [...]}}`) and passes evenly between.
+
+**A shot** is an exposure sheet: a `frame` in units, `rate`, `length`, a `camera` with keys of x, y, zoom and turn, and
+`columns` painted in their order.
+
+```json
+{"frame": [0, 0, 1536, 864], "rate": 24, "length": 41, "cast": {"smith": "young"},
+ "columns": [
+  {"id": "sky", "drawings": [{"frame": 0, "part": "eveningSky"}]},
+  {"id": "smith", "pivot": [900, 700], "on": 2, "redrawn": 6, "palette": "dusk",
+   "drawings": [{"frame": 0, "part": "smithCalm"}, {"frame": 15, "part": "smithAfraid"}],
+   "moves": {"x": [{"frame": 0, "value": 900, "way": "hold"}, {"frame": 15, "value": 912, "way": "hold"}],
+             "set.wind": [{"frame": 0, "value": -1}, {"frame": 12, "value": 1}]}}]}
+```
+
+A column shows each drawing from its frame on; `"part": null` shows nothing. Moves are `x`, `y`, `scale`, `stretch`,
+`turn`, `opacity` and `set.<control>`, turned and scaled about the `pivot`, which lies at x, y; `on` 2 looks them up every
+second frame. `way` is `hold`, `even`, `ease`, `in`, `out` or a curve of four numbers. `redrawn` draws the lines anew every
+so many frames, which keeps a held drawing alive. Everything a wind moves has a control of the same name, so one set of
+keys sways hair, cloak and grass together.
+
+**A character** is one body and head under several versions: `{"versions": {"young": {"never": ["scar"]}, "old": {"always":
+["scar"]}}}`. A part made for one version says so (`"version": "smith.old"`). A shot whose `cast` names a version refuses
+drawings of another and what is never seen on that one, and `play` tells what the version always has and the shot does
+not show.
+
+## Drawing from a picture
+
+1. `importReference` the concept picture, saying where the drawing's 0,0 lies in it and how many of its pixels make a unit.
+2. `picture` it with a `grid`, large, one window at a time, and read places off it.
+3. `edit` with one `draw`: every layer from the back to the front, its knots as `"x,y x,y! ..."`. With `seen`, the window's
+   left and top and the `pixelsPerUnit` of that picture, the knots are written in its pixels as read.
+4. `picture` the reference and the drawing side by side in one window; name what differs; draw those layers again.
+
+```json
+{"do": "draw", "at": "smithFace", "seen": [540, 160, 2.969], "layers": [
+  {"id": "face", "fill": "skin", "line": 6, "knots": "735,205! 850,150 970,135 1090,155! 1310,330! ..."},
+  {"id": "cheek", "fill": "ink", "knots": "645,862! 720,890! 780,870 ..."},
+  {"id": "frown", "line": 7, "knots": "1115,370! 1180,410 1210,480!"}]}
+```
+
+The other changes: `put`, `set` (to, times, plus), `remove`, `copy`, `move` (with a `reach`, a pull that fades), `fit` (a
+path onto the picture's ink or edge), `register` (a reference laid under a part by its spots), `warp` (a drawing taken
+over to the next key by a few dozen spots), `between` (a drawing between two that are drawn alike), `sway` (controls that
+move hair or cloth as one field), `bring` (things of another project with all they need).
+
+## History
+
+The project's history is a private git repository inside it (`history.git`) with a line for each edit; it takes about the
+same few milliseconds however large the project is. A file changed by hand is taken in at the next call as an edit of its
+own, and one that no longer reads is told. `inkwright.json`, `styles.json` and the folders `parts`, `poses`, `sheets`,
+`shots`, `references` and `characters` are the project; `media` holds the pictures by their content, and `review` what
+was made to look at.
+
+## Setup
+
+Python 3.14 and ffmpeg.
+
+```powershell
+python -m venv inkwright\.venv
+inkwright\.venv\Scripts\python -m pip install -e reelwright -e inkwright
+claude mcp add inkwright --scope user --env ffmpegFolder=<folder holding ffmpeg.exe> -- <repo>\inkwright\.venv\Scripts\python.exe -m inkwrightMcp
+```
+
+Tests: `inkwright\.venv\Scripts\python -m unittest discover -s inkwright\python\tests`

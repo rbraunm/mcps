@@ -107,7 +107,7 @@ class Studio:
     of it: the state before and after come back with that read."""
     with self.history.editing(expected) as standing:
       before = Library(standing, self.folder)
-      draft = Draft(before)
+      draft = Draft(before, lambda folder: openProject(folder).library())
       for index, change in enumerate(changes):
         try:
           draft.make(change)

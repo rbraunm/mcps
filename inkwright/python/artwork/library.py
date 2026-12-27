@@ -15,7 +15,8 @@ from artwork.evaluation import evaluated
 from artwork.raster import softened
 
 markerFile, stylesFile = "inkwright.json", "styles.json"
-kinds = {"poses": models.Pose, "sheets": models.Sheet, "shots": models.Shot, "references": models.Reference}
+kinds = {"poses": models.Pose, "sheets": models.Sheet, "shots": models.Shot, "references": models.Reference,
+  "characters": models.Character}
 filePatterns = (markerFile, stylesFile, "parts/*.json", *(f"{folder}/*.json" for folder in kinds))
 projectFormat = 1
 mediaFolder = "media"
@@ -41,6 +42,30 @@ def parsed(path, content):
     return modelOf(path).model_validate_json(content)
   except ValidationError as error:
     raise DrawingError(f"{path}: {problemsOf(error)}") from error
+
+
+def namedBy(model):
+  """What a thing names: the styles, parts and poses that have to be there for it."""
+  if isinstance(model, models.Pose):
+    return {f"parts/{model.part}.json", *(f"parts/{part}.json" for part in model.swap.values())}
+  if isinstance(model, models.Shot):
+    drawings = [drawing for column in model.columns for drawing in column.drawings]
+    return {*(f"parts/{drawing.part}.json" for drawing in drawings if drawing.part), *(f"poses/{pose}.json" for drawing in
+      drawings for pose in drawing.poses), *(f"parts/{part}.json" for drawing in drawings for part in
+      drawing.swap.values()), *(f"parts/{swap.part}.json" for column in model.columns for swaps in column.swaps.values()
+      for swap in swaps if swap.part), *(f"palettes.{column.palette}" for column in model.columns if column.palette),
+      *(f"characters/{character}.json" for character in model.cast), *([f"styles.{model.ground}"] if model.ground else [])}
+  if not isinstance(model, (models.Part, models.Sheet)):
+    return set()
+  named = {f"styles.{mark.style}" for mark in model.marks if mark.style}
+  named |= {f"pens.{mark.pen}" for mark in model.marks if mark.kind == "stroke" and mark.pen}
+  for mark in model.marks:
+    if mark.kind == "part":
+      named |= {f"parts/{mark.part}.json", *(f"poses/{pose}.json" for pose in mark.poses), *(f"parts/{part}.json" for part
+        in mark.swap.values())}
+  if isinstance(model, models.Sheet) and model.ground:
+    named.add(f"styles.{model.ground}")
+  return named
 
 
 @functools.lru_cache(maxsize=16)
@@ -136,6 +161,9 @@ class Library:
 
   def shot(self, name):
     return self.model(f"shots/{name}.json", f"shot {name}")
+
+  def character(self, name):
+    return self.model(f"characters/{name}.json", f"character {name}")
 
   def reference(self, name):
     return self.model(f"references/{name}.json", f"reference {name}")

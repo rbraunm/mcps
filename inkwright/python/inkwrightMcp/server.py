@@ -13,6 +13,7 @@ from pydantic import Field
 from artwork import movies, pictures, reading, studio
 from artwork.curves import DrawingError
 from artwork.edits import Change
+from artwork.exposure import unseenOf
 from artwork.pictures import Panel
 from inkwrightMcp.dailyLog import configureLogging
 
@@ -30,11 +31,15 @@ instructions = (
   "picture. clip keeps a mark inside other marks, soft fades its edge, when shows it only for a range of a control. "
   "Constructions are shapes made from numbers: ellipse, blade, band, beside, between. A control's keys hold what "
   "values are when it stands there: {\"0\": {\"paths.upper.knots\": [...], \"marks.iris.opacity\": 0}}. Colours are "
-  "named styles; poses are named settings of a part; sheets place parts in a frame. A shot is an exposure sheet: columns, each with drawings (a part at a setting) from a frame on and moves (x, y, scale, turn, opacity, set.<control>) by keys, looked up on ones, twos or threes, under a camera. play makes it a movie and a sheet of its pictures. Addresses: eye, "
+  "named styles, and a palette gives them others for another light; poses are named settings of a part, with drawings "
+  "swapped in; sheets place parts in a frame. A shot is an exposure sheet: columns, each with drawings (a part at a setting) from a frame on and moves (x, y, scale, turn, opacity, set.<control>) by keys, looked up on ones, twos or threes, under a camera. play makes it a movie and a sheet of its pictures. Addresses: eye, "
   "eye.marks.upperLine.weight, eye.paths.upper.knots.peak, eye.constructions.iris.width, styles.skin, poses.shout, "
-  "sheets.heads, references.front. edit makes several changes as one entry of the history and reports what each "
+  "sheets.heads, references.front, characters.rand. edit makes several changes as one entry of the history and reports what each "
   "touched, what stayed, and where a part is placed; read before it only what the change needs; picture shows "
-  "things and references side by side in one window; history lists, compares, takes back and names points.")
+  "things and references side by side in one window. The quick way to a drawing: importReference a concept picture, "
+  "picture it with a grid, and draw all layers in one change with seen, the knots read off that picture in its pixels; "
+  "then picture both side by side. warp takes a drawing over to the next key by a few dozen spots, sway gives hair and "
+  "cloth to the wind. A character has versions; a shot's cast refuses drawings of another; history lists, compares, takes back and names points.")
 
 
 @contextlib.contextmanager
@@ -128,13 +133,15 @@ def buildServer(environment):
     with told():
       opened = studio.openProject(projectFolder)
       with opened.library() as library:
+        unseen = unseenOf(library, shot)
         library.sealed([f"shots.{shot}"], [])
       stated = library.shot(shot)
       states = movies.framesOf(library, stated)
       painted = movies.paintedFrames(library, stated, states, width if movie else sheetWidth, clear)
       path, count = movies.drawingSheet(opened.folder, shot, states, painted, columns, sheetWidth)
       result = {"sheet": path, "pictures": count, "frames": stated.length, "exposures": movies.chart(stated),
-        **({"slidings": found} if (found := movies.slidings(stated, states)) else {})}
+        **({"slidings": found} if (found := movies.slidings(stated, states)) else {}), **({"notSeen": unseen} if unseen
+        else {})}
       if movie:
         result = {"movie": movies.writeMovie(opened.folder, shot, ffmpeg, stated, states, painted, clear), **result}
       return [Image(path=path), noted(opened, result)]

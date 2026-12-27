@@ -2,6 +2,7 @@
 style, poses.shout, sheets.heads and references.front the things of those kinds."""
 import json
 import math
+import os
 import re
 from typing import Annotated, Literal
 
@@ -9,11 +10,12 @@ import numpy
 from pydantic import Field, ValidationError
 
 from artwork import models
-from artwork.curves import DrawingError, parseKnot, parsePlace
+from artwork.curves import DrawingError, parseKnot, parsePlace, withPlace
 from artwork.evaluation import evaluated
 from artwork.fitting import fitted, lightnessOf
 from artwork.inBetweens import partBetween
-from artwork.library import Library, kinds, modelOf, problemsOf, stylesFile
+from artwork.layers import Draw, Sway, drawnOn, swayed
+from artwork.library import Library, kinds, modelOf, namedBy, problemsOf, stylesFile
 
 Address = Annotated[str, Field(min_length=1)]
 
@@ -91,6 +93,15 @@ class Warp(models.Strict):
   spots: Annotated[dict[models.Place, tuple[models.Finite, models.Finite]], Field(min_length=3)]
 
 
+class Bring(models.Strict):
+  """Takes things of another project over with all they need: parts they place, poses, styles, pens. What is here under
+  the same name and differs is kept and told, or with anew replaced."""
+  do: Literal["bring"]
+  origin: str
+  things: Annotated[list[Address], Field(min_length=1)]
+  anew: bool = False
+
+
 class InBetween(models.Strict):
   """Makes a part between two others that are drawn alike, at a share of the way: a breakdown to draw on from. Lines are
   matched by the names of their paths, and along them by the knots that have a name in both."""
@@ -101,7 +112,7 @@ class InBetween(models.Strict):
   to: models.Name
 
 
-Change = Annotated[Put | Set | Remove | Copy | Move | Fit | InBetween | Register | Warp, Field(discriminator="do")]
+Change = Annotated[Bring | Draw | Sway | Put | Set | Remove | Copy | Move | Fit | InBetween | Register | Warp, Field(discriminator="do")]
 
 
 def splitAddress(address):
@@ -155,8 +166,8 @@ def reach(value, steps, address):
 class Draft:
   """A project's files while a set of changes is made to them, each file whole with its defaults filled in."""
 
-  def __init__(self, library):
-    self.library, self.values, self.carried, self.left = library, {}, [], []
+  def __init__(self, library, others):
+    self.library, self.others, self.values, self.carried, self.left = library, others, {}, [], []
     self.told = []
 
   def value(self, path):
@@ -344,6 +355,44 @@ class Draft:
     value["controls"] = {}
     self.told.append(f"{name}: drawn over; its controls held the old places and are gone")
 
+  def bringThing(self, change):
+    waiting, taken = [splitAddress(address)[0] for address in change.things], []
+    if os.path.realpath(change.origin) == os.path.realpath(self.library.folder):
+      raise DrawingError("bring takes things from another project; within one, copy does")
+    with self.others(change.origin) as other:
+      while waiting:
+        path = waiting.pop()
+        if path in taken or path == stylesFile:
+          continue
+        taken.append(path)
+        model = other.model(path)
+        for name in namedBy(model):
+          if name.endswith(".json"):
+            waiting.append(name)
+          else:
+            kind, _, thing = name.partition(".")
+            self.bringOne(stylesFile, kind, thing, other.model(stylesFile).model_dump(mode="json")[kind][thing], change.anew)
+        self.bringOne(path, None, None, model.model_dump(mode="json"), change.anew)
+
+  def bringOne(self, path, kind, thing, value, anew):
+    there = path in self.values and self.values[path] is not None or self.library.version(path) is not None
+    held = (self.value(path)[kind].get(thing) if kind else self.value(path)) if there else None
+    if held is not None and held != value and not anew:
+      self.told.append(f"{thing or path.removesuffix('.json')} is here already and otherwise; it was kept")
+    elif kind:
+      self.value(path)[kind][thing] = value
+    else:
+      self.values[path] = value
+
+  def drawThing(self, change):
+    path = f"parts/{change.at}.json"
+    if path not in self.values and self.library.version(path) is None or self.values.get(path, path) is None:
+      self.values[path] = models.Part().model_dump(mode="json")
+    self.told += drawnOn(self.value(path), change)
+
+  def swayThing(self, change):
+    swayed(self.value(f"parts/{change.at}.json"), change, lambda name: self.value(f"parts/{name}.json")["controls"])
+
   def betweenThing(self, change):
     drafted = self.drafted()
     self.putThing(Put(do="put", at=change.to, value=partBetween(*(evaluated(drafted, name, [], {}, 0.05) for name in
@@ -522,9 +571,3 @@ class Mover:
           direction = self.matrix @ [math.cos(math.radians(angle)), math.sin(math.radians(angle))]
           text = re.sub(rf"{mark}-?[\d.]+", f"{mark}{math.degrees(math.atan2(direction[1], direction[0])):.4g}", text)
     return withPlace(text, stated)
-
-
-def withPlace(text, place):
-  """A place's or a knot's text with its place exchanged and the rest kept."""
-  name, given, rest = text.rpartition("=")
-  return name + given + place + rest[len(re.split(r"[!<>~]", rest, maxsplit=1)[0]):]

@@ -31,6 +31,14 @@ def named(text):
   return text
 
 
+def versioned(text):
+  character, separator, version = text.partition(".")
+  named(character)
+  if not separator or not namePattern.match(version):
+    raise ValueError(f"a version of a character is written character.version, got {text!r}")
+  return text
+
+
 def rising(profile):
   shares = [share for share, _ in profile]
   if not shares or shares != sorted(set(shares)) or shares[0] < 0 or shares[-1] > 1:
@@ -54,6 +62,7 @@ Knot = Annotated[str, checked(parseKnot)]
 Piece = Annotated[str, checked(parsePiece)]
 Profile = Annotated[list[tuple[Finite, Finite]], AfterValidator(rising)]
 Colour = Annotated[str, AfterValidator(coloured)]
+Version = Annotated[str, AfterValidator(versioned)]
 Pieces = Annotated[list[Piece], Field(min_length=1)]
 
 
@@ -177,12 +186,14 @@ AnyMark = Annotated[Stroke | Fill | Paint | Placed, Field(discriminator="kind")]
 
 
 class Part(Strict):
+  """A drawing. version, as in rand.falme, says that it shows a character as he is in one part of the story alone."""
   about: str = ""
   controls: dict[Name, Control] = {}
   points: dict[Name, Place] = {}
   paths: dict[Name, Path] = {}
   constructions: dict[Name, Construction] = {}
   marks: list[AnyMark] = []
+  version: Version | None = None
 
 
 class Texture(Strict):
@@ -282,14 +293,30 @@ class Column(Strict):
 
 class Shot(Strict):
   """An exposure sheet: columns painted from the first to the last over a number of frames, seen through a camera whose
-  moves are keys of x and y, the middle of what it sees, zoom and turn."""
+  moves are keys of x and y, the middle of what it sees, zoom and turn. cast says which version of each character is
+  in it."""
   about: str = ""
   frame: tuple[Finite, Finite, Size, Size]
   ground: Name | None = None
   rate: Annotated[int, Field(ge=1, le=120)] = 24
   length: Annotated[int, Field(ge=1)]
+  cast: dict[Name, Name] = {}
   camera: dict[Literal["x", "y", "zoom", "turn"], Keys] = {}
   columns: list[Column] = []
+
+
+class Appearance(Strict):
+  """A character as he is in one part of the story: what may never be seen on him there, and what always is when
+  that place on him is."""
+  about: str = ""
+  never: list[Name] = []
+  always: list[Name] = []
+
+
+class Character(Strict):
+  """One body and head under all its versions; a shot whose cast names a version refuses drawings of another."""
+  about: str = ""
+  versions: Annotated[dict[Name, Appearance], Field(min_length=1)]
 
 
 class Pose(Strict):

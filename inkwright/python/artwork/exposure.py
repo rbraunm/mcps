@@ -115,7 +115,36 @@ class FrameState:
     return shapes
 
 
+def checkCast(library, name, shot):
+  """That everything a shot shows of a character is of the version its cast names."""
+  shown = {part for column in shot.columns for drawing in column.drawings for part in (drawing.part, *drawing.swap.values())
+    if part} | {swap.part for column in shot.columns for swaps in column.swaps.values() for swap in swaps if swap.part}
+  shown |= {placed for part in shown for placed in library.placedIn(part)}
+  for character, version in shot.cast.items():
+    versions = library.character(character).versions
+    if version not in versions:
+      raise DrawingError(f"{character} has no version {version}; there are {', '.join(versions)}")
+    wrong = sorted(shown & set(versions[version].never))
+    if wrong:
+      raise DrawingError(f"{name} shows {', '.join(wrong)}, never seen on {character} in {version}")
+  for part in sorted(shown):
+    character, _, version = (library.part(part).version or ".").partition(".")
+    if character in shot.cast and shot.cast[character] != version:
+      raise DrawingError(f"{name} shows {part}, which is {character} in {version}, and has him in "
+        f"{shot.cast[character]}")
+  return shown
+
+
+def unseenOf(library, name):
+  """What the versions in a shot's cast always have on them and the shot does not show."""
+  shot = library.shot(name)
+  shown = checkCast(library, name, shot)
+  return [f"{part} of {character}" for character, version in shot.cast.items() for part in
+    library.character(character).versions[version].always if part not in shown]
+
+
 def checkShot(library, name, shot):
+  checkCast(library, name, shot)
   if len({column.id for column in shot.columns}) != len(shot.columns):
     raise DrawingError(f"the shot {name} has two columns of one id")
   if shot.ground:
