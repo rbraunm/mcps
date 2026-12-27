@@ -309,6 +309,10 @@ class Title(StrictModel):
     named = [layout.output for layout in self.layouts]
     if len(set(named)) != len(named):
       raise ValueError(f"a title has one layout an output, got {[output[:100] for output in named]}")
+    sung = None if self.motion is None or self.motion.sung is None else self.motion.sung.starts
+    if sung is not None and len(sung) != len(self.text.split()):
+      raise ValueError(f"the title {self.text[:40]!r} has {len(self.text.split())} words and is told {len(sung)} frames on which one "
+        "starts to be sung; there is one for each word")
     if self.lyricLine is not None and not 1 <= self.lyricLine <= mostFrames:
       raise ValueError(f"a title's lyricLine is the number of a lyric line, from 1, got {self.lyricLine}")
     return self

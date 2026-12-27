@@ -21,7 +21,7 @@ import math
 
 import numpy
 
-from videoEdit import cutOutputs, drawings, effectPasses, imageWeights, keyframes, shotCleaning, shotColour, shotLooks, shotMasks, shotTitles, sourceColour, vectorPaths
+from videoEdit import cutOutputs, drawings, effectPasses, imageWeights, keyframes, shotCleaning, shotColour, shotLooks, shotMasks, shotTitles, sourceColour, titleShapes, vectorPaths
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import Change, rounded
 from videoEdit.effectPasses import ofFrames
@@ -129,11 +129,7 @@ class Compositor:
     if facts.fill is not None:
       return self.colour(scene, [level / 255 for level in shotTitles.levelsOf(facts.fill)], part[2:])
     if facts.title is not None:
-      left, top, width, height = part
-      drawn = self.renderer.titlePictures(entry, at, tuple(size))
-      pixels = scene.changing([Lazy({**key, "part": part}, 4 * width * height, lambda make=make: make()[top:top + height, left:left + width])
-        for key, make in drawn])
-      return self.unpacked(scene, pixels, "rgba", (width, height), ("gbr", "pc"))
+      return self.titled(scene, entry, facts.title, at, size[0] / self.timeline.width, part)
     if facts.drawing is not None:
       perPixel = size[0] / self.timeline.width
       return vectorPaths.drawn(scene, drawings.framesOf(facts.drawing, [frame - entry.start for frame in at], perPixel, part[:2]), part[2:])
@@ -144,6 +140,21 @@ class Compositor:
     stored = scene.stream(bytesOf(stream.pixelFormat, (video.width, video.height))[0], stream, every=not facts.isStill)
     image = self.unpacked(scene, stored, stream.pixelFormat, (video.width, video.height), stream.colour, video.rotation, video.mirrored)
     return self.scaled(scene, image, size, part, linear)
+
+  def titled(self, scene, entry, title, at, perPixel, part):
+    """A title on the timeline's frames at (titleShapes.py): its box, over it the shadow, over that the letters."""
+    drawing = titleShapes.Drawing(self.renderer.titleFace(entry, False).path, title, entry.length, self.timeline.frameRate, perPixel, part[:2])
+    boxes, shadows, letters = zip(*(drawing.on(frame - entry.start) for frame in at))
+    drawn = lambda shapes: vectorPaths.drawn(scene, shapes[:1] if all(own is shapes[0] for own in shapes) else shapes, part[2:])
+    made = drawn(letters)
+    if any(shadows):
+      values = [titleShapes.numbersOn(title, frame - entry.start) for frame in at]
+      shadow = drawn(shadows)
+      if keyframes.levelsOf(title.shadowBlur) != [0]:
+        shadow = self.softened(scene, shadow, [max(0.01, own["shadowBlur"] * perPixel) for own in values])
+      shadow = self.combined(scene, self.black(scene, part[2:], 0), shadow, 0, ofFrames([[own["shadowOpacity"]] for own in values]))
+      made = self.laidOn(scene, shadow, made, normal)
+    return self.laidOn(scene, drawn(boxes), made, normal) if any(boxes) else made
 
   def nested(self, scene, entry, at, size):
     """The timeline a shot shows, composited on the frames it shows of it. A piece ends where that timeline's own pieces

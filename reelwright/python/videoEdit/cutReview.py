@@ -11,7 +11,7 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import cutOutputs, cutRender, cutSound, keyframes, shotTitles, sourceColour, sourceMotion
+from videoEdit import cutOutputs, cutRender, cutSound, keyframes, shotTitles, sourceColour, sourceMotion, titleShapes
 from videoEdit.cutLayers import Change, Piece, cutsAmong, runsOf, shownStretches, transformValues
 from videoEdit.cutRender import CutRenderer, Profile, renderSize
 from videoEdit.compositor import dipLevels
@@ -669,13 +669,8 @@ def titleStrip(context, name, shot, count, tileWidth, output=None):
   opacities = [opacityOn(layers, entry, found) for found in own]
   numbers = [shotTitles.numbersOn(title, found - entry.start) for found in own]
   whole = (laying.timeline.width, laying.timeline.height)
-  drawn = {state: shotTitles.inkBox(shotTitles.picture(context.tools, face, title, state, whole, size))
-    for state in dict.fromkeys(numbers)}
-  perPixel = Fraction(whole[0], size[0]), Fraction(whole[1], size[1])
-  inks = [None if drawn[state] is None else [int(edge * perPixel[place % 2]) for place, edge in enumerate(drawn[state])]
-    for state in numbers]
-  reaching = [drawn[state] is not None and (drawn[state][0] == 0 or drawn[state][1] == 0 or drawn[state][2] == size[0]
-    or drawn[state][3] == size[1]) for state in numbers]
+  inks = [titleShapes.inkBox(face.path, title, found - entry.start) for found in own]
+  reaching = [titleShapes.reachesEdge(ink, whole) for ink in inks]
   picture = os.path.join(reviewFolder(context.folder, "cut", name), f"title{shot:04d}-{len(own)}w{tileWidth}"
     f"{'' if output is None else f'-{output}'}.png")
   notes = [*["before"] * len(before), *(f"opacity {opacity}" for opacity in opacities), *["after"] * len(after)]

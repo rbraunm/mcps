@@ -43,7 +43,7 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import cutOutputs, cutSound, mediaCache, shotColour, shotLooks, shotTitles, songMap, sourceColour, sourceProbe
+from videoEdit import cutOutputs, cutSound, mediaCache, shotColour, shotLooks, songMap, sourceColour, sourceProbe
 from videoEdit.compositor import Compositor
 from videoEdit.cutLayers import Change, Layers, Piece
 from videoEdit.engine import Scene, builtEngine
@@ -315,7 +315,6 @@ class CutRenderer:
     self.texts = {}
     self.cubes = {}
     self.compositor = Compositor(self)
-    self.titlesDrawn = {}
     self.measuresFailed = 0
     self.mix = cutSound.Mix(context, timeline)
 
@@ -358,27 +357,6 @@ class CutRenderer:
 
   def patternStream(self, change, at):
     return SourceStream(self, change.incoming, at, change.transition.pattern)
-
-  def titlePictures(self, entry, at, scaled):
-    """Per frame of the timeline in a list, (what decides the picture of the title a shot shows there, what draws it):
-    levels [row, column, 4] at the size the timeline's frame is scaled to."""
-    title, frame = self.layers.shown(entry).title, (self.timeline.width, self.timeline.height)
-    described = {"rule": shotTitles.drawingRule, "text": title.text, "font": self.context.titleFont(title.font)[1],
-      "colours": [title.colour, title.outlineColour, title.shadowColour, title.boxColour],
-      "place": [formatTime(title.x), formatTime(title.y), title.align, title.verticalAlign], "of": frame, "size": scaled}
-    states = [shotTitles.numbersOver(title, own - entry.start, own + 1 - entry.start)[0] for own in at]
-
-    def drawn(state):
-      if (entry.shot, state, scaled) not in self.titlesDrawn:
-        self.titlesDrawn[(entry.shot, state, scaled)] = shotTitles.picture(self.tools, self.titleFace(entry, False), title, state,
-          frame, scaled)
-      return self.titlesDrawn[(entry.shot, state, scaled)]
-    if len(set(states)) * scaled[0] * scaled[1] * 4 > shotTitles.mostTitleBytes:
-      raise ProjectError(f"shot {entry.shot}'s title changes its own numbers on {len(set(states))} of the frames {at[0]} to "
-        f"{at[-1]} and is drawn anew for each: {len(set(states))} pictures of {scaled[0]} by {scaled[1]}, more than the "
-        f"{shotTitles.mostTitleBytes >> 20} MB a piece's title may take; keyframe the shot's scale and opacity in "
-        "place of the title's size, or scale it less")
-    return [({**described, "numbers": [formatTime(number) for number in state]}, lambda state=state: drawn(state)) for state in states]
 
   def titleFace(self, entry, readWhole):
     """The font face of the title a shot shows, its file checked; read whole, by its whole content."""

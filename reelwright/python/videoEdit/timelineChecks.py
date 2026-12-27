@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import (colourGrades, cutJoins, cutOutputs, cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour,
+from videoEdit import (colourGrades, cutJoins, cutOutputs, cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour, titleShapes,
   sourceMotion)
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf, shownStretches
@@ -159,29 +159,20 @@ def maskedOf(timeline, entries):
 
 
 # A title is measured on a drawing of it this wide, or as wide as the timeline's frame where that is narrower.
-titleMeasureWidth = 480
 titlesAtOnce = 8
 
 
 def titlesOf(context, timeline, entries):
-  """Per shot of the entries that shows a title: its text and the lyric line it was placed for, and, measured on a
-  small drawing of the title as it is laid out on the shot's first frame and before the shot's transform, where
-  its letters, outline, shadow and box reach (ink: left, top, right, bottom in pixels of the frame, each to within
-  a pixel of that drawing) and whether they reach an edge of the frame, where a text that does not fit is cut
+  """Per shot of the entries that shows a title: its text and the lyric line it was placed for, and, measured on
+  the title as it is laid out on the shot's first frame, its parts in their places and before the shot's transform, where
+  its letters, outline, shadow and box reach (ink: left, top, right, bottom in pixels of the frame) and whether they reach an edge of the frame, where a text that does not fit is cut
   off; lines, where its width broke its lines, as they then stand. Where the timeline has outputs the same is
   told for each, under outputs, of the title as it is laid out in that output's frame and in its pixels. A title
   whose font cannot be used here is named with the reason."""
   def measured(title, written, frame):
-    width = min(titleMeasureWidth, frame[0])
-    size = (width, max(1, round(Fraction(frame[1] * width, frame[0]))))
-    perPixel = Fraction(frame[0], size[0]), Fraction(frame[1], size[1])
     lines = {} if title.text == written else {"lines": title.lines}
-    box = shotTitles.inkBox(shotTitles.picture(context.tools, context.titleFont(title.font)[0], title,
-      shotTitles.numbersOn(title, 0), frame, size))
-    if box is None:
-      return {**lines, "ink": None, "reachesFrameEdge": False}
-    return {**lines, "ink": [int(edge * perPixel[place % 2]) for place, edge in enumerate(box)],
-      "reachesFrameEdge": box[0] == 0 or box[1] == 0 or box[2] == size[0] or box[3] == size[1]}
+    box = titleShapes.inkBox(context.titleFont(title.font)[0].path, title)
+    return {**lines, "ink": box, "reachesFrameEdge": titleShapes.reachesEdge(box, frame)}
 
   def checked(entry):
     title = entry.title
