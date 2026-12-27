@@ -10,10 +10,9 @@ import numpy
 import testServer
 from plantedPictures import Figure, finished, measuresOf, painted, rate, seen
 from plantedSounds import both, drumKit, tones
-from syntheticMedia import newTools, projectWith, tools, writeWave
-from videoEdit import earMeasures, earMusic, elevenLabs, eyeFindings
-from videoEdit.projectFiles import ProjectError
-from videoEdit.soundLedger import SoundLedger
+from syntheticMedia import projectWith, tools, writeWave
+from paidWork import ElevenLabs, PaidWorkError, makePicture
+from videoEdit import earMeasures, earMusic, eyeFindings
 
 
 def toldOf(frames):
@@ -81,38 +80,58 @@ class PerceptionTests(unittest.TestCase):
     answers = []
 
     def send(request):
-      # What the service answered on 2026-12-27, but for the sound itself.
-      status, headers = answers.pop(0)
+      # What the service answered on 2026-12-27, but for the sound and the picture themselves.
+      status, headers, body = answers.pop(0)
       if status is None:
         raise ConnectionResetError("reset")
-      return status, headers, b"{\"detail\": {\"message\": \"no such voice\"}}" if status >= 400 else b"ID3"
-    machine = newTools()
-    service = elevenLabs.ElevenLabs(machine, "film", "makeSound", readKey=lambda: "a-secret-key", send=send)
-    ledger = SoundLedger(machine)
+      return status, headers, body
+    machine = tempfile.TemporaryDirectory()
+    self.addCleanup(machine.cleanup)
+    service = ElevenLabs("film", "makeSound", machine.name, readKey=lambda: "a-secret-key", send=send)
+    ledger = service.ledger
     self.assertEqual(ledger.totals()["limits"], {"call": 2000, "project": 20000, "month": 50000})
-    answers.append((200, {"character-cost": "38", "x-trace-id": "one"}))
+    answers.append((200, {"character-cost": "38", "x-trace-id": "one"}, b"ID3"))
     _, paid = service.speech("a" * 78, None, "first")
     self.assertEqual((paid["estimatedCredits"], paid["chargedCredits"]), (43, 38))
-    answers.append((200, {"x-trace-id": "two"}))
+    answers.append((200, {"x-trace-id": "two"}, b"ID3"))
     self.assertIsNone(service.music("a slow piano", 6, "second")[1]["chargedCredits"])
-    answers.append((400, {"x-trace-id": "three"}))
-    with self.assertRaisesRegex(Exception, "refused the call with 400: no such voice; nothing was charged"):
+    answers.append((400, {"x-trace-id": "three"}, b"{\"detail\": {\"message\": \"no such voice\"}}"))
+    with self.assertRaisesRegex(PaidWorkError, "refused the call with 400: no such voice; nothing was charged"):
       service.speech("words", "nobody", "third")
-    answers.append((None, None))
-    with self.assertRaisesRegex(Exception, "says unknown") as broken:
+    answers.append((None, None, None))
+    with self.assertRaisesRegex(PaidWorkError, "says unknown") as broken:
       service.effect("a door", 2, "fourth")
     self.assertNotIn("a-secret-key", str(broken.exception))
-    with self.assertRaisesRegex(ProjectError, "this very call was sent before"):
+    with self.assertRaisesRegex(PaidWorkError, "this very call was sent before"):
       service.effect("a door", 2, "fourth")
     self.assertEqual([(entry["state"], entry["charged"], entry["estimate"]) for entry in reversed(ledger.entries())],
       [("charged", 38, 43), ("unsettled", None, 100), ("notCharged", 0, 3), ("unknown", None, 27)])
     # 38 charged and 127 that may yet be: 35 more fit into 200, and 36 do not.
     ledger.setLimit("project", 200)
-    with self.assertRaisesRegex(ProjectError, "limit of 200 credits a project has 35 left; it was not made"):
+    with self.assertRaisesRegex(PaidWorkError, "limit of 200 credits a project has 35 left; it was not made"):
       service.speech("a" * 65, None, "fifth")
-    answers.append((200, {"character-cost": "32"}))
+    answers.append((200, {"character-cost": "32"}, b"ID3"))
     service.speech("a" * 63, None, "sixth")
     self.assertEqual((ledger.totals()["byProject"], answers), ({"film": {"calls": 5, "charged": 70, "open": 127}}, []))
+
+    # A picture is a job: a caller cut off while it waits finds the same one again, and what was made is not bought twice.
+    ledger.setLimit("project", 1000)
+    ask = lambda **more: makePicture(service, "a red apple", "gemini-3.1-flash-lite-image", {"aspectRatio": "1:1"}, folder=machine.name, **more)
+    answers += [(200, {"x-trace-id": "seven"}, b"{\"id\": \"job\", \"status\": \"pending\"}"), (None, None, None)]
+    with self.assertRaisesRegex(PaidWorkError, "could not be reached"):
+      ask()
+    done = b"{\"status\": \"completed\", \"id\": \"job\", \"content_mime_type\": \"image/png\", \"content_url\": \"https://example.test/one\"}"
+    answers += [(200, {}, done), (200, {}, b"\x89PNG")]
+    made = ask()
+    self.assertEqual((ask()["file"], ask()["ledger"]["chargedCredits"], made["record"]["settings"]), (made["file"], 0, {"aspectRatio": "1:1", "resolution": "1K"}))
+    answers += [(200, {"x-trace-id": "eight"}, b"{\"id\": \"other\", \"status\": \"pending\"}"),
+      (200, {}, b"{\"status\": \"failed\", \"id\": \"other\", \"failure_reason\": \"moderated\", \"error_message\": \"no\"}")]
+    with self.assertRaisesRegex(PaidWorkError, "moderated.*nothing was charged"):
+      ask(take=2)
+    self.assertEqual([(entry["state"], entry["estimate"], entry["job"]) for entry in ledger.entries(most=2)], [("notCharged", 206, "other"), ("unsettled", 206, "job")])
+    with self.assertRaisesRegex(PaidWorkError, "state mostCredits"):
+      makePicture(service, "a red apple", "gpt-image-2", {"quality": "low"}, folder=machine.name)
+    self.assertEqual(answers, [])
 
 
 class PerceptionServerTests(unittest.TestCase):
@@ -130,7 +149,7 @@ class PerceptionServerTests(unittest.TestCase):
         await call("edit", projectFolder=project, operations=[{"op": "createTimeline", "name": "main", "frameRate": 30, "width": 192, "height": 108, "tracks": ["V1"]},
           {"op": "placeShot", "track": "V1", "source": "walk", "start": 0, "length": 30, "sourceIn": 0}])
         asked = {"watch": {"timeline": "main"}, "listen": {"source": "tune"}, "inspectMoment": {"timeline": "main", "time": "0.5"},
-          "compareVersions": {"source": "walk", "withTimeline": "main"}, "reviewCut": {"timeline": "main"}, "soundSpending": {"limitPerCall": 100}}
+          "compareVersions": {"source": "walk", "withTimeline": "main"}, "reviewCut": {"timeline": "main"}, "spending": {"limitPerCall": 100}}
         refused = {"findMoments": {"words": "a walk"}, "workOnSound": {"job": "separate", "source": "tune"}, "makeSound": {"kind": "effect", "text": "a door", "name": "door"},
           "edit": {"operations": [{"op": "followSound", "shot": 1, "value": "opacity", "what": "drums", "low": 0, "high": 1}]}, "askOpinion": {"question": "", "times": ["0"], "timeline": "main"}}
         return ({tool: await call(tool, projectFolder=project, **more) for tool, more in asked.items()}, {tool: await call(tool, projectFolder=project, **more) for tool, more in refused.items()})
@@ -144,7 +163,7 @@ class PerceptionServerTests(unittest.TestCase):
     self.assertIn("no model asked", told["watch"]["limits"])
     self.assertIn("likeliest counted at 120 beats a minute (kick and snare take turns on it", " ".join(told["listen"]["account"]))
     self.assertEqual(len(told["reviewCut"]["cannotBeKnown"]), 6)
-    self.assertEqual((told["soundSpending"]["provider"], told["soundSpending"]["limits"]["call"], told["soundSpending"]["byProject"]), ("local", 100, {}))
+    self.assertEqual((told["spending"]["provider"], told["spending"]["limits"]["call"], told["spending"]["byProject"]), ("local", 100, {}))
     self.assertIn("finding moments by what is in them needs models", refused["findMoments"])
     self.assertIn("parting a sound needs models", refused["workOnSound"])
     self.assertIn("no local model that passes this server's rules makes sound effects; provider elevenLabs does", refused["makeSound"])

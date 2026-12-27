@@ -14,10 +14,10 @@ from fractions import Fraction
 
 import numpy
 
+from paidWork.elevenLabs import ElevenLabs, modelNames, usualVoice
 from videoEdit import earParts, earWords, songMap, sourceLibrary
 from videoEdit.earAccount import hearing
 from videoEdit.earMeasures import heardBy, stepsASecond
-from videoEdit.elevenLabs import ElevenLabs, modelNames, usualVoice
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.mediaTools import MediaError
@@ -74,7 +74,7 @@ class Worker:
   def __init__(self, context, tool, provider):
     self.context, self.tools, self.provider = context, context.tools, provider
     self.kept = Kept(context.tools)
-    self.service = ElevenLabs(context.tools, os.path.basename(context.folder), tool) if provider == "elevenLabs" else None
+    self.service = ElevenLabs(os.path.basename(context.folder), tool) if provider == "elevenLabs" else None
 
   def key(self, **described):
     return {"rule": workRule, "provider": self.provider, **described}
@@ -316,9 +316,9 @@ def makeSound(context, kind, text, name, seconds, voice, provider, replace):
     "limits": "whether it sounds as meant is for an ear; listen tells its loudness, words and what it sounds like"}
 
 
-def soundSpending(context, project, settle, limitPerCall, limitPerProject, limitPerMonth, provider, account):
-  """The answer of the tool soundSpending."""
-  service = ElevenLabs(context.tools, os.path.basename(context.folder), "soundSpending")
+def spending(context, project, settle, limitPerCall, limitPerProject, limitPerMonth, provider, account):
+  """The answer of the tool spending."""
+  service = ElevenLabs(os.path.basename(context.folder), "spending")
   if provider is not None:
     setProvider(context.folder, provider)
   for scope, credits in (("call", limitPerCall), ("project", limitPerProject), ("month", limitPerMonth)):

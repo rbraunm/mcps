@@ -15,4 +15,4 @@ perception = ["pillow==13.0.0", "torch==2.16.0", "torchaudio==2.11.1", "torchvis
 
 [tool.setuptools.packages.find]
 where = ["python"]
-include = ["editSurface", "projectHistory", "reelwrightMcp", "videoEdit"]
+include = ["editSurface", "paidWork", "projectHistory", "reelwrightMcp", "videoEdit"]

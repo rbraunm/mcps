@@ -12,6 +12,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
 import editSurface
+from paidWork import PaidWorkError
 from projectHistory import HistoryError
 from editSurface import discovery, editing, looks, registry
 from editSurface.registry import plain
@@ -109,7 +110,7 @@ def buildServer(environment):
     except ValidationError as error:
       log.warning("%s in %s refused: %s", toolName, where, problemsOf(error))
       raise ToolError(problemsOf(error)) from error
-    except (ProjectError, HistoryError, MediaError, SettingError, TimeError, OSError) as error:
+    except (ProjectError, HistoryError, PaidWorkError, MediaError, SettingError, TimeError, OSError) as error:
       log.warning("%s in %s failed: %s", toolName, where, error)
       raise ToolError(str(error)) from error
     finally:

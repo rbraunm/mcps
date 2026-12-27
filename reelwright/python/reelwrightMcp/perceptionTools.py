@@ -4,7 +4,7 @@ detail; an answer in words with times, short by measure, findings of one form, a
 from mcp.server.mcpserver.exceptions import ToolError
 
 from editSurface import looks
-from videoEdit import comparison, cutCritique, earAccount, eyeAccount, momentAccount, momentFinder, secondOpinion, soundWork
+from videoEdit import comparison, cutCritique, earAccount, eyeAccount, momentAccount, momentFinder, pictureWork, secondOpinion, soundWork
 from videoEdit.exactTime import parseTime
 from videoEdit.perceivedMedia import subjectOf
 
@@ -112,7 +112,7 @@ def register(tool, inProject, context, withPictures, optionalTime):
     and writes the lines' times into its song map, in place of times entered by hand; lyrics: the lines in their
     order, or left out those the map holds; start and end: the stretch of the song they are of).
     provider: local, the models on this machine, or elevenLabs, which IS SENT THE SOUND and is paid in credits; left out,
-    what the project states (soundSpending), else local. One never stands in for the other. The result says who made
+    what the project states (spending), else local. One never stands in for the other. The result says who made
     it with which model, what was thought and what was charged; the same work is not bought twice."""
     return inProject("workOnSound", projectFolder, lambda folder: soundWork.workOnSound(context(folder), job, source, song, name, provider, language, lyrics,
       optionalTime(start), optionalTime(end), replace))
@@ -126,15 +126,33 @@ def register(tool, inProject, context, withPictures, optionalTime):
     return inProject("makeSound", projectFolder, lambda folder: soundWork.makeSound(context(folder), kind, text, name, seconds, voice, provider, replace))
 
   @tool
-  def soundSpending(projectFolder: str, provider: str | None = None, limitPerCall: int | None = None, limitPerProject: int | None = None, limitPerMonth: int | None = None,
+  def makePicture(projectFolder: str, prompt: str, name: str, model: str, provider: str, aspectRatio: str | None = None, resolution: str | None = None, quality: str | None = None,
+      background: str | None = None, seed: int | None = None, references: list[str] | None = None, take: int = 1, mostCredits: int | None = None, replace: bool = False,
+      showPictures: int = 1) -> list:
+    """Makes a picture from a description into the project as a still source, going by references, stills of the library, where given.
+    provider: elevenLabs, which IS SENT THE PROMPT AND THE REFERENCES and is paid; nothing local makes pictures yet.
+    model: bytedance-seedream-5-lite, bytedance-seedream-5-pro, gemini-2.5-flash-image, gemini-3-pro-image, gemini-3.1-flash-image,
+    gemini-3.1-flash-lite-image, gpt-image-2, gpt-image-2.5-flare, gpt-image-2.5-sunburst, gpt-image-2.6-flare or gpt-image-2.6-sunburst;
+    the bytedance ones once ElevenLabs has opened them for the account. A setting one does not take is refused with those it does (aspectRatio such as "16:9", resolution such as "2K", quality,
+    background, seed). The same request is never bought twice: take 2, 3 ... makes another picture of it. mostCredits: the most
+    it may cost; needed for a kind this machine has not bought yet, since the service publishes no prices. Limits and what was
+    spent: spending."""
+    def made(folder):
+      answer = pictureWork.makePicture(context(folder), prompt, name, model, provider, {"aspectRatio": aspectRatio, "resolution": resolution, "quality": quality,
+        "background": background, "seed": seed}, references or [], take, mostCredits, replace)
+      return {**answer, "pictures": [{"file": answer["file"]}]}
+    return seen("makePicture", projectFolder, showPictures, made)
+
+  @tool
+  def spending(projectFolder: str, provider: str | None = None, limitPerCall: int | None = None, limitPerProject: int | None = None, limitPerMonth: int | None = None,
       settle: bool = False, account: bool = False, onlyThisProject: bool = False) -> dict:
-    """What paid sound work was asked for and what it cost, from the ledger this machine keeps: totals by project, tool and
+    """What paid work on sound and pictures was asked for and what it cost, from the ledger this machine keeps: totals by project, tool and
     month, the last calls with what was thought beforehand and what the service charged, and calls that are still open.
     provider: states who does sound work in this project when a call does not say. limitPerCall, limitPerProject,
     limitPerMonth: credits; a call that would pass one is not made. settle: asks ElevenLabs what became of calls whose
     cost its answer did not tell or whose connection broke. account: asks it what the account has left and when that
     is filled again. Neither question costs anything."""
-    return inProject("soundSpending", projectFolder, lambda folder: soundWork.soundSpending(context(folder), onlyThisProject, settle, limitPerCall, limitPerProject, limitPerMonth,
+    return inProject("spending", projectFolder, lambda folder: soundWork.spending(context(folder), onlyThisProject, settle, limitPerCall, limitPerProject, limitPerMonth,
       provider, account))
 
   @tool

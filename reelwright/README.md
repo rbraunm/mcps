@@ -24,8 +24,9 @@ project's own folder, never a pile of trimmed clips:
 | Package | Role |
 |---|---|
 | `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their edits and its marker (`projectFiles.py`, `strictModel.py`), each project's opened history (`projectHistories.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), what is measured of a whole clip frame by frame and its pulse (`clipMeasures.py`), the condition a clip is in (`clipCondition.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), what is done to a sound (`soundFilters.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), the colour formulas (`colourFormulas.py`), how the engine is given them, and the measures a match is made from (`shotColour.py`), named grades (`colourGrades.py`), drift inside a clip (`colourDrift.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the cleaning of a clip's own frames (`shotCleaning.py`), joins of clips pinned on one picture (`cutJoins.py`), the measured checks (`timelineChecks.py`), the renderer and the render cache (`cutRender.py`), the frames of a clip on their way into a render and their proof (`sourceStreams.py`), a piece of the cut as the passes of the engine (`compositor.py`), the engine as Python hands it work (`engine.py`), the weights a picture is scaled by (`imageWeights.py`), pictures of what no render holds by itself (`layerPictures.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
-| `python/videoEdit`, seeing and hearing | What is looked at or listened to and what is kept of it (`perceivedMedia.py`), the measures of every frame step and what they come to (`eyeMeasures.py`, `eyeFindings.py`, `eyeCuts.py`, `eyeRemakes.py`, `eyeSlides.py`, `eyeThings.py`), the sound's (`earMeasures.py`, `earMusic.py`, `earParts.py`, `earWords.py`), both together (`eyeAndEar.py`), the form of findings and answers (`evidence.py`), the answers (`eyeAccount.py`, `earAccount.py`, `momentAccount.py`, `comparison.py`, `momentFinder.py`, `cutCritique.py`), their pictures (`drawing.py`, `eyePictures.py`, `earPictures.py`), the models and the process that runs them (`modelRunner.py`, `modelWorker.py`), work on sound, ElevenLabs and its ledger (`soundWork.py`, `elevenLabs.py`, `soundLedger.py`), the other AI (`secondOpinion.py`) |
+| `python/videoEdit`, seeing and hearing | What is looked at or listened to and what is kept of it (`perceivedMedia.py`), the measures of every frame step and what they come to (`eyeMeasures.py`, `eyeFindings.py`, `eyeCuts.py`, `eyeRemakes.py`, `eyeSlides.py`, `eyeThings.py`), the sound's (`earMeasures.py`, `earMusic.py`, `earParts.py`, `earWords.py`), both together (`eyeAndEar.py`), the form of findings and answers (`evidence.py`), the answers (`eyeAccount.py`, `earAccount.py`, `momentAccount.py`, `comparison.py`, `momentFinder.py`, `cutCritique.py`), their pictures (`drawing.py`, `eyePictures.py`, `earPictures.py`), the models and the process that runs them (`modelRunner.py`, `modelWorker.py`), work on sound, ElevenLabs and its ledger (`soundWork.py`, `paidWork`), the other AI (`secondOpinion.py`) |
 | `python/editSurface` | What can be asked: the registry (`registry.py`), the operations by what they are about (`timingOperations.py`, `layerOperations.py`, `colourOperations.py`, `textOperations.py`, `soundOperations.py`, `musicOperations.py`, `projectOperations.py`), what operations on sound go by (`soundMeasures.py`), an edit run whole or not at all (`editing.py`), the views (`views.py`) and their budget (`looks.py`), the readings (`readings.py`), what helps with the work itself (`editorialReadings.py`), what was worked out from what (`links.py`), what was looked at (`seen.py`), a check sorted (`findings.py`), the project as it was (`past.py`), its brief (`briefs.py`), finding things (`discovery.py`), and the lists in this file (`documentation.py`) |
+| `python/paidWork` | Paid services, for every server of this repository: ElevenLabs (`elevenLabs.py`), pictures (`pictures.py`), the ledger and its limits (`ledger.py`) |
 | `python/projectHistory` | The history of a project folder, shared with other servers of this repository |
 | `python/reelwrightMcp` | The `reelwright` MCP server: its tools |
 | `engine` | The compositing engine: its host for the graphics card and the reference on the processor (`host`, C++), its kernels (`shaders`, Slang), and the script that builds them (`build.ps1`) |
@@ -50,7 +51,7 @@ are looked for.
 | `history` | The edits with their reasons; what differs between two states; edits taken back; points named |
 | `exportOTIO`, `pruneCache` | The cut for another editor; the render cache rid of what nothing uses |
 | `watch`, `listen`, `inspectMoment`, `compareVersions`, `findMoments`, `reviewCut` | What happens to the eye and the ear over a stretch, told in words |
-| `workOnSound`, `makeSound`, `soundSpending`, `askOpinion` | Sound parted, made and paid for; another opinion on a few pictures |
+| `workOnSound`, `makeSound`, `makePicture`, `spending`, `askOpinion` | Sound parted and made, pictures made, what was paid for it; another opinion on a few pictures |
 
 **One registry** (`editSurface/registry.py`) knows every operation, view and reading: each is a function, and its name, its
 arguments and its docstring are what a call is checked against, what `discover` finds and what the lists below say. A new
@@ -2744,7 +2745,7 @@ the `firstFrame` that continues with the next sheet. So a cut of hundreds of sho
 
 The user of these tools sees still pictures and reads text and numbers. It sees no motion and hears nothing, and what it
 can hold at once is small. Six tools tell it what a viewer and a listener would know, in words with times, in numbers, and
-in pictures made to hold a stretch of time in one still. Four more do work on sound or ask another AI, and the operation
+in pictures made to hold a stretch of time in one still. Five more do work on sound, make pictures, or ask another AI, and the operation
 `followSound` has a picture go with a sound.
 
 | Tool | Tells |
@@ -2854,16 +2855,16 @@ the song map; `makeSound` makes a voice line, an effect or music. What they make
 when the song, its place or the sound they follow changes.
 
 **Who does it is chosen by the call**: `provider` is `local`, the models above, or `elevenLabs`, which **is sent the sound
-or the text** and is paid. Left out, it is what the project states (`soundServices.json`, set by `soundSpending`), and
+or the text** and is paid. Left out, it is what the project states (`soundServices.json`, set by `spending`), and
 without that `local`. One is never put in the place of the other. Everything but effects and music can be done here; no
 model that makes those passes the rule for packages and licences. No review, comparison or render calls a service.
 
-**Every paid call is in a ledger** (`%LOCALAPPDATA%\reelwright\soundLedger.sqlite3`), one entry a call. What it is thought
+**Every paid call is in a ledger** (`%LOCALAPPDATA%\paidWork\ledger.sqlite3`, one for every server that uses `paidWork`), one entry a call. What it is thought
 to cost is set aside before it is made, so two calls cannot spend one allowance; what it did cost comes from the
-service's own answer, or, where that says nothing (music, separation), from its account of usage (`settle`). A call
+service's own answer, or, where that says nothing (music, separation, pictures), from its account of usage (`settle`). A call
 the service refused cost nothing; one whose connection broke is `unknown`, counts against the limits, and is not made again
 until it is settled. **Limits** a call (2000 credits), a project (20000) and a month (50000) stop a call before it is made;
-`soundSpending` sets them, and shows the totals beside what the account itself says is left. A result is kept by its
+`spending` sets them, and shows the totals beside what the account itself says is left. A result is kept by its
 content, provider, model and settings: the same work is never bought twice.
 
 **The key** is read from OpenBao (`services/elevenlabs/api`, field `apiKey`) through `facetClient`, a part of the `facet` server that is
@@ -2875,6 +2876,32 @@ not needed for anything else here:
 ```
 
 Without it `provider` `elevenLabs` stops with that reason, and everything local works.
+
+### Pictures
+
+`makePicture` has a picture made from a description, and from stills of the library it is to go by, and logs it as a source in the
+project's `pictures` folder. ElevenLabs makes it, **is sent the prompt and those stills**, and is paid; `provider` has to
+say so, since nothing on this machine makes pictures yet. The models are Gemini's, OpenAI's and ByteDance's; the last are
+refused until ElevenLabs' support has opened them for the account.
+
+The service publishes no price of a picture and its answer does not say one. A kind that was bought before is thought to
+cost what it did; any other needs `mostCredits`. On 2026-12-27 `gpt-image-2` at low quality took 48 credits,
+`gemini-3.1-flash-lite-image` 206, and 309 with one picture to go by. The charge comes from the account a minute later
+(`spending` with `settle`). A picture is bought once: its prompt, model, settings and references name it, and a call that
+was cut off while it waited finds the same job again. `take` 2 makes another.
+
+**For other servers**: `python/paidWork` needs nothing of reelwright's own. It is installed with it, and used as
+
+```python
+from paidWork import ElevenLabs, makePicture
+
+made = makePicture(ElevenLabs("my project", "conceptPicture"), "a farm in the late afternoon", "gpt-image-2",
+  {"aspectRatio": "16:9", "quality": "low"}, references=[pathOfAPicture], mostCredits=100)
+made["file"], made["record"], made["ledger"]
+```
+
+It raises `PaidWorkError` with the reason; `ElevenLabs(...).ledger` has `totals()`, `entries()` and `setLimit()`, and
+`settle()` asks what is still open.
 
 ### Asking another AI
 
