@@ -8,7 +8,7 @@ transform, so the effect goes along with it (a face that bends goes on bending w
 layer as it lies in the frame, after its colour and its looks.
 
 Lengths and places are in pixels of the timeline's frame, x to the right and y down from its top left corner; angles are in
-degrees; what is meant as light works on light where the layer's `light` says linear (compositor.py)."""
+degrees. What bends a picture shows what lies past its edge as in a mirror, or, with edges empty, as nothing. What is meant as light works on light where the layer's `light` says linear (compositor.py)."""
 import re
 from fractions import Fraction
 from typing import Self
@@ -39,9 +39,10 @@ length = lambda part, high=far: (lambda w, h: Fraction(round(1000 * h * part), 1
 place = lambda across: ((lambda w, h: Fraction(w, 2)) if across else (lambda w, h: Fraction(h, 2)), -far, far)
 number = lambda usual, low, high: (lambda w, h: Fraction(usual), low, high)
 flag, whole = (True, False), int
+beyond = ("mirror", ("mirror", "empty"))
 kinds = {
   "softness": Kind("a diffusion filter before the lens: the light parts lay a soft veil over what is darker while the drawing stays sharp",
-    "frame", {"amount": share("0.6"), "radius": length(1 / 36, 512)}),
+    "frame", {"amount": share("0.45"), "radius": length(1 / 36, 512)}),
   "halation": Kind("the red-orange rim film gives to bright things, where light passes the emulsion and comes back from its base",
     "frame", {"amount": share("0.25", 4), "threshold": share("0.6"), "radius": length(1 / 70, 512)}, {"colour": ("#FF4A1C", str)}),
   "aberration": Kind("red and blue drawn slightly larger and smaller than green, as a simple lens does towards its corners",
@@ -59,20 +60,20 @@ kinds = {
     {"from": ("bright", ("bright", "point")), "seed": (1, whole)}),
   "displace": Kind("every pixel pushed by a map: the brightness of another shot, or a drawn turbulence that wanders", "picture",
     {"across": length(1 / 60), "down": length(1 / 60), "size": length(1 / 6), "evolution": number(0, -far, far)},
-    {"map": (None, whole), "seed": (1, whole)}),
+    {"map": (None, whole), "seed": (1, whole), "edges": beyond}),
   "wave": Kind("the picture swaying in waves across one way", "picture", {"amount": length(1 / 90), "length": length(1 / 5),
-    "phase": number(0, -far, far), "angle": number(0, -far, far)}),
+    "phase": number(0, -far, far), "angle": number(0, -far, far)}, {"edges": beyond}),
   "twirl": Kind("the picture turned about a point, most at the point and not at all beyond the radius", "picture",
-    {"angle": number(90, -3600, 3600), "radius": length(1 / 3), "centreX": place(True), "centreY": place(False)}),
+    {"angle": number(90, -3600, 3600), "radius": length(1 / 3), "centreX": place(True), "centreY": place(False)}, {"edges": beyond}),
   "bulge": Kind("the picture swollen about a point, or pinched below 0", "picture", {"amount": number("0.4", -1, 1), "radius": length(1 / 3),
-    "centreX": place(True), "centreY": place(False)}),
+    "centreX": place(True), "centreY": place(False)}, {"edges": beyond}),
   "lens": Kind("the bend of a wide lens: straight lines at the edges bow outwards, below 0 inwards", "frame",
-    {"amount": number("0.15", -1, 1)}),
+    {"amount": number("0.15", -1, 1)}, {"edges": beyond}),
   "corners": Kind("the picture's four corners, as it lies in the frame, pinned to four points: a screen, a page, a wall", "picture",
     {f"{side}{axis}": ((lambda w, h, right=right, bottom=bottom, axis=axis: Fraction(w * right if axis == "X" else h * bottom)), -far, far)
       for side, right, bottom in (("topLeft", 0, 0), ("topRight", 1, 0), ("bottomRight", 1, 1), ("bottomLeft", 0, 1)) for axis in "XY"}),
   "pins": Kind("a still bent like a cut-out puppet: each pin holds a point of the picture (x, y) and carries it to another (toX, "
-    "toY), and the picture between bends as stiffly as it can", "picture", {}, {"stiffness": ("1", str)}),
+    "toY), and the picture between bends as stiffly as it can", "picture", {}, {"stiffness": ("1", str), "edges": ("empty", beyond[1])}),
 }
 
 
@@ -143,4 +144,4 @@ def usual(kind, size, given=None, options=None, space=None):
     raise ProjectError(f"a {kind} takes {list(known.values) + list(known.options)}, got {strays}")
   values = {name: given.get(name, held[0](*size)) for name, held in known.values.items()} if kind != "pins" else dict(given)
   return Effect(kind=kind, space=space or known.space, values=values, options={name: options.get(name, held[0])
-    for name, held in known.options.items()} if kind != "pins" else {"stiffness": str(options.get("stiffness", 1))})
+    for name, held in known.options.items()})

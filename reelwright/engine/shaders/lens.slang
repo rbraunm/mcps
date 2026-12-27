@@ -29,7 +29,7 @@ float drawn(uint n) {
   h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
   return float(h) / 4294967295.0;
 }
-static const int rays = 40;
+static const int rays = 22;
 
 [shader("compute")] [numthreads(8, 8, 1)]
 void work(uint3 id : SV_DispatchThreadID) {
@@ -64,15 +64,15 @@ void work(uint3 id : SV_DispatchThreadID) {
     if (at.x >= few.x || at.y >= few.y) return;
     v = v * p.how.z;
     for (int ray = 0; ray < rays; ray++) {
-      float turn = p.numbers.y + p.numbers.z * ((ray + 0.2 + 0.6 * drawn(3 * ray)) / rays - 0.5), reach = p.numbers.x * (0.45 + 0.55 * drawn(3 * ray + 1));
-      float2 way = float2(cos(turn), sin(turn)); float strength = 0.3 + 0.7 * drawn(3 * ray + 2); float4 along = 0;
+      float turn = p.numbers.y + p.numbers.z * ((ray + 0.2 + 0.6 * drawn(3 * ray)) / rays - 0.5), reach = p.numbers.x * (0.35 + 0.65 * drawn(3 * ray + 1));
+      float2 way = float2(cos(turn), sin(turn)); float strength = drawn(3 * ray + 2); strength = 0.05 + 2 * strength * strength * strength; float4 along = 0;
       for (int step = 0; step < p.how.y; step++) {
         float x = (step + 0.5) / p.how.y; int2 t = int2(floor(v - way * x * reach));
-        if (all(t >= 0) && all(t < p.size)) along += (1 - x) * (1 - x) * a[t.y * p.size.x + t.x];
+        if (all(t >= 0) && all(t < p.size)) { float4 given = a[t.y * p.size.x + t.x]; along += (1 - x) * (1 - x) * given * brightnessOf(given.rgb); }
       }
       sum += strength * along * 3 / p.how.y;
     }
-    dst[at.y * few.x + at.x] = sum * 3 / rays;
+    dst[at.y * few.x + at.x] = sum * 30 / rays;
     return;
   } else if (p.how.x == 5) {
     int2 few = (p.size + p.how.z - 1) / p.how.z;

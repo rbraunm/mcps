@@ -437,7 +437,7 @@ def setSongStart(timeline, frame):
 def owner(timeline, shot, trackName, name=None):
   """(the shot or the track that a tool names, what to call it): exactly one of the two is named; or the timeline
   itself, for the one value it has of its own, the song's gain, which goes with neither."""
-  if shot is None and trackName is None and (name == "songGain" or (isinstance(name, str) and name.startswith("output."))):
+  if shot is None and trackName is None and (name == "songGain" or (isinstance(name, str) and name.startswith(("output.", "camera.")))):
     return timeline, "the song" if name == "songGain" else "the timeline"
   if (shot is None) == (trackName is None):
     raise ProjectError("give exactly one of shot and track")

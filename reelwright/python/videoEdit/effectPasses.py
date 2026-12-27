@@ -42,9 +42,9 @@ class EffectPasses:
     """The light a picture's bright parts give off."""
     return self.compositor.combined(scene, image, image, 3, ofFrames(list(zip(strengths, thresholds))), 1)
 
-  def warped(self, scene, image, kind, linear, centre=(0, 0, 0, 0), more=(0, 0, 0, 0), map=None, table=None, pins=0, seed=0):
+  def warped(self, scene, image, kind, linear, centre=(0, 0, 0, 0), more=(0, 0, 0, 0), map=None, table=None, pins=0, seed=0, edges="mirror"):
     bound = {"a": image, **({} if map is None else {"b": map}), **({} if table is None else {"table": table})}
-    return scene.run("warp", image.size, bound, size=image.size, how=[bends[kind], linear, pins, seed], centre=centre, more=more)
+    return scene.run("warp", image.size, bound, size=image.size, how=[bends[kind], linear + 2 * (edges == "empty"), pins, seed], centre=centre, more=more)
 
   def through(self, scene, light, how, numbers, steps=0, sums=None):
     """Light through the kernel of lenses."""
@@ -115,35 +115,35 @@ class EffectPasses:
     more = ofFrames([[across * perPixel, down * perPixel, size * perPixel, evolution] for across, down, size, evolution in
       zip(numbers["across"], numbers["down"], numbers["size"], numbers["evolution"])])
     if effect.options["map"] is None:
-      return self.warped(scene, image, "turbulence", linear, more=more, seed=effect.options["seed"])
+      return self.warped(scene, image, "turbulence", linear, more=more, seed=effect.options["seed"], edges=effect.options["edges"])
     shot = self.compositor.timeline.located(effect.options["map"])[1]
     return self.warped(scene, image, "displace", linear, more=more, map=self.compositor.placed(scene, shot, [min(max(frame, shot.start),
-      shot.end - 1) for frame in at], image.size))
+      shot.end - 1) for frame in at], image.size), edges=effect.options["edges"])
 
   def wave(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
     return self.warped(scene, image, "wave", linear, ofFrames([[0, 0, 0, level * perPixel] for level in numbers["amount"]]),
       ofFrames([[length * perPixel, phase, math.radians(angle), 0] for length, phase, angle in zip(numbers["length"], numbers["phase"],
-      numbers["angle"])]))
+      numbers["angle"])]), edges=effect.options["edges"])
 
   def about(self, numbers, amounts, perPixel, corner):
     return ofFrames([[x * perPixel - corner[0], y * perPixel - corner[1], radius * perPixel, amount] for x, y, radius, amount in
       zip(numbers["centreX"], numbers["centreY"], numbers["radius"], amounts)])
 
   def twirl(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
-    return self.warped(scene, image, "twirl", linear, self.about(numbers, [math.radians(angle) for angle in numbers["angle"]], perPixel, corner))
+    return self.warped(scene, image, "twirl", linear, self.about(numbers, [math.radians(angle) for angle in numbers["angle"]], perPixel, corner), edges=effect.options["edges"])
 
   def bulge(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
-    return self.warped(scene, image, "bulge", linear, self.about(numbers, numbers["amount"], perPixel, corner))
+    return self.warped(scene, image, "bulge", linear, self.about(numbers, numbers["amount"], perPixel, corner), edges=effect.options["edges"])
 
   def lens(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
-    return self.warped(scene, image, "lens", linear, ofFrames([[0, 0, 0, amount] for amount in numbers["amount"]]))
+    return self.warped(scene, image, "lens", linear, ofFrames([[0, 0, 0, amount] for amount in numbers["amount"]]), edges=effect.options["edges"])
 
   def pins(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
     names = effect.pins
     rows = numpy.array([[[numbers[f"pin{pin}.{axis}"][place] * perPixel - corner["xy".index(axis[-1].lower())] for axis in ("x", "y", "toX", "toY")]
       for pin in names] for place in range(len(at))], dtype=numpy.float32)
     table = scene.changing(rows if (rows != rows[0]).any() else rows[:1])
-    return self.warped(scene, image, "pins", linear, (0, 0, 0, float(effect.options["stiffness"])), table=table, pins=len(names))
+    return self.warped(scene, image, "pins", linear, (0, 0, 0, float(effect.options["stiffness"])), table=table, pins=len(names), edges=effect.options["edges"])
 
   def corners(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
     width, height = image.size

@@ -22,7 +22,7 @@ from videoEdit.projectFiles import ProjectError
 from videoEdit.strictModel import StrictModel
 
 # How many moments of an open shutter are meaned.
-shutterMoments = 16
+shutterMoments = 32
 nearest = 1 / 64
 
 

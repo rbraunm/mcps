@@ -1,9 +1,9 @@
 // A picture bent: every pixel takes the bilinear mean of the picture around the place the bend brings it from. Beyond the
-// picture's edge the picture goes on as in a mirror.
+// picture's edge the picture goes on as in a mirror, or there is nothing.
 struct Params {
   int2 size;
   int2 spare;         // so that what follows lies on sixteen bytes in every build
-  int4 how;           // the bend; 1 to mean light; pins in the table
+  int4 how;           // the bend; 1 to mean light, 2 for nothing beyond the edge; pins in the table
   float4 centre;      // a point; a radius; an amount
   float4 more;        // displace: across, down; size and evolution. wave: length, phase, direction
 };
@@ -27,10 +27,11 @@ float wander(float3 at, uint seed) {
 float cloud(float3 at, uint seed) { return wander(at, seed) + wander(at * 2.03, seed + 1) / 2 + wander(at * 4.01, seed + 2) / 4; }
 
 float4 pixelAt(int2 t) {
+  if ((p.how.y & 2) != 0 && (any(t < 0) || any(t >= p.size))) return float4(0);
   t = ((t % (2 * p.size)) + 2 * p.size) % (2 * p.size);
   t = min(t, 2 * p.size - 1 - t);
   float4 pixel = a[t.y * p.size.x + t.x];
-  return p.how.y != 0 ? lit(pixel) : pixel;
+  return (p.how.y & 1) != 0 ? lit(pixel) : pixel;
 }
 float4 sampled(float2 place) {
   float2 q = place - 0.5, low = floor(q), share = q - low; int2 t = int2(low);
@@ -84,10 +85,10 @@ void work(uint3 id : SV_DispatchThreadID) {
   if (p.how.x == 7) {                                                                                                  // aberration
     float2 half = float2(p.size) / 2, out = (v - half) / length(half);
     float4 red = sampled(v - out * amount), green = sampled(v), blue = sampled(v + out * amount);
-    if (p.how.y != 0) { red = shown(red); green = shown(green); blue = shown(blue); }
+    if ((p.how.y & 1) != 0) { red = shown(red); green = shown(green); blue = shown(blue); }
     dst[own] = float4(red.r, green.g, blue.b, max(green.a, max(red.a, blue.a)));
     return;
   }
   float4 made = sampled(from);
-  dst[own] = p.how.y != 0 ? shown(made) : made;
+  dst[own] = (p.how.y & 1) != 0 ? shown(made) : made;
 }
