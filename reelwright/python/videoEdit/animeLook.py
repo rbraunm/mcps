@@ -54,7 +54,7 @@ def anime1988(timeline, owner, strength):
 def cel1986(timeline, owner, strength):
   size, k = (timeline.width, timeline.height), float(strength)
   part = lambda level: Fraction(round(1000 * level * k), 1000)
-  owner.look = owner.look.model_copy(update={"blur": part(timeline.height / 1150)})
+  owner.look = owner.look.model_copy(update={"blur": part(timeline.height / 1900)})
   owner.effects = [effect for effect in owner.effects if effect.kind not in ("filmGrain", "celGrain")] + [layerEffects.usual("celGrain", size,
     {"amount": part(0.19)})]
 
@@ -64,6 +64,7 @@ def celGlow(timeline, owner, strength):
   part = lambda level: Fraction(round(1000 * level * k), 1000)
   owner.effects = [effect for effect in owner.effects if effect.kind != "halation"] + [layerEffects.usual("halation", size, {"amount": part(amount),
     "threshold": Fraction(3, 10), "radius": Fraction(round(timeline.height * radius), 1080)}, {"colour": "#FFFFFF"}) for amount, radius in ((1, 16), (0.3, 50))]
+  owner.blend = "screen"
 
 
 def dreamy(timeline, owner, strength):
