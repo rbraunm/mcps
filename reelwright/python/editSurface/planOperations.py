@@ -197,9 +197,9 @@ def bringDrawn(edit, held: str | None = None, moving: str | None = None, names: 
 
 
 @reading("review", "progress how much of the film is drawn done storyboard shot list missing held moving")
-def film(project, timeline: str, only: Literal["all", "moving", "held", "clip", "concept picture", "card", "firm", "waiting", "draft"] = "all"):
+def film(project, timeline: str, only: Literal["all", "moving", "rough drawing", "clip", "concept picture", "card", "firm", "waiting", "draft"] = "all"):
   """How much of the film is there, shot by shot of its plan: name, first frame, length, words, staging, animation, whether it is
-  firm, whether its start is open, and what stands in it: moving or held, which are drawn; a clip of the shot itself; a concept
+  firm, whether its start is open, and what stands in it: moving or a rough drawing, which are drawn; a clip of the shot itself; a concept
   picture, which shows something near it; a card; or final, a plain colour. With how many shots and frames of all are which."""
   cut = project.timeline(timeline)
   slots = [entry for _, entry in shotPlan.slots(cut)]
@@ -220,7 +220,7 @@ def film(project, timeline: str, only: Literal["all", "moving", "held", "clip", 
 
 def standsAs(entry):
   held = shotPlan.standing(entry)
-  return held.upper() if held in shotPlan.drawnStages else held
+  return held.upper() if held in shotPlan.drawnAs.values() else held
 
 
 @view("review", "storyboard progress film plan sheet drawn missing")

@@ -32,6 +32,7 @@ filmEndings = (".mov", ".mp4", ".mkv", ".webm", ".png", ".tif", ".tiff", ".jpg")
 stillEndings = (".png", ".tif", ".tiff", ".jpg")
 layersFile, drawnFolder = "layers.json", "drawn"
 standInName, standInKinds, drawnStages = "standIn", ("clip", "concept picture"), ("held", "moving")
+drawnAs = {"held": "rough drawing", "moving": "moving"}
 
 
 class Unpainted(ProjectError):
@@ -52,9 +53,9 @@ def slot(timeline, name):
 
 
 def standing(entry):
-  """What stands in a slot: moving, held, or what kind of stand-in; final for a take that is neither."""
+  """What stands in a slot: moving, a rough drawing, or what kind of stand-in; final for a take that is neither."""
   take = entry.activeTake
-  return take.stage if take.stage in drawnStages else "final" if take.stage == "" else "card" if take.title is not None else take.note or "stand-in"
+  return drawnAs[take.stage] if take.stage in drawnStages else "final" if take.stage == "" else "card" if take.title is not None else take.note or "stand-in"
 
 
 def cardText(plan):
