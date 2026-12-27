@@ -27,6 +27,7 @@ def writeOrDie(file, content):
 
 history = historyOf(folder)
 history.settle()
+history.gather()
 sys.addaudithook(die)
 os.write = writeOrDie
 with history.editing() as held:

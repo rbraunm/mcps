@@ -54,7 +54,7 @@ class Worker:
         gathers, self.waiting = self.waiting > 0, 0
         self.untidy = gathers
       try:
-        self.history.gather() if gathers else self.history.tidy()
+        self.history.gather(gives=True) if gathers else self.history.tidy()
       except (HistoryError, OSError) as error:
         log.error("the history of a project could not be %s: %s", "gathered" if gathers else "tidied", error)
         self.history.notes.append(f"the last edits are safe in the history's journal and not in git yet: {error}")

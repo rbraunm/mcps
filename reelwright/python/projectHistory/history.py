@@ -1,5 +1,6 @@
 """The history of a project that is a folder of small text files: one line of entries, one for every edit. An edit counts
 once its record is in the journal; a worker gathers the records into git, many at a time, and no edit waits for it."""
+import concurrent.futures
 import contextlib
 import ctypes
 import dataclasses
@@ -8,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 
 from projectHistory.folderLock import FolderLock, HistoryError
@@ -19,6 +21,10 @@ from projectHistory.worker import Worker
 repositoryName = "history.git"
 lockWaitSeconds = 60
 gatherWaitSeconds = 600
+longWaitSeconds = 1
+hurriedReaders, givingReaders, filesAtOnce = 16, 2, 20
+restSeconds, longestRestSeconds = 0.3, 10
+foundReason = "the project as it was found"
 pointName = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 messageForm = re.compile(r"\A(.*)\n\nedit ([0-9]+)\n*\Z", re.DOTALL)
 fieldMark, entryMark = "\x1f", "\x1e"
@@ -57,8 +63,8 @@ class Project:
 
 @dataclasses.dataclass
 class Known:
-  """A file as the history has it: its version (git's name for its content), and the time and size the disk gave it
-  when it was last seen to hold that; None when that is still to be looked at."""
+  """A file as the history has it: its version (git's name for its content), and the time, size and ID the disk gave
+  it when it was last seen to hold that; None when that is still to be looked at."""
   version: str
   seen: tuple | None
 
@@ -134,8 +140,10 @@ class Past:
 
 
 class History:
-  """One opened project. All its files are looked at when it is opened and by the worker when nobody asks for anything;
-  an edit looks at the files it touches alone, and at the end of the journal for what another process did."""
+  """One opened project. An edit looks at the files it touches alone, and at the end of the journal for what another
+  process did; the worker looks at all the rest, once after opening and again when nobody asks for anything. A project
+  whose history begins with this opening gets its first entry from the worker too: files an edit touches before are put
+  into it first."""
 
   def __init__(self, project):
     if not os.path.isdir(project.folder):
@@ -148,12 +156,15 @@ class History:
     self.lock, self.gathering = FolderLock(self.store.path("project.lock")), FolderLock(self.store.path("gather.lock"))
     self.known, self.last, self.tip, self.standing, self.batch = None, 0, None, nowhere, nowhere
     self.halfway, self.opening, self.moves = False, 0, []
+    self.beginning, self.unlooked = False, set()
+    self.looking = threading.Lock()
     self.worker = Worker(self)
 
   def close(self):
-    """Gathers what is left and lets go of the project."""
+    """Lets go of the project. The journal keeps what is not gathered while files are still to be looked at."""
     self.worker.stop()
-    self.gather()
+    if self.known is not None and not self.unlooked:
+      self.gather()
     self.journal.close()
     self.lock.close()
     self.gathering.close()
@@ -179,14 +190,16 @@ class History:
     return whileHeldOpen(read, path)
 
   def look(self, name):
-    """The time and size of a file, or None when it is not there."""
+    """What tells one state of a file from the next, or None when it is not there. Two edits may come within one tick of
+    the clock and be of one size; but each puts a new file in the old one's place."""
     try:
       found = os.stat(self.pathOf(name))
     except FileNotFoundError:
       return None
-    return found.st_mtime_ns, found.st_size
+    return found.st_mtime_ns, found.st_size, found.st_ino
 
   def lookAtAll(self):
+    """The time and size of every file, as their folders list them."""
     seen = {}
     for folder in sorted({pattern.rpartition("/")[0] for pattern in self.project.patterns}):
       path = self.pathOf(folder) if folder else self.project.folder
@@ -200,11 +213,24 @@ class History:
     return seen
 
   @contextlib.contextmanager
+  def tellingLongWaits(self, what):
+    begun = time.monotonic()
+    yield
+    took = time.monotonic() - begun
+    if took > longWaitSeconds:
+      self.notes.append(f"this call waited {took:.0f} s {what}")
+
+  @contextlib.contextmanager
   def held(self):
     """The project under its lock and up to date with what other processes did."""
+    begun = time.monotonic()
     with self.lock.held(lockWaitSeconds):
+      waited = time.monotonic() - begun
+      if waited > longWaitSeconds:
+        self.notes.append(f"this call waited {waited:.0f} s for another to let go of the project")
       try:
-        self.load() if self.known is None else self.catchUp()
+        with self.tellingLongWaits("for the project to be opened"):
+          self.load() if self.known is None else self.catchUp()
       except BaseException:
         self.known = None
         raise
@@ -230,29 +256,36 @@ class History:
       self.last, self.known = self.numberOf(self.tip), index["files"] if index else {}
       self.setVersions(self.store.blobsChanged(index["tip"], self.tip) if index else self.store.blobsOf(self.tip))
       if bootedAt() > os.path.getmtime(self.store.path(tipRef)):
-        self.restoreLost(index["tip"] if index else self.commitAt(1, self.tip, self.last))
+        with self.tellingLongWaits("for files to be looked at after the machine was started again"):
+          self.restoreLost(index["tip"] if index else self.commitAt(1, self.tip, self.last))
     batch, _ = self.journal.records(self.journal.batchPath)
     new, torn = self.journal.records(self.journal.path)
     if torn is not None:
       self.journal.dropFrom(torn)
       self.notes.append("an edit was stopped before it was kept: the project is as it was before it")
     self.standing, self.batch = self.journal.standing(self.journal.path), self.journal.standing(self.journal.batchPath)
+    seen = self.lookAtAll()
+    self.beginning = self.tip is None and not batch and bool(seen or new)
     self.follow([*batch, *new])
-    self.compare(self.lookAtAll())
-    if batch or new:
+    self.last = max(self.last, 1) if self.beginning else self.last
+    self.unlooked = self.differing(seen)
+    if batch or new or self.unlooked:
       self.worker.edited()
 
   def restoreLost(self, since):
     """After a power cut the disk may hold an older state of a file that git has, or nothing: that is not a change."""
-    lost = []
+    lost, older = [], {}
+    for line in self.store.git("log", "--format=", "--raw", "--no-abbrev", "--no-renames", f"{since}..{self.tip}"
+        ).decode().splitlines():
+      head, name = line.split("\t", 1)
+      older.setdefault(name, set()).update(head.split(" ")[2:4])
     with self.store.reader() as read:
       for name in self.store.blobsChanged(since, self.tip):
         known, content = self.known.get(name), self.readFile(name) if self.look(name) else None
         version = None if content is None else versionOf(content)
         if version == (known and known.version):
           continue
-        older = self.store.git("log", "--format=", "--raw", "--no-abbrev", f"{since}..{self.tip}", "--", name).decode()
-        if content is None or not content.strip(b"\0") or version in older:
+        if content is None or not content.strip(b"\0") or version in older[name]:
           self.writeFile(name, known and read(known.version)[1])
           lost.append(name)
     if lost:
@@ -272,42 +305,46 @@ class History:
     standing = self.journal.standing(self.journal.path)
     if standing == self.standing and standing != nowhere:
       return
+    gathered = ()
     if standing[0] == self.standing[0] and standing != nowhere:
       records, _ = self.journal.records(self.journal.path, self.standing[1])
     else:
       # The journal is gone or a new one: a worker of this process or another took the old one.
-      records = self.recordsUnknown(standing)
+      records, gathered = self.recordsUnknown(standing)
     self.standing = standing
     self.follow(records)
+    # Only now: the journal may hold later states of what was gathered.
+    self.examine(gathered)
 
   def recordsUnknown(self, standing):
     records = self.journal.records(self.journal.path)[0] if standing != nowhere else []
     batch = self.journal.standing(self.journal.batchPath)
     known, self.batch = batch != nowhere and batch in (self.batch, self.standing), batch
+    self.beginning = self.beginning and batch == nowhere and self.store.tip() is None
     if known:
-      return records
+      return records, ()
     if batch != nowhere:
       records = self.journal.records(self.journal.batchPath)[0] + records
-    tip = self.store.tip()
+    tip, changed = self.store.tip(), ()
     if tip != self.tip:
       number = self.numberOf(tip)
       if number > self.last:
         changed = self.store.blobsChanged(self.commitAt(self.last, tip, number), tip)
         self.setVersions(changed)
         self.last = number
-        self.examine(changed)
       self.tip = tip
-    return records
+    return records, changed
 
   def follow(self, records):
     """Takes in edits that another process made or a stopped one left: the last may not have reached its files."""
     before = {}
     for record in records:
-      if record.edit <= self.last:
+      isFirst = record.edit == 1 and record.reason == foundReason and self.tip is None
+      if record.edit <= self.last and not isFirst:
         continue
-      if record.edit != self.last + 1:
+      if record.edit > self.last + 1 and not self.beginning:
         raise HistoryError(f"the history goes from edit {self.last} to {record.edit}: the records between are gone")
-      self.last = record.edit
+      self.last = max(self.last, record.edit)
       self.moves.append(tuple(record.files))
       for name, content in record.files.items():
         before[name] = self.known[name].version if name in self.known else None, record
@@ -325,35 +362,84 @@ class History:
       self.notes.append(f"an edit was stopped halfway and is now finished ({reason}): the project is as it is after it")
     self.examine(before)
 
-  def compare(self, seen):
-    self.examine([name for name in {*seen, *self.known} if name not in self.known
-      or self.known[name].seen is None or self.known[name].seen != seen.get(name)])
+  def differing(self, seen):
+    """The files that are not known to stand on the disk as the history has them."""
+    return {name for name in {*seen, *self.known} if name not in self.known or self.known[name].seen is None
+      or self.known[name].seen[:2] != seen.get(name)}
 
-  def examine(self, names):
-    """Makes what anything else did to these files an edit of its own, and returns which it found."""
-    found = {}
+  def examine(self, names, contents=None):
+    """Makes what anything else did to these files an edit of its own, and returns which it found. contents holds what
+    was read of some already, by the time and size they had."""
+    first, found = {}, {}
     for name in names:
+      isFirst = self.beginning and name in self.unlooked
+      self.unlooked.discard(name)
       known, now = self.known.get(name), self.look(name)
       if (known and known.seen) == now and (known is None) == (now is None):
         continue
-      content = self.readFile(name) if now else None
+      seen, content = (contents or {}).get(name, (None, None))
+      if seen != now or now is None:
+        content = self.readFile(name) if now else None
       version = None if content is None else versionOf(content)
       if version != (known and known.version):
-        found[name] = content
+        (first if isFirst else found)[name] = content
       if version is None:
         self.known.pop(name, None)
       else:
         self.known[name] = Known(version, now)
+    if first:
+      self.write(1, foundReason, first)
+    found = dict(sorted(found.items()))
     if found:
-      reason = "the project as it was found" if self.last == 0 else \
-        f"changed outside the tools: {', '.join(sorted(found))}"
-      self.record(reason, dict(sorted(found.items())))
+      reason = f"changed outside the tools: {', '.join(found)}"
+      self.record(reason, found)
       self.notes.append(f"edit {self.last}: {reason}")
-    return sorted(found)
+    return list(found)
+
+  def lookAtRest(self, gives):
+    """Looks at every file nobody looked at since the project was opened, reading them while nothing is held: only what
+    came of it takes the project, a few files at a time. The worker gives way to edits; a caller who waits does not."""
+    readers = givingReaders if gives else hurriedReaders
+    with self.looking, concurrent.futures.ThreadPoolExecutor(readers) as pool:
+      while True:
+        begun = time.monotonic()
+        while gives and time.monotonic() < min(self.worker.newest + restSeconds, begun + longestRestSeconds):
+          time.sleep(restSeconds / 4)
+        with self.held():
+          names, beginning = sorted(self.unlooked)[:filesAtOnce * readers], self.beginning
+          if not names:
+            return
+          versions = {name: known.version for name in names if (known := self.known.get(name))}
+        read, changed = {}, []
+        for name, seen, content in pool.map(self.lookAndRead, names):
+          read[name] = seen, content
+        for start in range(0, len(names), filesAtOnce):
+          few = names[start:start + filesAtOnce]
+          with self.held():
+            for name in few:
+              seen, content = read[name]
+              if not beginning and content is not None and versionOf(content) == versions.get(name):
+                if name in self.unlooked and self.known[name].version == versions[name]:
+                  self.known[name].seen = seen
+                  self.unlooked.discard(name)
+              else:
+                changed.append(name)
+            if beginning:
+              self.examine(few, read)
+        if not beginning and changed:
+          with self.held():
+            self.examine([name for name in changed if name in self.unlooked], read)
+
+  def lookAndRead(self, name):
+    seen = self.look(name)
+    return name, seen, self.readFile(name) if seen else None
 
   def record(self, reason, files):
-    self.standing = self.journal.append(Record(self.last + 1, int(time.time()), reason, files), self.standing)
     self.last += 1
+    self.write(self.last, reason, files)
+
+  def write(self, number, reason, files):
+    self.standing = self.journal.append(Record(number, int(time.time()), reason, files), self.standing)
     self.moves.append(tuple(files))
     self.worker.edited()
 
@@ -385,15 +471,16 @@ class History:
     if not changes:
       raise HistoryError("the edit changes nothing")
     self.project.check(changes, standing)
-    self.record(reason, changes)
-    self.halfway = True
-    for name, content in changes.items():
-      if content is None:
-        self.known.pop(name)
-      else:
-        self.known[name] = Known(versions[name], None)
-      self.writeFile(name, content)
-    self.halfway = False
+    with self.tellingLongWaits("for the disk to take the edit"):
+      self.record(reason, changes)
+      self.halfway = True
+      for name, content in changes.items():
+        if content is None:
+          self.known.pop(name)
+        else:
+          self.known[name] = Known(versions[name], None)
+        self.writeFile(name, content)
+      self.halfway = False
     return self.last
 
   def writeFile(self, name, content):
@@ -408,15 +495,19 @@ class History:
       replaceFile(path, content)
     self.known[name].seen = self.look(name)
 
-  def gather(self):
+  def gather(self, gives=False):
     """Brings every record of the journal into git. The project is held only to set the journal aside, not while git
     works."""
     with self.gathering.held(gatherWaitSeconds):
       while True:
         if self.journal.standing(self.journal.batchPath) == nowhere:
+          self.lookAtRest(gives)
           with self.held():
             if self.standing == nowhere:
               return
+            if self.beginning:
+              self.beginning = False
+              self.notes.insert(0, f"edit 1: {foundReason}")
             self.journal.takeBatch()
             self.batch, self.standing = self.standing, nowhere
         self.gatherBatch()
@@ -427,6 +518,11 @@ class History:
       raise HistoryError(f"the last line of {self.journal.batchPath} is damaged")
     parent = self.store.tip()
     done = self.numberOf(parent) if parent else 0
+    if done == 0:
+      first = [record for record in records if record.edit == 1] or [dataclasses.replace(records[0], edit=1,
+        reason=foundReason, files={})]
+      records = [dataclasses.replace(first[0], files={name: content for record in first for name, content in
+        sorted(record.files.items())}), *(record for record in records if record.edit > 1)]
     records = [record for record in records if record.edit > done]
     if records:
       tip = self.store.importRecords(records, parent)
@@ -448,8 +544,8 @@ class History:
     since."""
     seen = self.lookAtAll()
     with self.held():
-      self.compare(seen)
-    self.gather()
+      self.unlooked |= self.differing(seen)
+    self.gather(gives=True)
     index, tip = self.readIndex(), self.store.tip()
     since = index["tip"] if index else self.commitOf(1)
     for name in self.store.blobsChanged(since, tip):
@@ -480,7 +576,9 @@ class History:
 
   def gatherAll(self):
     self.settle()
-    self.gather()
+    with self.tellingLongWaits("for the history to be gathered" + (f" and {len(self.unlooked)} files to be looked at"
+        if self.unlooked else "")):
+      self.gather()
 
   def entries(self, limit=None, thing=None):
     """The edits, newest first."""
