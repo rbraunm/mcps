@@ -1,11 +1,13 @@
 // What a lens or a moving shutter does to a picture whose colours are light already: an even disc about every pixel, summed
-// row by row from sums along the rows; a smear along a line; light streaming from a point. The edge pixel goes on beyond the
+// row by row from sums along the rows; a smear along a line, fading at both its ends; light streaming from a point, or out of
+// every bright place, the last on every so many pixels alone, which are then spread out again. The edge pixel goes on beyond the
 // picture's edge.
 struct Params {
   int2 size;
   int2 spare;         // so that what follows lies on sixteen bytes in every build
-  int4 how;           // 0 the sums along the rows of a, 1 a disc from them in b, 2 a smear, 3 streaming light; samples
-  float4 numbers;     // the disc's radius; the smear's length and way; the point, how far the light reaches, its falling off
+  int4 how;           // 0 the sums along the rows of a, 1 a disc from them in b, 2 a smear, 3 light streaming from a point, 4 from every place, 5 spread out
+                      // from fewer; samples; one pixel of how many; what the rays are drawn by
+  float4 numbers;     // the disc's radius; the smear's length and way; the point, how far the light reaches; from every place: reach, way, how wide a turn, 0
 };
 #include "common.slang"
 
@@ -21,6 +23,13 @@ float4 upTo(float x, int row) {
   float4 sum = t <= 0 ? first * t : b[row * p.size.x + min(t - 1, last)] + end * max(t - 1 - last, 0);
   return sum + share * a[row * p.size.x + clamp(t, 0, last)];
 }
+
+float drawn(uint n) {
+  uint h = (n + 1) * 0x9e3779b9u ^ uint(p.how.w) * 0x8da6b343u;
+  h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+  return float(h) / 4294967295.0;
+}
+static const int rays = 40;
 
 [shader("compute")] [numthreads(8, 8, 1)]
 void work(uint3 id : SV_DispatchThreadID) {
@@ -46,7 +55,33 @@ void work(uint3 id : SV_DispatchThreadID) {
     }
   } else if (p.how.x == 2) {
     float2 along = float2(cos(p.numbers.y), sin(p.numbers.y)) * p.numbers.x;
-    for (int step = 0; step < p.how.y; step++) { sum += sampled(v + along * ((step + 0.5) / p.how.y - 0.5)); whole += 1; }
+    for (int step = 0; step < p.how.y; step++) {
+      float x = (step + 0.5) / p.how.y - 0.5, weight = 1 - 4 * x * x;
+      sum += weight * sampled(v + along * x); whole += weight;
+    }
+  } else if (p.how.x == 4) {
+    int2 few = (p.size + p.how.z - 1) / p.how.z;
+    if (at.x >= few.x || at.y >= few.y) return;
+    v = v * p.how.z;
+    for (int ray = 0; ray < rays; ray++) {
+      float turn = p.numbers.y + p.numbers.z * ((ray + 0.2 + 0.6 * drawn(3 * ray)) / rays - 0.5), reach = p.numbers.x * (0.45 + 0.55 * drawn(3 * ray + 1));
+      float2 way = float2(cos(turn), sin(turn)); float strength = 0.3 + 0.7 * drawn(3 * ray + 2); float4 along = 0;
+      for (int step = 0; step < p.how.y; step++) {
+        float x = (step + 0.5) / p.how.y; int2 t = int2(floor(v - way * x * reach));
+        if (all(t >= 0) && all(t < p.size)) along += (1 - x) * (1 - x) * a[t.y * p.size.x + t.x];
+      }
+      sum += strength * along * 3 / p.how.y;
+    }
+    dst[at.y * few.x + at.x] = sum * 3 / rays;
+    return;
+  } else if (p.how.x == 5) {
+    int2 few = (p.size + p.how.z - 1) / p.how.z;
+    float2 q = v / p.how.z - 0.5, low = floor(q), share = q - low;
+    for (int corner = 0; corner < 4; corner++) {
+      int2 way = int2(corner & 1, corner >> 1), t = clamp(int2(low) + way, int2(0), few - 1);
+      sum += (way.x != 0 ? share.x : 1 - share.x) * (way.y != 0 ? share.y : 1 - share.y) * a[t.y * few.x + t.x];
+    }
+    whole = 1;
   } else {
     float2 toPoint = p.numbers.xy - v;
     for (int step = 0; step < p.how.y; step++) {

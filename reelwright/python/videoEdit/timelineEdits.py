@@ -1309,5 +1309,5 @@ def movedOf(change):
     for (track, by), shots in found.items()]
 
 
-def newTake(name, source, sourceIn, synced, timeline=None, fill=None):
-  return Take(name=name, source=source, timeline=timeline, fill=fill, synced=synced, sourceIn=sourceIn)
+def newTake(name, source, sourceIn, synced, timeline=None, fill=None, drawing=None):
+  return Take(name=name, source=source, timeline=timeline, fill=fill, drawing=drawing, synced=synced, sourceIn=sourceIn)

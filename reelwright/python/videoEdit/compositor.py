@@ -21,9 +21,10 @@ import math
 
 import numpy
 
-from videoEdit import cutOutputs, imageWeights, keyframes, shotCleaning, shotColour, shotLooks, shotMasks, shotTitles, sourceColour
+from videoEdit import cutOutputs, drawings, effectPasses, imageWeights, keyframes, shotCleaning, shotColour, shotLooks, shotMasks, shotTitles, sourceColour, vectorPaths
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import Change, rounded
+from videoEdit.effectPasses import ofFrames
 from videoEdit.engine import Lazy
 from videoEdit.projectFiles import ProjectError
 
@@ -48,12 +49,6 @@ def over(worked, at):
   low = min(at)
   found = worked(low, max(at) + 1)
   return [found[frame - low] for frame in at]
-
-
-def ofFrames(rows):
-  """Numbers a frame as the engine takes them: one row where all are alike."""
-  rows = numpy.asarray(rows, dtype=numpy.float64)
-  return rows[0] if (rows == rows[0]).all() else rows
 
 
 def handedAs(tools, pixelFormat):
@@ -89,7 +84,7 @@ class Compositor:
 
   def __init__(self, renderer):
     self.renderer, self.context, self.timeline, self.layers = renderer, renderer.context, renderer.timeline, renderer.layers
-    self.tools = renderer.tools
+    self.tools, self.effects = renderer.tools, effectPasses.EffectPasses(self)
 
   def isLinear(self, entry):
     """Whether what light does to a shot's picture is worked out in light: as the shot states, or its track, or the
@@ -139,6 +134,9 @@ class Compositor:
       pixels = scene.changing([Lazy({**key, "part": part}, 4 * width * height, lambda make=make: make()[top:top + height, left:left + width])
         for key, make in drawn])
       return self.unpacked(scene, pixels, "rgba", (width, height), ("gbr", "pc"))
+    if facts.drawing is not None:
+      perPixel = size[0] / self.timeline.width
+      return vectorPaths.drawn(scene, drawings.framesOf(facts.drawing, [frame - entry.start for frame in at], perPixel, part[:2]), part[2:])
     if facts.inner is not None:
       image = self.nested(scene, entry, at, size)
       return self.scaled(scene, image, size, part, linear)
@@ -163,7 +161,10 @@ class Compositor:
     if self.layers.shown(entry).isAdjustment:
       raise ProjectError(f"shot {entry.shot} is an adjustment, which has no picture of its own to place")
     layout, linear = self.layers.layout(entry, size), self.isLinear(entry)
-    if self.layers.isTransformed(entry):
+    bends = any(effect.space == "picture" for effect in self.layers.effects(entry))
+    if bends or self.layers.space.isFree(entry):
+      image = self.stood(scene, entry, at, size, linear)
+    elif self.layers.isTransformed(entry):
       placements = over(lambda first, end: self.layers.placements(entry, first, end), at)
       part = layout.taken(placements)
       image = self.picturePart(scene, entry, at, layout.picture, part, linear)
@@ -178,6 +179,71 @@ class Compositor:
     gains = None if facts.source is None or facts.isStill else shotCleaning.gains(self.context, entry.activeTake.source,
       over(lambda first, end: self.layers.framesShown(entry, first, end), at), shotCleaning.cleansOf(self.layers.looks(entry)))
     return image if gains is None else self.combined(scene, image, image, 10, ofFrames([[gain] for gain in gains]))
+
+  def stood(self, scene, entry, at, size, linear):
+    """A shot's picture bent in its own space and placed by its transform, what it is linked to, its depth and the camera
+    (sceneSpace.py): drawn once at the largest it is shown, over a shutter's moments, and out of focus by its distance."""
+    space, timeline = self.layers.space, self.timeline
+    box, drawn = self.layers.shown(entry).box, size[0] / timeline.width
+    grown = drawn * space.scale(entry)
+    canvas = (max(2, round(timeline.width * grown)), max(2, round(timeline.height * grown)))
+    picture = (max(1, round(box[0] * grown)), max(1, round(box[1] * grown)))
+    corner = (round(box[2] * grown), round(box[3] * grown))
+    screen = numpy.diag([size[0] / timeline.width, size[1] / timeline.height, 1.0])
+    shrunk = numpy.diag([timeline.width / canvas[0], timeline.height / canvas[1], 1.0])
+    matrices = [[effectPasses.inverse(screen @ space.placed(entry, moment)[0] @ shrunk) for moment in space.moments(entry, frame)] for frame in at]
+    bends = any(effect.space == "picture" for effect in self.layers.effects(entry))
+    left = [[float(keyframes.valueAt(entry.value(name), frame - entry.start)) * grown for name in ("cropLeft", "cropTop", "cropRight",
+      "cropBottom")] for frame in at]
+    kept = [[corner[0] + cut[0], corner[0] + picture[0] - 1 - cut[2], corner[1] + cut[1], corner[1] + picture[1] - 1 - cut[3]]
+      if cut[0] + cut[2] < picture[0] and cut[1] + cut[3] < picture[1] else [1e6, -1e6, 1e6, -1e6] for cut in left]
+    if bends:
+      image = self.picturePart(scene, entry, at, picture, (0, 0, *picture))
+      if (*picture, *corner) != (*canvas, 0, 0):
+        image = self.set(scene, image, canvas, *corner)
+      image = self.effects.applied(scene, image, entry, at, grown, "picture", (0, 0), linear)
+      part = (0, 0, *canvas)
+      # What a bend carries beyond the picture's own edge still shows, unless it was cropped.
+      kept = [own if any(cut) else [0, canvas[0] - 1, 0, canvas[1] - 1] for own, cut in zip(kept, left)]
+    else:
+      part = self.reached(matrices, size, (*corner, *picture))
+      if part is None:
+        return self.black(scene, size, 0)
+      image = self.picturePart(scene, entry, at, picture, (part[0] - corner[0], part[1] - corner[1], part[2], part[3]))
+    if any(mask.space == "picture" and mask.shape != "matte" for mask in entry.masks):
+      image = self.combined(scene, image, self.maskPlane(scene, entry, at, (part[2], part[3]), "picture", grown, part[:2]), 7)
+    image = self.laidBy(scene, image, matrices, size, ofFrames(kept), linear, part[:2])
+    blurs = [space.blur(entry, frame) * drawn for frame in at]
+    return self.effects.disc(scene, image, blurs) if entry.depth is not None and timeline.camera is not None and any(
+      keyframes.levelsOf(timeline.camera.aperture)) else image
+
+  def reached(self, matrices, size, picture):
+    """The part (left, top, width, height) of a picture lying at (left, top, width, height) that a frame of a size takes
+    pixels from by matrices that bring its places back, or None where it takes none."""
+    corners = numpy.array([[0, 0, 1], [size[0], 0, 1], [0, size[1], 1], [*size, 1]], dtype=float).T
+    low, high = numpy.array([numpy.inf] * 2), numpy.array([-numpy.inf] * 2)
+    for matrix in (matrix for moments in matrices for matrix in moments):
+      x, y, w = matrix @ corners
+      if (w <= 1e-6).any():
+        return picture
+      low, high = numpy.minimum(low, [(x / w).min(), (y / w).min()]), numpy.maximum(high, [(x / w).max(), (y / w).max()])
+    left, top = max(picture[0], math.floor(low[0]) - 2), max(picture[1], math.floor(low[1]) - 2)
+    right, bottom = min(picture[0] + picture[2], math.ceil(high[0]) + 2), min(picture[1] + picture[3], math.ceil(high[1]) + 2)
+    return None if left >= right or top >= bottom else (left, top, right - left, bottom - top)
+
+  def laidBy(self, scene, image, matrices, size, kept, linear, corner=(0, 0)):
+    """An image placed by matrices that bring every place of the frame back to it, a frame's being meaned."""
+    rows = numpy.zeros((len(matrices), len(matrices[0]), 12), dtype=numpy.float32)
+    for frame, moments in enumerate(matrices):
+      for moment, matrix in enumerate(moments):
+        rows[frame, moment, [0, 1, 2, 4, 5, 6, 8, 9, 10]] = numpy.asarray(matrix).ravel()
+    return scene.run("place", size, {"a": image, "table": scene.changing(rows if (rows != rows[0]).any() else rows[:1])}, **{"from": image.size},
+      size=size, how=[linear, *corner, rows.shape[1]], kept=kept)
+
+  def untrailed(self, scene, entry, at, size):
+    """A layer's picture as finished gives it to its trails, on other frames: placed, keyed, coloured and looked at."""
+    image = self.placed(scene, entry, at, size)
+    return self.looked(scene, self.coloured(scene, self.keyed(scene, image, entry, at), entry, at), entry, at)
 
   def resampled(self, scene, image, layout, placements, part, linear):
     """An image that is a part of a layout's scaled picture as the transforms place it, one a frame."""
@@ -207,7 +273,9 @@ class Compositor:
   def colour(self, scene, levels, size):
     return scene.run("plane", size, {}, size=size, how=[10], numbers=levels)
 
-  def black(self, scene, size):
+  def black(self, scene, size, alpha=1):
+    if not alpha:
+      return scene.run("plane", size, {}, size=size, how=[8], numbers=[0])
     return self.colour(scene, [0, 0, 0], size)
 
   def combined(self, scene, one, two, how, numbers=(0,), light=0, plane=None):
@@ -299,6 +367,10 @@ class Compositor:
         image = self.combined(scene, image, self.grain(scene, look.grain, numbers(look.grain, "amount"), at, image.size), 8)
     return image
 
+  def effected(self, scene, image, entry, at):
+    """A layer's picture through the effects that work on it as it lies in the frame."""
+    return self.effects.applied(scene, image, entry, at, image.size[0] / self.timeline.width, "frame", (0, 0), self.isLinear(entry))
+
   def grain(self, scene, grain, amounts, at, size):
     """The grain of the timeline's frames at, about the level 128."""
     frame, wide = (self.timeline.width, self.timeline.height), (size[0] + 3) // 4 * 4
@@ -309,13 +381,20 @@ class Compositor:
     return scene.run("plane", size, {"bytesIn": planes}, size=size, how=[9, wide], numbers=[0])
 
   def masked(self, scene, image, entry, at):
-    """A layer's picture where its masks leave it."""
-    return self.combined(scene, image, self.maskPlane(scene, entry, at, image.size), 7) if entry.masks else image
+    """A layer's picture where its masks leave it; those that go with a picture that stands in space were applied to it
+    there."""
+    stands = self.layers.space.isFree(entry) or any(effect.space == "picture" for effect in self.layers.effects(entry))
+    if not entry.masks or (stands and all(mask.space == "picture" for mask in entry.masks)):
+      return image
+    return self.combined(scene, image, self.maskPlane(scene, entry, at, image.size, "frame" if stands else None), 7)
 
-  def maskPlane(self, scene, entry, at, size):
-    """What a shot's masks leave, one after another."""
+  def maskPlane(self, scene, entry, at, size, space=None, grown=None, corner=(0, 0)):
+    """What a shot's masks leave, one after another; of a space alone, and in a picture grown so many times whose top left
+    lies at a corner, where those are given."""
     left = None
     for mask in entry.masks:
+      if space is not None and (mask.space or "frame") != space:
+        continue
       first, combine = left is None, {"add": 0, "subtract": 1, "intersect": 2}[mask.combine]
       shape = {"size": size, "first": [first], "across": [0], "down": [0], "box": [0], "more": [1, 0, 1]}
       bound = {} if first else {"a": left}
@@ -324,7 +403,8 @@ class Compositor:
         left = scene.run("shape", size, {**bound, "b": matte}, **shape, how=[3, combine, mask.inverted])
         continue
       values = over(lambda low, end: shotMasks.valuesOn(mask, low - entry.start, end - entry.start), at)
-      maps = over(lambda low, end: self.layers.maskMaps(entry, mask, low, end, size), at)
+      maps = over(lambda low, end: self.layers.maskMaps(entry, mask, low, end, size), at) if grown is None else [
+        (1 / grown, 0.0, (corner[0] + 0.5) / grown, 0.0, 1 / grown, (corner[1] + 0.5) / grown)] * len(at)
       pixels = [math.sqrt(abs(a * e - b * d)) for a, b, _, d, e, _ in maps]
       shape.update(across=ofFrames([own[:3] for own in maps]), down=ofFrames([own[3:] for own in maps]))
       kind, sides = {"rectangle": 0, "ellipse": 1, "outline": 2}[mask.shape], 0
@@ -351,6 +431,7 @@ class Compositor:
   def finished(self, scene, image, entry, at):
     """A layer's placed picture through its key, its colour settings, its looks, its masks and its opacity."""
     image = self.looked(scene, self.coloured(scene, self.keyed(scene, image, entry, at), entry, at), entry, at)
+    image = self.effected(scene, image, entry, at)
     image = self.masked(scene, image, entry, at)
     opacities = over(lambda first, end: self.layers.opacities(entry, first, end), at)
     if all(opacity == 1 for opacity in opacities):

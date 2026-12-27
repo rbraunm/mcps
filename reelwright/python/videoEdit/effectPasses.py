@@ -1,0 +1,179 @@
+"""The effects of layerEffects.py as passes of the engine. An effect is given the layer's image, how many of the image's
+pixels one of the timeline's frame's is, and its own numbers on each frame; what it gives back is the image so changed."""
+import math
+
+import numpy
+
+from videoEdit import keyframes
+
+def ofFrames(rows):
+  """Numbers a frame as the engine takes them: one row where all are alike."""
+  rows = numpy.asarray(rows, dtype=numpy.float64)
+  return rows[0] if (rows == rows[0]).all() else rows
+
+
+bends = {"displace": 0, "turbulence": 1, "wave": 2, "twirl": 3, "bulge": 4, "lens": 5, "pins": 6, "aberration": 7}
+mostSmeared, raySteps, longRaySteps = 512, 96, 64
+
+
+class EffectPasses:
+  def __init__(self, compositor):
+    self.compositor = compositor
+
+  def applied(self, scene, image, entry, at, perPixel, space, corner=(0, 0), linear=False):
+    """An image through the effects of a shot and of its track that work in a space, in their order."""
+    layers = self.compositor.layers
+    for effects, base in ((entry.effects, entry.start), (layers.trackOf[entry.shot].effects, 0)):
+      for effect in effects:
+        if effect.space == space:
+          numbers = {name: [float(keyframes.valueAt(value, frame - base)) for frame in at] for name, value in effect.values.items()}
+          image = getattr(self, effect.kind)(scene, image, effect, numbers, entry, at, perPixel, corner, linear)
+    return image
+
+  # The parts effects are made of
+
+  def lit(self, scene, image):
+    return self.compositor.combined(scene, image, image, 11)
+
+  def shown(self, scene, image):
+    return self.compositor.combined(scene, image, image, 12)
+
+  def bright(self, scene, image, strengths, thresholds):
+    """The light a picture's bright parts give off."""
+    return self.compositor.combined(scene, image, image, 3, ofFrames(list(zip(strengths, thresholds))), 1)
+
+  def warped(self, scene, image, kind, linear, centre=(0, 0, 0, 0), more=(0, 0, 0, 0), map=None, table=None, pins=0, seed=0):
+    bound = {"a": image, **({} if map is None else {"b": map}), **({} if table is None else {"table": table})}
+    return scene.run("warp", image.size, bound, size=image.size, how=[bends[kind], linear, pins, seed], centre=centre, more=more)
+
+  def through(self, scene, light, how, numbers, steps=0, sums=None):
+    """Light through the kernel of lenses."""
+    bound = {"a": light, **({} if sums is None else {"b": sums})}
+    extent = (8, -(-light.size[1] // 8)) if how == 0 else None
+    return scene.run("lens", light.size, bound, extent, size=light.size, how=[how, steps], numbers=numbers)
+
+  # Light
+
+  def softness(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    spread = self.compositor.blurred(scene, image, [level * perPixel for level in numbers["radius"]], linear)
+    return self.compositor.combined(scene, image, spread, 15, ofFrames([[level] for level in numbers["amount"]]), linear)
+
+  def halation(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    given = self.bright(scene, image, numbers["amount"], numbers["threshold"])
+    given = self.compositor.softened(scene, given, [level * perPixel for level in numbers["radius"]])
+    tint = [(int(effect.options["colour"][place:place + 2], 16) / 255) ** 2.2 for place in (1, 3, 5)]
+    return self.compositor.combined(scene, image, given, 13, tint)
+
+  def aberration(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    return self.warped(scene, image, "aberration", linear, ofFrames([[0, 0, 0, level * perPixel] for level in numbers["amount"]]))
+
+  def filmGrain(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    return scene.run("film", image.size, {"a": image}, size=image.size, frame=ofFrames([[frame, effect.options["seed"]] for frame in at]),
+      numbers=ofFrames([[amount, size * perPixel, colour] for amount, size, colour in zip(numbers["amount"], numbers["size"], numbers["colour"])]))
+
+  def trails(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    made = image
+    first = self.compositor.layers.span(entry)[0]
+    for back in range(1, effect.options["count"] + 1):
+      earlier = [max(first, frame - back * effect.options["every"]) for frame in at]
+      shares = [level ** back if frame - back * effect.options["every"] >= first else 0.0 for level, frame in zip(numbers["strength"], at)]
+      made = self.compositor.combined(scene, made, self.compositor.untrailed(scene, entry, earlier, image.size), 14, ofFrames([[share]
+        for share in shares]))
+    return made
+
+  def defocus(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    return self.disc(scene, image, [level * perPixel for level in numbers["radius"]])
+
+  def disc(self, scene, image, radii):
+    """An image out of focus by a radius a frame, in its own pixels, always worked out on light."""
+    light = self.lit(scene, image)
+    return self.shown(scene, self.through(scene, light, 1, ofFrames([[radius] for radius in radii]), sums=self.through(scene, light, 0, [0])))
+
+  def motionStreak(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    rows = ofFrames([[length * perPixel, math.radians(angle)] for length, angle in zip(numbers["length"], numbers["angle"])])
+    how = ofFrames([[2, min(mostSmeared, 2 + math.ceil(length * perPixel))] for length in numbers["length"]])
+    light = self.lit(scene, image)
+    return self.shown(scene, scene.run("lens", light.size, {"a": light}, size=light.size, how=how, numbers=rows))
+
+  def rays(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    given = self.bright(scene, image, numbers["amount"], numbers["threshold"])
+    if effect.options["from"] == "bright":
+      few = max(1, round(self.compositor.timeline.height * perPixel / 270))
+      rows = ofFrames([[reach * self.compositor.timeline.height * perPixel, math.radians(angle), math.radians(spread)] for reach, angle, spread in
+        zip(numbers["reach"], numbers["angle"], numbers["spread"])])
+      given = self.compositor.softened(scene, given, [few * 0.8] * len(at))
+      small = scene.run("lens", tuple(-(-side // few) for side in image.size), {"a": given}, size=image.size,
+        how=[4, longRaySteps, few, effect.options["seed"]], numbers=rows)
+      return self.compositor.combined(scene, image, scene.run("lens", image.size, {"a": small}, size=image.size, how=[5, 0, few], numbers=[0]), 6)
+    rows = ofFrames([[x * perPixel - corner[0], y * perPixel - corner[1], reach] for x, y, reach in zip(numbers["centreX"], numbers["centreY"],
+      numbers["reach"])])
+    return self.compositor.combined(scene, image, self.through(scene, given, 3, rows, raySteps), 6)
+
+  # Bends
+
+  def displace(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    more = ofFrames([[across * perPixel, down * perPixel, size * perPixel, evolution] for across, down, size, evolution in
+      zip(numbers["across"], numbers["down"], numbers["size"], numbers["evolution"])])
+    if effect.options["map"] is None:
+      return self.warped(scene, image, "turbulence", linear, more=more, seed=effect.options["seed"])
+    shot = self.compositor.timeline.located(effect.options["map"])[1]
+    return self.warped(scene, image, "displace", linear, more=more, map=self.compositor.placed(scene, shot, [min(max(frame, shot.start),
+      shot.end - 1) for frame in at], image.size))
+
+  def wave(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    return self.warped(scene, image, "wave", linear, ofFrames([[0, 0, 0, level * perPixel] for level in numbers["amount"]]),
+      ofFrames([[length * perPixel, phase, math.radians(angle), 0] for length, phase, angle in zip(numbers["length"], numbers["phase"],
+      numbers["angle"])]))
+
+  def about(self, numbers, amounts, perPixel, corner):
+    return ofFrames([[x * perPixel - corner[0], y * perPixel - corner[1], radius * perPixel, amount] for x, y, radius, amount in
+      zip(numbers["centreX"], numbers["centreY"], numbers["radius"], amounts)])
+
+  def twirl(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    return self.warped(scene, image, "twirl", linear, self.about(numbers, [math.radians(angle) for angle in numbers["angle"]], perPixel, corner))
+
+  def bulge(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    return self.warped(scene, image, "bulge", linear, self.about(numbers, numbers["amount"], perPixel, corner))
+
+  def lens(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    return self.warped(scene, image, "lens", linear, ofFrames([[0, 0, 0, amount] for amount in numbers["amount"]]))
+
+  def pins(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    names = effect.pins
+    rows = numpy.array([[[numbers[f"pin{pin}.{axis}"][place] * perPixel - corner["xy".index(axis[-1].lower())] for axis in ("x", "y", "toX", "toY")]
+      for pin in names] for place in range(len(at))], dtype=numpy.float32)
+    table = scene.changing(rows if (rows != rows[0]).any() else rows[:1])
+    return self.warped(scene, image, "pins", linear, (0, 0, 0, float(effect.options["stiffness"])), table=table, pins=len(names))
+
+  def corners(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    width, height = image.size
+    frame = self.compositor.timeline.width * perPixel, self.compositor.timeline.height * perPixel
+    names = ("topLeft", "topRight", "bottomRight", "bottomLeft")
+    start = numpy.array([[0, 0], [frame[0], 0], frame, [0, frame[1]]]) - corner
+    matrices = []
+    for place in range(len(at)):
+      end = numpy.array([[numbers[f"{name}X"][place], numbers[f"{name}Y"][place]] for name in names]) * perPixel - corner
+      matrices.append([inverse(quadrilateral(start, end))])
+    return self.compositor.laidBy(scene, image, matrices, (width, height), (0, width - 1, 0, height - 1), linear)
+
+
+def quadrilateral(start, end):
+  """The matrix that carries four points to four others."""
+  rows, sides = [], []
+  for (x, y), (u, v) in zip(start, end):
+    rows += [[x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y]]
+    sides += [u, v]
+  try:
+    found = numpy.linalg.solve(numpy.array(rows, dtype=float), numpy.array(sides, dtype=float))
+  except numpy.linalg.LinAlgError:
+    from videoEdit.projectFiles import ProjectError
+    raise ProjectError(f"four corners pinned to {[[round(float(level), 1) for level in point] for point in end]} make no picture: three of "
+      "them lie on a line") from None
+  return numpy.append(found, 1).reshape(3, 3)
+
+
+def inverse(matrix):
+  """A matrix taken back, or one that brings every pixel from nowhere where it cannot be."""
+  if abs(numpy.linalg.det(matrix)) < 1e-12:
+    return numpy.array([[0, 0, -1e5], [0, 0, -1e5], [0, 0, 1.0]])
+  return numpy.linalg.inv(matrix)

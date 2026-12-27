@@ -5,7 +5,7 @@ class StrictModel(BaseModel):
   """What a project file holds: of its exact types, and nothing it does not know. One that is held is shared by every
   reader and never changed; whoever changes something takes a copy, which is not held."""
   model_config = ConfigDict(extra="forbid", strict=True)
-  __slots__ = ("held",)
+  __slots__ = ("held", "__weakref__")
 
   def __setattr__(self, name, value):
     if getattr(self, "held", False):

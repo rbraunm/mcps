@@ -16,7 +16,7 @@ from videoEdit import keyframes
 def offsets(speed, first, end, frameRate):
   """How much later than on a shot's first frame the source time is on each of its frames first to end - 1, frame 0
   being the shot's first."""
-  if not keyframes.isKeyed(speed):
+  if not keyframes.isKeyed(speed) and not keyframes.isDriven(speed):
     return [frame * speed / frameRate for frame in range(first, end)]
   low = min(first, 0)
   sums = [Fraction(0)]

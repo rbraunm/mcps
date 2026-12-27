@@ -147,7 +147,7 @@ class ProjectContext:
           "still; a pattern is one grey picture")
     if take.isAdjustment:
       return take.sourceIn
-    if take.isFill:
+    if take.isFill or take.drawing is not None:
       self.requireScaleFits(entry, take, timeline.width, timeline.height)
       return take.sourceIn
     if take.isTitle:

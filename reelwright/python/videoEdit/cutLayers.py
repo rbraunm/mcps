@@ -47,6 +47,7 @@ from videoEdit import keyframes, shotColour, shotLooks, shotMasks, shotTime, sho
 from videoEdit.blendModes import normal
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
+from videoEdit.sceneSpace import Space
 from videoEdit.timelineModel import cropSides
 
 transformValues = ("positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", *cropSides)
@@ -58,6 +59,8 @@ largestPictureSide = 16384
 turnedMargin = 1e-6
 quarterTurns = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
 nowhere = -1e9
+# The effects under which a picture that fills the frame no longer covers all of it.
+uncovering = ("displace", "wave", "twirl", "bulge", "lens", "corners", "pins", "trails")
 # The frames of a layer that plays backwards are held in memory, as decoded, while their order is turned round: at
 # most this many bytes of them a piece, at four bytes a pixel.
 reversedBytes = 1 << 29
@@ -255,6 +258,7 @@ class LayerFacts:
   problem: str | None
   title: object = None
   fill: str | None = None
+  drawing: object = None
 
   @property
   def isStill(self):
@@ -263,7 +267,8 @@ class LayerFacts:
   @property
   def isAdjustment(self):
     """Whether the shot has no picture of its own and works on the frame below it."""
-    return self.source is None and self.inner is None and self.title is None and self.fill is None and self.problem is None
+    return (self.source is None and self.inner is None and self.title is None and self.fill is None and self.drawing is None
+      and self.problem is None)
 
   @property
   def pixels(self):
@@ -401,6 +406,7 @@ class Layers:
     self.known = {}
     self.reaches = {}
     self.inners = {}
+    self.space = Space(self)
 
   def facts(self, entry):
     if entry.shot not in self.known:
@@ -413,6 +419,8 @@ class Layers:
           self.known[entry.shot] = LayerFacts(None, None, start, box, False, None)
         elif take.isFill:
           self.known[entry.shot] = LayerFacts(None, None, start, box, False, None, fill=take.fill)
+        elif take.drawing is not None:
+          self.known[entry.shot] = LayerFacts(None, None, start, box, True, None, drawing=take.drawing)
         elif take.isTitle:
           # A title's picture is the timeline's frame, transparent wherever nothing is drawn.
           self.known[entry.shot] = LayerFacts(None, None, start, box, True, None,
@@ -453,8 +461,11 @@ class Layers:
     frames and on those a transition shows of it beyond them, and standing on its edge frame's where the
     transition holds that frame."""
     _, _, heldBefore, heldAfter = self.reach(entry)
+    # A shot on twos or threes holds each of its pictures for so many frames, whatever moves it in the frame.
+    held = lambda frame: entry.start + (frame - entry.start) // entry.step * entry.step
     frames = [max(frame, entry.start) if heldBefore else frame for frame in range(first, end)]
     frames = [min(frame, entry.end - 1) if heldAfter else frame for frame in frames]
+    frames = [held(frame) for frame in frames]
     offsets = shotTime.offsets(entry.speed, min(frames) - entry.start, max(frames) + 1 - entry.start,
       self.timeline.frameRate)
     start = self.shown(entry).start
@@ -535,6 +546,21 @@ class Layers:
     return any(shotLooks.changes(look, first - base, end - base) for look, base in self.looks(entry)
       if not shotLooks.isNeutral(look))
 
+  def effects(self, entry):
+    """The effects on a shot's picture, in their order: its own, then its track's."""
+    return [*entry.effects, *self.trackOf[entry.shot].effects]
+
+  def changesByItself(self, entry, first, end):
+    """Whether what lies between a shot's source and the stack changes over the timeline's frames first to end - 1 by its
+    effects, its place in space, its motion as a text or its drawing's values."""
+    if self.space.isFree(entry) or entry.activeTake.drawing is not None and any(keyframes.isKeyed(value) or keyframes.isDriven(value)
+        for value in map(entry.activeTake.drawing.value, entry.activeTake.drawing.valueNames)):
+      return True
+    if entry.title is not None and entry.title.motion is not None or any(effect.kind == "filmGrain" for effect in self.effects(entry)):
+      return True
+    return any(len(set(keyframes.valuesOver(value, first - base, end - base))) > 1 for effects, base in (
+      (entry.effects, entry.start), (self.trackOf[entry.shot].effects, 0)) for effect in effects for value in effect.values.values())
+
   def isKeyed(self, entry):
     """Whether a key takes part of a shot's picture away: its own, or its track's."""
     return not entry.isAdjustment and any(look.key is not None for look, _ in self.looks(entry))
@@ -565,7 +591,8 @@ class Layers:
     cuts = set()
     for entry in piece.entries:
       if self.masksMove(entry, piece.first, piece.end) or self.coloursMove(entry, piece.first, piece.end) or (
-          self.titleMoves(entry, piece.first, piece.end)) or self.looksMove(entry, piece.first, piece.end):
+          self.titleMoves(entry, piece.first, piece.end)) or self.looksMove(entry, piece.first, piece.end) or (
+          self.changesByItself(entry, piece.first, piece.end)):
         cuts.update(range(entry.start + (piece.first - entry.start) // shotMasks.maskedFrames * shotMasks.maskedFrames
           + shotMasks.maskedFrames, piece.end, shotMasks.maskedFrames))
     for entry in self.drawnWith(piece.entries, piece.first, piece.end):
@@ -635,7 +662,7 @@ class Layers:
     """Per frame first to end - 1, whether a shot hides everything below it there."""
     facts = self.facts(entry)
     if facts.problem is not None or facts.hasAlpha or self.blend(entry) != normal or entry.masks or facts.isAdjustment or (
-        self.isKeyed(entry)):
+        self.isKeyed(entry)) or self.space.isFree(entry) or any(effect.kind in uncovering for effect in self.effects(entry)):
       return [False] * (end - first)
     full = [opacity == 1 for opacity in self.opacities(entry, first, end)]
     if not self.isTransformed(entry):

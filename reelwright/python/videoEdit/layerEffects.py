@@ -40,10 +40,10 @@ place = lambda across: ((lambda w, h: Fraction(w, 2)) if across else (lambda w, 
 number = lambda usual, low, high: (lambda w, h: Fraction(usual), low, high)
 flag, whole = (True, False), int
 kinds = {
-  "softness": Kind("a diffusion filter before the lens: a share of the light spreads out softly while the drawing stays",
-    "frame", {"amount": share("0.35"), "radius": length(1 / 60, 512)}),
+  "softness": Kind("a diffusion filter before the lens: the light parts lay a soft veil over what is darker while the drawing stays sharp",
+    "frame", {"amount": share("0.6"), "radius": length(1 / 36, 512)}),
   "halation": Kind("the red-orange rim film gives to bright things, where light passes the emulsion and comes back from its base",
-    "frame", {"amount": share("0.5", 4), "threshold": share("0.6"), "radius": length(1 / 70, 512)}, {"colour": ("#FF4A1C", str)}),
+    "frame", {"amount": share("0.25", 4), "threshold": share("0.6"), "radius": length(1 / 70, 512)}, {"colour": ("#FF4A1C", str)}),
   "aberration": Kind("red and blue drawn slightly larger and smaller than green, as a simple lens does towards its corners",
     "frame", {"amount": length(1 / 540, 200)}),
   "filmGrain": Kind("grain as film has it: soft clumps of a size, strongest in the middle tones, partly its own in every colour",
@@ -53,8 +53,10 @@ kinds = {
   "defocus": Kind("out of focus as a lens is: every point becomes an even disc of the radius, so bright points become discs",
     "frame", {"radius": length(1 / 90, 256)}),
   "motionStreak": Kind("a smear along a line, as of a whip pan", "frame", {"length": length(1 / 12, 4096), "angle": number(0, -far, far)}),
-  "rays": Kind("light streaming from a point through whatever is bright", "frame", {"amount": share("0.7", 8), "threshold": share("0.7"),
-    "reach": share("0.5"), "centreX": place(True), "centreY": place(False)}),
+  "rays": Kind("light streaming out of everything bright, evenly round it or, with a spread below 360, about an angle; or, from "
+    "point, away from the centre", "frame", {"amount": share("0.7", 8), "threshold": share("0.7"), "reach": share("0.5"),
+    "angle": number(0, -far, far), "spread": number(360, 0, 360), "centreX": place(True), "centreY": place(False)},
+    {"from": ("bright", ("bright", "point")), "seed": (1, whole)}),
   "displace": Kind("every pixel pushed by a map: the brightness of another shot, or a drawn turbulence that wanders", "picture",
     {"across": length(1 / 60), "down": length(1 / 60), "size": length(1 / 6), "evolution": number(0, -far, far)},
     {"map": (None, whole), "seed": (1, whole)}),
@@ -70,7 +72,7 @@ kinds = {
     {f"{side}{axis}": ((lambda w, h, right=right, bottom=bottom, axis=axis: Fraction(w * right if axis == "X" else h * bottom)), -far, far)
       for side, right, bottom in (("topLeft", 0, 0), ("topRight", 1, 0), ("bottomRight", 1, 1), ("bottomLeft", 0, 1)) for axis in "XY"}),
   "pins": Kind("a still bent like a cut-out puppet: each pin holds a point of the picture (x, y) and carries it to another (toX, "
-    "toY), and the picture between bends as stiffly as it can", "picture", {}, {"stiffness": (Fraction(1), Fraction)}),
+    "toY), and the picture between bends as stiffly as it can", "picture", {}, {"stiffness": ("1", str)}),
 }
 
 
@@ -120,6 +122,10 @@ class Effect(StrictModel):
       if any(not low <= level <= high for level in levelsOf(self.values[name])):
         raise ValueError(f"the {name} of a {self.kind} is from {formatTime(Fraction(low))} to {formatTime(Fraction(high))}, got "
           f"{[formatTime(level) for level in levelsOf(self.values[name])][:8]}")
+    for name, (usual, allowed) in known.options.items():
+      if self.options[name] not in allowed if isinstance(allowed, tuple) else not (self.options[name] == usual or type(self.options[name]) is allowed):
+        raise ValueError(f"the {name} of a {self.kind} is {f'one of {list(allowed)}' if isinstance(allowed, tuple) else allowed.__name__}, got "
+          f"{self.options[name]!r:.40}")
     if self.kind == "trails" and not (1 <= self.options["count"] <= mostEcho and 1 <= self.options["every"] <= 24):
       raise ValueError(f"trails leave 1 to {mostEcho} frames behind, every 1 to 24, got {self.options}")
     if "colour" in self.options and not re.match(r"\A#[0-9A-Fa-f]{6}\Z", self.options["colour"] or ""):
@@ -138,10 +144,3 @@ def usual(kind, size, given=None, options=None, space=None):
   values = {name: given.get(name, held[0](*size)) for name, held in known.values.items()} if kind != "pins" else dict(given)
   return Effect(kind=kind, space=space or known.space, values=values, options={name: options.get(name, held[0])
     for name, held in known.options.items()} if kind != "pins" else {"stiffness": str(options.get("stiffness", 1))})
-
-
-def shifted(effects, frames):
-  """Effects with their keyframes moved by a number of frames."""
-  from videoEdit import keyframes
-  return [effect.model_copy(update={"values": {name: keyframes.shifted(value, frames) for name, value in effect.values.items()}})
-    for effect in effects]

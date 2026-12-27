@@ -1,5 +1,5 @@
 // A picture bent: every pixel takes the bilinear mean of the picture around the place the bend brings it from. Beyond the
-// picture's edge there is nothing.
+// picture's edge the picture goes on as in a mirror.
 struct Params {
   int2 size;
   int2 spare;         // so that what follows lies on sixteen bytes in every build
@@ -27,7 +27,8 @@ float wander(float3 at, uint seed) {
 float cloud(float3 at, uint seed) { return wander(at, seed) + wander(at * 2.03, seed + 1) / 2 + wander(at * 4.01, seed + 2) / 4; }
 
 float4 pixelAt(int2 t) {
-  if (any(t < 0) || any(t >= p.size)) return float4(0);
+  t = ((t % (2 * p.size)) + 2 * p.size) % (2 * p.size);
+  t = min(t, 2 * p.size - 1 - t);
   float4 pixel = a[t.y * p.size.x + t.x];
   return p.how.y != 0 ? lit(pixel) : pixel;
 }

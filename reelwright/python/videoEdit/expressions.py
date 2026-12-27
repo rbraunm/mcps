@@ -121,7 +121,6 @@ def read(text):
 # The numbers a value may be, where its name says so; an expression that leaves them stops the render with the frame.
 limits = {"opacity": (0, 1), "scale": (Fraction(1, 64), 64), "zoom": (Fraction(1, 64), 64), "speed": (-100, 100),
   "cropLeft": (0, 8192), "cropTop": (0, 8192), "cropRight": (0, 8192), "cropBottom": (0, 8192)}
-living = weakref.WeakSet()
 
 
 class Followed(StrictModel):
@@ -137,10 +136,7 @@ class Followed(StrictModel):
   @model_validator(mode="after")
   def isOfTheLanguage(self) -> Self:
     self._tree = read(self.expression)
-    living.add(self)
     return self
-
-  __hash__ = object.__hash__
 
   def bind(self, timeline, start, length, what, name):
     """Tells the value whose it is: the timeline, the frame of it its frames count from, how many frames that lasts, and

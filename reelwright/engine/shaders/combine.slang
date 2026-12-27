@@ -33,6 +33,12 @@ void work(uint3 id : SV_DispatchThreadID) {
     case 12: made = shown(float4(max(one.rgb, 0), clamp(one.a, 0, 1))); break;               // light as it is shown
     case 13: made.rgb = toLevel(toLight(straight(one)) + two.rgb * p.numbers.rgb) * one.a; break;  // tinted light added to it
     case 14: made = max(one, two * p.numbers.x); break;                                         // the brighter of it and a fainter one
+    case 15: {                                                                               // a veil where two is the lighter
+      float3 veil = p.how.y != 0 ? toLight(straight(two)) : straight(two), own = p.how.y != 0 ? toLight(straight(one)) : straight(one);
+      own += p.numbers.x * max(veil - own, 0);
+      made.rgb = (p.how.y != 0 ? toLevel(own) : own) * one.a;
+      break;
+    }
     case 8: made.rgb = clamp(one.rgb + (two.rgb - 128.0 / 255) * one.a, 0, one.a); break;      // a grain about 128
   }
   dst[place] = made;

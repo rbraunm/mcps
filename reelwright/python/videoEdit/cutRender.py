@@ -402,7 +402,7 @@ class CutRenderer:
     # The scaler takes grey levels over as they are, whatever range it is to put out.
     return (facts.source is not None and self.sourceStream(entry, [piece.first]).stored[1][0] != sourceColour.greyLevels
       and facts.box == (self.timeline.width, self.timeline.height, 0, 0)
-      and all(layers.covering(entry, piece.first, piece.end)) and not layers.isTransformed(entry)
+      and all(layers.covering(entry, piece.first, piece.end)) and not layers.isTransformed(entry) and not layers.effects(entry)
       and all(shotColour.isNeutral(colour) for colour, _ in layers.colours(entry))
       and all(shotLooks.isNeutral(look.model_copy(update={"clean": None})) and not (look.clean is not None and look.clean.deflicker)
         for look, _ in layers.looks(entry)))
@@ -527,7 +527,8 @@ class CutRenderer:
       for colour, _ in self.layers.colours(entry):
         if colour.lut is not None:
           self.cubeOf(colour.lut, readWhole)
-      if self.layers.shown(entry).isAdjustment or self.layers.shown(entry).fill is not None:
+      if self.layers.shown(entry).isAdjustment or self.layers.shown(entry).fill is not None or (
+          self.layers.shown(entry).drawing is not None):
         continue
       if self.layers.shown(entry).title is not None:
         self.titleFace(entry, readWhole)

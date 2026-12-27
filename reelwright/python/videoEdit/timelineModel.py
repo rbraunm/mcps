@@ -57,6 +57,7 @@ own frames, as one of the shot's reframes.
 The file leaves out every field that is as its default here says, and has one line for every shot, so that an edit writes
 anew the lines of the shots it touched. A timeline that was read is held: an edit works on opened(), which shares with it
 every shot until one is asked for by located() or mine(), and settle() then checks what it touched and no more."""
+import bisect
 import copy
 import dataclasses
 import json
@@ -66,15 +67,19 @@ import unicodedata
 from fractions import Fraction
 from typing import Self
 
-from pydantic import ValidationError, model_validator
+from pydantic import PrivateAttr, ValidationError, model_validator
 
 from videoEdit.blendModes import blendModes
+from videoEdit.drawings import Drawing
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime, parseTime
-from videoEdit.keyframes import Animated, easings, isKeyed, levelsOf, mostFrames
+from videoEdit.keyframes import Animated, easings, isDriven, isKeyed, levelsOf, mostFrames
+from videoEdit.layerEffects import Effect
 from videoEdit.mediaRoots import MediaReference
 from videoEdit.projectFiles import (ProjectError, changeModel, isPlainName, lights, namesIn, plainNameRule, problemsOf, readModel,
   requirePlainName, running)
+from videoEdit.sceneSpace import Camera, Depth
 from videoEdit.strictModel import StrictModel, hold
+from videoEdit.textMotion import TextMotion
 
 timelinesFolderName = "timelines"
 # What a field is when a timeline's file leaves it out; the texts parsed later give these very objects.
@@ -258,6 +263,7 @@ class Title(StrictModel):
   verticalAlign: str = "middle"
   layouts: list[TitleLayout] = []
   lyricLine: int | None = None
+  motion: TextMotion | None = None
 
   @property
   def lines(self):
@@ -314,6 +320,7 @@ class Take(StrictModel):
   timeline: str | None = None
   title: Title | None = None
   fill: str | None = None
+  drawing: Drawing | None = None
   synced: bool = False
   sourceIn: ExactTime | None = None
   rejected: bool = False
@@ -330,12 +337,12 @@ class Take(StrictModel):
 
   @property
   def isAdjustment(self):
-    return self.source is None and self.timeline is None and self.title is None and self.fill is None
+    return self.source is None and self.timeline is None and self.title is None and self.fill is None and self.drawing is None
 
   @property
   def kind(self):
     """What a take that shows no source and no timeline is called."""
-    return "a title" if self.isTitle else "a colour" if self.isFill else "an adjustment"
+    return "a title" if self.isTitle else "a colour" if self.isFill else "a drawing" if self.drawing is not None else "an adjustment"
 
   @property
   def showsMedia(self):
@@ -346,8 +353,8 @@ class Take(StrictModel):
   def placeIsStatedOnce(self) -> Self:
     if not isPlainName(self.name):
       raise ValueError(f"a take's name is {plainNameRule}, got {self.name!r}")
-    if sum(shown is not None for shown in (self.source, self.timeline, self.title, self.fill)) > 1:
-      raise ValueError(f"take {self.name} shows a logged source, another timeline of the project, a title or a colour, "
+    if sum(shown is not None for shown in (self.source, self.timeline, self.title, self.fill, self.drawing)) > 1:
+      raise ValueError(f"take {self.name} shows a logged source, another timeline of the project, a title, a colour or a drawing, "
         "one of them; one that names none is an adjustment, which has no picture of its own")
     if self.fill is not None and not colourText.match(self.fill):
       raise ValueError(f"take {self.name}'s colour is #RRGGBB, got {self.fill[:20]!r}")
@@ -545,7 +552,7 @@ class Colour(StrictModel):
 
   def value(self, name):
     holder, own = self.owned(name)
-    return getattr(holder, own)
+    return holder.value(own) if isinstance(holder, Effect) else getattr(holder, own)
 
   @model_validator(mode="after")
   def numbersAreInRange(self) -> Self:
@@ -1001,6 +1008,22 @@ class Stabilize(StrictModel):
     return self
 
 
+mostEffects = 24
+
+
+def effectValues(effects):
+  return tuple(f"effect{place}.{name}" for place, effect in enumerate(effects, 1) for name in effect.values)
+
+
+def effectOf(effects, name, whose):
+  """(the effect that holds a value named as effect2.amount, the value's own name)."""
+  found = re.match(r"\Aeffect([1-9][0-9]?)\.(.+)\Z", name)
+  if found is None or int(found.group(1)) > len(effects):
+    raise ProjectError(f"the effects of {whose} have the values {list(effectValues(effects))}, got {name[:60]!r}")
+  effects[int(found.group(1)) - 1].value(found.group(2))
+  return effects[int(found.group(1)) - 1], found.group(2)
+
+
 class Entry(StrictModel):
   # Of a held shot, line is the shot as its timeline's file has it, and isBound whether it is bound to other shots: by a
   # transition, by a matte, or as an adjustment.
@@ -1023,6 +1046,11 @@ class Entry(StrictModel):
   sound: Sound | None = None
   reframes: list[Reframe] = []
   stabilize: Stabilize | None = None
+  effects: list[Effect] = []
+  parent: int | None = None
+  depth: Depth | None = None
+  shutter: Animated = nought
+  step: int = 1
 
   @property
   def end(self):
@@ -1047,7 +1075,8 @@ class Entry(StrictModel):
     """A held shot from its line."""
     entry = cls.model_validate_json(line)
     object.__setattr__(entry, "line", line)
-    object.__setattr__(entry, "isBound", entry.transition is not None or bool(entry.matteShots) or entry.takes[0].isAdjustment)
+    object.__setattr__(entry, "isBound", entry.transition is not None or bool(entry.matteShots) or
+      entry.takes[0].isAdjustment or entry.parent is not None)
     return hold(entry)
 
   @property
@@ -1080,7 +1109,9 @@ class Entry(StrictModel):
     return (*shotValues, *self.colour.valueNames, *self.look.valueNames, *(f"mask{number}.{name}"
       for number, mask in enumerate(self.masks, 1) for name in mask.valueNames),
       *(f"title.{name}" for name in (self.title.ownValues if self.title is not None else ())),
-      *(("gain",) if self.sound is not None else ()),
+      *(("gain",) if self.sound is not None else ()), "shutter", *effectValues(self.effects),
+      *(f"depth.{name}" for name in (self.depth.valueNames if self.depth is not None else ())),
+      *(f"drawing.{name}" for name in (self.activeTake.drawing.valueNames if self.activeTake.drawing is not None else ())),
       *(f"reframe.{reframe.output}.{name}" for reframe in self.reframes for name in framingValues))
 
   def reframe(self, output):
@@ -1095,8 +1126,14 @@ class Entry(StrictModel):
       if self.sound is None:
         raise ProjectError(f"shot {self.shot} has no sound on, so no gain; setSound turns its own sound on")
       return self.sound, name
-    if name in shotValues:
-      return (self if name in ("opacity", "speed") else self.transform), name
+    if name in shotValues or name == "shutter":
+      return (self if name in ("opacity", "speed", "shutter") else self.transform), name
+    if isinstance(name, str) and name.startswith("effect"):
+      return effectOf(self.effects, name, f"shot {self.shot}")
+    for part, holder in (("depth.", self.depth), ("drawing.", self.activeTake.drawing)):
+      if isinstance(name, str) and name.startswith(part) and holder is not None:
+        holder.value(name[len(part):])
+        return holder, name[len(part):]
     if self.look.owned(name) is not None:
       return self.look.owned(name)
     if isinstance(name, str) and name.startswith("reframe.") and name.rsplit(".", 1)[1] in framingValues and (
@@ -1116,11 +1153,11 @@ class Entry(StrictModel):
   def value(self, name):
     """One of the shot's keyframed values: a number or keyframes."""
     holder, own = self.owned(name)
-    return holder.value(own) if isinstance(holder, Mask) else getattr(holder, own)
+    return holder.value(own) if isinstance(holder, (Mask, Effect, Depth, Drawing)) else getattr(holder, own)
 
   def setValue(self, name, keyframes):
     holder, own = self.owned(name)
-    if isinstance(holder, Mask):
+    if isinstance(holder, (Mask, Effect, Depth, Drawing)):
       holder.setValue(own, keyframes)
     else:
       setattr(holder, own, keyframes)
@@ -1149,6 +1186,14 @@ class Entry(StrictModel):
       raise ValueError(f"shot {self.shot} has a synced take, which plays at speed 1, and speed "
         f"{' to '.join(formatTime(level) for level in dict.fromkeys(levelsOf(self.speed)))}")
     requireOpacity(f"shot {self.shot}", self.opacity)
+    requireLevels(f"shot {self.shot}'s shutter", self.shutter, 0, 1, "the share of a frame it stays open, from 0 to 1")
+    if isDriven(self.speed):
+      raise ValueError(f"shot {self.shot}'s speed follows an expression: a speed is a number or keyframes, since which frames a "
+        "clip has to hold follows from it")
+    if not 1 <= self.step <= 24:
+      raise ValueError(f"shot {self.shot} holds each of its pictures for 1 to 24 frames (step), got {self.step}")
+    if len(self.effects) > mostEffects:
+      raise ValueError(f"shot {self.shot} has {len(self.effects)} effects; the most is {mostEffects}")
     if self.blend is not None:
       requireBlend(f"shot {self.shot}", self.blend)
     requireLight(f"shot {self.shot}", self.light)
@@ -1184,7 +1229,7 @@ class Entry(StrictModel):
     named = [reframe.output for reframe in self.reframes]
     if len(set(named)) != len(named):
       raise ValueError(f"shot {self.shot} has one reframe an output, got {[output[:100] for output in named]}")
-    if any(take.isTitle or take.isFill for take in self.takes) and (len(self.takes) > 1 or not self.playsAsItIs
+    if any(take.isTitle or take.isFill or take.drawing is not None for take in self.takes) and (len(self.takes) > 1 or not self.playsAsItIs
         or self.inBetweens != "none"):
       raise ValueError(f"shot {self.shot} shows {self.takes[0].kind if len(self.takes) == 1 else 'a title or a colour'}"
         ", which has no time of its own: it has one take, the speed 1 and no pictures between frames; what changes "
@@ -1200,35 +1245,40 @@ class Track(StrictModel):
   colour: Colour = Colour()
   look: Look = Look()
   gain: Animated = nought
+  effects: list[Effect] = []
   entries: list[Entry] = []
 
   @property
   def valueNames(self):
-    return ("opacity", *self.colour.valueNames, "gain", *self.look.valueNames)
+    return ("opacity", *self.colour.valueNames, "gain", *self.look.valueNames, *effectValues(self.effects))
 
   def owned(self, name):
     if name in ("opacity", "gain"):
       return self, name
     if self.colour.owned(name) is not None:
       return self.colour.owned(name)
+    if isinstance(name, str) and name.startswith("effect"):
+      return effectOf(self.effects, name, f"track {self.name}")
     if self.look.owned(name) is None:
       raise ProjectError(f"the keyframed values of track {self.name} are {list(self.valueNames)}, got {name!r}")
     return self.look.owned(name)
 
   def value(self, name):
     holder, own = self.owned(name)
-    return getattr(holder, own)
+    return holder.value(own) if isinstance(holder, Effect) else getattr(holder, own)
 
   def setValue(self, name, keyframes):
     holder, own = self.owned(name)
-    setattr(holder, own, keyframes)
+    holder.setValue(own, keyframes) if isinstance(holder, Effect) else setattr(holder, own, keyframes)
 
   def opened(self):
     return self.model_copy(update={"entries": list(self.entries), "colour": self.colour.model_copy(deep=True),
-      "look": self.look.model_copy(deep=True)})
+      "look": self.look.model_copy(deep=True), "effects": copy.deepcopy(self.effects)})
 
   @model_validator(mode="after")
   def layerIsValid(self) -> Self:
+    if len(self.effects) > mostEffects:
+      raise ValueError(f"track {self.name} has {len(self.effects)} effects; the most is {mostEffects}")
     requireOpacity(f"track {self.name}", self.opacity)
     requireBlend(f"track {self.name}", self.blend)
     requireLight(f"track {self.name}", self.light)
@@ -1303,6 +1353,10 @@ class Timeline(StrictModel):
   ducking: Ducking | None = None
   loudness: Loudness | None = None
   outputs: list[Output] = []
+  camera: Camera | None = None
+  _folder: str | None = PrivateAttr(None)
+  _beats: object = PrivateAttr(None)
+  _bound: object = PrivateAttr(None)
 
   @property
   def entries(self):
@@ -1349,23 +1403,64 @@ class Timeline(StrictModel):
   def valueNames(self):
     """The names of the timeline's own keyframed values: the song's gain, and each output's framing, as
     output.vertical.centreX."""
-    return ("songGain", *(f"output.{output.name}.{name}" for output in self.outputs for name in framingValues))
+    return ("songGain", *(f"output.{output.name}.{name}" for output in self.outputs for name in framingValues),
+      *(f"camera.{name}" for name in (self.camera.valueNames if self.camera is not None else ())))
 
   def owned(self, name):
     if name == "songGain":
       return self, name
     if name not in self.valueNames:
       raise ProjectError(f"the timeline's own keyframed values are {list(self.valueNames)}, got {name!r:.120}; name a "
-        "shot or a track for theirs")
+        "shot or a track for theirs" + (" (the timeline has no camera yet)" if str(name).startswith("camera.") else ""))
+    if name.startswith("camera."):
+      return self.camera, name[len("camera."):]
     return self.output(name[len("output."):].rsplit(".", 1)[0]), name.rsplit(".", 1)[1]
 
   def value(self, name):
     holder, own = self.owned(name)
-    return getattr(holder, own)
+    return holder.value(own) if isinstance(holder, Effect) else getattr(holder, own)
 
   def setValue(self, name, keyframes):
     holder, own = self.owned(name)
-    setattr(holder, own, keyframes)
+    holder.setValue(own, keyframes) if isinstance(holder, Effect) else setattr(holder, own, keyframes)
+
+  def songPlace(self, kind, frame, every=1.0):
+    """How far the song has gone on a moment of the timeline from its last beat, or bar, to its next, 0 to 1, or over every
+    so many of them."""
+    if self._beats is None:
+      from videoEdit import songMap
+      song = songMap.loadSong(self._folder) if self._folder is not None else None
+      if song is None or song.beatMap is None:
+        raise ProjectError("an expression asks for the song's beats, and the project's song has no beat map (mapSong makes it)")
+      self._beats = {"beat": [float(time) for time in song.beatMap.beats], "bar": [float(time) for time in song.beatMap.downbeats]}
+    times, time = self._beats[kind], float((frame - self.songStart) / self.frameRate)
+    place = bisect.bisect_right(times, time) - 1
+    if len(times) < 2 or place < 0:
+      return 0.0
+    before = min(place, len(times) - 2)
+    return (place + min(1.0, (time - times[place]) / (times[before + 1] - times[before]))) / every % 1
+
+  def bound(self, folder):
+    """This timeline with every expression in it told whose value it gives: itself where it holds none, else a copy whose
+    shots and tracks with expressions are its own, made once."""
+    if self._bound is None:
+      driven = lambda owner: [name for name in owner.valueNames if isDriven(owner.value(name))]
+      copied = {entry.shot: entry.model_copy(deep=True) for entry in self.allEntries if driven(entry)}
+      if not copied and not driven(self) and not any(driven(track) for track in self.allTracks):
+        self.__pydantic_private__["_bound"] = self
+        return self
+      made = self.opened()
+      object.__setattr__(made, "own", None)
+      made._folder = folder
+      for track in made.allTracks:
+        track.entries[:] = [copied.get(entry.shot, entry) for entry in track.entries]
+      owners = [(entry, entry.start, entry.length, f"shot {entry.shot}'s ") for entry in copied.values()]
+      owners += [(track, 0, max(1, made.length), f"track {track.name}'s ") for track in made.allTracks]
+      for owner, start, length, what in [*owners, (made, 0, max(1, made.length), "the timeline's ")]:
+        for name in driven(owner):
+          owner.value(name).bind(made, start, length, what + name, name)
+      self.__pydantic_private__["_bound"] = made
+    return self._bound
 
   def mixSample(self, frame, sampleRate):
     """The sample of the mix on which a frame of the timeline starts: samples are counted from the song's first, at
@@ -1381,7 +1476,7 @@ class Timeline(StrictModel):
     """A copy an edit may change; the shots in it are the held ones until located() or mine() gives one out."""
     cut = self.model_copy(update={"tracks": [track.opened() for track in self.tracks], "soundTracks": [track.opened()
       for track in self.soundTracks], "outputs": copy.deepcopy(self.outputs), "ducking": copy.deepcopy(self.ducking),
-      "loudness": copy.deepcopy(self.loudness)})
+      "loudness": copy.deepcopy(self.loudness), "camera": copy.deepcopy(self.camera)})
     object.__setattr__(cut, "own", {})
     return cut
 
@@ -1551,6 +1646,15 @@ class Timeline(StrictModel):
           raise ValueError(f"shot {entry.shot} lies on the sound track {track.name}: it comes in from the shot before "
             "it by a cut or a crossfade, each sound going on beyond its own frames (the handle source); it has "
             f"{into.kind} with the handles {into.outgoingHandle} and {into.incomingHandle}")
+    linked = {entry.shot: entry.parent for entry in self.allEntries if entry.parent is not None}
+    for shot in linked:
+      line, other = [shot], linked[shot]
+      while other is not None:
+        if other not in shots or other in line or other in onSound or other in adjustments:
+          raise ValueError(f"shot {shot} is linked to shot {other}: a shot is linked to another shot of the timeline that has a "
+            "picture and is not itself linked to it; take the link off first (parent none) to remove that shot")
+        line.append(other)
+        other = linked.get(other)
     present = set(shots) if mattes else ()
     for shot, used in mattes.items():
       for matte in used:
@@ -1622,8 +1726,14 @@ def requireTimeline(projectFolder, name):
   return path
 
 
-def loadTimeline(projectFolder, name):
+def heldTimeline(projectFolder, name):
+  """A timeline as its file has it, held for every edit that starts from it."""
   return readModel(requireTimeline(projectFolder, name), Timeline)
+
+
+def loadTimeline(projectFolder, name):
+  """A timeline to look at and to render: its expressions can be asked for their values."""
+  return heldTimeline(projectFolder, name).bound(projectFolder)
 
 
 def newTimeline(projectFolder, name, content):
@@ -1644,7 +1754,7 @@ def createTimeline(projectFolder, name, frameRate, width, height, songStart):
 
 def copyTimeline(projectFolder, name, copyName):
   """Writes a timeline again under another name, shot numbers and all, for trying another cut beside it."""
-  return newTimeline(projectFolder, copyName, loadTimeline(projectFolder, name))
+  return newTimeline(projectFolder, copyName, heldTimeline(projectFolder, name))
 
 
 def changeTimeline(projectFolder, name, change, accept=None):
@@ -1669,7 +1779,7 @@ def finishDeferred(projectFolder, edit):
   """Checks every timeline the steps of an edit changed as a whole, and returns {name: Change} of them."""
   changes = {}
   for name, (before, accept) in edit.deferred.items():
-    change = Change.between(before, loadTimeline(projectFolder, name))
+    change = Change.between(before, heldTimeline(projectFolder, name))
     if not change.isNothing:
       stated(lambda: change.after.requireWhole(change))
       if accept is not None:
