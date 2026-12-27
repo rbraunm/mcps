@@ -5,31 +5,28 @@ order; its masks and its opacity come after. Every length is in pixels of the ti
 render of another size; every number may be keyframed, and takes hold on its own frame.
 
   clean      The clip's own frames, before they are placed: shotCleaning.py.
-  key        The layer's picture as placed is brought to Y'CbCr by the BT.709 matrix at full range, without
-             subsampling. chroma: with d = sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / (2 * 255^2)), meaned over the
-             pixel and its eight neighbours (beyond the frame's edge the edge pixel goes on), the level is
-             255 * hold((d - tolerance) / softness), or with softness 0, 255 where d is above tolerance and 0
-             elsewhere: ffmpeg's chromakey. luma: with y the pixel's Y', k the key colour's, b = floor(255 *
-             max(0, k / 255 - tolerance)), w = floor(255 * min(1, k / 255 + tolerance)) and s = floor(255 *
-             softness), the level is 0 from b to w, (y - w) * 255 // s above w and 255 - (y - b + s) * 255 // s
-             below b while y lies within s of them, and 255 beyond: ffmpeg's lumakey. The level is multiplied into
-             the layer's alpha like a mask's. despill then changes what is left of a green key's picture to
-             green - despill * max(0, green - (red + blue) / 2), and of a blue key's likewise with blue: ffmpeg's
-             despill.
-  blur       ffmpeg's gblur with sigma = blur and three steps: a Gaussian blur to within a few levels. A layer that
-             does not fill the frame with opaque pixels is blurred with its colours multiplied by its alpha, so
-             that its edge goes soft without a dark rim; beyond the frame's edge the edge pixel goes on.
-  sharpen    level + d - 128, held to 0 to 255, with d = floor(128.5 + sharpen * (level - blurred)), the difference
-             held to -128 to 127 before and d to 0 to 255 after, and blurred the picture through gblur with sigma
-             = sharpenRadius * the frame's height.
-  glow       bright = floor(0.5 + strength * (level - 255 * threshold) / (1 - threshold)), held to 0 to 255, is
-             blurred by gblur with sigma = radius and laid back on the picture by screen, 255 - (255 - level) *
-             (255 - glow) // 255, or by add, min(255, level + glow). A glow stays inside its layer's alpha.
-  vignette   Each channel is multiplied by v, level * v // 255. With d the distance of a pixel's centre from the
-             frame's centre, across and down each as a share of half the frame, over sqrt(2) (so 0 at the centre
-             and 1 in the corners), x = hold((d - radius) / softness + 1/2) and v = round(255 * (1 - amount * x * x
-             * (3 - 2 * x))).
-  grain      Each channel becomes level + g, held to 0 to 255, with g = floor(amount * (sum - 131070) / d + 1/2),
+  key        chroma: with Cb = (blue - Y') / 1.8556 + 128/255 and Cr = (red - Y') / 1.5748 + 128/255 (BT.709), and d =
+             sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / 2), meaned over the pixel and its eight neighbours (beyond the
+             frame's edge the edge pixel goes on), the share kept is hold((d - tolerance) / softness), or with
+             softness 0 all where d is above tolerance and nothing elsewhere. luma: with b how far the pixel's
+             brightness Y' lies outside the key colour's Y' less and plus tolerance, the share kept is 0 where b is 0
+             and hold(b / softness) elsewhere. The share is multiplied into the layer's alpha like a mask's. despill
+             then changes what is left of a green key's picture to green - despill * max(0, green - (red + blue) / 2),
+             and of a blue key's likewise with blue.
+  blur       A Gaussian blur with the standard deviation blur; beyond the frame's edge the edge pixel goes on. It
+             means premultiplied pixels, so the edge of a layer that does not fill the frame goes soft without a dark
+             rim, and light where `light` is linear, else levels (compositor.py).
+  sharpen    level + sharpen * (level - blurred), held to 0 to 1, blurred the picture blurred by sharpenRadius * the
+             frame's height, of levels whatever `light` is.
+  glow       With `light` linear, a pixel gives off strength * its light * s, s going smoothly (x * x * (3 - 2 * x))
+             from 0 where its brightest channel is at threshold to 1 where that is at 1; that light, blurred by
+             radius, is added to the picture's, and blend changes nothing. With `light` display, bright = hold(
+             strength * (level - threshold) / (1 - threshold)), blurred by radius, is laid back by screen, 1 - (1 -
+             level) * (1 - glow), or by add, min(1, level + glow). A glow stays inside its layer's alpha.
+  vignette   Each channel is multiplied by v. With d the distance of a pixel's centre from the frame's centre, across
+             and down each as a share of half the frame, over sqrt(2) (so 0 at the centre and 1 in the corners), x =
+             hold((d - radius) / softness + 1/2) and v = 1 - amount * x * x * (3 - 2 * x).
+  grain      Each channel becomes level + g / 255, held to 0 to 1, with g = floor(amount * (sum - 131070) / d + 1/2),
              held to -128 to 127, sum being the grain sum of the pixel's cell on that frame of the timeline and d
              = sqrt(4 * (65536^2 - 1) / 12), its deviation. The frame is divided into cells of size pixels of the
              timeline's frame, ceil(width / size) across and ceil(height / size) down, and a render's pixel takes
@@ -37,19 +34,18 @@ render of another size; every number may be keyframed, and takes hold on its own
              out from the grain's seed and the timeline's frame number alone (grainNumbers), so a frame has the same
              grain in every render, piece and picture.
 
-hold brings a number into 0 to 1."""
+Levels run from 0 to 1. hold brings a number into 0 to 1."""
 import math
 from fractions import Fraction
 
 import numpy
 
-from videoEdit import clipMeasures, keyframes, shotCleaning
+from videoEdit import keyframes
 from videoEdit.projectFiles import ProjectError
-from videoEdit.timelineModel import colourText, lookParts, neutralLook
+from videoEdit.timelineModel import colourText, neutralLook
 
-# Goes into the key of every piece that carries a look, and up with anything here that changes a pixel.
+# Goes into the key of every piece that has grain, and up with anything here that changes it.
 lookRule = 1
-blurSteps = 3
 # The standard deviation of the blur a sharpening measures against, as a share of the frame's height.
 sharpenRadius = Fraction(1, 720)
 # A grain is the sum of this many numbers of 16 bits, each evenly spread, brought to mean 0 and deviation 1.
@@ -74,7 +70,7 @@ def usual(kind, timeline, colour=None):
     if not colourText.match(colour):
       raise ProjectError(f"a key's colour is #RRGGBB, got {colour[:20]!r}")
     _, blue, red = keyColour(colour)
-    fromGrey = math.hypot(blue - 128, red - 128) / (255 * math.sqrt(2))
+    fromGrey = math.hypot(blue - 128 / 255, red - 128 / 255) / math.sqrt(2)
     if fromGrey < leastChroma:
       raise ProjectError(f"{colour} is grey or nearly so, and a chroma key takes away by hue and saturation: it would "
         "take every grey with it; lumaKey takes away by brightness")
@@ -112,23 +108,6 @@ def over(part, name, first, end):
   return [float(level) for level in keyframes.valuesOver(getattr(part, name), first, end)]
 
 
-def described(look, first, end):
-  """What decides what a look does on the frames first to end - 1 that its keyframes count, for a piece's key."""
-  parts = {part: {name: value for name, value in getattr(look, part).model_dump(mode="json").items()
-    if name not in ranges} for part, ranges in lookParts.items() if getattr(look, part) is not None}
-  runs, last = [], None
-  for numbers in numbersOver(look, first, end):
-    if numbers == last:
-      runs[-1][0] += 1
-    else:
-      runs.append([1, [str(number) for number in numbers]])
-    last = numbers
-  if look.clean is not None:
-    parts["clean"] = {"rule": shotCleaning.cleanRule, "measure": clipMeasures.measureRule, **look.clean.model_dump(mode="json")}
-  return {"rule": lookRule, "steps": blurSteps, "sharpenRadius": str(sharpenRadius), "names": list(look.valueNames),
-    "parts": parts, "numbers": runs}
-
-
 def grainNumbers(seed, frame, columns, rows):
   """What the grain of every cell on one frame of a timeline is worked out from, [row, column]: numpy's PCG64
   generator, seeded with the two numbers (seed, frame), puts out one number of 64 bits a cell, row by row. A
@@ -163,21 +142,11 @@ def grainPlanes(grain, amounts, frames, size, frameSize):
   return planes
 
 
-def vignettePlane(amount, radius, softness, size):
-  """What a vignette multiplies a render of a size by, as levels of 255, [row, column]."""
-  across = (numpy.arange(size[0]) + 0.5 - size[0] / 2) / (size[0] / 2)
-  down = (numpy.arange(size[1]) + 0.5 - size[1] / 2) / (size[1] / 2)
-  distance = numpy.hypot(across[None, :], down[:, None]) / math.sqrt(2)
-  x = numpy.clip((distance - radius) / softness + 0.5, 0, 1)
-  return numpy.floor(255 * (1 - amount * x * x * (3 - 2 * x)) + 0.5).astype(numpy.uint8)
-
-
 def keyColour(colour):
-  """(Y', Cb, Cr) of a key's colour, whole numbers of 0 to 255, by the BT.709 matrix at full range."""
+  """(Y', Cb, Cr) of a key's colour, 0 to 1, by the BT.709 matrix at full range, Cb and Cr about 128/255."""
   red, green, blue = (int(colour[place:place + 2], 16) for place in (1, 3, 5))
   brightness = lumaWeights[0] * red + lumaWeights[1] * green + lumaWeights[2] * blue
-  return (math.floor(brightness + 0.5), math.floor(128 + (blue - brightness) / 1.8556 + 0.5),
-    math.floor(128 + (red - brightness) / 1.5748 + 0.5))
+  return tuple(level / 255 for level in (brightness, 128 + (blue - brightness) / 1.8556, 128 + (red - brightness) / 1.5748))
 
 
 def spills(colour):

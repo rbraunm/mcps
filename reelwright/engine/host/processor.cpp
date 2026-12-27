@@ -29,7 +29,12 @@ int main(int count, char** words) {
   for (auto& fill : scene.fills) memcpy(buffers[fill.buffer].data(), scene.data.data() + fill.offset, size_t(fill.bytes));
   std::vector<char> unused(256);
   for (uint64_t frame = 0; frame < scene.frames; frame++) {
-    for (auto& stream : scene.streams) if (!frame || stream.every) readFrame(stream, buffers[stream.buffer].data(), frame);
+    for (size_t place = 0; place < scene.streams.size(); place++) {
+      auto& stream = scene.streams[place];
+      if (frame && !stream.every) continue;
+      readFrame(stream, buffers[stream.buffer].data(), frame);
+      tellFrame(place, frame, buffers[stream.buffer].data(), stream.bytes);
+    }
     for (auto& change : scene.changes) memcpy(buffers[change.buffer].data(), scene.data.data() + change.offset + frame * change.stride, size_t(change.bytes));
     for (auto& pass : scene.passes) {
       std::vector<char> numbers(size_t(std::max<uint64_t>(pass.bytes, 16)));
@@ -46,7 +51,7 @@ int main(int count, char** words) {
         } });
       for (auto& worker : workers) worker.join();
     }
-    if (frame >= scene.lead) writeFrame(buffers[size_t(scene.output)].data(), scene.outputBytes);
+    writeFrame(buffers[size_t(scene.output)].data(), scene.outputBytes);
   }
   return fflush(stdout) ? 1 : 0;
 }

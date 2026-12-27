@@ -10,14 +10,13 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import build, composite, keyed, plain, timelineOf
+from layerCut import LevelTestCase, build, composite, keyed, plain, timelineOf
 from syntheticMedia import layerSide, makeStill, readPicture, roots, tools
-from videoEdit import colourReview, lookReview, projectFiles, shotLooks, sourceLibrary, timelineChecks
+from videoEdit import colourReview, lookReview, projectFiles, sourceLibrary, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.cutLayers import Layers
 from videoEdit.cutRender import Profile
 from videoEdit.keyframes import Keyframe
-from videoEdit.mediaTools import ownRender
 from videoEdit.projectContext import ProjectContext
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineModel import changeTimeline, loadTimeline
@@ -36,6 +35,7 @@ def setUpModule():
   global holder
   holder = tempfile.TemporaryDirectory()
   projectFiles.createProject(holder.name)
+  projectFiles.setProjectLight(holder.name, "display")
   os.makedirs(os.path.join(holder.name, "media"))
   for name, pixel in stills.items():
     path = makeStill(os.path.join(holder.name, "media", f"{name}.png"), side, side, pixel)
@@ -53,10 +53,17 @@ def levels(pixel):
 
 
 def screened(below, layer):
-  return 255 - (255 - below) * (255 - layer) // 255
+  return 255 - (255 - below) * (255 - layer) / 255
 
 
-class LookTestCase(unittest.TestCase):
+def vignetteLevel(amount, radius, softness):
+  """What a vignette leaves of each pixel, 0 to 1."""
+  centres = (numpy.arange(side) + 0.5 - side / 2) / (side / 2)
+  x = numpy.clip((numpy.hypot(centres[None, :], centres[:, None]) / math.sqrt(2) - radius) / softness + 0.5, 0, 1)
+  return 1 - amount * x * x * (3 - 2 * x)
+
+
+class LookTestCase(LevelTestCase):
   project = property(lambda self: holder.name)
 
   def context(self):
@@ -79,7 +86,7 @@ class LookTestCase(unittest.TestCase):
 
 
 class RuleTests(LookTestCase):
-  def testABlurLeavesAFlatPictureAloneAndIsAGaussianToWithinFiveLevels(self):
+  def testABlurLeavesAFlatPictureAloneAndIsAGaussian(self):
     name = self.built([("V1", 0, 1, "flat")])
     self.look(name, "blur", amount="5")
     self.assertEqual(numpy.unique(self.shown(name)).tolist(), [200])
@@ -87,11 +94,11 @@ class RuleTests(LookTestCase):
     self.look(name, "blur", amount="3")
     gaussian = [40 + 160 * 0.5 * (1 + math.erf((x + 0.5 - side / 2) / (3 * math.sqrt(2)))) for x in range(side)]
     found = self.shown(name)[0]
-    self.assertLessEqual(float(numpy.abs(found - numpy.array(gaussian)[None, None, :]).max()), 5)
+    self.assertLessEqual(float(numpy.abs(found - numpy.array(gaussian)[None, None, :]).max()), 0.8)
     # Beyond the frame's edge the edge pixel goes on: the columns far from the step keep their level.
     self.assertEqual((found[:, :, 0].tolist(), found[:, :, -1].tolist()), ([[40] * side] * 3, [[200] * side] * 3))
 
-  def testSharpenAddsTheRoundedDifferenceFromTheBlurredPictureBack(self):
+  def testSharpenAddsTheDifferenceFromTheBlurredPictureBack(self):
     # The blur a sharpening measures against is a 720th of the frame's height: one pixel of a frame 720 high.
     high = (720, 720)
     placed = [("V1", 0, 1, "step")]
@@ -99,10 +106,9 @@ class RuleTests(LookTestCase):
     self.look(name, "sharpen", amount="1.5")
     self.look(soft, "blur", amount="1")
     picture, blurred = self.shown(bare)[0], self.shown(soft)[0]
-    difference = numpy.clip(128 + picture - blurred, 0, 255)
-    detail = numpy.clip(numpy.floor(128.5 + 1.5 * (difference - 128)), 0, 255).astype(numpy.int64)
     found = self.shown(name)[0]
-    self.assertEqual(found.tolist(), numpy.clip(picture + detail - 128, 0, 255).tolist())
+    # The picture and the blurred one are known here to half a level each, of which the sharpening makes two more.
+    self.assertLessEqual(float(abs(found - numpy.clip(picture + 1.5 * (picture - blurred), 0, 255)).max()), 2.51)
     # Either side of the step the picture overshoots, and away from it nothing changes.
     self.assertEqual((int(found[0, 360, 100]), int(found[0, 360, 600]), int(found.min()) < 40, int(found.max()) > 200),
       (40, 200, True, True))
@@ -113,23 +119,38 @@ class RuleTests(LookTestCase):
     self.look(name, "glow", amount="1", threshold="0", radius="4")
     self.look(soft, "blur", amount="4")
     picture, blurred = levels(tones), self.shown(soft)[0]
-    self.assertEqual(self.shown(name)[0].tolist(), screened(picture, blurred).tolist())
+    # The blurred picture is known here to half a level.
+    self.assertLessEqual(float(abs(self.shown(name)[0] - screened(picture, blurred)).max()), 1.01)
     self.look(name, "glow", blend="add")
-    self.assertEqual(self.shown(name)[0].tolist(), numpy.minimum(255, picture + blurred).tolist())
-    # On a flat picture the blur changes nothing, so the bright part is read off: floor(0.5 + 0.5 * (200 - 153) / 0.4).
+    self.assertLessEqual(float(abs(self.shown(name)[0] - numpy.minimum(255, picture + blurred)).max()), 1.01)
+    # On a flat picture the blur changes nothing, so the bright part is read off: 0.5 * (200 - 153) / 0.4 = 58.75.
     flat = self.built([("V1", 0, 1, "flat")], "flat")
     self.look(flat, "glow", amount="0.5", threshold="0.6", radius="4")
-    self.assertEqual(numpy.unique(self.shown(flat)).tolist(), [screened(200, 59)])
+    self.assertLevels(self.shown(flat), numpy.full((1, 3, side, side), screened(200, 58.75)))
+
+  def testInLinearLightAGlowAddsLightAndABlurMeansIt(self):
+    """The steps between two flat halves of 40 and 200, on a shot whose light is linear in a project where it is not."""
+    light = lambda level: (level / 255) ** 2.2
+    share = numpy.array([0.5 * (1 + math.erf((x + 0.5 - side / 2) / (3 * math.sqrt(2)))) for x in range(side)])
+    name = self.built([("V1", 0, 1, "step")])
+    self.look(name, "blur", amount="3")
+    self.edit(name, lambda cut: edits.setLight(cut, 1, None, "linear"))
+    meaned = 255 * (light(40) + (light(200) - light(40)) * share) ** (1 / 2.2)
+    self.assertLessEqual(float(abs(self.shown(name)[0] - meaned[None, None, :]).max()), 0.8)
+    self.look(name, "blur", off=True)
+    self.look(name, "glow", amount="0.5", threshold="0.6", radius="3")
+    # The half of 40 lies below the threshold and gives nothing off; the half of 200 a share of its light.
+    x = (200 / 255 - 0.6) / 0.4
+    given = 0.5 * light(200) * x * x * (3 - 2 * x)
+    wanted = 255 * (numpy.where(numpy.arange(side) < side // 2, light(40), light(200)) + given * share) ** (1 / 2.2)
+    self.assertLessEqual(float(abs(self.shown(name)[0] - wanted[None, None, :]).max()), 0.8)
 
   def testAVignetteMultipliesEveryChannelByItsLevel(self):
     name = self.built()
     self.look(name, "vignette", amount="0.5", radius="0.6", softness="0.4")
-    centres = (numpy.arange(side) + 0.5 - side / 2) / (side / 2)
-    distance = numpy.hypot(centres[None, :], centres[:, None]) / math.sqrt(2)
-    x = numpy.clip((distance - 0.6) / 0.4 + 0.5, 0, 1)
-    level = numpy.floor(255 * (1 - 0.5 * x * x * (3 - 2 * x)) + 0.5).astype(numpy.int64)
-    self.assertEqual((int(level[32, 32]), int(level[0, 0])), (255, 128))
-    self.assertEqual(self.shown(name)[0].tolist(), (levels(tones) * level[None] // 255).tolist())
+    level = vignetteLevel(0.5, 0.6, 0.4)
+    self.assertEqual((float(level[32, 32]), float(level[0, 0])), (1, 0.5))
+    self.assertLevels(self.shown(name)[0], levels(tones) * level)
 
   def grainOf(self, seed, frame, amount):
     """The grain the rule gives a frame of the timeline, [row][column], in levels."""
@@ -181,8 +202,7 @@ class KeyTests(LookTestCase):
     self.assertEqual(found[:, :, 43:].tolist(), levels(screen)[:, :, 43:].tolist())
     # (120, 200, 100) holds more green than the mean of its red and blue, 110: despill takes that much out.
     middle = found[:, :, 21:41]
-    self.assertEqual((numpy.unique(middle[0]).tolist(), numpy.unique(middle[2]).tolist()), ([120], [100]))
-    self.assertLessEqual(int(numpy.abs(middle[1] - 110).max()), 1)
+    self.assertEqual([numpy.unique(channel).tolist() for channel in middle], [[120], [110], [100]])
     self.look(name, "chromaKey", shot=2, despill="0")
     self.assertEqual(self.shown(name)[0][:, :, 21:41].tolist(), levels(screen)[:, :, 21:41].tolist())
     # A keyed shot hides nothing: the layer below reaches the screen under it.
@@ -193,33 +213,28 @@ class KeyTests(LookTestCase):
       [{"shot": 2, "track": "V2", "isAdjustment": False, "own": ["key"], "ofTrack": ["grain"], "isKeyed": True}])
 
   def testAChromaKeysEdgeIsTheStatedRampOfTheDistanceInTheColourPlane(self):
-    # A tolerance that ends, and a softness that begins, between the screen and the colour beside it: the level is
-    # 255 * hold((d - tolerance) / softness) of the mean of d over a pixel and its eight neighbours.
+    # A tolerance that ends, and a softness that begins, between the screen and the colour beside it: the share kept is
+    # hold((d - tolerance) / softness) of the mean of d over a pixel and its eight neighbours.
     name = self.keyedOverWhite(tolerance="0.2", softness="0.15", despill="0")
     found = self.shown(name)[0]
     red, green, blue = (levels(screen)[channel].astype(numpy.float64) for channel in range(3))
     brightness = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-    _, keyBlue, keyRed = shotLooks.keyColour("#00FF00")
-    distance = numpy.sqrt(((numpy.floor(128 + (blue - brightness) / 1.8556 + 0.5) - keyBlue) ** 2
-      + (numpy.floor(128 + (red - brightness) / 1.5748 + 0.5) - keyRed) ** 2) / (2 * 255 * 255))
+    # Pure green has the brightness 0.7152 * 255 and holds no blue and no red.
+    distance = numpy.sqrt((((blue - brightness + 0.7152 * 255) / 1.8556) ** 2 + ((red - brightness + 0.7152 * 255) / 1.5748) ** 2)
+      / 2) / 255
     around = numpy.pad(distance, 1, mode="edge")
     mean = sum(around[1 + down:1 + down + side, 1 + across:1 + across + side] for down in (-1, 0, 1) for across in (-1, 0, 1)) / 9
-    alpha = numpy.clip((mean - 0.2) / 0.15, 0, 1) * 255
-    wanted = (255 * (255 - alpha) + levels(screen) * alpha[None]) / 255
-    self.assertTrue(40 < float(alpha[30, 30]) < 215, alpha[30, 30])
-    # The picture reaches the key through ffmpeg's own conversion to Y'CbCr, a level either way of the formula's,
-    # which this ramp turns into up to seven levels of alpha and so into four of the picture over white.
-    self.assertLessEqual(float(numpy.abs(found - wanted).max()), 4.5)
+    alpha = numpy.clip((mean - 0.2) / 0.15, 0, 1)
+    self.assertTrue(0.15 < float(alpha[30, 30]) < 0.85, alpha[30, 30])
+    self.assertLevels(found, 255 * (1 - alpha) + levels(screen) * alpha)
 
-  def testALumaKeyTakesTheDarkAwayByItsWholeNumberRule(self):
+  def testALumaKeyTakesTheDarkAwayAndRampsOverItsSoftness(self):
     name = self.built([("V1", 0, 1, "white"), ("V2", 0, 1, "greys")])
     self.look(name, "lumaKey", shot=2, tolerance="0.2", softness="0.3")
     y = levels(stills["greys"])[0]
-    high, soft = math.floor(255 * 0.2), math.floor(255 * 0.3)
-    alpha = numpy.where(y <= high, 0, numpy.where(y < high + soft, (y - high) * 255 // soft, 255))
-    wanted = (255 * (255 - alpha) + y * alpha + 127) // 255
-    self.assertEqual((int(alpha[0, 10]), int(alpha[0, 20]), int(alpha[0, 40])), (0, 97, 255))
-    self.assertEqual(self.shown(name)[0].tolist(), [wanted.tolist()] * 3)
+    alpha = numpy.clip((y / 255 - 0.2) / 0.3, 0, 1)
+    self.assertEqual((float(alpha[0, 10]), round(float(alpha[0, 20]), 3), float(alpha[0, 40])), (0, 0.379, 1))
+    self.assertLevels(self.shown(name)[0], [255 * (1 - alpha) + y * alpha] * 3)
 
   def testAKeysColourIsTakenFromTheShotsPictureAndItsTolerancesFollowFromHowFarThatLiesFromGrey(self):
     name = self.built([("V1", 0, 3, "white"), ("V2", 0, 3, "screen")])
@@ -234,11 +249,11 @@ class KeyTests(LookTestCase):
     self.assertEqual(key(), {"kind": "chroma", "colour": "#00FF00", "tolerance": "0.152", "softness": "0.101", "despill": "1"})
     self.look(name, "chromaKey", shot=2, off=True)
     self.look(name, "chromaKey", shot=2, colour="#001D87")
-    self.assertEqual(key(), {"kind": "chroma", "colour": "#001D87", "tolerance": "0.059", "softness": "0.039", "despill": "1"})
+    self.assertEqual(key(), {"kind": "chroma", "colour": "#001D87", "tolerance": "0.059", "softness": "0.04", "despill": "1"})
     # What a key holds stays when its colour changes; a new key of a colour with more red than green and blue
     # takes no despill.
     self.look(name, "chromaKey", shot=2, colour="#00FF00")
-    self.assertEqual((key()["tolerance"], key()["softness"]), ("0.059", "0.039"))
+    self.assertEqual((key()["tolerance"], key()["softness"]), ("0.059", "0.04"))
     self.look(name, "chromaKey", shot=2, off=True)
     self.look(name, "chromaKey", shot=2, colour="#FF2010")
     self.assertEqual((key()["colour"], key()["despill"]), ("#FF2010", "0"))
@@ -259,8 +274,7 @@ class KeyTests(LookTestCase):
 
 class OverTimeTests(LookTestCase):
   def testAKeyframedNumberOfEveryLookTakesHoldOnItsOwnFrame(self):
-    """Each look whose numbers ffmpeg is given by command while it runs: three frames with three numbers show
-    what three shots with one number each show."""
+    """Three frames with three numbers show what three shots with one number each show."""
     cases = (("blur", "blur", {"amount": "1"}, ("1", "5", "2.5"), "tones"),
       ("sharpen", "sharpen", {"amount": "1"}, ("0.5", "3", "1.5"), "step"),
       ("glow", "glow.radius", {"amount": "1", "threshold": "0.2"}, ("1", "6", "3"), "tones"),
@@ -283,26 +297,6 @@ class OverTimeTests(LookTestCase):
         self.assertEqual(found[frame].tolist(), self.shown(alone, frame, frame + 1)[0].tolist(), (value, frame))
       self.assertNotEqual(found[0].tolist(), found[1].tolist(), value)
 
-  def testAGblurCommandedItsSigmaAloneKeepsItsFirstBlurDownTheFrame(self):
-    """Why a blur's sigma and sigmaV are always given together: ffmpeg's gblur takes the one for the other only
-    when it starts."""
-    with tempfile.TemporaryDirectory() as folder:
-      raw = os.path.join(folder, "steps.rgb")
-      numpy.array([[step(x, y) if frame else step(y, x) for x in range(side)] for frame in (0, 1) for y in range(side)],
-        dtype=numpy.uint8).tofile(raw)
-
-      def blurred(commands):
-        output, _ = tools.runFFmpeg(["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", f"{side}x{side * 2}",
-          "-framerate", "1", "-i", raw, "-vf", f"format=gbrp,sendcmd=c='{commands}',gblur@a=sigma=0.01:steps=3", "-f",
-          "rawvideo", "-pix_fmt", "gray", "-"], reads=ownRender)
-        return numpy.frombuffer(output, dtype=numpy.uint8).reshape(side * 2, side).astype(numpy.int64)
-      # The upper half steps down the frame, the lower half across it.
-      alone, both = blurred("0 gblur@a sigma 4"), blurred("0 gblur@a sigma 4,gblur@a sigmaV 4")
-    levelsDown = lambda found: len(numpy.unique(found[:side - 16, 0]))
-    levelsAcross = lambda found: len(numpy.unique(found[side + side // 2]))
-    self.assertEqual((levelsDown(alone), levelsAcross(alone) > 10), (2, True))
-    self.assertEqual((levelsDown(both) > 10, levelsAcross(both)), (True, levelsAcross(alone)))
-
 
 class WhereTests(LookTestCase):
   def testATracksLookComesAfterItsShotsOwn(self):
@@ -310,8 +304,8 @@ class WhereTests(LookTestCase):
     self.look(soft, "blur", amount="3")
     self.look(name, "blur", amount="3")
     self.look(name, "vignette", track="V1", amount="1", radius="0.5", softness="0.5")
-    level = shotLooks.vignettePlane(1.0, 0.5, 0.5, (side, side)).astype(numpy.int64)
-    self.assertEqual(self.shown(name)[0].tolist(), (self.shown(soft)[0] * level[None] // 255).tolist())
+    # The blurred picture is known here to half a level.
+    self.assertLessEqual(float(abs(self.shown(name)[0] - self.shown(soft)[0] * vignetteLevel(1, 0.5, 0.5)).max()), 1.01)
 
   def testAnAdjustmentsLookWorksOnTheFrameBelowItAtItsOpacity(self):
     name = self.built()
@@ -320,10 +314,9 @@ class WhereTests(LookTestCase):
     self.look(name, "vignette", shot=2, amount="1", radius="0.5", softness="0.5")
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "opacity", Fraction(128, 255)))
     picture = levels(tones)
-    level = shotLooks.vignettePlane(1.0, 0.5, 0.5, (side, side)).astype(numpy.int64)
     found = self.shown(name)
     self.assertEqual(found[0].tolist(), picture.tolist())
-    self.assertEqual(found[1].tolist(), ((picture * 127 + (picture * level[None] // 255) * 128 + 127) // 255).tolist())
+    self.assertLevels(found[1], picture * (127 + 128 * vignetteLevel(1, 0.5, 0.5)) / 255)
 
   def testSetLookGivesALookItsUsualNumbersKeepsWhatIsNotNamedAndTakesLooksOff(self):
     name = self.built()

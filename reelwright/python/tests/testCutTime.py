@@ -6,11 +6,11 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import composites, timelineOf
+from layerCut import composites, proofsOf, timelineOf
 from standardCut import build
 from syntheticMedia import (frameHeight, frameWidth, h264, identityIn, layerSources, loggedProject, makeFaultyClip, roots,
   runFFmpeg, standardSources, tools)
-from videoEdit import cutRender, cutReview, sourceLibrary, timelineChecks
+from videoEdit import cutRender, cutReview, sourceLibrary, sourceStreams, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.cutLayers import Layers
 from videoEdit.cutRender import Profile
@@ -280,10 +280,9 @@ class GeneratedTests(TimeTestCase):
     found = self.planes(name)
     self.assertEqual([k for k in range(21) if (found[k] == plain[k]).all()], [0, 5, 10, 15, 20])
     renderer = cutRender.CutRenderer(self.context(), loadTimeline(self.project, name))
-    proofs = renderer.compiled(renderer.stretchPieces(0, 21)[0], Profile(None, False, "final", False)).graph.proofs
     # The generator is handed the frames it needs and two more either side, each proven; of what it puts out
     # the source frames are proven.
-    self.assertEqual([(proof.role, proof.wanted) for proof in proofs], [("handed", list(range(28, 41))),
+    self.assertEqual([(proof.role, proof.wanted) for proof in proofsOf(renderer, 0, 21)], [("handed", list(range(28, 41))),
       ("shown", [30 + 2 * k // 5 if k % 5 == 0 else None for k in range(21)])])
     # A blended frame is the two source frames around its time mixed by how far between them the time lies, to
     # within what mixing the clip's own YUV numbers and turning the result into R'G'B' rounds: frame k shows the
@@ -435,7 +434,7 @@ class TrapTests(unittest.TestCase):
   def testTheGeneratorCopiesAFrameThatLiesOnAWholeSecondAndMakesTheOthers(self):
     # Frames 3 to 8 are put two and a half seconds apart, a second being a frame of the piece: the pictures on
     # seconds 0, 5 and 10 are the frames 3, 5 and 7 themselves.
-    for kind, generator in cutRender.generators.items():
+    for kind, generator in sourceStreams.generators.items():
       fed, made = self.shownBy("select='between(n,3,8)',showinfo,settb=1/1000,setpts='N*2500',"
         f"minterpolate=fps=1:{generator},select='between(pts,0,10)',showinfo", 11)
       copies = {checksum: place for place, (_, checksum) in enumerate(fed)}

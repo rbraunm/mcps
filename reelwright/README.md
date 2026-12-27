@@ -7,8 +7,8 @@ project's own folder, never a pile of trimmed clips:
 - **Source clips are only read.** Nothing here cuts, trims or re-encodes a clip as an editing step.
 - **The cut is a timeline.** Shots on tracks, each naming a source and the exact place in it, on the song's time.
   Tracks are layers: a shot has an opacity, a blend mode and a transform, and what changes over time is keyframed.
-  A compiler turns the timeline into ffmpeg commands; every render and every picture of the cut is made from the
-  original clips again, and only what an edit touched is made anew.
+  ffmpeg decodes, encodes and joins, and an engine of its own composites on the graphics card; every render and every
+  picture of the cut is made from the original clips again, and only what an edit touched is made anew.
 - **The project is a folder**, usually a git repository. Its files are plain JSON, so git is the undo history and
   any session can pick the edit up. The server keeps no state; every tool takes the folder as `projectFolder`.
 - **A project holds nothing of any one machine.** It names each media file by a root and a path under it, and knows
@@ -22,8 +22,9 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), what is measured of a whole clip frame by frame and its pulse (`clipMeasures.py`), the condition a clip is in (`clipCondition.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), the colour formulas (`colourFormulas.py`), the tables they become and the measures a match is made from (`shotColour.py`), named grades (`colourGrades.py`), drift inside a clip (`colourDrift.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the cleaning of a clip's own frames (`shotCleaning.py`), joins of clips pinned on one picture (`cutJoins.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), what is measured of a whole clip frame by frame and its pulse (`clipMeasures.py`), the condition a clip is in (`clipCondition.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), the colour formulas (`colourFormulas.py`), how the engine is given them, and the measures a match is made from (`shotColour.py`), named grades (`colourGrades.py`), drift inside a clip (`colourDrift.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the cleaning of a clip's own frames (`shotCleaning.py`), joins of clips pinned on one picture (`cutJoins.py`), the measured checks (`timelineChecks.py`), the renderer and the render cache (`cutRender.py`), the frames of a clip on their way into a render and their proof (`sourceStreams.py`), a piece of the cut as the passes of the engine (`compositor.py`), the engine as Python hands it work (`engine.py`), the weights a picture is scaled by (`imageWeights.py`), pictures of what no render holds by itself (`layerPictures.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
+| `engine` | The compositing engine: its host for the graphics card and the reference on the processor (`host`, C++), its kernels (`shaders`, Slang), and the script that builds them (`build.ps1`) |
 
 ## Tools
 
@@ -56,6 +57,7 @@ project's own folder, never a pile of trimmed clips:
 | `listTimelines` | The project's timelines with their settings, tracks, shot counts and lengths |
 | `addTrack`, `removeTrack` | Adds an empty picture track above the others, or an empty sound track; removes an empty one |
 | `moveTrack` | Puts a track at another place among the layers, or a sound track among the sound tracks |
+| `setLight` | What blur, glow and resampling mix, light or levels as shown: for the project, a track or a shot |
 | `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
 | `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its look, of its masks and of its title, its sound's gain, its reframes), of a track (opacity, colour numbers, the numbers of its look, gain) or of the timeline (the song's gain, each output's framing): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
 | `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, another shot's picture as a matte, or a logged matte clip laid as that shot in the same edit |
@@ -122,7 +124,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Path | Holds |
 |---|---|
-| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 8}` |
+| `reelwright.json` | The marker that makes the folder a project, with the format of all its files and the space blur, glow and resampling work in ("Colour and alpha in a composite"): `{"format": 9, "light": "linear"}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
 | `mattes/` | Matte clips made by `segmentSource`, each logged as a source; derived, so it keeps itself out of git |
 | `motion/<source>.json` | The motion tracks measured on one logged clip, with the content they were measured on |
@@ -157,7 +159,7 @@ would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### The format of a project's files
 
-**A project has one format number**, in its marker: `{"format": 8}`. It speaks for every file of the project. A
+**A project has one format number**, in its marker: `{"format": 9, "light": "linear"}`. It speaks for every file of the project. A
 project's files are read together (a render reads the timeline, the sources it names and the song) and by one
 version of this code, so they change shape together; one number is checked at the door of every tool, and git
 shows the marker change in the same commit as the files it speaks for. A number in each file would allow a
@@ -403,12 +405,8 @@ The assumption can be wrong for a file that carries no tag: a small clip made wi
 as (45, 216, 68) where the source had (32, 192, 64). The tags a clip carries are in its library entry, `unknown`
 where it carries none.
 
-A render is limited range in the matrix of its own frame size by the same rule. **Layers are laid on one another
-in R'G'B' at full range**: each source is converted to that from the matrix and range the rule gives it, and the
-finished frame once from R'G'B' to the render's matrix at limited range, both with the scaler told to work each
-pixel's colour out from that pixel's own samples and to round. So one rule decides what every source's numbers
-mean on the way in and what the render's mean on the way out, and blending happens between them on the levels a
-still or a screen holds, not on light. **Every piece of a render states one whole colour description**: that matrix
+A render is limited range in the matrix of its own frame size by the same rule; between the two, layers are laid on one
+another as "Colour and alpha in a composite" states. **Every piece of a render states one whole colour description**: that matrix
 and range, and the primaries
 and transfer curve of the same standard (BT.709 for both in a BT.709 render, SMPTE 170M for both in a BT.601 one),
 so the joined stream carries one description, and one sequence parameter set, from its first frame to its last,
@@ -723,33 +721,106 @@ project now has is refused at every use.
 Measured only on synthetic sound: noise, clicks and stretches of them. How strengths and leads fall for recorded
 music played back in a room is not known yet.
 
+## The compositing engine
+
+ffmpeg decodes, encodes, joins and mixes; every picture that is more than a plain cut is put together by an engine of this
+package (`engine`): a host in C++ that computes on the graphics card through Vulkan, and kernels in Slang, one for each
+kind of step (a source's pixels unpacked, a picture scaled, placed, blurred, graded, keyed, masked, blended). The host
+knows nothing of shots or effects. It is handed a **scene**, a text file with a version in its first line: the buffers, the
+passes in their order with the kernel, what is bound to it and where its numbers lie, and the streams of raw frames it
+reads. It checks the whole of it before anything runs, works it through frame by frame, and writes the finished frames,
+which ffmpeg encodes. What a scene says is decided in Python (`compositor.py`), so a new effect is a kernel and the lines
+that call it. `engine.py` is all of it another program needs: it puts a scene together, feeds it from any ffmpeg runs and
+arrays, and returns the frames or hands them to an encoder, and knows no timeline, shot or project.
+
+**What it needs.** A graphics card with Vulkan 1.2 and a driver of its own (of several cards, the one with the most memory
+is used), and to have been built on this machine:
+
+```powershell
+winget install --id KhronosGroup.VulkanSDK --exact --scope machine
+powershell -ExecutionPolicy Bypass -File engine\build.ps1
+```
+
+with Visual Studio 2022 and its C++ tools. It takes about two minutes and writes `engine\built`. **The server stops at
+startup, naming what is missing**, without a card, without a build, or when the build was made from other sources than lie
+beside it. There is no second way of making a picture that takes over: where the card is lost, reset or full in the middle
+of a render, the call fails with those words and leaves no file. The same kernels are also built for the processor; that
+build is a reference for the tests and nothing else calls it.
+
+### Colour and alpha in a composite
+
+**How a source is read.** Its stored levels become R'G'B' by the matrix and range the rule of "Colour" gives; colour stored
+at half the size is brought to every pixel by the bicubic weights ffmpeg's scaler has. Its transfer curve is not looked at:
+a level is taken as the level it is shown at. Alpha is read as straight, and the colour is multiplied by it on the way in,
+so the colour of a transparent pixel is gone from there on.
+
+**What the working picture is.** Red, green and blue as they are shown, 0 for black and 1 for white, **premultiplied by the
+alpha beside them, in single precision**. Nothing is rounded until the frame leaves the engine, and a level may lie beyond
+1 until an operation that states otherwise holds it.
+
+**What an operation works on belongs to the operation.** A level `x` is the light `x ^ 2.2`.
+
+| Works on | Operations |
+|---|---|
+| light, where `light` is `linear`; levels as they are shown, where it is `display` | what light does: blur, glow, and the resampling of a picture that a transform moves, turns or scales. (A picture without a transform is only scaled to its fitted size, by levels, exactly as in a plain cut) |
+| levels as they are shown, always | opacity and fades, masks and coverage, crossfades, dips and wipes, titles, the named blend modes, colour settings, sharpening, keys, vignette, grain |
+
+`light` is stated for the whole project (in `reelwright.json`; `linear` in a new project), and a track or a shot may state
+another (`setLight`). In light, the mean of black and white is a brighter grey than halfway between their levels, as a lens
+would make it: a glow spreads, a bright edge keeps its weight when the picture is made smaller. On levels, everything is
+as editors and earlier formats of this one did it, darker and flatter.
+
+**Text** is coverage: how much of a pixel a letter covers is its alpha, and it is laid on by levels whatever `light` says, so
+a text is as bold on a dark picture as on a bright one. Letters are drawn by ffmpeg's `drawtext` at 8 bits ("Titles") and
+handed to the engine as a picture with alpha.
+
+**Groups.** A timeline shown as a clip is composited by itself on opaque black, and the result is one opaque layer: at half
+opacity the whole of it is faded, not each of its layers. An adjustment works on the frame as the layers below it built it
+and is laid back on that frame.
+
+**What is held to 0 to 1, and where**: the result of a shot's colour settings, of a sharpening, a grain, a brightening by
+the deflicker, and of the blend modes whose formula says so. A glow in light is not held, so a picture may be brighter than
+white until the frame leaves.
+
+**What leaves.** Each channel is brought into 0 to 1 and rounded once, to 16 bits. ffmpeg's scaler turns that into the
+render's matrix at limited range, at the bits and the colour subsampling of the encoding, **with its ordered dither where that
+is 8 bits**, so that a slow gradient does not break into bands. A picture for review is rounded to 8 bits instead, without
+dither.
+
+### What "the same" means
+
+| Of what | Is the same |
+|---|---|
+| The scene of a piece: every pass and every number, worked out in exact fractions and double precision | everywhere |
+| The pixels of a frame, to the last bit | on one card and driver, on every run, however the cut is parted into pieces and in whatever order they are made; the card and the driver are in every key, so a new driver renders anew |
+| The same between cards, and against the reference on the processor | to within a tolerance the tests state: 2 parts in 100000 for the plain kernels, 2 in 10000 for colour settings |
+| What a model or a service makes (a matte, a beat map) | not at all; it is made once, kept as a file with its hash, and no render makes it again |
+
+The frames a kernel works on may not differ by which others it is worked with: a number that chooses how something is
+computed (how coarsely a wide blur is sampled, which part of a picture is at hand) follows from the frame's own numbers or
+the whole shot's, never from the piece's.
+
 ## Layers
 
-Tracks are layers from the bottom, and a frame is built from the bottom up, starting from opaque black. Everything
-is worked out per pixel and per channel in **R'G'B' at full range, 8 bits a channel, with alpha**: the levels as
-they are stored, not light, so `multiply` and `screen` do to two pictures what they do in an editing program.
+Tracks are layers from the bottom, and a frame is built from the bottom up, starting from opaque black, by the
+compositing engine under the contract of "The compositing engine".
 
 A layer on a frame is a shot that covers it. It brings:
 
-- **Its picture's own alpha**: 255 inside the picture of a source without an alpha channel, the source's own where
+- **Its picture's own alpha**: 1 inside the picture of a source without an alpha channel, the source's own where
   it has one (a PNG, a clip with alpha), and 0 outside the picture, where the source is of another shape than the
   frame or its transform has moved it.
-- **Its opacity level**, a whole number from 0 to 255: the track's opacity times the shot's on that frame, times
-  255, rounded to the nearest whole number. The layer's alpha on a pixel is its own alpha times that level, the
-  product divided by 255 and rounded down.
+- **Its opacity**: the track's times the shot's on that frame, exact. The layer's alpha on a pixel is its own alpha
+  times that.
 - **Its blend mode**: the shot's own, or its track's where the shot names none.
 
 With `b` the level of the stack below, `s` the layer's level, `m` what the blend mode makes of the two (for
-`normal`, `s`) and `a` the layer's alpha, the stack with the layer on it is
+`normal`, `s`) and `a` the layer's alpha, the stack with the layer on it is `b * (1 - a) + m * a`. The lowest layer
+blends with the black the stack starts from, which `checkTimeline` names when its mode is not `normal`.
 
-    round((b * (255 - a) + m * a) / 255)
-
-so alpha 0 leaves the stack as it was and alpha 255 puts the blend in its place. The lowest layer blends with the
-black the stack starts from, which `checkTimeline` names when its mode is not `normal`.
-
-**A layer hides everything below it** on a frame when it is laid on with `normal`, its opacity level is 255, every
+**A layer hides everything below it** on a frame when it is laid on with `normal`, its opacity is 1, every
 pixel of its source is opaque, its picture covers every pixel of the frame and it has no mask. What is hidden is not rendered and
-need not be renderable: a broken take under such a layer stops nothing. Nothing else hides: a layer at level 254,
+need not be renderable: a broken take under such a layer stops nothing. Nothing else hides: a layer at an opacity of 0.999,
 one moved by a pixel, or one whose source holds a pixel that is not opaque lets the layers below be rendered under
 it. Whether a source is opaque is what its pixels hold, as the whole decode at logging found them (`opaque` in its
 library entry), not what its format could hold: a palette PNG without a transparent colour hides, and one with
@@ -759,51 +830,45 @@ such a colour does not.
 
 ### Blend modes
 
-Each mode is one of the modes of ffmpeg's `blend` filter that give, for all 65536 pairs of levels, exactly the
-whole number a formula states; the tests hold every one to its formula over every pair. `b` is the level below and
-`s` the layer's; a division drops its remainder; "held" means brought into 0 to 255.
+The modes work on levels as they are shown, whatever `light` says, so `multiply` and `screen` do to two pictures what
+they do in an editing program. `b` is the level below and `s` the layer's, both from 0 to 1; "held" means brought into
+0 to 1. The tests hold every mode to its formula over all 65536 pairs of 8-bit levels.
 
 | Mode | Result |
 |---|---|
 | `normal` | `s` |
-| `add` | `min(255, b + s)` |
+| `add` | `min(1, b + s)` |
 | `average` | `(b + s) / 2` |
-| `multiply` | `b * s / 255` |
-| `screen` | `255 - (255 - b) * (255 - s) / 255` |
-| `overlay` | below 128 of `b`: `2 * (b * s / 255)`; else `255 - 2 * ((255 - b) * (255 - s) / 255)` |
-| `hardLight` | below 128 of `s`: `2 * (b * s / 255)`; else `255 - 2 * ((255 - b) * (255 - s) / 255)` |
-| `softLight` | `b * b / 255 + 2 * (s * (b * (255 - b) / 255) / 255)`, held |
+| `multiply` | `b * s` |
+| `screen` | `1 - (1 - b) * (1 - s)` |
+| `overlay` | below 1/2 of `b`: `2 * b * s`; else `1 - 2 * (1 - b) * (1 - s)` |
+| `hardLight` | below 1/2 of `s`: `2 * b * s`; else `1 - 2 * (1 - b) * (1 - s)` |
+| `softLight` | `b * b + 2 * s * b * (1 - b)`, held |
 | `darken`, `lighten` | `min(b, s)`, `max(b, s)` |
 | `difference` | the distance between `b` and `s` |
-| `exclusion` | `b + s - 2 * b * s / 255` |
+| `exclusion` | `b + s - 2 * b * s` |
 | `subtract` | `max(0, b - s)` |
-| `divide` | 255 for `s` = 0; else `min(255, 255 * b / s)` |
-| `burn` | 0 for `s` = 0; else `max(0, 255 - 256 * (255 - b) / s)` |
-| `dodge` | 255 for `s` = 255; else `min(255, 256 * b / (255 - s))` |
-| `vividLight` | below 128 of `s`: `burn` with `2 * s` for `s`; else `dodge` with `2 * (s - 128)` for `s` |
-| `linearLight` | below 128 of `b`: `b + 2 * s - 255`; else `b + 2 * s - 256`; held |
-| `pinLight` | below 128 of `s`: `min(b, 2 * s)`; else `max(b, 2 * (s - 128))` |
-| `hardMix` | 0 while `b + s` is below 255, else 255 |
-| `reflect` | 255 for `s` = 255; else `min(255, b * b / (255 - s))` |
-| `glow` | 255 for `b` = 255; else `min(255, s * s / (255 - b))` |
-| `heat` | 0 for `b` = 0; else `255 - min(255, (255 - s) * (255 - s) / b)` |
-| `freeze` | 0 for `s` = 0; else `255 - min(255, (255 - b) * (255 - b) / s)` |
-| `negation` | 255 less the distance between `b + s` and 255 |
-| `phoenix` | `min(b, s) - max(b, s) + 255` |
-| `extremity` | the distance between `b + s` and 255 |
-| `grainMerge`, `grainExtract` | `b + s - 128`, `128 + b - s`, held |
-| `multiply128` | `(b - 128) * s / 32 + 128` with its fraction cut off, held |
-| `softDifference` | for `b` above `s`: `(b - s) * 255 / (255 - s)`; else 0 for `s` = 0, else `(s - b) * 255 / s` |
-| `geometric` | the square root of `b * s`, rounded to the nearest whole number |
+| `divide` | 1 for `s` = 0; else `min(1, b / s)` |
+| `burn` | 0 for `s` = 0; else `max(0, 1 - (1 - b) / s)` |
+| `dodge` | 1 for `s` = 1; else `min(1, b / (1 - s))` |
+| `vividLight` | below 1/2 of `s`: `burn` with `2 * s` for `s`; else `dodge` with `2 * s - 1` for `s` |
+| `linearLight` | `b + 2 * s - 1`, held |
+| `pinLight` | below 1/2 of `s`: `min(b, 2 * s)`; else `max(b, 2 * s - 1)` |
+| `hardMix` | 0 while `b + s` is below 1, else 1 |
+| `reflect` | 1 for `s` = 1; else `min(1, b * b / (1 - s))` |
+| `glow` | 1 for `b` = 1; else `min(1, s * s / (1 - b))` |
+| `heat` | 0 for `b` = 0; else `1 - min(1, (1 - s) * (1 - s) / b)` |
+| `freeze` | 0 for `s` = 0; else `1 - min(1, (1 - b) * (1 - b) / s)` |
+| `negation` | 1 less the distance between `b + s` and 1 |
+| `phoenix` | `min(b, s) - max(b, s) + 1` |
+| `extremity` | the distance between `b + s` and 1 |
+| `grainMerge`, `grainExtract` | `b + s - 1/2`, `b - s + 1/2`, held |
+| `multiply128` | `(b - 1/2) * s * 255 / 32 + 1/2`, held |
+| `softDifference` | for `b` above `s`: `(b - s) / (1 - s)`; else 0 for `s` = 0, else `(s - b) / s` |
+| `geometric` | the square root of `b * s` |
 | `harmonic` | 0 for `b` = `s` = 0; else `2 * b * s / (b + s)` |
-| `hardOverlay` | 255 for `b` = 255; above 128 of `b`: `min(255, 255 * s / (510 - 2 * b))`; else `min(255, 2 * b * s / 255)` |
-| `and`, `or`, `xor` | the two levels' bits combined so |
-
-ffmpeg's formulas are not symmetric and not all the same way round, so each mode is fed so that it means what its
-name means elsewhere: `overlay` goes by the level below and `hardLight` by the layer's; `burn`, `dodge`,
-`vividLight` and `linearLight` take the layer as ffmpeg's first input, the others the stack. Three of ffmpeg's
-modes are left out: `bleach` and `stain`, whose results wrap around below 0, and `interpolate`, which is worked
-out with a cosine in single precision that another build of ffmpeg may round another way.
+| `hardOverlay` | 1 for `b` = 1; above 1/2 of `b`: `min(1, s / (2 - 2 * b))`; else `2 * b * s` |
+| `and`, `or`, `xor` | the bits of the two levels, rounded to 8 bits, combined so |
 
 ### Keyframes
 
@@ -848,14 +913,7 @@ An edit that moves a shot's first frame while its picture stays (a trim or roll 
 split) moves the shot's keyframes the other way, so every frame keeps its values. A move of the whole shot takes
 its keyframes along. A track's keyframes stay on their timeline frames whatever moves.
 
-To ffmpeg a keyframed value goes as the numbers it has on the frames of a piece, picked **by each frame's time**,
-not by a count of frames: ffmpeg's filters do not agree on where a count starts (`blend`, `overlay` and
-`perspective` count the first frame as 1, `geq` as 0), and all agree on time. **One filter is driven by its own
-count all the same**: `perspective`, which resamples a transformed shot and knows no time. That is allowed on
-three conditions, each held by a test: where its count starts on this ffmpeg is pinned (1 on the first frame it
-puts out); it stands on a stream that holds exactly the piece's frames, with nothing between that drops or repeats
-one, so its count is the frame's number in the piece; and the rendered place of a picture is measured on every
-frame against the keyframes' own numbers.
+The engine is handed each keyframed value as the number it has on every frame of a piece, worked out here.
 
 ### Transforms
 
@@ -874,7 +932,7 @@ So a point of the fitted picture at `q` in the frame, with the anchor at `A`, is
 `A + position + turned(scale * (q - A))`. All ten are keyframed values.
 
 **A shot whose transform values all hold "without a transform", on every keyframe, is not resampled**: its source
-is scaled to its fitted size once by ffmpeg's bicubic scaler and placed on whole pixels. Any other shot is
+is scaled to its fitted size once, by the bicubic weights ffmpeg's scaler has, and placed on whole pixels. Any other shot is
 resampled, on all of its frames, by one stated rule:
 
 - The source is scaled once, by the same scaler, to the size the fitted picture has **at the largest value among
@@ -882,49 +940,36 @@ resampled, on all of its frames, by one stated rule:
   than the frame is drawn from the still's own pixels. A picture that would be larger than 16384 pixels a side is
   refused when the scale is set.
 - Every pixel of the frame takes **the bilinear mean of the four pixels of that picture around the point the
-  transform maps the pixel's centre back to**, the point kept to a 256th of a pixel, the mean worked out with
-  weights of 256ths and rounded to the nearest level, a half upwards. On whole pixels that is a copy; half a pixel
-  across, the mean of two neighbours.
+  transform maps the pixel's centre back to**, a mean of light or of levels as `light` says ("The compositing engine").
+  On whole pixels that is a copy; half a pixel across, the mean of two neighbours.
 - Beyond an edge of the picture the colour at the edge goes on and **the alpha falls to 0 over one pixel of that
-  picture**: an edge on whole pixels is sharp, one between pixels soft. Colour and alpha are sampled apart (the
-  alpha is not premultiplied), so a source whose transparent pixels hold another colour than their neighbours
-  shows a little of it in its own soft edges.
+  picture**: an edge on whole pixels is sharp, one between pixels soft. The mean is one of premultiplied pixels, so what
+  colour a transparent pixel holds is never seen.
 - **Crop is taken off the picture's alpha before it is resampled**, pixel by pixel of that picture: a pixel whose
   centre lies inside what crop leaves keeps its alpha, one whose centre lies up to a pixel beyond the crop's line
-  keeps the share of it that is left of that pixel (half a pixel beyond: half, level 128 of 255), and one further
+  keeps the share of it that is left of that pixel (half a pixel beyond: half), and one further
   out none. So a crop on whole pixels is sharp, one between pixels soft, and at the crop's line the picture's own
   colour goes on, at the alpha that is left: what crop took off is not replaced by the colour at the line. A crop
   that leaves nothing shows nothing.
 
-**How exact it is.** The resampling is done by ffmpeg's `perspective` filter in whole numbers, the same on every
-run and for any number of threads. Because a place is kept to a 256th of a pixel, **a level is within 1 of the
-exact bilinear mean**, and equal to it where the place is a whole number of 256ths (whole, half and quarter
-pixels, quarter turns): the tests hold every pixel of every frame of a keyframed move to that. **Motion is smooth
-at steps far below a pixel**: a soft mark moved a tenth of a pixel a frame is found, on every frame, within 0.02
-pixels of where the keyframes have it, and under a push-in from 1 to 1.25 within 0.05 (it is drawn from a picture
-scaled up once), with no step from frame to frame beyond that; the tests measure both. Frames where a shot scaled
-up elsewhere is small are drawn from the larger picture by the same bilinear rule, without a filter for the
-reduction; a shot that goes from 1 to 4 shows that as shimmer at its small end.
+**How exact it is.** The tests hold every pixel of every frame of a keyframed move to the exact bilinear mean, rounded
+once. **Motion is smooth at steps far below a pixel**: a soft mark moved a tenth of a pixel a frame is found, on every
+frame, within 0.02 pixels of where the keyframes have it, and under a push-in from 1 to 1.25 within 0.05 (it is drawn
+from a picture scaled up once), with no step from frame to frame beyond that. Frames where a shot scaled up elsewhere is
+small are drawn from the larger picture by the same bilinear rule, without a filter for the reduction; a shot that goes
+from 1 to 4 shows that as shimmer at its small end.
 
 **A picture under a pixel across can fall between the pixels.** A pixel takes the picture at its centre, so a
 picture scaled or cropped so small that, with the pixel around it over which its alpha falls, no pixel's centre
 lies in it, draws nothing on that frame; a quarter of a pixel further on it may reach a centre and show.
 `checkTimeline` lists such frames under `unseen` as `betweenPixels`.
 
-**Only the part of the scaled picture that a piece's frames take pixels from is resampled.** Every pixel's place
-lies between the places the frame's four corner pixels are taken at; the part reaches a pixel further for the mean
-and one more for the 256ths, and is cut out of the scaled picture before `perspective` works on it. So a frame at
-four times the size costs what a frame costs and not sixteen. **Where the scaler gives the same pixels for a part
-of the source as for the whole, only that part of the source is scaled**: ffmpeg's scaler steps through its source
-by a whole number of 65536ths of a pixel for each pixel it puts out, so where the picture is scaled by a ratio
-whose numerator is a power of two (twice, four times, 8/3, a half) and the stored picture's sides are multiples of
-four, a part that starts and ends on the right source pixels, eight pixels beyond what is wanted, is scaled to the
-very pixels the whole picture would give there. A test holds that, bit for bit, for every kind of pixels the tests
-log; at any other ratio (three times, 1.3) a part's pixels differ by a level here and there, and the whole picture
-is scaled and the part cut out of it.
+**Only the part of the scaled picture that a piece's frames take pixels from is scaled and resampled.** Every pixel's
+place lies between the places the frame's four corner pixels are taken at, and the part reaches two pixels further. So a
+frame at four times the size costs what a frame costs and not sixteen. The part is the whole picture's, level for level.
 
-**A shot whose transform changes is cut into pieces of at most 96 frames**, counted from its first frame: the
-filter reads the whole table of a piece's frames again on every frame, which costs with the table's length. **It is
+**A shot whose transform changes is cut into pieces of at most 96 frames**, counted from its first frame, so that a
+change of one keyframe renders the frames about it and not the whole shot. **It is
 also cut where the part of the scaled picture that the frame takes has halved or doubled in area since the piece
 began**, counted from the same frames: a piece is resampled from the part all its frames take between them, so a
 push from 1 to 4 in one piece would cost on every frame what its first frame costs. A transform that stays the
@@ -942,78 +987,13 @@ Scale and position then move by the interpolation given, so every point of the p
 
 A draft or a picture at a smaller width places everything as the full size does, at its own scale.
 
-**What layers and resampling cost.** Measured on 48 frames at 1920 by 1080 and final quality, on 24 threads, each
-from an empty cache: a clip alone renders at 54 ms a frame (60 ms before there were layers), two clips with the
-upper at half opacity at 93 ms, with the upper screened at 103 ms, three clips at 111 ms; about half of each is the
-encoding. A layer without a transform so costs some 40 ms a frame.
-
-**A resampled shot costs about as much as one more layer, and a shot that shows a part of its picture
-enlarged costs little more than the clip alone.** Each of these is a final render at 1920 by 1080 from an empty
-cache on 24 threads: the whole call, with its join and its hashing of the sources. The memory is the most that
-any one ffmpeg of the render held. A clip alone, sixty frames, came out at 44 to 64 ms a frame over the runs, in
-843 MB, nearly all of it the encoder's; where a case was run more than once, the range is given.
-
-**The two ordinary edits**, each measured four times:
-
-- **A slow push from scale 1 to 1.3 over ten seconds (300 frames) of a still of 1920 by 1080**: 6.9 to 10.2 s for
-  the whole call (6.9, 7.1, 7.9 and 10.2), 23 to 34 ms a frame, 1036 to 1044 MB. As a draft 640 wide: 2.7 to
-  3.6 s, 100 MB.
-- **A clip of 1920 by 1080 punched in to four times its size, 60 frames**: 3.1 to 3.6 s, 52 to 59 ms a frame,
-  861 MB; the same clip without a transform took 2.6 to 3.9 s in 843 MB. A push from 1 to 4 over those 60
-  frames: 5.1 to 5.5 s, 962 to 970 MB; as a draft 640 wide 2.0 to 2.5 s, 253 MB.
-
-Three seconds of that clip alone come back as a draft 640 wide in 1.5 to 2.2 s.
-
-Nothing of a render runs on a graphics card: every decode, filter and encode is ffmpeg's on the processor
-(`libx264` and `aac`; no hardware decoder, filter or encoder is asked for).
-
-The last column of this table is what is done; the two before it are the same edits by the two ways of resampling
-that were measured and given up:
-
-| Edit, at 1920 by 1080 | by `geq` | by `perspective` on the whole scaled picture | as done: `perspective` on the part a piece takes |
-|---|---|---|---|
-| A push from 1 to 1.3 over ten seconds (300 frames) of a still of 1920 by 1080 | | 26 ms a frame, 1043 MB | 24 to 28 ms a frame, 1038 MB |
-| The same of a still of 4000 by 3000 | | 25 ms, 1058 MB | 24, 29 ms, 1055 MB |
-| A clip punched in to twice its size, 60 frames | | 108 ms, 921 MB | 59, 65 ms, 921 MB |
-| A clip punched in to four times its size | | 223 ms, 1555 MB | 42 to 57 ms, 861 MB |
-| The same moved half a pixel | | 198 ms, 1513 MB | 51, 53 ms, 857 MB |
-| A clip punched in to three times its size (the whole picture is scaled) | | 161 ms, 1234 MB | 59, 89 ms, 904 MB |
-| A clip punched in to eight times its size | | 607 ms, 3555 MB | 68 ms, 841 MB |
-| A clip punched in to seven times its size (the whole picture is scaled) | | 677 ms, 2969 MB | 123 ms, 1204 MB |
-| A clip pushed from 1 to 4 over 60 frames | | 432 ms, 1593 MB, in one piece | 85 to 92 ms, 966 MB, in four pieces |
-| Four frames of a still pushed from 1 to 1.05, to 2, to 4, to 8: the whole call | 3.3, 6.9, 20.9, 77.8 s; 2.2 GB at 8 | 1.5, 1.7, 2.6, 7.2 s; 2.7 GB at 8 | 1.7, 1.6, 2.0, 3.7 s; 2.6 GB at 8 |
-| A push-in on a still of 64 by 64 with other numbers on every frame: 300, 1800, 5400, 10800 frames | 19, 73, 85, 122 s; 105, 461, 1312, 2592 MB | 3.1, 8.7, 24, 50 s; 35 MB each | 2.1, 9.6, 25, 52 s; 35 MB each |
-
-`geq` works an expression out for every pixel of every channel and reads the numbers of every frame of a piece on
-each of its threads, so a long piece takes memory by its length. `perspective` in pieces of at most 96 frames on
-the whole scaled picture has no such growth, and a slow push-in is cheap by it, but a shot that shows a part of a
-much enlarged picture costs by the size of the whole picture, in time and in memory. Resampling the part a piece
-takes costs by what the frame shows.
-
-**What still costs by the size of the whole picture is a frame that shows all of a picture scaled for a much
-closer framing**: the first frame of a push from 1 to 8 is drawn from the picture at eight times its size, 15360 by
-8640, of which it takes every pixel, and ffmpeg holds that plane several times over: 2.6 GB for that one piece of
-one frame, and 0.9 s. That follows from the rule that a shot is resampled from one picture at its largest scale,
-which is what keeps a push-in from changing its sharpness along the way. The cuts by the part taken keep it to the
-frames that need it, and **pieces whose plane is larger than four frames of 3840 by 2160 are rendered one at a
-time**, so that four of them never hold their planes at once.
-
-Measured side by side on this ffmpeg, 48 frames of 1920 by 1080 in planar R'G'B' with alpha and no encoding (best
-of three runs): a push-in 349 ms a frame by `geq` and 32 by `perspective`; a small
-picture that moves and turns 1264 and 34; a picture of 3840 by 2160 panned in the frame 1223 and 74. The other
-filters ffmpeg has for this were measured as well and do not place a picture between pixels: `overlay` with a
-place per frame, `scale` with a size per frame and `zoompan` step by whole pixels (a mark moved a tenth of a pixel
-a frame was found up to 0.8 to 0.9 pixels from where it belonged, against 0.011 for `perspective` and for `geq`),
-and `libplacebo` moved a picture by whole pixels at its own size and turns only by quarters. A resampler written
-as an OpenCL kernel gave the same pixels as `perspective` at about its speed, and would tie the result to a
-graphics card and its driver.
+@@COSTS@@
 
 ### Masks
 
 **A shot's masks say where its picture shows.** They are data on the shot (`masks`), drawn again from the numbers
-at every render, and go into the key of every piece the shot is in. A mask is a level from 0 to 255 for every pixel
-of the frame, and the layer's alpha on a pixel is its own alpha times what its masks leave there, the product
-divided by 255 and rounded down, before its opacity. **A masked shot hides nothing below it.**
+at every render, and go into the key of every piece the shot is in. A mask is a share from 0 to 1 for every pixel
+of the frame, and the layer's alpha on a pixel is its own alpha times what its masks leave there, before its opacity. **A masked shot hides nothing below it.**
 
 | `shape` | Is given by |
 |---|---|
@@ -1028,10 +1008,10 @@ the points of an outline, the first number being the mask's place among the shot
 from the shot's first, and an edit that moves the shot's head keeps them on their frames like every other
 keyframe.
 
-**The level of a drawn shape** on a pixel follows from the distance `d` of the pixel's centre inside the shape's
+**The share of a drawn shape** on a pixel follows from the distance `d` of the pixel's centre inside the shape's
 line, negative outside, in the mask's own pixels:
 
-    level = round(255 * hold(1/2 + d / max(feather, pixel)))        hold: brought into 0 to 1
+    share = hold(1/2 + d / max(feather, pixel))        hold: brought into 0 to 1
 
 `pixel` is the width of one of the render's pixels in the mask's pixels: 1 at the timeline's size for a shot that
 is not scaled, 3 in a draft a third as wide. So **the edge goes from nothing to all over `feather` pixels, half of
@@ -1040,9 +1020,7 @@ where its line lies on whole pixels, soft between them, as a crop is. For a rect
 nearest side inside it and the distance to the rectangle outside it, so a feathered corner is round. For an ellipse
 with half axes a and b and a point (u, v) from its centre, `d = k * (1 - k) / hypot(u / a^2, v / b^2)` with
 `k = hypot(u / a, v / b)`: the distance itself for a circle, and near the line for any ellipse. For an outline it is
-the distance to the nearest of its sides. A rectangle or an ellipse of no width or no height covers nothing. The
-levels are worked out here (`shotMasks.py`, with numpy, in double precision) for the pixels of the render and
-handed to ffmpeg as a grey plane, which multiplies it into the layer's alpha.
+the distance to the nearest of its sides. A rectangle or an ellipse of no width or no height covers nothing.
 
 **`space` says whether a mask moves with its shot.** `picture`: the mask is drawn on the shot as it lies in the
 frame without its transform and goes through the transform with the picture: it moves, scales and turns with it,
@@ -1051,7 +1029,7 @@ without a transform the two are the same.
 
 **A matte is another shot's picture used as a mask**: the shot `matteShot` as its transform places it in the frame
 on that frame, whatever its opacity and its blend mode. `alpha` takes its alpha; `brightness` takes
-`(54 * red + 183 * green + 19 * blue + 128) / 256`, rounded down, times its alpha over 255, so black takes away
+`0.2126 * red + 0.7152 * green + 0.0722 * blue` times its alpha, so black takes away
 and white shows. A matte from a logged source or from another timeline is that source placed as a shot on a track
 of its own; **an opacity of 0 keeps the matte itself off the screen** (`checkTimeline` then lists it under `unseen`,
 which is what it is). On frames where the matte's shot does not lie, the matte is black. A matte's shot has no
@@ -1059,16 +1037,16 @@ matte of its own and no transition at either end, and the timeline file cannot h
 removes it or gives it a transition is refused until the mask is taken off.
 
 **Several masks are combined in the order they are listed.** With `M` what the masks before left and `m` the
-mask's own level (255 less it for an `inverted` mask):
+mask's own share (1 less it for an `inverted` mask):
 
 | `combine` | What is left | Before the first mask, `M` is |
 |---|---|---|
 | `add` | `max(M, m)` | 0: nothing |
-| `subtract` | `min(M, 255 - m)` | 255: everything |
-| `intersect` | `min(M, m)` | 255: everything |
+| `subtract` | `min(M, 1 - m)` | 1: everything |
+| `intersect` | `min(M, m)` | 1: everything |
 
 A shot whose drawn masks change from frame to frame is cut into pieces of at most 96 frames, counted from its
-first, as one whose transform moves is; a mask that stays is drawn once a piece. The shot that is a matte is drawn
+first, as one whose transform moves is. The shot that is a matte is drawn
 with every piece of the shot it is the matte of, and cuts it where its own source turns round or its transform
 moves.
 
@@ -1178,7 +1156,7 @@ four corners best in the least squares sense. So the mask, title or layer is pla
 whatever offset from the tracked thing it should keep, and the track carries it. **A corner pin is not carried**: a
 shot's transform is a position, one scale and a rotation, so a plane's perspective is left out, and
 `cornersFromTheFit` in the result says how many pixels the corners lie from the similarity at worst. (A corner pin
-would take eight keyframed corner values on a shot, and the compiler's layout, which works out what part of a
+would take eight keyframed corner values on a shot, and the layout, which works out what part of a
 picture a frame takes, what a layer covers and where a mask lies from an affine placement, redone for a projective
 one.) The frames followed are those both shots lie on, or `firstFrame` to `lastFrame`; **a frame on which the clip's
 frame is not in the track is refused**, with the frames the track does reach. The value's earlier keyframes are
@@ -1478,7 +1456,7 @@ the standard deviation of its blur, all in those pixels.
 counted from the shot's first frame; one that the title leaves to its style is refused there with the reason,
 since it follows the size already. **Each is rounded to a whole pixel of the drawing, a half upwards**, as `drawtext` takes them, so a size
 that is keyframed grows in steps of a pixel; a title that grows or moves evenly does so by its shot's `scale` and
-`position`, which place it to a 256th of a pixel like any picture, and it comes in and goes out by the shot's
+`position`, which place it between pixels like any picture, and it comes in and goes out by the shot's
 opacity. A title whose own numbers change is drawn anew for every frame on which they differ (about 0.2 to 0.4 s
 each at 1920 by 1080) and cut into pieces of at most 96 frames; one whose numbers stay is drawn once a piece.
 
@@ -1606,8 +1584,7 @@ peak, and the mix's loudness and true peak.
 
 **Colour settings are data** on a shot, on a track, and on an adjustment layer; a render works them out from the
 numbers every time, and they go into the key of every piece they touch. All of it happens where the layers are
-laid on one another: in **R'G'B' at full range**, on the levels as they are stored, not on
-light. **The formulas stand by themselves** in `colourFormulas.py`, in double precision and knowing nothing of what
+laid on one another, on R'G'B' levels as they are shown, whatever `light` says. **The formulas stand by themselves** in `colourFormulas.py`, in double precision and knowing nothing of what
 carries them out on a picture; `testColourFormulas.py` holds them to numbers worked out by hand. With `x` a channel's
 level over 255 and `y = 0.2126 * red + 0.7152 * green + 0.0722 * blue`, the settings apply **in this order, and nothing
 is cut off between the steps**:
@@ -1665,19 +1642,11 @@ go by: both are refused.
   one at opacity 0.5 goes half way, and a fade of its opacity fades the grade in. It hides nothing, has the speed 1
   and takes no transform, no transition, no second take and no pictures between frames; it cannot be a matte.
 
-**How a picture gets its colour.** The formulas are not run pixel by pixel. They are worked out here
-(`shotColour.py`, numpy, double precision) for **64 levels of each channel**, evenly spread from 0 to 255: a Hald
-table of 64 x 64 x 64 colours, a picture of 512 by 512. ffmpeg's `haldclut` filter then takes each pixel's colour
-from between the eight entries around it (`interp=tetrahedral`). Settings that follow one another, a shot's and
-then its track's, are worked out through one another into the one table, so there is one such step whatever
-applies. **A rendered level therefore lies within one level of the formulas where they are smooth, and within two
-or three where a curve bends or a channel is cut off at 0 or 255** between two entries, which are four levels
-apart; the tests hold each setting to that. Settings that change nothing are not applied at all, and those pixels
-stay exactly as they were; a setting with keyframes goes through the table on every frame, also on those where its
-numbers change nothing. A shot whose numbers change from frame to frame gets a table a frame and is cut into pieces
-of at most 96 frames, like one whose masks move. (`haldclut` takes the channels of a planar picture in another
-order than those of a packed one, measured on ffmpeg 9.1, so the picture goes through it packed; a test holds the
-table that changes nothing to within one level.)
+**How a picture gets its colour.** The engine's kernel `grade` works the formulas out on every pixel, in single
+precision; the tests hold it to `colourFormulas.py` to a 5000th of the way from black to white. A curve is held as 4096
+steps joined by straight lines. Settings that follow one another (a grade, a shot's own, its track's) are a pass each,
+with nothing rounded between them, and settings that change nothing are not applied at all. A shot whose numbers change
+from frame to frame is cut into pieces of at most 96 frames, like one whose masks move.
 
 **A table file is media.** `setColour` takes the full path of a `.cube` file in the project or under a media root
 and records the root and path with the file's SHA-256 and size, and the hash goes into the cache key. A file that
@@ -1761,23 +1730,21 @@ layers below it built it, where its masks leave it and at its opacity: grain and
 of a cut are one adjustment shot above it.
 
 A layer's picture goes through **the cleaning of its clip, the key, the colour settings, then blur, sharpen, glow, vignette and grain** (the
-shot's looks and then its track's), and after them through its masks and its opacity. Everything works on
-R'G'B' at full range in 8 bits, where the layers are laid on one another. Lengths are **pixels of the timeline's
+shot's looks and then its track's), and after them through its masks and its opacity. Lengths are **pixels of the timeline's
 frame**, scaled with a render of another size. Each number is a keyframed value (`setKeyframe` with the name in
 the table and a shot or a track; a shot's keyframes count its own frames, a track's the timeline's) and takes
-hold on its own frame: where ffmpeg's filters do the work they are given each frame's numbers by `sendcmd` at a
-time halfway between that frame and the one before, and a test holds every such filter to it. `hold` below brings
-a number into 0 to 1; `//` drops the remainder.
+hold on its own frame. Levels run from 0 to 1, and `hold` below brings a number into that. Blur and glow work on light or
+on levels as `light` says ("The compositing engine"); the others on levels always.
 
 | Look | Numbers (what `setLook` takes them by; what they are when left out) | Definition |
 |---|---|---|
-| `blur` | `blur` (`amount`; a sixtieth of the frame's height) 0 to 256 | ffmpeg's `gblur` with `sigma = sigmaV = blur` and `steps=3`: a Gaussian blur of that standard deviation to within five levels on a hard edge. Beyond the frame's edge the edge pixel goes on. A layer that does not fill the frame with opaque pixels is blurred between `premultiply` and `unpremultiply`, so its edge goes soft without a dark rim |
-| `sharpen` | `sharpen` (`amount`; 0.5) 0 to 8 | `level + d - 128` held to 0 to 255, with `d = floor(128.5 + sharpen * (level - blurred))`, the difference held to -128 to 127 before and `d` to 0 to 255 after; `blurred` is the picture through `gblur` with a sigma of a 720th of the frame's height (`blend` `grainextract`, `lutrgb`, `blend` `grainmerge`) |
-| `glow` | `glow.strength` (`amount`; 0.6) 0 to 4, `glow.threshold` (`threshold`; 0.6) 0 to 0.99, `glow.radius` (`radius`; a thirty-sixth of the frame's height) 0 to 256, `blend` screen or add (screen) | `bright = floor(0.5 + strength * (level - 255 * threshold) / (1 - threshold))` held to 0 to 255 (`lutrgb`), blurred by `gblur` with `sigma = radius` and three steps, laid back by screen, `255 - (255 - level) * (255 - glow) // 255`, or by add, `min(255, level + glow)`. A glow stays inside its layer's alpha |
-| `vignette` | `vignette.amount` (`amount`; 0.4) 0 to 1, `vignette.radius` (`radius`; 0.8) 0 to 2, `vignette.softness` (`softness`; 0.6) 0.01 to 2 | each channel is `level * v // 255`. With `d` the distance of a pixel's centre from the frame's centre, across and down each as a share of half the frame, over `sqrt(2)` (0 at the centre, 1 in the corners) and `x = hold((d - radius) / softness + 1/2)`: `v = round(255 * (1 - amount * x * x * (3 - 2 * x)))`, worked out here and multiplied in by `blend` |
-| `grain` | `grain.amount` (`amount`; 3.7) 0 to 64, `size` 1 to 64 (1 at 1080 lines), `seed` (1) | each channel is `level + g` held to 0 to 255, `g = round(amount * n)` held to -128 to 127: one field for red, green and blue, so the grain is in the brightness. The seed rule follows |
-| `chromaKey` | `colour` (#00FF00) or `colourAt`, `key.tolerance` (`tolerance`) 0.001 to 1, `key.softness` (`softness`) 0 to 1, `key.despill` (`despill`; 1, or 0 for a colour with more red than green and blue) 0 to 1 | the picture as placed is brought to Y'CbCr by the BT.709 matrix at full range without subsampling. With `d = sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / (2 * 255^2))` meaned over the pixel and its eight neighbours, the key's level is `255 * hold((d - tolerance) / softness)` (softness 0: 255 where `d` is above tolerance, else 0): ffmpeg's `chromakey`, the picture first given a border of its own edge pixels: on the frame's edge that filter's levels follow from no neighbours the frame has (measured on ffmpeg 9.1), and with the border the edge pixel goes on beyond the edge. Brightness plays no part, so an unevenly lit screen keys as one. What stays then has the key's colour taken out: for a key with more green than blue, `green - despill * max(0, green - (red + blue) / 2)`, for one with more blue the same of blue (ffmpeg's `despill`); a key with more red than either takes no despill |
-| `lumaKey` | `colour` (#000000: the dark goes; #FFFFFF takes the bright), `key.tolerance` (0.1), `key.softness` (0.1) | with `y` the pixel's Y', `k` the colour's, `b = floor(255 * max(0, k / 255 - tolerance))`, `w = floor(255 * min(1, k / 255 + tolerance))` and `s = floor(255 * softness)`: the level is 0 from `b` to `w`, `(y - w) * 255 // s` above `w` and `255 - (y - b + s) * 255 // s` below `b` within `s` of them, and 255 beyond: ffmpeg's `lumakey` |
+| `blur` | `blur` (`amount`; a sixtieth of the frame's height) 0 to 256 | a Gaussian blur of that standard deviation, summed out to four of it. Beyond the frame's edge the edge pixel goes on. A layer that does not fill the frame goes soft at its edge without a dark rim |
+| `sharpen` | `sharpen` (`amount`; 0.5) 0 to 8 | `hold(level + sharpen * (level - blurred))`, `blurred` being the picture blurred by a 720th of the frame's height |
+| `glow` | `glow.strength` (`amount`; 0.6) 0 to 4, `glow.threshold` (`threshold`; 0.6) 0 to 0.99, `glow.radius` (`radius`; a thirty-sixth of the frame's height) 0 to 256, `blend` screen or add (screen) | in light: a pixel gives off `strength * light * x * x * (3 - 2 * x)` with `x = hold((its brightest channel - threshold) / (1 - threshold))`, that is blurred by `radius` and added to the picture's light, and `blend` changes nothing. On levels: `bright = hold(strength * (level - threshold) / (1 - threshold))`, blurred by `radius`, is laid back by screen, `1 - (1 - level) * (1 - glow)`, or by add, `min(1, level + glow)`. A glow stays inside its layer's alpha |
+| `vignette` | `vignette.amount` (`amount`; 0.4) 0 to 1, `vignette.radius` (`radius`; 0.8) 0 to 2, `vignette.softness` (`softness`; 0.6) 0.01 to 2 | each channel is multiplied by `1 - amount * x * x * (3 - 2 * x)`, with `d` the distance of a pixel's centre from the frame's centre, across and down each as a share of half the frame, over `sqrt(2)` (0 at the centre, 1 in the corners) and `x = hold((d - radius) / softness + 1/2)` |
+| `grain` | `grain.amount` (`amount`; 3.7) 0 to 64, `size` 1 to 64 (1 at 1080 lines), `seed` (1) | each channel is `hold(level + g / 255)`, `g = round(amount * n)` held to -128 to 127: one field for red, green and blue, so the grain is in the brightness. The seed rule follows |
+| `chromaKey` | `colour` (#00FF00) or `colourAt`, `key.tolerance` (`tolerance`) 0.001 to 1, `key.softness` (`softness`) 0 to 1, `key.despill` (`despill`; 1, or 0 for a colour with more red than green and blue) 0 to 1 | with Cb and Cr by the BT.709 matrix and `d = sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / 2)` meaned over the pixel and its eight neighbours, the share kept is `hold((d - tolerance) / softness)` (softness 0: all where `d` is above tolerance, else nothing). Brightness plays no part, so an unevenly lit screen keys as one. What stays then has the key's colour taken out: for a key with more green than blue, `green - despill * max(0, green - (red + blue) / 2)`, for one with more blue the same of blue; a key with more red than either takes no despill |
+| `lumaKey` | `colour` (#000000: the dark goes; #FFFFFF takes the bright), `key.tolerance` (0.1), `key.softness` (0.1) | with `b` how far the pixel's brightness lies beyond `tolerance` from the colour's, either way: nothing is kept where it does not, and `hold(b / softness)` where it does |
 
 **A chroma key's usual tolerance and softness follow from its colour.** The distance the key measures is one in
 the colour plane, where a dark or a pale colour lies near grey: pure green lies 0.42 from grey, the dark blue of a
@@ -1789,7 +1756,7 @@ the 16 by 16 pixels about it on the shot's middle frame (`[x, y, frame]` on anot
 before key, colour settings and looks, and the result names it as `pickedColour`. With it one call keys a
 background out: `setLook(shot, look="chromaKey", colourAt=["100", "100"])`.
 
-**A key becomes part of the layer's alpha**: its level is multiplied in like a mask's (`alpha * level // 255`),
+**A key becomes part of the layer's alpha**: what it keeps is multiplied in like a mask's,
 before the colour settings, so a key composes with masks, opacity, blend modes and transitions, and a keyed shot
 hides nothing below it. A track's key keys every shot on it. An adjustment has no picture of its own to key.
 
@@ -1801,7 +1768,7 @@ bits a cell, row by row, and a cell's `n` is the sum of that number's four parts
 neighbouring cells and frames. A pixel of a render takes the cell its centre lies in, so a draft shows a sample of
 the final's grain, not another grain. Nothing else enters: not where a piece starts, not the size of the render, not
 what was rendered before. A shot with grain is cut into pieces of at most 96 frames, the grain being handed to
-ffmpeg a plane a frame.
+the engine a plane a frame.
 
 The usual amount is a measurement. Some earlier test cuts carry noise that measures 3.0 levels against their
 source clips in the stored brightness of the middle of the frame, unrelated between neighbouring pixels (0.05) and
@@ -1883,11 +1850,10 @@ A take may show **another timeline of the same project** in place of a source: `
   shots' own sound) is not carried into the cut that shows it. A shown
   timeline of another shape is fitted into the frame like any picture, and the shot is a layer like any other: its
   opacity, blend mode, transform and transitions apply to it.
-- **It is compiled, not rendered first.** The pieces of the shown timeline that hold the frames a piece needs are
-  written into that piece's own filter graph, composited at the size the shot needs (the shown timeline's own
-  size, or less for a smaller picture such as a draft), put end to end, and the frames picked from them. Nothing
-  is encoded in between, so there is no loss of a generation, and every source frame under the shown timeline is
-  proven by its checksum in the same run; the frames picked from the composite are proven by their timestamps.
+- **It is composited with the cut, not rendered first.** Its layers are passes of the same scene of the engine as the
+  layers of the shot that shows it, at the size the shot needs (the shown timeline's own size, or less for a smaller
+  picture such as a draft). Nothing is encoded or rounded in between, and every source frame under the shown timeline is
+  proven by its checksum in the same run. A shot's piece ends wherever the shown timeline's own pieces do.
 - **The cache stays right**: the key of a piece that shows a timeline holds, for the frames it shows, what
   decides the pixels of that timeline's pieces. A change of the shown timeline on those frames renders the shot's
   pieces again at the next render; a change elsewhere in it renders nothing.
@@ -1918,34 +1884,32 @@ shot comes in from the shot before it on its track, `fromShot`, which must end w
 **Progress.** Frame j of the n frames, counted from 0, lies at `x = (j + 1) / (n + 1)` of the way, and the
 progress is `p = e(x)` with `easing` one of `linear`, `easeIn`, `easeOut`, `easeInOut` as for keyframes. **Neither
 end is full**: p is above 0 on the first frame and below 1 on the last; the frame before the transition is all
-the outgoing shot and the frame after it all the incoming one. A crossfade of one frame is the two at level 128.
+the outgoing shot and the frame after it all the incoming one. A crossfade of one frame is the two half and half.
 
 **What is mixed.** With `S` the frame as the layers below this track have built it, `O` is `S` with the outgoing
 shot laid on it and `I` is `S` with the incoming shot laid on it, each by its own blend mode, opacity, transform
 and alpha. The track's result is a mix of `O` and `I` per pixel and channel, and the layers above are laid on
 that. So two shots that do not fill the frame, or have an alpha channel, or different blend modes, dissolve as
 what they are, and a transition between two shots that both hide what is below hides it too. `mix(a, b, w)` is
-`round((a * (255 - w) + b * w) / 255)`, the same merge the layers use.
+`a * (1 - w) + b * w`, of levels as they are shown.
 
 | `kind` | The result on a frame of progress p |
 |---|---|
-| `crossfade` | `mix(O, I, w)` with `w = round(255 * p)` |
-| `dipToBlack`, `dipToWhite` | with `K` the colour over the whole frame: `mix(mix(O, K, d), I, u)` with `d = round(255 * min(1, 2p))` and `u = round(255 * max(0, 2p - 1))`: to the colour over the first half of the way, all colour at p = 1/2, and from it over the second half. The dip covers what is below the track as well |
+| `crossfade` | `mix(O, I, p)` |
+| `dipToBlack`, `dipToWhite` | with `K` the colour over the whole frame: `mix(mix(O, K, min(1, 2p)), I, max(0, 2p - 1))`: to the colour over the first half of the way, all colour at p = 1/2, and from it over the second half. The dip covers what is below the track as well |
 | `wipeRight`, `wipeLeft`, `wipeDown`, `wipeUp` | `mix(O, I, w)` with a `w` for every pixel: the incoming shot is uncovered by an edge that travels that way |
 | `lumaWipe` | the same, the pixels switching in the order of the grey levels of `pattern`, dark first |
 
-**A wipe's level on a pixel.** Every pixel has a place `g` in the order in which pixels switch, from 0 to 1. For
+**A wipe's `w` on a pixel.** Every pixel has a place `g` in the order in which pixels switch, from 0 to 1. For
 a wipe to the right, column x of a frame w wide lies at `g = (2x + 1) / 2w` (its centre), for `wipeLeft` at 1 less
 that, and `wipeDown` and `wipeUp` go by rows the same way. For a `lumaWipe` the pattern, a logged still, is
-stretched to the frame's size by the scaler and turned into R'G'B' by the colour rule, and `g` is its green level
-over 255. With `softness` s, from 0 to 1,
+stretched to the frame's size and turned into R'G'B' by the colour rule, and `g` is its green level. With `softness` s, from 0 to 1,
 
-    w = round(255 * hold((p * (1 + s) - g) / s))        hold: brought into 0 to 1
+    w = hold((p * (1 + s) - g) / s)        hold: brought into 0 to 1
 
-and with softness 0, `w` is 255 where `g < p` and 0 elsewhere: a hard edge. So a pixel goes from the outgoing
+and with softness 0, `w` is 1 where `g < p` and 0 elsewhere: a hard edge. So a pixel goes from the outgoing
 shot to the incoming one over a share s of the way, the first pixels start on the first frame and the last ones
-end on the last. The compiler works this out in whole numbers, with p taken in 65536ths and s in 1024ths, and the
-tests hold every pixel of every frame of every kind to it.
+end on the last. The tests hold every pixel of every frame of every kind to it.
 
 **Handles.** On its frames after the cut a transition shows the outgoing shot beyond its own last frame, and on
 its frames before the cut the incoming shot before its own first. What a shot shows there is stated, never
@@ -2086,7 +2050,7 @@ there, and the cuts, gaps and flagged frames inside it.
 | `gaps` | Runs of frames no shot covers |
 | `hidden` | Shots, or parts of them, under a shot of a later track that hides everything below it (see "Layers"): the frames, and that shot |
 | `layered` | The stretches where more than one layer reaches the screen: the shots from the bottom, and the blend mode of each. A stretch is as long as its layers stay the same, however many pieces a render cuts it into |
-| `unseen` | Shots on frames where nothing of them can reach a pixel though nothing hides them, by `why`: `opacity` (the level is 0), `crop` (nothing is left of the picture), `outsideFrame` (the transform puts the picture wholly outside the frame, to within a pixel), `betweenPixels` (the picture lies in the frame and is so small there, scaled to under a pixel or cropped to a sliver, that no pixel's centre lies in it or in the pixel around it over which its alpha falls); `wholeShot` says whether that holds for every frame of the shot |
+| `unseen` | Shots on frames where nothing of them can reach a pixel though nothing hides them, by `why`: `opacity` (it is 0), `crop` (nothing is left of the picture), `outsideFrame` (the transform puts the picture wholly outside the frame, to within a pixel), `betweenPixels` (the picture lies in the frame and is so small there, scaled to under a pixel or cropped to a sliver, that no pixel's centre lies in it or in the pixel around it over which its alpha falls); `wholeShot` says whether that holds for every frame of the shot |
 | `blendedOntoBlack` | Stretches whose lowest layer has another blend mode than `normal`, and so blends with black |
 | `masked` | Shots that have masks: how many, and per matte the shot it names and the frames on which that shot does not lie, where the matte takes everything away |
 | `coloured` | Shots that are adjustments, or have colour settings of their own or from their track |
@@ -2124,22 +2088,26 @@ frame), and continues the same way.
 ## Rendering
 
 A stretch of the cut is rendered as **pieces**: each piece is the frames over which the same layers reach the
-screen (one shot, several laid on one another, or none), made by one ffmpeg command and kept in the cache under a
-key that is the hash of everything that decides its pixels: per layer the source's SHA-256 and video stream, the
-source time on every frame of the piece (none for a still), what generates its in-betweens, its blend mode, its
-opacity level on every frame of the piece, and for a resampled shot the ten values of its transform on every
-frame of the piece and its largest scale, and for a masked shot each mask's numbers on every frame of the piece (for a
-matte, what decides the pixels of the matte's shot there), and for a shot with colour settings their four numbers
-on every frame, their curves and the SHA-256 of their table's file; for a shot with a look the look's numbers on every frame and, where it has grain, the frame of the timeline the piece starts on; for a transition both its shots so, its kind, what it mixes by on every
-frame, its softness and its pattern's content; and frame count, frame rate, frame size, colour description,
-encoding, what is burned in and the font it is
-drawn with, the compiler's version and ffmpeg's version. A piece that is in the cache is not rendered again. An
+screen (one shot, several laid on one another, or none), made in one run and kept in the cache under a key that is the
+hash of everything that decides its pixels. **Nothing is listed for that by hand**: a composited piece is a scene handed
+to the engine, and its key is the hash of that scene (every pass, every number on every frame, and for what is costly to
+make, a clip's frames, a title's letters, a frame's grain, a description that decides it), of the engine's sources, the
+card and its driver, and of the encoding, the colour description and what is burned in. What is not in the scene cannot
+change a pixel. A clip's frames are described by its SHA-256, its stream, the source time on every frame of the piece,
+what cleans, steadies or generates them, and ffmpeg's version. A piece that is in the cache is not rendered again. An
 edit changes the keys of the pieces it touched and of no others: after a slip, one shot is rendered; after a move
 of a shot that shows the same pictures, none; **after a change of a keyframe, the pieces on whose frames a value
 changed**, since the key holds the values and not the keyframes (a keyframe that leaves every frame's value as it
 was renders nothing; one that raises a shot's largest scale renders all of that shot's pieces). Four pieces at
-final quality are rendered at once, or eight drafts; of pieces that resample a plane larger than four frames of
-3840 by 2160, one at a time. Pieces with the same pixels are one file.
+final quality are made at once, or eight drafts, of which the engine works at most three, and only as many as hold their
+images in half of the card's memory. Pieces with the same pixels are one file.
+
+**Which program makes a piece.** A piece that shows one clip filling the frame, opaque, with nothing done to it but a
+scaling and the cleaning of the clip (a plain cut), and a piece that shows nothing, are made by ffmpeg alone; every other
+is composited by the engine. A plain clip
+is taken through R'G'B' at 16 bits a channel as the engine takes it, and the tests hold a plain piece to the picture the
+engine would make of it, so that a clip does not change where its fade begins: over the stored brightness and colour, under
+a third of a level apart in the mean, and within 2 levels on 99 of 100 samples.
 
 A piece ends wherever the layers that reach the screen change: where a shot starts or ends, where a transition's
 frames begin and end, and where a layer begins or ceases to hide what is below it, as on the frame a fade-in
@@ -2150,14 +2118,9 @@ the order of frames round by holding them all in memory; and a shot whose transf
 frames, counted from its first, and where the part of its picture that the frame takes has halved or doubled (see
 "Transforms").
 
-Each layer of a piece is a chain of its own: its source's frames put on the piece's frames by the frame rule
-(the frames the piece shows are picked from the stream by their timestamps, turned round for a layer that goes
-backwards, and each given the time of the frame of the piece it first shows on), turned into R'G'B' with alpha
-at its fitted size, placed (or resampled by its transform) in a frame-sized picture that is transparent
-elsewhere, and given its opacity. The chains are laid onto black from the bottom, each by its
-blend mode and alpha, and the result is turned once into the render's colours. Every chain is brought to the
-timeline's frame rate and time base before two meet: ffmpeg's filters of several inputs pair frames by time, and
-streams that count time differently would give frames too many or too few.
+A clip's frames reach the engine from an ffmpeg run of their own, one for each clip a piece shows: the frames the piece
+shows are picked from the stream by their timestamps, turned round for a layer that goes backwards, and each held until
+the next one's time. The engine pairs the frames of several clips by their count, each stream holding exactly the piece's.
 
 Everything a render needs is checked before its first piece is made: every source it shows, the song's file, and
 room in the frame for what is burned in.
@@ -2165,8 +2128,10 @@ room in the frame for what is burned in.
 Three things are proven at every render, and a render that fails one leaves no file under its name:
 
 - **Every frame of every layer of every piece is the source frame the frame rule names, with the pixels it was
-  logged with.** ffmpeg reports a checksum of every frame each layer's chain puts out, before anything is done to
-  its pixels; each must be the checksum the frame that belongs there had in the whole decode at logging. A still's
+  logged with.** ffmpeg reports a checksum of every frame it picks from a clip, before anything is done to
+  its pixels; each must be the checksum the frame that belongs there had in the whole decode at logging. On the way to
+  the engine it is checked again: ffmpeg reports a checksum of every frame as it leaves, the engine one of every frame it
+  took, and the two lists have to be the same. A still's
   one frame is proven once a piece and then held, and so is a wipe's pattern. Of a shot with generated in-betweens
   the frames handed to the generator are proven so, and of what it puts out the frames that are source frames;
   see "Time" for what cannot be.
@@ -2254,10 +2219,10 @@ it, and goes when the shot or the output goes.
 timeline's first) where its framing moves. Each piece is composited as for the timeline's own render, at the
 timeline's size or, where the output takes fewer pixels of the frame than that, at the smallest size that still
 holds them (a draft, and an output smaller than the timeline, never composite more than they show). That composite
-is brought by ffmpeg's `scale` filter, with the output's scaler and with `accurate_rnd` and `full_chroma_int`, to
+is brought by the output's scaler (the weights ffmpeg's scaler has under that name) to
 the size it has in the output at the piece's largest zoom, and the output's frame is taken out of it: **on whole
-pixels where the framing stays the same over the piece** (the window's corner rounded to the nearest pixel, by
-`crop` and `pad`), and where it moves by the resampling a transformed shot gets, to a 256th of a pixel, so a slow
+pixels where the framing stays the same over the piece** (the window's corner rounded to the nearest
+pixel), and where it moves by the resampling a transformed shot gets, of levels, so a slow
 reframing does not step. An output that shows the frame at its own scale (a square crop of a 1080 frame at 1080)
 holds the timeline's very pixels. Every proof of a render holds for an output's: the frames of its layers are
 proven before anything is done to them, its pieces are joined by copy, and every frame of the join is on its tick.
@@ -2276,7 +2241,7 @@ ffmpeg here could also write H.265 (libx265), AV1 (libsvtav1, libaom-av1, librav
 (prores_ks), DNxHD, FFV1 and others, could encode through the graphics card (h264_nvenc and its kin), and x264
 itself takes 10-bit formats. None of these is offered: the proofs of the join (decoding order, frame times, the
 reorder depth) were made for libx264's 8-bit streams, a stream of another encoder would need them made again, and
-everything upstream of the encoder is 8 bits, so a 10-bit file would hold no more than an 8-bit one. A master for
+the sources taken are of 8 bits. A master for
 another program is the 4:4:4 output at a low `quality`.
 
 **Sound.** An output's sound is the timeline's mix, encoded as AAC by ffmpeg's own encoder at `soundBitrate` and
@@ -2295,8 +2260,7 @@ pixel-art enlargers `xbr`, `hqx` and `super2xsai`; it has no learned upscaler (n
 none is used here. Where the size matters, the timeline itself is made at the delivery size, so that sources are
 scaled once and masks and looks are drawn at full size. (Titles are drawn at the output's own size in any case.)
 
-**The cache keeps outputs apart.** A piece's key holds the output's frame, the render's size, the scaler and the
-framing of every frame of the piece, beside everything that decides the composite, and its encoding; the sound's
+**The cache keeps outputs apart.** A piece's key holds the passes that take the output's frame out of the timeline's, and its encoding; the sound's
 key holds its bitrate and loudness target. So rendering one output never renders another's pieces again, an edit
 of one output's framing renders that output's pieces alone, and `pruneCache` keeps what every output of every
 timeline is joined from. Renders go to `renders/<timeline>/outputs/<output>/`.
@@ -2380,7 +2344,7 @@ once for final renders and once for previews. Footage is not a test pattern, and
 
 `pruneCache` removes every piece, every group and every encoded sound that no render of a *whole* timeline of the
 project, as the timelines stand, is joined from, in every kind the cache holds: pieces of earlier states of the
-cut, of shots no timeline holds any more, of stretches rendered alone, of other compiler or ffmpeg versions. What a
+cut, of shots no timeline holds any more, of stretches rendered alone, of other versions of the renderer, the engine, the card's driver or ffmpeg. What a
 copy of a timeline still uses stays. It also removes what a stopped process left half made. It is refused while
 any call is making pictures or renders, which holds `locks/derived.lock`, so nothing a running render is about to
 join is ever removed. A shot that cannot be rendered as it stands (a take that no longer fits, a colour table or a
@@ -2472,11 +2436,11 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   `shot` and `output`.
 - `transitionStrip`: the transition a shot comes in by, in rows: the frame before it, every one of its frames and
   the frame after it, each labelled with its layers (the transition as `3>4`), its frame, and what the transition
-  mixes by there: `in 109/255` for a crossfade, `dip 128/255` and then `in 64/255` for a dip, `wipe 0.250` (the
-  progress) for a wipe. The result gives each tile's exact progress and weight; a transition of more than 98
+  mixes by there: `in 0.429` for a crossfade, `dip 0.500` and then `in 0.250` for a dip, `wipe 0.250` (the
+  progress) for a wipe. The result gives each tile's exact progress; a transition of more than 98
   frames is read picture by picture.
 - `matchCutPicture`: the cut at a shot's first frame as a match cut is judged, four tiles in a row: the last frame
-  of the shot before it, the shot's first frame, the two **half and half** (`mix` at level 128) and their
+  of the shot before it, the shot's first frame, the two **half and half** and their
   **difference** (black where they are alike). Each shot is shown as its transform places it, over black and at
   full opacity, whatever its opacity and whatever transition lies on the cut; the shot before is the one that
   touches on the same track, or any shot named as `fromShot`.
@@ -2489,7 +2453,7 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
 - `cutLayerSheet`: the layers of one frame in a row, from the bottom: each layer that reaches the screen **alone
   over a grey checkerboard**, as it is laid on the stack (placed by its transform, at its opacity, the checkerboard
   showing where it is transparent; its blend mode is named, not applied), labelled with its shot and track and
-  with its blend mode and opacity level (`screen 128/255`); last the frame as the render has it. The result also
+  with its blend mode and opacity (`screen opacity 0.500`); last the frame as the render has it. The result also
   names the shots that cover the frame and are hidden. On a frame of a transition both its shots are shown, each
   as it is laid on, and the result names the transition with each.
 - `maskPicture`: a shot's masks on one frame (the shot's middle frame unless one is named), four tiles in a row:
@@ -2508,11 +2472,11 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   before its transform, over a checkerboard, with **a yellow outline of what the frame shows of it** on that frame:
   a push-in is an outline that shrinks, a pan one that travels, a turn one that tilts the other way. The lower
   tiles all show the same stretch of the untransformed frame, wide enough for the picture and every outline, and
-  are labelled with the scale, rotation, position and opacity level; the result gives every value on each frame.
+  are labelled with the scale, rotation, position and opacity; the result gives every value on each frame.
 
 The layer tiles, the lower row of a motion strip, a time strip's tiles and a match cut's are not in any render by
-themselves; they are made by the
-compiler's own chains for that frame, every source frame proven by its checksum as in a render.
+themselves; they are made by the engine, by the passes a render makes them by, every source frame proven by its checksum as
+in a render, and what is drawn on them (a checkerboard, a line) is laid on afterwards.
 
 A sheet holds `columns` times `rows` tiles (a cut point sheet `rows` cuts), at most 100. A stretch with more is
 shown up to the last tile; the result counts the rest (`shotsFollowing`, `cutsFollowing`) and gives `nextFirstFrame`,
@@ -2546,7 +2510,8 @@ days, and the media cache, `mediaCache.sqlite3`.
 
 ## Setup
 
-With Python 3.14, from this folder:
+The compositing engine is built first ("The compositing engine" says what that needs). Then, with Python 3.14, from this
+folder:
 
 ```powershell
 python -m venv .venv
@@ -2571,7 +2536,7 @@ $env:ffmpegFolder = 'C:\Program Files\WinGet\Links'
 ..\.venv\Scripts\python.exe -m unittest discover -s tests -p "test*.py"
 ```
 
-One area alone is its file's pattern in place of `test*.py`: `testCutRender.py` for the compiler, the renders and
+One area alone is its file's pattern in place of `test*.py`: `testCutRender.py` for the renders and
 the cache, `testCutReview.py` for pictures of the cut, `testTimelineEdits.py`, `testTimelineChecks.py` and
 `testTimelineTools.py` for the timeline, `testKeyframes.py` for keyframed values, `testCutLayers.py` for layers,
 blend modes, opacity and transforms as pixels, `testCutTime.py` for speed, reverse, holds, ramps and generated
@@ -2586,8 +2551,11 @@ samples of the mix), `testCutLooks.py` for looks and keys as levels against thei
 grain and the shake's keyframes, `testCutCleaning.py` for cleaning against clips whose clean picture is known, and the
 condition measured of a clip, `testCutJoins.py` for joins against pans drawn with a known motion, `testCutOutputs.py` for outputs as pixels and files (windows, reframes, keys of the
 cache, encodings),
-`testLayerTools.py` for stills, the layer checks, the layer pictures,
-what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,
+`testEngine.py` for the engine by itself (its scene refused with the line, a card without room, every kernel against its
+rule in double precision and against the processor), `testCutEngine.py` for the cut through it (frames the same to the last
+bit in every parting and order and over a cache from before an edit, a plain piece beside the engine's, and the contract of
+light and alpha as pictures), `testLayerTools.py` for stills, the layer checks, the layer pictures
+and the layer tools through the server, `testSourceProbe.py`,
 `testSourceFrames.py` and `testMediaTools.py` for logging, pictures of sources and what ffmpeg reports,
 `testSourceMotion.py` for motion tracks against clips drawn with a known motion and what follows them,
 `testCutStabilizing.py` for a stabilized shot as pixels and its motion measured, `testSourceMattes.py` for a matte

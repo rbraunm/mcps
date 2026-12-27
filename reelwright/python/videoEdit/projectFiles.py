@@ -18,14 +18,16 @@ import time
 import uuid
 from ctypes import wintypes
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from videoEdit.strictModel import StrictModel
 
 markerFileName = "reelwright.json"
 # The shape of every file of a project. Whoever changes what a project file holds raises it: a project of any
 # other format is refused, never read in an older shape or brought up to this one.
-projectFormat = 8
+projectFormat = 9
+# The spaces what light does to a picture is worked out in: on amounts of light, or on the levels as they are shown.
+lights = ("linear", "display")
 reviewFolderName = "review"
 rendersFolderName = "renders"
 cacheFolderName = "cache"
@@ -52,8 +54,24 @@ class ProjectError(Exception):
   pass
 
 
-class ProjectMarker(StrictModel):
+class FormatStated(BaseModel):
+  """The one field of a marker that every format has."""
+  model_config = ConfigDict(extra="ignore", strict=True)
   format: int
+
+
+class ProjectMarker(StrictModel):
+  """What the marker file holds: the format of the project's files, and the space blur, glow and resampling work in
+  wherever no track and no shot states another."""
+  format: int
+  light: str
+
+  @field_validator("light")
+  @classmethod
+  def isASpace(cls, light):
+    if light not in lights:
+      raise ValueError(f"a project's light is one of {list(lights)}, got {light!r}")
+    return light
 
 
 class Overlapped(ctypes.Structure):
@@ -209,7 +227,7 @@ def createProject(folder):
   def marked(before):
     if before is not None:
       raise ProjectError(f"{folder} is already a reelwright project")
-    return ProjectMarker(format=projectFormat)
+    return ProjectMarker(format=projectFormat, light="linear")
   changeModel(folder, os.path.join(folder, markerFileName), ProjectMarker, marked)
   return folder
 
@@ -222,12 +240,24 @@ def checkedProjectFolder(folder):
   if not os.path.isfile(markerPath):
     raise ProjectError(f"{folder} is not a reelwright project: it holds no {markerFileName}; createProject makes a "
       "folder a project")
-  marker = readModel(markerPath, ProjectMarker)
+  marker = readModel(markerPath, FormatStated)
   if marker.format != projectFormat:
     raise ProjectError(f"{folder} is a reelwright project of format {marker.format}, and this server reads and writes "
       f"format {projectFormat} alone: no other format is read or converted; the project is left as it is, to be built "
       "again in this format or opened by the reelwright that wrote it")
+  readModel(markerPath, ProjectMarker)
   return folder
+
+
+def projectLight(folder):
+  return readModel(os.path.join(folder, markerFileName), ProjectMarker).light
+
+
+def setProjectLight(folder, light):
+  """Sets the space blur, glow and resampling work in throughout a project; returns (before, after)."""
+  before, after = changeModel(folder, os.path.join(folder, markerFileName), ProjectMarker,
+    lambda marker: marker.model_copy(update={"light": light}))
+  return before.light, after.light
 
 
 @contextlib.contextmanager

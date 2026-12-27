@@ -211,6 +211,7 @@ static int run(const std::string& scenePath, const std::string& kernelFolder) {
       auto& stream = scene.streams[place];
       if (frame && !stream.every) continue;
       readFrame(stream, staging.mapped + streamAt[place], frame);
+      tellFrame(place, frame, staging.mapped + streamAt[place], stream.bytes);
       VkBufferCopy copied{streamAt[place], 0, stream.bytes};
       vkCmdCopyBuffer(commands, staging.buffer, buffers[stream.buffer].buffer, 1, &copied);
     }
@@ -234,7 +235,7 @@ static int run(const std::string& scenePath, const std::string& kernelFolder) {
     VkBufferCopy copied{0, 0, scene.outputBytes};
     vkCmdCopyBuffer(commands, buffers[size_t(scene.output)].buffer, back.buffer, 1, &copied);
     finish();
-    if (frame >= scene.lead) writeFrame(back.mapped, scene.outputBytes);
+    writeFrame(back.mapped, scene.outputBytes);
   }
   if (fflush(stdout)) fail("what the engine puts out was not taken");
   // Nothing is torn down: the process ends, and Windows and the driver take everything back.

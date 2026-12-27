@@ -4,64 +4,65 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import build, composite, composites, keyed, timelineOf
+from layerCut import LevelTestCase, build, composite, composites, keyed, merged, timelineOf
 from syntheticMedia import identityIn, layerProject, layerSide, roots, tools
 from videoEdit import cutReview, keyframes
 from videoEdit import timelineEdits as edits
 from videoEdit.blendModes import blendModes
 from videoEdit.cutLayers import Layers
 from videoEdit.cutRender import CutRenderer, Profile
-from videoEdit.mediaTools import pictureInput
+from videoEdit.engine import Scene, builtEngine
 from videoEdit.projectContext import ProjectContext
+from videoEdit.projectFiles import setProjectLight
 from videoEdit.timelineModel import changeTimeline, loadTimeline
 
-clipped = lambda level: max(0, min(255, level))
-multiplied = lambda scale, first, second: scale * (first * second // 255)
-screened = lambda scale, first, second: 255 - scale * ((255 - first) * (255 - second) // 255)
-burned = lambda first, second: first if first == 0 else max(0, 255 - ((255 - second) << 8) // first)
-dodged = lambda first, second: first if first == 255 else min(255, (second << 8) // (255 - first))
-# What each blend mode makes of b, the level below, and s, the layer's level, in whole numbers; a division drops
-# its remainder.
+clipped = lambda level: max(0, min(1, level))
+burned = lambda below, layer: 0 if layer <= 0 else max(0, 1 - (1 - below) / layer)
+dodged = lambda below, layer: 1 if layer >= 1 else min(1, below / (1 - layer))
+inBits = lambda work: lambda b, s: work(round(255 * b), round(255 * s)) / 255
+# What each blend mode makes of b, the level below, and s, the layer's level, both from 0 to 1.
 formulas = {
-  "add": lambda b, s: min(255, b + s),
-  "average": lambda b, s: (b + s) // 2,
-  "multiply": lambda b, s: b * s // 255,
-  "screen": lambda b, s: 255 - (255 - b) * (255 - s) // 255,
-  "overlay": lambda b, s: multiplied(2, b, s) if b < 128 else screened(2, b, s),
-  "hardLight": lambda b, s: multiplied(2, s, b) if s < 128 else screened(2, s, b),
-  "softLight": lambda b, s: clipped(b * b // 255 + 2 * (s * (b * (255 - b) // 255) // 255)),
+  "add": lambda b, s: min(1, b + s),
+  "average": lambda b, s: (b + s) / 2,
+  "multiply": lambda b, s: b * s,
+  "screen": lambda b, s: 1 - (1 - b) * (1 - s),
+  "overlay": lambda b, s: 2 * b * s if b < 0.5 else 1 - 2 * (1 - b) * (1 - s),
+  "hardLight": lambda b, s: 2 * b * s if s < 0.5 else 1 - 2 * (1 - b) * (1 - s),
+  "softLight": lambda b, s: clipped(b * b + 2 * s * b * (1 - b)),
   "darken": min,
   "lighten": max,
   "difference": lambda b, s: abs(b - s),
-  "exclusion": lambda b, s: b + s - 2 * b * s // 255,
+  "exclusion": lambda b, s: b + s - 2 * b * s,
   "subtract": lambda b, s: max(0, b - s),
-  "divide": lambda b, s: 255 if s == 0 else clipped(255 * b // s),
-  "burn": lambda b, s: burned(s, b),
-  "dodge": lambda b, s: dodged(s, b),
-  "vividLight": lambda b, s: burned(2 * s, b) if s < 128 else dodged(2 * (s - 128), b),
-  "linearLight": lambda b, s: clipped(b + 2 * s - 255 if b < 128 else b + 2 * (s - 128)),
-  "pinLight": lambda b, s: min(b, 2 * s) if s < 128 else max(b, 2 * (s - 128)),
-  "hardMix": lambda b, s: 0 if b < 255 - s else 255,
-  "reflect": lambda b, s: 255 if s == 255 else min(255, b * b // (255 - s)),
-  "glow": lambda b, s: 255 if b == 255 else min(255, s * s // (255 - b)),
-  "heat": lambda b, s: 0 if b == 0 else 255 - min((255 - s) ** 2 // b, 255),
-  "freeze": lambda b, s: 0 if s == 0 else 255 - min((255 - b) ** 2 // s, 255),
-  "negation": lambda b, s: 255 - abs(255 - b - s),
-  "phoenix": lambda b, s: min(b, s) - max(b, s) + 255,
-  "extremity": lambda b, s: abs(255 - b - s),
-  "grainMerge": lambda b, s: clipped(b + s - 128),
-  "grainExtract": lambda b, s: clipped(128 + b - s),
-  "multiply128": lambda b, s: clipped(int((b - 128) * s / 32 + 128)),
-  "softDifference": lambda b, s: clipped((b - s) * 255 // (255 - s) if b > s else 0 if s == 0 else (s - b) * 255 // s),
-  "geometric": lambda b, s: round(math.sqrt(b * s)),
-  "harmonic": lambda b, s: 0 if b == s == 0 else 2 * b * s // (b + s),
-  "hardOverlay": lambda b, s: 255 if b == 255 else min(255, 255 * s // (510 - 2 * b) if b > 128 else 2 * b * s // 255),
-  "and": lambda b, s: b & s,
-  "or": lambda b, s: b | s,
-  "xor": lambda b, s: b ^ s}
-merged = lambda below, blended, alpha: (2 * (below * (255 - alpha) + blended * alpha) + 255) // 510
-ramp = numpy.array([[4 * x for x in range(layerSide)]] * layerSide)
+  "divide": lambda b, s: 1 if s == 0 else min(1, b / s),
+  "burn": burned,
+  "dodge": dodged,
+  "vividLight": lambda b, s: burned(b, 2 * s) if s < 0.5 else dodged(b, 2 * s - 1),
+  "linearLight": lambda b, s: clipped(b + 2 * s - 1),
+  "pinLight": lambda b, s: min(b, 2 * s) if s < 0.5 else max(b, 2 * s - 1),
+  "hardMix": lambda b, s: 0 if round(255 * (b + s)) < 255 else 1,
+  "reflect": lambda b, s: 1 if s == 1 else min(1, b * b / (1 - s)),
+  "glow": lambda b, s: 1 if b == 1 else min(1, s * s / (1 - b)),
+  "heat": lambda b, s: 0 if b == 0 else 1 - min(1, (1 - s) ** 2 / b),
+  "freeze": lambda b, s: 0 if s == 0 else 1 - min(1, (1 - b) ** 2 / s),
+  "negation": lambda b, s: 1 - abs(1 - b - s),
+  "phoenix": lambda b, s: min(b, s) - max(b, s) + 1,
+  "extremity": lambda b, s: abs(1 - b - s),
+  "grainMerge": lambda b, s: clipped(b + s - 0.5),
+  "grainExtract": lambda b, s: clipped(b - s + 0.5),
+  "multiply128": lambda b, s: clipped((b - 0.5) * s * 255 / 32 + 0.5),
+  "softDifference": lambda b, s: 0 if b == s else (b - s) / (1 - s) if b > s else (s - b) / s,
+  "geometric": lambda b, s: math.sqrt(b * s),
+  "harmonic": lambda b, s: 0 if b == s == 0 else 2 * b * s / (b + s),
+  "hardOverlay": lambda b, s: 1 if b == 1 else min(1, s / (2 - 2 * b)) if b > 0.5 else 2 * b * s,
+  "and": inBits(lambda b, s: b & s),
+  "or": inBits(lambda b, s: b | s),
+  "xor": inBits(lambda b, s: b ^ s)}
 half = Fraction(1, 2)
+ramp = numpy.array([[4 * x for x in range(layerSide)]] * layerSide)
+
+
+windowAlpha = numpy.array([[1 if x < 32 else 4 * y / 255 for x in range(layerSide)] for y in range(layerSide)])
 
 
 def setUpModule():
@@ -70,13 +71,14 @@ def setUpModule():
     white="white.png", window="window.png", narrow="narrow.png", mark="mark.png", alpha="alpha.mov", plain="plain.mp4",
     late="late.mkv",
     coarse="coarse.avi", ntsc="ntsc.mp4", turned="turned.mp4")
+  setProjectLight(holder.name, "display")
 
 
 def tearDownModule():
   holder.cleanup()
 
 
-class LayerTestCase(unittest.TestCase):
+class LayerTestCase(LevelTestCase):
   """Every test builds timelines of its own name in one project that holds the sources logged."""
   project = property(lambda self: holder.name)
 
@@ -122,10 +124,7 @@ class StackTests(LayerTestCase):
     name = self.built([("V1", 0, 1, "blue"), ("V2", 0, 1, "window")])
     self.assertEqual(self.pieces(name), [(0, 1, [1, 2])])
     found = composite(self.context(), name)[0]
-    alpha = numpy.array([[255 if x < 32 else 4 * y for x in range(64)] for y in range(64)])
-    self.assertTrue((found[2] == 255 - alpha).all())
-    self.assertTrue((found[0] == merged(0, ramp, alpha)).all())
-    self.assertTrue((found[1] == merged(0, ramp.T, alpha)).all())
+    self.assertLevels(found, [merged(0, ramp, windowAlpha), merged(0, ramp.T, windowAlpha), 255 * (1 - windowAlpha)])
 
   def testAClipWithAlphaShowsTheClipBelowThroughItsTransparentPartAndBothAreProvenFrameByFrame(self):
     # alpha is opaque in its upper half; plain runs under it. Frame k shows alpha's frame 3 + k over plain's 10 + k.
@@ -217,8 +216,7 @@ class BlendTests(LayerTestCase):
     self.assertEqual([piece.shots for piece in pieces], [[1, place + 2] for place in range(len(modes))])
     for mode, (picture,) in zip(modes, pictures):
       with self.subTest(mode=mode):
-        wanted = numpy.array([[formulas[mode](below, layer) for below in range(256)] for layer in range(256)])
-        self.assertTrue((picture == wanted).all(), numpy.argwhere(picture[0] != wanted)[:3].tolist())
+        self.assertLevels(picture, [[255 * formulas[mode](below / 255, layer / 255) for below in range(256)] for layer in range(256)])
 
   def testNormalShowsTheLayer(self):
     name = self.built([("V1", 0, 1, "across"), ("V2", 0, 1, "window"), ("V3", 0, 1, "down")], size=(256, 256))
@@ -227,15 +225,14 @@ class BlendTests(LayerTestCase):
 
   def testABlendedLayerIsMergedByItsAlpha(self):
     # The stack below is the ramp, the layer the ramp with the window's alpha: where alpha is 255 the result is the
-    # blend, where it is 0 what was below, and between the two the rounded mean by alpha.
+    # blend, where it is 0 what was below, and between the two the mean by alpha.
     for mode in ("screen", "subtract", "burn"):
       name = self.built([("V1", 0, 1, "ramp"), ("V2", 0, 1, "window")], suffix=mode)
       self.edit(name, lambda cut: edits.setBlend(cut, 2, None, mode))
       found = composite(self.context(), name)[0]
-      alpha = numpy.array([[255 if x < 32 else 4 * y for x in range(64)] for y in range(64)])
       for channel, levels in ((0, ramp), (1, ramp.T)):
-        blended = numpy.vectorize(formulas[mode])(levels, levels)
-        self.assertTrue((found[channel] == merged(levels, blended, alpha)).all(), (mode, channel))
+        blended = 255 * numpy.vectorize(formulas[mode], otypes=[float])(levels / 255, levels / 255)
+        self.assertLevels(found[channel], merged(levels, blended, windowAlpha), (mode, channel))
 
   def testAShotWithoutABlendModeOfItsOwnTakesItsTracksAndOneWithItsOwnKeepsIt(self):
     name = self.built([("V1", 0, 2, "ramp"), ("V2", 0, 1, "ramp"), ("V2", 1, 1, "ramp")])
@@ -249,21 +246,17 @@ class BlendTests(LayerTestCase):
 
 
 class OpacityTests(LayerTestCase):
-  def levelsOf(self, name, shot):
-    cut = loadTimeline(self.project, name)
-    track, entry = cut.located(shot)
-    return [math.floor(255 * keyframes.valueAt(track.opacity, frame) * keyframes.valueAt(entry.opacity, frame - entry.start)
-      + half) for frame in range(entry.start, entry.end)]
-
-  def testTheLevelOnEveryFrameIsTheKeyframedOpacityInWhole255ths(self):
-    # White over blue: red is the layer's opacity level on that frame.
+  def testThePictureOnEveryFrameHasTheKeyframedOpacity(self):
+    # White over blue: red is the layer's opacity on that frame.
     name = self.built([("V1", 0, 24, "blue"), ("V2", 0, 24, "white")])
     keyed(self.project, name, "opacity", [(0, 0, "easeInOut"), (10, "0.8", "hold"), (14, "0.3", "linear"), (23, 1, "linear")],
       shot=2)
     found = composite(self.context(), name)
-    levels = self.levelsOf(name, 2)
-    self.assertEqual((levels[0], levels[5], levels[10:15], levels[23]), (0, 102, [204, 204, 204, 204, 77], 255))
-    self.assertEqual(([int(frame[0].min()) for frame in found], [int(frame[0].max()) for frame in found]), (levels, levels))
+    entry = loadTimeline(self.project, name).located(2)[1]
+    opacities = [keyframes.valueAt(entry.opacity, frame) for frame in range(24)]
+    self.assertEqual((opacities[0], opacities[5], opacities[10:15], opacities[23]), (0, Fraction(2, 5), [Fraction(4, 5)] * 4
+      + [Fraction(3, 10)], 1))
+    self.assertLevels(found[:, 0], 255 * numpy.array(opacities, dtype=float)[:, None, None])
     self.assertTrue((found[:, 2] == 255).all())
 
   def testATracksOpacityCountsFramesOfTheTimelineAndMultipliesTheShots(self):
@@ -271,28 +264,25 @@ class OpacityTests(LayerTestCase):
     keyed(self.project, name, "opacity", [(10, 1, "linear"), (20, 0, "linear")], track="V2")
     keyed(self.project, name, "opacity", [(0, half, "linear")], shot=2)
     found = composite(self.context(), name, 8, 24)
-    wanted = [math.floor(255 * half * min(1, max(0, Fraction(20 - frame, 10))) + half) for frame in range(8, 24)]
-    self.assertEqual(wanted[:4] + wanted[-5:], [128, 128, 128, 115, 13, 0, 0, 0, 0])
-    self.assertEqual([int(frame[0, 30, 30]) for frame in found], wanted)
-    self.assertEqual(self.levelsOf(name, 2), wanted)
+    wanted = [127.5 * min(1, max(0, (20 - frame) / 10)) for frame in range(8, 24)]
+    self.assertEqual(wanted[:4] + wanted[-5:], [127.5, 127.5, 127.5, 114.75, 12.75, 0, 0, 0, 0])
+    self.assertLevels(found[:, 0, 30, 30], wanted)
 
   def testKeyframedValuesArePickedByEachFramesTimeAtARateThatIsNoWholeNumber(self):
     # At 30000/1001 a second a frame's time is no round number; white fades in over blue while it moves a pixel a
-    # frame, and each frame has its own level and its own place.
+    # frame, and each frame has its own opacity and its own place.
     name = self.built([("V1", 0, 9, "blue"), ("V2", 0, 9, "white")], frameRate="30000/1001")
     keyed(self.project, name, "opacity", [(0, 0, "linear"), (8, "0.8", "linear")], shot=2)
     keyed(self.project, name, "positionX", [(0, 0, "linear"), (8, 8, "linear")], shot=2)
     found = composite(self.context(), name)
-    self.assertEqual([(int(frame[0, 30, k]), int(frame[0, 30, k - 1]) if k else 0) for k, frame in enumerate(found)],
-      [(math.floor(255 * Fraction(k, 10) + half), 0) for k in range(9)])
+    self.assertLevels(numpy.array([(frame[0, 30, k], frame[0, 30, k - 1] if k else 0) for k, frame in enumerate(found)]),
+      [(25.5 * k, 0) for k in range(9)])
 
-  def testALayersOwnAlphaTimesItsLevelIsRoundedDown(self):
+  def testALayersOwnAlphaIsMultipliedByItsOpacity(self):
     name = self.built([("V1", 0, 1, "blue"), ("V2", 0, 1, "window")])
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "opacity", half))
     found = composite(self.context(), name)[0]
-    alpha = numpy.array([[(255 if x < 32 else 4 * y) * 128 // 255 for x in range(64)] for y in range(64)])
-    self.assertEqual(sorted(set(alpha[:, 40].tolist()))[:4], [0, 2, 4, 6])
-    self.assertTrue((found[2] == 255 - alpha).all() and (found[0] == merged(0, ramp, alpha)).all())
+    self.assertLevels(found, [merged(0, ramp, windowAlpha / 2), merged(0, ramp.T, windowAlpha / 2), 255 * (1 - windowAlpha / 2)])
 
   def testOpacityZeroLeavesTheStackAsItWas(self):
     name = self.built([("V1", 0, 1, "ramp"), ("V2", 0, 1, "white")])
@@ -313,18 +303,17 @@ def taken(values, x, y):
     * inside(63 - cropBottom - row + 1))
   if cropLeft > 63 - cropRight or cropTop > 63 - cropBottom:
     cover = 0
-  return (max(cropLeft, min(63 - cropRight, column)), max(cropTop, min(63 - cropBottom, row)), math.floor(255 * cover + half))
+  return max(cropLeft, min(63 - cropRight, column)), max(cropTop, min(63 - cropBottom, row)), cover
 
 
 def overBlue(values):
-  """The picture the ramp gives over blue under a transform: red and green the ramp's levels at the place taken,
-  rounded, merged by alpha onto 0; blue 255 less the alpha."""
-  picture = numpy.zeros((3, 64, 64), dtype=numpy.int64)
+  """The picture the ramp gives over blue under a transform: red and green the ramp's levels at the place taken times
+  the alpha there; blue what the alpha leaves of 255."""
+  picture = numpy.zeros((3, 64, 64))
   for y in range(64):
     for x in range(64):
       column, row, alpha = taken(values, x, y)
-      picture[:, y, x] = (merged(0, math.floor(4 * column + half), alpha), merged(0, math.floor(4 * row + half), alpha),
-        255 - alpha)
+      picture[:, y, x] = 4 * column * alpha, 4 * row * alpha, 255 * (1 - alpha)
   return picture
 
 
@@ -363,14 +352,12 @@ class TransformTests(LayerTestCase):
     self.set(name, positionX="0.5", positionY="-0.25")
     found = composite(self.context(), name)[0]
     # Half a pixel to the right: column x is the mean of the ramp's columns x - 1 and x, 4 * x - 2, and column 0
-    # takes the edge's colour at half its alpha, 128 of 255. A quarter pixel up: row y is 4 * y + 1.
-    self.assertEqual((found[0, 5, :4].tolist(), found[2, 5, :3].tolist(), found[1, :3, 9].tolist(), found[1, 61:, 9].tolist(),
-      found[2, 61:, 9].tolist()), ([0, 2, 6, 10], [127, 0, 0], [1, 5, 9], [245, 249, 189], [0, 0, 64]))
-    self.assertTrue((found == overBlue((half, Fraction(-1, 4), 1, 0, 0, 0, 0, 0, 0))).all())
+    # takes the edge's colour at half its alpha. A quarter pixel up: row y is 4 * y + 1.
+    self.assertEqual((found[0, 5, :4].tolist(), found[1, :3, 9].tolist(), found[1, 61:, 9].tolist(), found[2, 61:, 9].tolist()),
+      ([0, 2, 6, 10], [1, 5, 9], [245, 249, 189], [0, 0, 64]))
+    self.assertLevels(found, overBlue((half, Fraction(-1, 4), 1, 0, 0, 0, 0, 0, 0)))
 
   def testAKeyframedMoveIsOnEveryFrameWhereTheKeyframesPutIt(self):
-    # The place is kept to a 256th of a pixel, so a level is within one of the exact mean; on the frames whose
-    # place is a whole number of 256ths the pixels are the exact ones.
     name = self.placed(length=13)
     keyed(self.project, name, "positionX", [(0, 0, "easeInOut"), (12, "10.5", "linear")], shot=2)
     keyed(self.project, name, "positionY", [(2, -3, "linear"), (8, "4.5", "hold"), (10, 0, "linear")], shot=2)
@@ -378,9 +365,7 @@ class TransformTests(LayerTestCase):
     self.assertEqual([self.valuesOn(name, frame)[:2] for frame in (0, 6, 9, 12)],
       [(0, -3), (Fraction(21, 4), 2), (Fraction(567, 64), Fraction(9, 2)), (Fraction(21, 2), 0)])
     for frame in range(13):
-      self.assertLessEqual(abs(found[frame] - overBlue(self.valuesOn(name, frame))).max(), 1, frame)
-    for frame in (0, 6, 9, 12):
-      self.assertTrue((found[frame] == overBlue(self.valuesOn(name, frame))).all(), frame)
+      self.assertLevels(found[frame], overBlue(self.valuesOn(name, frame)), frame)
 
   def testASlowMoveAndAPushInPlaceAMarkWhereTheKeyframesHaveItOnEveryFrameWithoutSteps(self):
     # The mark moves a tenth of a pixel a frame; its place, the middle of its brightness, is measured on every
@@ -415,41 +400,39 @@ class TransformTests(LayerTestCase):
     found = composite(self.context(), name)[0]
     self.assertEqual((found[2, 30, 14:18].tolist(), found[0, 30, 16:19].tolist(), found[2, 30, 46:50].tolist()),
       ([255, 255, 0, 0], [2, 10, 18], [0, 0, 255, 255]))
-    self.assertTrue((found == overBlue((0, 0, half, 0, 0, 0, 0, 0, 0))).all())
+    self.assertLevels(found, overBlue((0, 0, half, 0, 0, 0, 0, 0, 0)))
     self.set(name, anchorX=32, anchorY=32)
     found = composite(self.context(), name)[0]
     self.assertEqual((found[2, 40, 30:34].tolist(), found[0, 63, 62:].tolist(), found[1, 62:, 63].tolist()),
       ([255, 255, 0, 0], [242, 250], [242, 250]))
-    self.assertTrue((found == overBlue((0, 0, half, 32, 32, 0, 0, 0, 0))).all())
+    self.assertLevels(found, overBlue((0, 0, half, 32, 32, 0, 0, 0, 0)))
     self.set(name, positionX=-32, positionY=-16)
-    self.assertTrue((composite(self.context(), name)[0] == overBlue((-32, -16, half, 32, 32, 0, 0, 0, 0))).all())
+    self.assertLevels(composite(self.context(), name)[0], overBlue((-32, -16, half, 32, 32, 0, 0, 0, 0)))
 
   def testCropTakesWholePixelsOffExactlyAndPartsOfAPixelAsAlpha(self):
     name = self.placed()
     self.set(name, cropLeft=10, cropTop=3, cropRight="5.5", cropBottom=60)
     found = composite(self.context(), name)[0]
     # Row 3 is all that the top and bottom leave. Column 58 lies half a pixel beyond what the right leaves: it
-    # keeps half of its alpha, 128 of 255, and its own colour.
-    self.assertEqual((found[2, 3, 8:12].tolist(), found[0, 3, 9:12].tolist(), found[2, 3, 56:60].tolist(),
-      found[0, 3, 56:60].tolist(), found[2, 2:5, 20].tolist()),
-      ([255, 255, 0, 0], [0, 40, 44], [0, 0, 127, 255], [224, 228, 116, 0], [255, 0, 255]))
-    alpha = numpy.zeros((64, 64), dtype=numpy.int64)
-    alpha[3, 10:58], alpha[3, 58] = 255, 128
-    self.assertTrue((found == numpy.array([merged(0, ramp, alpha), merged(0, ramp.T, alpha), 255 - alpha])).all())
+    # keeps half of its alpha and its own colour.
+    self.assertEqual((found[2, 3, 8:12].tolist(), found[0, 3, 9:12].tolist(), found[0, 3, 56:60].tolist(),
+      found[2, 2:5, 20].tolist()), ([255, 255, 0, 0], [0, 40, 44], [224, 228, 116, 0], [255, 0, 255]))
+    alpha = numpy.zeros((64, 64))
+    alpha[3, 10:58], alpha[3, 58] = 1, 0.5
+    self.assertLevels(found, [ramp * alpha, ramp.T * alpha, 255 * (1 - alpha)])
 
   def testAKeyframedCropUncoversThePictureAndIsResampledWithIt(self):
     # The right side's crop goes from the whole picture to nothing, eight columns a frame, while the picture lies
-    # half a pixel to the right: column x of the frame is the mean of the picture's columns x - 1 and x, of their
-    # colour and of what crop leaves of their alpha.
+    # half a pixel to the right: column x of the frame has the mean of what crop leaves of the alpha of the picture's
+    # columns x - 1 and x, and of their colours, where crop leaves both.
     name = self.placed(length=9)
     keyed(self.project, name, "cropRight", [(0, 64, "linear"), (8, 0, "linear")], shot=2)
     self.set(name, positionX="0.5")
     found = composite(self.context(), name)
-    colour = numpy.array([[(4 * max(x - 1, 0) + 4 * x + 1) // 2 for x in range(64)]] * 64)
     for frame in range(9):
-      left = numpy.array([255 if 0 <= x < 8 * frame else 0 for x in range(-1, 64)])
-      alpha = numpy.array([(left[:-1] + left[1:] + 1) // 2] * 64)
-      self.assertTrue((found[frame, 0] == merged(0, colour, alpha)).all() and (found[frame, 2] == 255 - alpha).all(), frame)
+      left = numpy.array([1 if 0 <= x < 8 * frame else 0 for x in range(-1, 64)])
+      colour, alpha = ((held[:-1] + held[1:]) / 2 for held in (4 * numpy.arange(-1, 64) * left, left))
+      self.assertLevels(found[frame, [0, 2]], [[colour] * 64, [255 * (1 - alpha)] * 64], frame)
     self.assertTrue((found[0, 2] == 255).all() and (found[8, 2, :, 1:] == 0).all())
 
   def testCropThatLeavesNothingShowsNothing(self):
@@ -465,31 +448,27 @@ class TransformTests(LayerTestCase):
     # 63 - x.
     self.assertTrue((found[0] == ramp.T).all() and (found[1] == ramp[:, ::-1]).all() and (found[2] == 0).all())
 
-  def testATurnByAnyAngleIsWithinOneLevelOfTheBilinearMeanWhereTheTurnedPointLies(self):
-    # The place is worked out with a cosine and a sine in binary fractions, here as there; a level may round
-    # the other way.
+  def testATurnByAnyAngleGivesTheBilinearMeanWhereTheTurnedPointLies(self):
     name = self.placed()
     self.set(name, rotation=30, positionX=3)
     found = composite(self.context(), name)[0]
     cosine, sine = math.cos(math.radians(30)), math.sin(math.radians(30))
-    worst = 0
+    wanted = numpy.zeros((3, 64, 64))
     for y in range(64):
       for x in range(64):
         fromPivot = (x + 0.5 - 32 - 3, y + 0.5 - 32)
         column = 32 + (cosine * fromPivot[0] + sine * fromPivot[1]) - 0.5
         row = 32 + (-sine * fromPivot[0] + cosine * fromPivot[1]) - 0.5
         inside = lambda share: max(0.0, min(1.0, share))
-        alpha = math.floor(255 * inside(column + 1) * inside(64 - column) * inside(row + 1) * inside(64 - row) + 0.5)
-        wanted = (merged(0, math.floor(4 * max(0.0, min(63.0, column)) + 0.5), alpha),
-          merged(0, math.floor(4 * max(0.0, min(63.0, row)) + 0.5), alpha), 255 - alpha)
-        worst = max(worst, *(abs(int(found[channel, y, x]) - wanted[channel]) for channel in range(3)))
-    self.assertLessEqual(worst, 1)
+        alpha = inside(column + 1) * inside(64 - column) * inside(row + 1) * inside(64 - row)
+        wanted[:, y, x] = 4 * max(0.0, min(63.0, column)) * alpha, 4 * max(0.0, min(63.0, row)) * alpha, 255 * (1 - alpha)
+    self.assertLevels(found, wanted)
     # The centre stays put under a turn about it, three pixels to the right here.
     self.assertEqual(found[:, 31:33, 34:36].reshape(3, 4).mean(axis=1).tolist(), [126.0, 126.0, 0.0])
 
   def testAShotScaledUpIsResampledFromItsSourceAtItsLargestScale(self):
     # Twice the size about the centre shows the ramp's columns 16 to 48, two frame pixels to each: the picture is
-    # the source scaled to 128 by 128 once by ffmpeg's bicubic scaler, of which the frame takes the middle. Away
+    # the source scaled to 128 by 128 once by a bicubic scaler, of which the frame takes the middle. Away
     # from the picture's own edges that scaler keeps a ramp a ramp, to within a level.
     name = self.placed(length=5)
     keyed(self.project, name, "scale", [(0, 1, "linear"), (4, 2, "linear")], shot=2)
@@ -568,8 +547,7 @@ class CacheTests(LayerTestCase):
     # Four times the size of a clip that fills the frame of 192 by 108, moved to show its right end, where its
     # frame number stands: the picture is 768 by 432, of which the frame takes columns 576 to 767 and rows 162 to
     # 269, a pixel to a pixel. With the pixel either side that a mean reaches and one more for the resampler's
-    # 256ths, held inside the picture, the part is 193 by 110 from (575, 161); the source's part that gives it
-    # reaches 8 pixels further on every fourth pixel.
+    # 256ths, held inside the picture, the part is 193 by 110 from (575, 161).
     name = self.built([("V1", 0, 4, "plain")], size=(192, 108))
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 1, None, "scale", Fraction(4)))
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 1, None, "positionX", Fraction(-288)))
@@ -579,17 +557,14 @@ class CacheTests(LayerTestCase):
     layout = renderer.layers.ownLayout(cut.entries[0])
     self.assertEqual((layout.picture, layout.taken(renderer.layers.placements(cut.entries[0], 0, 4))),
       ((768, 432), (575, 161, 193, 110)))
-    compiled = renderer.compiled(piece, Profile(None, False, "final", False))
-    written = compiled.written()
-    self.assertEqual([step in written for step in ("crop=60:44:132:32,", "scale=240:176:", "crop=193:110:47:33,",
-      "scale=768:432")], [True, True, True, False])
-    self.assertEqual(compiled.graph.largestPlane, 195 * 112)
-    # The frame is, pixel for pixel, that part of the whole picture scaled at once, on each of its four frames.
-    video = self.context().source("plain").measured.video
-    whole = tools.runFFmpeg([*pictureInput(self.context().sourcePath("plain")), "-vf", ",".join([
-      *renderer.scaling(video, (768, 432), (0, 0, 768, 432)), "crop=192:108:576:162"]), "-frames:v", "4", "-f",
-      "rawvideo", "-pix_fmt", "gbrp", "-"])[0]
-    wanted = numpy.frombuffer(whole, dtype=numpy.uint8).reshape(4, 3, 108, 192).astype(numpy.int64)[:, [2, 0, 1]]
+    scene, output = renderer.scene(piece, Profile(None, False, "final", False))
+    largest = max(int(line.split()[1]) for line in scene.written(output, "", [""]).splitlines() if line.startswith("buffer"))
+    self.assertEqual(largest, 16 * 193 * 110)
+    # The frame is, level for level, that part of the whole picture scaled at once, on each of its four frames.
+    whole = Scene(builtEngine(), 4)
+    image = renderer.compositor.picturePart(whole, cut.entries[0], range(4), (768, 432), (0, 0, 768, 432), False)
+    wanted = numpy.frombuffer(whole.carriedOut(tools, whole.pack(image, 1)), dtype=numpy.uint8).reshape(4, 432, 768, 4)[
+      :, 162:270, 576:768, :3].transpose(0, 3, 1, 2)
     self.assertTrue(numpy.array_equal(composite(self.context(), name), wanted))
     self.assertEqual(len({frame.tobytes() for frame in wanted}), 4)
 

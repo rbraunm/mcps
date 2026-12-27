@@ -120,7 +120,7 @@ def clearRange(timeline, track, first, end):
 
 
 def newTrack(name):
-  return Track(name=name, opacity=Fraction(1), blend=normal, colour=neutralColour(), look=neutralLook(), gain=Fraction(0),
+  return Track(name=name, opacity=Fraction(1), blend=normal, light=None, colour=neutralColour(), look=neutralLook(), gain=Fraction(0),
     entries=[])
 
 
@@ -174,8 +174,8 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
   elif mode != "place":
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
   track.entries.append(Entry(shot=shot, start=start, length=length, speed=speed, inBetweens="none", takes=[take],
-    active=take.name, opacity=Fraction(1), blend=None, transform=identityTransform(), transition=None, masks=[],
-    colour=neutralColour(), look=neutralLook(), sound=plainSound() if timeline.isSoundTrack(track) else None,
+    active=take.name, opacity=Fraction(1), blend=None, light=None, transform=identityTransform(), transition=None,
+    masks=[], colour=neutralColour(), look=neutralLook(), sound=plainSound() if timeline.isSoundTrack(track) else None,
     reframes=[], stabilize=None))
   sortTrack(track)
   return timeline
@@ -465,6 +465,14 @@ def setBlend(timeline, shot, trackName, blend):
   if blend is None and shot is None:
     raise ProjectError(f"{what} has a blend mode of its own; only a shot can leave it to its track")
   owned.blend = blend
+  return timeline
+
+
+def setLight(timeline, shot, trackName, light):
+  """Sets in which space blur, glow and resampling work on a track's shots or on one shot; None takes it from what
+  stands over it, the track or the project."""
+  owned, _ = owner(timeline, shot, trackName)
+  owned.light = light
   return timeline
 
 
@@ -1202,6 +1210,7 @@ def isNeutral(colour):
 
 def describedTrack(track):
   return {"name": track.name, "opacity": keyframes.described(track.opacity), "blend": track.blend,
+    **({} if track.light is None else {"light": track.light}),
     **({} if isNeutral(track.colour) else {"colour": describedColour(track.colour)}),
     **({} if track.look == neutralLook() else {"look": describedLook(track.look)}),
     **({} if track.gain == 0 else {"gain": keyframes.described(track.gain)})}
@@ -1220,6 +1229,7 @@ def described(track, entry):
     "active": entry.active, "source": take.source, **nested(take), "takes": [{"name": other.name, "source": other.source,
     **nested(other), "synced": other.synced, "sourceIn": None if other.sourceIn is None else formatTime(other.sourceIn),
     "rejected": other.rejected, "note": other.note} for other in entry.takes], "blend": entry.blend,
+    **({} if entry.light is None else {"light": entry.light}),
     "transition": None if entry.transition is None else entry.transition.model_dump(mode="json"),
     **{name: keyframes.described(entry.value(name)) for name in shotValues},
     **({"masks": [describedMask(mask) for mask in entry.masks]} if entry.masks else {}),

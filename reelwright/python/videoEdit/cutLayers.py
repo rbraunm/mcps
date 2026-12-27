@@ -1,14 +1,12 @@
 """The layers of a cut: what of each shot reaches the screen on each frame, and where its picture lies.
 
 Tracks are layers from the bottom. On a frame, the layers are the shots that cover it, and the stack starts from
-opaque black. A layer's alpha on a pixel is its picture's own alpha there (255 inside a picture without an alpha
-channel, 0 outside the picture) times its opacity level, the product divided by 255 and rounded down. Its opacity
-level on a frame is its track's opacity times its own, times 255, rounded to the nearest whole number. The stack
-with the layer on it is, per pixel and per channel of R'G'B' at full range in 8 bits,
-round((below * (255 - alpha) + blended * alpha) / 255), blended being the layer's own level for the blend mode
-normal and the blend mode's formula of the level below and the layer's for any other.
+opaque black. A layer's alpha on a pixel is its picture's own alpha there (1 inside a picture without an alpha channel,
+0 outside the picture) times its opacity, which on a frame is its track's times its own. The stack with the layer on it
+is, per pixel and per channel, below * (1 - alpha) + blended * alpha, blended being the layer's own level for the blend
+mode normal and the blend mode's formula of the level below and the layer's for any other (compositor.py).
 
-A layer hides everything below it on a frame when it is laid on with normal, its opacity level is 255, every pixel
+A layer hides everything below it on a frame when it is laid on with normal, its opacity is 1, every pixel
 of its source is opaque (as the whole decode at logging found it) and its picture covers every pixel of the frame.
 What is hidden is not rendered, so the pieces of a render are bounded wherever the layers that reach the screen
 change.
@@ -21,17 +19,12 @@ centre back to. Beyond an edge of the picture, or of what crop leaves of it, the
 alpha falls to 0 over one pixel of that picture.
 
 A transition is a layer of its own on the frames it lies on: the stack below with the outgoing shot laid on it and
-the same stack with the incoming shot laid on it, mixed pixel by pixel by the transition's weight, which for a
-crossfade is one level a frame, for a dip two (to the colour and from it) and for a wipe a level for every pixel.
+the same stack with the incoming shot laid on it, mixed pixel by pixel by how far the transition has gone.
 Layers above are laid on the result. On the transition's frames each of its two shots is shown beyond its own
 frames by its handle: its source going on at its speed, or its edge frame held.
 
-The resampling is done by ffmpeg's perspective filter, which keeps a place to a 256th of a pixel and means the four
-pixels by weights of 256ths, so a level is within one of the exact mean; the picture is given a border one pixel
-wide, transparent and of the edge's colour, for the fall of the alpha, and what crop takes off is taken off the
-picture's alpha pixel by pixel before it is resampled. Of the scaled picture only the part the frames of a piece
-take pixels from is resampled, and where the scaler gives the same pixels for a part of the source as for the
-whole, only that part is scaled: what a frame costs follows what it shows, not how large the whole picture is.
+Of the scaled picture only the part the frames of a piece take pixels from is made: what a frame costs follows what it
+shows, not how large the whole picture is.
 
 A piece also ends where a layer's source turns round in time (a speed that changes sign), so that within a piece
 every layer goes through its source one way; and a layer that goes backwards is cut into pieces short enough for
@@ -50,15 +43,12 @@ import functools
 import math
 from fractions import Fraction
 
-import numpy
-
 from videoEdit import keyframes, shotColour, shotLooks, shotMasks, shotTime, shotTitles
 from videoEdit.blendModes import normal
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineModel import cropSides
 
-opaque = 255
 transformValues = ("positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", *cropSides)
 noTransform = tuple(Fraction(1 if name == "scale" else 0) for name in transformValues)
 # The picture of a shot at its largest scale is scaled to in one step and held in memory once per frame.
@@ -71,17 +61,13 @@ nowhere = -1e9
 # The frames of a layer that plays backwards are held in memory, as decoded, while their order is turned round: at
 # most this many bytes of them a piece, at four bytes a pixel.
 reversedBytes = 1 << 29
-# A shot whose transform changes is cut into pieces of at most this many frames, counted from its first: the
-# filter that resamples it reads the whole table of a piece's frames again on every frame.
+# A shot whose transform changes is cut into pieces of at most this many frames, counted from its first, so
+# that a change of one of its keyframes renders the frames about it again and not the whole shot.
 placedFrames = 96
 # Such a piece is also cut where the part of the scaled picture the frame takes pixels from has grown or shrunk
 # to this many times its area at the piece's start: the whole piece is resampled from the part its frames take
 # between them, so a piece that zooms far would cost on every frame what its widest frame costs.
 takenGrowth = 2
-dipColours = {"dipToBlack": "black", "dipToWhite": "white"}
-# A wipe's progress is taken in this many steps, and its softness in that many.
-wipeSteps = 65536
-softnessSteps = 1024
 
 
 def rounded(value):
@@ -414,6 +400,7 @@ class Layers:
     self.trackOf = {entry.shot: track for track in timeline.tracks for entry in track.entries}
     self.known = {}
     self.reaches = {}
+    self.inners = {}
 
   def facts(self, entry):
     if entry.shot not in self.known:
@@ -502,7 +489,7 @@ class Layers:
 
   def maskMaps(self, entry, mask, first, end, size):
     """Per frame first to end - 1 of the timeline, where the centres of a render's pixels lie in a drawn mask's own
-    pixels, as shotMasks.drawn takes it: in the frame for a mask that stays there, and for one that moves with its
+    pixels, (a, b, c, d, e, f) as shotMasks.lineOf takes them: in the frame for a mask that stays there, and for one that moves with its
     shot where the shot's transform takes that pixel of the frame from."""
     layout = self.layout(entry, size)
     across, down = (float(ratio) for ratio in layout.ratio)
@@ -518,15 +505,10 @@ class Layers:
         rowPerRow * columnPerColumn / perRow, top + (row0 + Fraction(1, 2)) / perRow))
     return [found[values] for values in self.placements(entry, first, end)]
 
-  def maskDrawn(self, entry, mask, first, end, size):
-    """(the levels of a drawn mask on the timeline's frames first to end - 1 in a render of a size, before it is
-    inverted, as [frame, row, column]: one frame for a mask that stays as it is over them; where its own line
-    lies, the same way)."""
-    values = shotMasks.valuesOn(mask, first - entry.start, end - entry.start)
-    frames = list(zip(values, self.maskMaps(entry, mask, first, end, size)))
-    made = {frame: shotMasks.drawn(mask, *frame, size) for frame in dict.fromkeys(frames)}
-    kept = frames[:1] if len(made) == 1 else frames
-    return tuple(numpy.stack([made[frame][part] for frame in kept]) for part in (0, 1))
+  def maskLine(self, entry, mask, frame, size):
+    """Which pixels of a render of a size, [row, column], lie on a drawn mask's own line on a frame of the timeline."""
+    values, = shotMasks.valuesOn(mask, frame - entry.start, frame + 1 - entry.start)
+    return shotMasks.lineOf(mask, values, self.maskMaps(entry, mask, frame, frame + 1, size)[0], size)
 
   def colours(self, entry):
     """The colour settings that apply to a shot's picture, in their order, each with the frame its keyframes
@@ -567,10 +549,18 @@ class Layers:
     return any(len(set(shotMasks.valuesOn(mask, first - entry.start, end - entry.start))) > 1
       for mask in entry.masks if mask.shape != "matte")
 
+  def innerPieceOf(self, entry, frame):
+    """The place, among the pieces of the timeline a shot shows, of the one a frame of that timeline lies in."""
+    if entry.shot not in self.inners:
+      inner = self.facts(entry).inner
+      self.inners[entry.shot] = [piece.first for piece in Layers(self.context, inner).pieces(0, inner.length)]
+    return bisect.bisect_right(self.inners[entry.shot], frame)
+
   def turnsWithin(self, piece):
     """The frames inside a piece on which it is cut for its layers' sake: where a layer's source turns round, every
-    so many frames of a layer that goes backwards, every so many frames of a shot whose transform moves, and
-    every so many of a shot whose masks, colour settings, look or title change. A layer that cannot be shown cuts
+    so many frames of a layer that goes backwards, every so many frames of a shot whose transform moves, every so
+    many of a shot whose masks, colour settings, look or title change, and where a timeline a shot shows goes from one
+    of its own pieces to the next. A layer that cannot be shown cuts
     nothing; a still has no time. The shots that are mattes of the piece's are drawn with it and cut it likewise."""
     cuts = set()
     for entry in piece.entries:
@@ -584,6 +574,10 @@ class Layers:
         continue
       if self.isTransformed(entry) and len(set(self.placements(entry, piece.first, piece.end))) > 1:
         cuts.update(frame for frame in self.movedCuts(entry, piece.first, piece.end) if piece.first < frame < piece.end)
+      if facts.inner is not None:
+        # The timeline a shot shows is composited in the shot's own piece, so a piece lies within one of that timeline's.
+        shown = [self.innerPieceOf(entry, frame) for frame in self.framesShown(entry, piece.first, piece.end)]
+        cuts.update(runFirst for runFirst, _, _ in runsOf(shown, piece.first)[1:])
       if facts.isStill or facts.isAdjustment or not any(level < 0 for level in keyframes.levelsOf(entry.speed)):
         continue
       times = self.times(entry, piece.first, piece.end)
@@ -613,10 +607,9 @@ class Layers:
         area = width * height if area is None else area
     return cuts
 
-  def levels(self, entry, first, end):
-    """The opacity level, 0 to 255, of a shot on each of the timeline's frames first to end - 1."""
-    track = self.trackOf[entry.shot]
-    return [rounded(opaque * ofTrack * ofShot) for ofTrack, ofShot in zip(keyframes.valuesOver(track.opacity, first, end),
+  def opacities(self, entry, first, end):
+    """The opacity of a shot, 0 to 1, on each of the timeline's frames first to end - 1: its track's times its own."""
+    return [ofTrack * ofShot for ofTrack, ofShot in zip(keyframes.valuesOver(self.trackOf[entry.shot].opacity, first, end),
       keyframes.valuesOver(entry.opacity, first - entry.start, end - entry.start))]
 
   def isTransformed(self, entry):
@@ -644,7 +637,7 @@ class Layers:
     if facts.problem is not None or facts.hasAlpha or self.blend(entry) != normal or entry.masks or facts.isAdjustment or (
         self.isKeyed(entry)):
       return [False] * (end - first)
-    full = [level == opaque for level in self.levels(entry, first, end)]
+    full = [opacity == 1 for opacity in self.opacities(entry, first, end)]
     if not self.isTransformed(entry):
       whole = facts.box == (self.timeline.width, self.timeline.height, 0, 0)
       return [whole and level for level in full]
@@ -683,18 +676,6 @@ class Layers:
     transition = change.transition
     return [keyframes.easings[transition.easing](Fraction(frame - change.first + 1, transition.frames + 1))
       for frame in range(first, end)]
-
-  def weights(self, change, first, end):
-    """What a transition mixes by on each of the timeline's frames first to end - 1. A crossfade: the incoming
-    shot's level, 255 times the progress, rounded. A dip: (the colour's level over the outgoing shot, the incoming
-    shot's level over the colour): the first half of the way goes to the colour and the second half from it. A
-    wipe: the progress in 65536ths, rounded."""
-    kind, progress = change.transition.kind, self.progress(change, first, end)
-    if kind == "crossfade":
-      return [rounded(opaque * share) for share in progress]
-    if kind in dipColours:
-      return [(rounded(opaque * min(1, 2 * share)), rounded(opaque * max(0, 2 * share - 1))) for share in progress]
-    return [rounded(wipeSteps * share) for share in progress]
 
   @functools.cached_property
   def laid(self):

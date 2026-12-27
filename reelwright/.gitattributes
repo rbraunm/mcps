@@ -1,0 +1,3 @@
+# The engine knows the sources it was built from by their bytes, which git is not to change on their way.
+engine/host/* text eol=lf
+engine/shaders/* text eol=lf

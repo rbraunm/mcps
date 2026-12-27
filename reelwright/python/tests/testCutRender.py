@@ -15,7 +15,8 @@ import numpy
 from standardCut import black, build, expected, sources
 from syntheticMedia import (frameHeight, frameWidth, h264, identitiesOfVideo, identityIn, loggedProject, makeClickTrack,
   makeVideo, noise, pixelAt, readPicture, roots, runFFmpeg, soundOf, standardSources, tools, watchedTools, writeWave)
-from videoEdit import cutRender, cutReview, mediaCache, projectFiles, songMap, sourceLibrary, sourceProbe
+from layerCut import proofsOf
+from videoEdit import cutRender, cutReview, mediaCache, projectFiles, songMap, sourceLibrary, sourceProbe, sourceStreams
 from videoEdit import timelineEdits as edits
 from videoEdit.cutRender import Profile
 from videoEdit.mediaTools import MediaError
@@ -235,25 +236,25 @@ class OtherSourceTests(unittest.TestCase):
     # 25 frames a second counted in twenty-fifths, on 30 a second: fiftieths, two to a tick of the stream. Source
     # frame j, at tick 2j, first shows in slot ceil(6j / 5), which starts at tick 5/3 of a fiftieth times the slot.
     coarse = FrameTimes(tuple(range(75)), Fraction(1, 25), Fraction(25), True, Fraction(3), Fraction(0), (0,), None, None, None, None)
-    ticks = cutRender.Ticks.of(coarse, Fraction(30))
+    ticks = sourceStreams.Ticks.of(coarse, Fraction(30))
     self.assertEqual((ticks.aSecond, ticks.timestamps[:4]), (50, (0, 2, 4, 6)))
     # The first six frames of the timeline show source frames 0, 0, 1, 2, 3, 4: the stream ends after frame 4, at
     # tick 8, and each frame is stamped with the slot it first shows in.
-    self.assertEqual(cutRender.slotFilters(ticks, [0, 0, 1, 2, 3, 4], Fraction(30)), ["settb=expr=1/50", "trim=end_pts=9",
+    self.assertEqual(sourceStreams.slotFilters(ticks, [0, 0, 1, 2, 3, 4], Fraction(30)), ["settb=expr=1/50", "trim=end_pts=9",
       "select='if(lt(pts,0),0,if(lt(pts,9),1,0))'", "setpts='if(lt(PTS,4),if(lt(PTS,2),0,3),if(lt(PTS,6),5,if(lt(PTS,8),7,8)))'",
       "tpad=stop=-1:stop_mode=clone", "fps=30:start_time=0"])
     # Backwards the frames are picked the same way, turned round, and stamped in the order they then come in: the
     # stream's first frame, which carries frame 2's timestamp, is frame 4 and shows in slot 0.
-    self.assertEqual(cutRender.slotFilters(ticks, [4, 3, 2], Fraction(30)), ["settb=expr=1/50", "trim=end_pts=9",
+    self.assertEqual(sourceStreams.slotFilters(ticks, [4, 3, 2], Fraction(30)), ["settb=expr=1/50", "trim=end_pts=9",
       "select='if(lt(pts,4),0,if(lt(pts,9),1,0))'", "reverse", "setpts='if(lt(PTS,6),0,if(lt(PTS,8),2,3))'",
       "tpad=stop=-1:stop_mode=clone", "fps=30:start_time=0"])
     # Frames that are stepped over are dropped run by run.
-    self.assertEqual(cutRender.slotFilters(ticks, [0, 1, 4, 5], Fraction(25))[2],
+    self.assertEqual(sourceStreams.slotFilters(ticks, [0, 1, 4, 5], Fraction(25))[2],
       "select='if(lt(pts,3),if(lt(pts,0),0,1),if(lt(pts,8),0,if(lt(pts,11),1,0)))'")
     # Ticks of 1/15360 s are finer than a frame already and stay.
     fine = FrameTimes(tuple(range(0, 46080, 512)), Fraction(1, 15360), Fraction(30), True, Fraction(3), Fraction(0),
       (0,), None, None, None, None)
-    self.assertEqual(cutRender.Ticks.of(fine, Fraction(30)).aSecond, 15360)
+    self.assertEqual(sourceStreams.Ticks.of(fine, Fraction(30)).aSecond, 15360)
 
   def testShotsOfClipsWithOpenGroupsRenderWhereverTheyStart(self):
     # Shots that start just after, on and just before keyframes that leave their group open, and so are reached
@@ -275,18 +276,29 @@ class ProofTests(CutTestCase):
     renderer = cutRender.CutRenderer(self.context, loadTimeline(self.project, "main"))
     piece = [found for found in renderer.stretchPieces(0, 109) if found.shots == [2]][0]
     profile = Profile(None, False, "draft", False)
-    compiled = renderer.compiled(piece, profile)
-    renderer.makePiece(compiled, profile, os.path.join(self.project, "piece.mp4"))
-    proof, = compiled.graph.proofs
+    renderer.makePiece(piece, profile, os.path.join(self.project, "piece.mp4"))
+    proof, = proofsOf(renderer, piece.first, piece.end)
     nearest = [24 + (8 * k + 5) // 10 for k in range(30)]
     self.assertEqual((proof.wanted, proof.first, proof.entry.shot, proof.role), ([24 + 4 * k // 5 for k in range(30)], 15, 2,
       "shown"))
-    other = copy.copy(compiled.graph)
-    other.proofs = [dataclasses.replace(proof, wanted=nearest)]
-    with self.assertRaises(MediaError) as raised:
-      renderer.makePiece(dataclasses.replace(compiled, graph=other), profile, os.path.join(self.project, "other.mp4"))
-    self.assertEqual(str(raised.exception), "frame 16 of the cut (shot 2) should show source frame 25, and ffmpeg put "
-      "out another picture there")
+    stream = renderer.sourceStream
+
+    def misled(entry, at):
+      """The shot's stream, asked to prove the source frames nearest in time and not those on screen."""
+      found = stream(entry, at)
+      *chain, proofs = found.chain()
+      found.chain = lambda: (*chain, [dataclasses.replace(proofs[0], wanted=nearest)])
+      return found
+    renderer.sourceStream = misled
+    # By ffmpeg alone, and through the engine.
+    for opacity in (1, Fraction(1, 2)):
+      renderer.timeline.located(2)[1].opacity = Fraction(opacity)
+      piece = [found for found in renderer.stretchPieces(0, 109) if found.shots == [2]][0]
+      self.assertEqual(renderer.isPlain(piece, profile), opacity == 1)
+      with self.assertRaises(MediaError) as raised:
+        renderer.makePiece(piece, profile, os.path.join(self.project, "other.mp4"))
+      self.assertEqual(str(raised.exception), "frame 16 of the cut (shot 2) should show source frame 25, and ffmpeg put "
+        "out another picture there")
 
   def testAPieceWhoseSourceDecodesToOtherPixelsThanItWasLoggedWithIsRefusedAndLeavesNoFile(self):
     self.swapPlainBehindThisMachinesBack()
@@ -300,7 +312,7 @@ class ProofTests(CutTestCase):
   def testTheSlotFiltersPutEachSourceFrameOnTheFramesThatShowIt(self):
     # 24 a second into 30: slot k takes the last source frame that starts at or before k / 30.
     frameTimes = sourceProbe.frameTimesOf(tools, self.context.sourcePath("late"), 0)
-    filters = cutRender.slotFilters(cutRender.Ticks.of(frameTimes, Fraction(30)), [4 * k // 5 for k in range(20)], Fraction(30))
+    filters = sourceStreams.slotFilters(sourceStreams.Ticks.of(frameTimes, Fraction(30)), [4 * k // 5 for k in range(20)], Fraction(30))
     target = os.path.join(self.project, "slots.mp4")
     tools.runFFmpeg(["-copyts", "-i", self.context.sourcePath("late"), "-vf", ",".join(filters),
       "-frames:v", "20", "-c:v", "libx264", "-qp", "0", "-y", target])
@@ -403,7 +415,7 @@ class CacheTests(CutTestCase):
       pieces = [piece for piece in renderer.stretchPieces(0, 109) if not piece.layers or piece.shots == [2]]
       before, cutRender.compilerVersion = cutRender.compilerVersion, compiler
       try:
-        return [renderer.pieceKey(piece, copy.replace(profile, encoding=encoding)) for piece in pieces
+        return [renderer.pieceKey(piece, dataclasses.replace(profile, encoding=encoding)) for piece in pieces
           for profile in (plain, burned)]
       finally:
         cutRender.compilerVersion = before

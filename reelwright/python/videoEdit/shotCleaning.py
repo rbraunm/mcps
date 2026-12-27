@@ -55,6 +55,14 @@ def changesFrames(cleans):
   return any(getattr(clean, name) for clean in cleans for name in cleanRanges if name != "deflicker")
 
 
+def handedOn(tools, video):
+  """(the pixel format, the colour) a clip's frames are in once they are cleaned."""
+  colour, held = sourceColour.colourOf(tools, video), tools.pixelFormat(video.pixelFormat)
+  if video.pixelFormat in cleanedAsStored:
+    return video.pixelFormat, colour
+  return "yuva444p" if held.holdsAlpha else "yuv444p", unpackedColour if held.isRGB or held.isGrey else colour
+
+
 def cleaning(tools, video, cleans, label):
   """(the filters that clean a clip's stored frames, the colour the frames are then in). label names the branches."""
   colour, pixelFormat = sourceColour.colourOf(tools, video), video.pixelFormat

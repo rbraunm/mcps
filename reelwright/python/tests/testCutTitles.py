@@ -10,7 +10,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import composite, composites, keyed, plain, timelineOf
+from layerCut import LevelTestCase, composite, composites, keyed, plain, timelineOf
 from syntheticMedia import layerProject, makeClickTrack, roots, tools
 from testServer import ServerTestCase
 from videoEdit import cutReview, keyframes, shotTitles, songMap, textStyles, timelineChecks
@@ -43,7 +43,7 @@ def boxOf(levels):
   return int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1
 
 
-class TitleTestCase(unittest.TestCase):
+class TitleTestCase(LevelTestCase):
   project = property(lambda self: holder.name)
 
   def context(self):
@@ -177,7 +177,7 @@ class LayerTests(TitleTestCase):
     levels = composite(self.context(), name)
     # The blue still is 64 pixels square in the middle of the frame; the white box over it leaves 255 less its
     # alpha of red and all of blue.
-    self.assertEqual([int(levels[shown, 0, 28, 72]) for shown in range(8)], [64, 128, 191, 255, 255, 255, 255, 128])
+    self.assertLevels(levels[:, 0, 28, 72], [63.75, 127.5, 191.25, 255, 255, 255, 255, 127.5])
     self.assertEqual({int(levels[shown, 2, 28, 72]) for shown in range(8)}, {255})
 
   def testATitleWhoseSizeIsKeyframedIsDrawnAnewOnEveryFrame(self):
@@ -203,8 +203,7 @@ class LayerTests(TitleTestCase):
     self.context().editTimeline(name, lambda cut: edits.setTransition(cut, 2, "crossfade", 1, "startsAtCut", "linear",
       None, None, None, None))
     levels = composite(self.context(), name)
-    self.assertEqual([(int(shown[0, 8, 12]), int(shown[0, 8, 102])) for shown in levels[3:6]],
-      [(255, 0), (127, 128), (0, 255)])
+    self.assertLevels(levels[3:6, 0, 8][:, [12, 102]], [(255, 0), (127.5, 127.5), (0, 255)])
 
 
 class CheckTests(TitleTestCase):

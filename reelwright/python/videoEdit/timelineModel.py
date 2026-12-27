@@ -65,7 +65,8 @@ from videoEdit.blendModes import blendModes
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime
 from videoEdit.keyframes import Animated, easings, isKeyed, levelsOf, mostFrames
 from videoEdit.mediaRoots import MediaReference
-from videoEdit.projectFiles import ProjectError, changeModel, isPlainName, plainNameRule, readModel, requirePlainName
+from videoEdit.projectFiles import (ProjectError, changeModel, isPlainName, lights, plainNameRule, readModel,
+  requirePlainName)
 from videoEdit.strictModel import StrictModel
 
 timelinesFolderName = "timelines"
@@ -152,7 +153,7 @@ largestSeed = 2 ** 31 - 1
 # (fit), or as much as fills it, the rest cropped away (fill).
 outputFramings = ("fit", "fill")
 framingValues = ("centreX", "centreY", "zoom")
-# The scalers of ffmpeg's scale filter that are offered for bringing the timeline's frame to an output's size.
+# The scalers, by the names and the weights of ffmpeg's (imageWeights.py), that are offered for bringing the timeline's frame to an output's size.
 outputScalers = ("bicubic", "lanczos", "spline", "bilinear")
 # The presets of x264 that reorder at most two frames, as the join of a render's pieces counts on.
 outputPresets = ("veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow")
@@ -368,6 +369,11 @@ def requireLevels(what, value, lowest, highest, rule):
 
 def requireOpacity(what, keyframes):
   requireLevels(f"{what}'s opacity", keyframes, 0, 1, "from 0 to 1")
+
+
+def requireLight(what, light):
+  if light is not None and light not in lights:
+    raise ValueError(f"{what}'s light is one of {list(lights)}, or null for what stands over it, got {light!r}")
 
 
 def requireBlend(what, blend):
@@ -997,6 +1003,7 @@ class Entry(StrictModel):
   active: str
   opacity: Animated
   blend: str | None
+  light: str | None
   transform: Transform
   transition: Transition | None
   masks: list[Mask]
@@ -1111,6 +1118,7 @@ class Entry(StrictModel):
     requireOpacity(f"shot {self.shot}", self.opacity)
     if self.blend is not None:
       requireBlend(f"shot {self.shot}", self.blend)
+    requireLight(f"shot {self.shot}", self.light)
     if any(take.isAdjustment for take in self.takes):
       plain = identityTransform()
       if len(self.takes) > 1 or not self.playsAsItIs or self.inBetweens != "none" or self.transition is not None or any(
@@ -1155,6 +1163,7 @@ class Track(StrictModel):
   name: str
   opacity: Animated
   blend: str
+  light: str | None
   colour: Colour
   look: Look
   gain: Animated
@@ -1185,6 +1194,7 @@ class Track(StrictModel):
   def layerIsValid(self) -> Self:
     requireOpacity(f"track {self.name}", self.opacity)
     requireBlend(f"track {self.name}", self.blend)
+    requireLight(f"track {self.name}", self.light)
     requireLevels(f"track {self.name}'s gain", self.gain, *gainRange, f"from {gainRange[0]} to {gainRange[1]} decibels")
     return self
 

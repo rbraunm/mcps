@@ -112,16 +112,20 @@ def hiddenParts(entries, pieces):
   return sorted(hidden, key=lambda found: found["shot"])
 
 
+# An opacity below this moves no pixel by half a level of 8 bits.
+leastSeen = Fraction(1, 510)
+
+
 def unseenParts(layers, entries):
   """Per shot of the entries, the frames on which nothing of it can reach a pixel though it is there: its opacity
-  level is 0, crop leaves nothing of its picture, its transform puts the picture outside the frame, or the picture
+  is 0 or next to it, crop leaves nothing of its picture, its transform puts the picture outside the frame, or the picture
   is so small there (scaled to under a pixel, cropped to a sliver) that it falls between the centres of the
   frame's pixels."""
   unseen = []
   for entry in entries:
     if layers.facts(entry).problem is not None:
       continue
-    transparent = [level == 0 for level in layers.levels(entry, entry.start, entry.end)]
+    transparent = [opacity < leastSeen for opacity in layers.opacities(entry, entry.start, entry.end)]
     outside = layers.outside(entry, entry.start, entry.end)
     between = layers.between(entry, entry.start, entry.end)
     cropped = [False] * entry.length

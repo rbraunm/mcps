@@ -1,5 +1,5 @@
 """What colour settings do to colours, as formulas alone: numpy in, numpy out, in double precision, knowing nothing of
-what carries them out on a picture (shotColour.py makes the table ffmpeg reads from them).
+what carries them out on a picture (the engine's kernel `grade`, which the tests hold to these).
 
 Colours are R'G'B' at full range, each channel a number x from 0 to 1 (level / 255), [count, 3]. y is the brightness
 0.2126 red + 0.7152 green + 0.0722 blue. The settings apply in this order, and nothing is cut off between the steps:

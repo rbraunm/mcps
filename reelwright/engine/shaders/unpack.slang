@@ -7,7 +7,7 @@ struct Params {
   int4 planes;        // where the planes start, in samples: the first, the second, the third, alpha (-1 for none)
   int4 chroma;        // the chroma's size, by how many times it is smaller across and down
   int4 kind;          // 0 Y'CbCr, 1 R'G'B' planes, 2 grey, 3 packed; bits a sample is stored in; samples a packed pixel; mirrored
-  int4 turn;          // quarter turns counter-clockwise; 1 for alpha stored premultiplied
+  int4 turn;          // quarter turns counter-clockwise
   float4 levels;      // black and white of the brightness, half the reach of the chroma, the largest sample
   float4 matrix;      // red from Cr, green from Cb, green from Cr, blue from Cb
 };
@@ -61,5 +61,5 @@ void work(uint3 id : SV_DispatchThreadID) {
     if (p.kind.z == 4) alpha = sampleAt(first + 3) / p.levels.w;
   }
   if (p.kind.x != 3 && p.planes.w >= 0) alpha = sampleAt(p.planes.w + place) / p.levels.w;
-  dst[at.y * p.size.x + at.x] = float4(clamp(colour, 0, 1) * (p.turn.y != 0 ? 1 : alpha), alpha);
+  dst[at.y * p.size.x + at.x] = float4(clamp(colour, 0, 1) * alpha, alpha);
 }

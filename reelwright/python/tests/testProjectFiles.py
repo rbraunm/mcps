@@ -349,7 +349,7 @@ class ProjectMarkerTests(unittest.TestCase):
   def testCreatingMakesTheFolderAndItsMarker(self):
     self.assertEqual(projectFiles.createProject(self.folder), self.folder)
     with open(os.path.join(self.folder, "reelwright.json"), encoding="utf-8") as marker:
-      self.assertEqual(json.load(marker), {"format": 8})
+      self.assertEqual(json.load(marker), {"format": 9, "light": "linear"})
     self.assertEqual(projectFiles.checkedProjectFolder(self.folder), self.folder)
 
   def testAnExistingFolderBecomesAProjectAndKeepsWhatItHolds(self):
@@ -376,17 +376,30 @@ class ProjectMarkerTests(unittest.TestCase):
   def testAMarkerOfAnotherFormatOrShapeIsRefused(self):
     projectFiles.createProject(self.folder)
     markerPath = os.path.join(self.folder, "reelwright.json")
-    for other in (7, 9):
+    for other in (8, 10):
       with open(markerPath, "w", encoding="utf-8") as marker:
         json.dump({"format": other}, marker)
       self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{self.folder} is a "
-        f"reelwright project of format {other}, and this server reads and writes format 8 alone: no other format is "
+        f"reelwright project of format {other}, and this server reads and writes format 9 alone: no other format is "
         "read or converted; the project is left as it is, to be built again in this format or opened by the "
         "reelwright that wrote it")
     with open(markerPath, "w", encoding="utf-8") as marker:
       json.dump({"version": 1}, marker)
     self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{markerPath} is not valid: "
-      "version: Extra inputs are not permitted; format: Field required")
+      "format: Field required")
+    for held, problem in (({"format": 9}, "light: Field required"), ({"format": 9, "light": "bright"},
+        "light: Value error, a project's light is one of ['linear', 'display'], got 'bright'")):
+      with open(markerPath, "w", encoding="utf-8") as marker:
+        json.dump(held, marker)
+      self.assertEqual(self.refusal(lambda: projectFiles.checkedProjectFolder(self.folder)), f"{markerPath} is not valid: {problem}")
+
+  def testAProjectsLightIsChangedInItsMarkerAndIsOneOfTwo(self):
+    projectFiles.createProject(self.folder)
+    self.assertEqual((projectFiles.setProjectLight(self.folder, "display"), projectFiles.projectLight(self.folder)),
+      (("linear", "display"), "display"))
+    with self.assertRaisesRegex(ValueError, "a project's light is one of"):
+      projectFiles.setProjectLight(self.folder, "bright")
+    self.assertEqual(projectFiles.projectLight(self.folder), "display")
 
 
 class PlainNameTests(unittest.TestCase):

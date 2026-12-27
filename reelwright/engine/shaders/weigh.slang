@@ -1,4 +1,4 @@
-// Every pixel put out is a weighed sum of a row or a column of the image: a picture scaled one way, or a blur. The
+// Every pixel put out is a weighed sum of a row or a column of the image: a picture scaled one way. The
 // table has, per pixel along the way, `taps` weights; lists the first pixel each starts from.
 struct Params {
   int2 from;          // the size of a

@@ -5,7 +5,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import build, composite, keyed, timelineOf
+from layerCut import LevelTestCase, build, composite, keyed, merged, proofsOf, timelineOf
 from standardCut import build as buildClips
 from syntheticMedia import (frameHeight, frameWidth, identityIn, layerProject, makeFaultyClip, makeStill, roots, runFFmpeg,
   tools)
@@ -18,8 +18,6 @@ from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import AnalysisSettings
 from videoEdit.timelineModel import loadTimeline
 
-merged = lambda below, above, level: (2 * (below * (255 - level) + above * level) + 255) // 510
-rounded = lambda value: math.floor(value + Fraction(1, 2))
 ramp = numpy.array([[4 * x for x in range(64)]] * 64)
 easings = {"linear": lambda x: x, "easeIn": lambda x: x * x, "easeOut": lambda x: 1 - (1 - x) * (1 - x),
   "easeInOut": lambda x: x * x * (3 - 2 * x)}
@@ -47,30 +45,22 @@ def tearDownModule():
 def progress(frames, easing="linear"):
   """The progress of each frame of a transition of a number of frames, by the rule: frame j lies at (j + 1) /
   (frames + 1) of the way, eased."""
-  return [easings[easing](Fraction(j + 1, frames + 1)) for j in range(frames)]
+  return [float(easings[easing](Fraction(j + 1, frames + 1))) for j in range(frames)]
 
 
 def wipeLevels(kind, softness, share, size=(64, 64)):
-  """The incoming shot's level on every pixel of a frame of a wipe, by the rule and in whole numbers: the progress
-  in 65536ths, the softness in 1024ths, a pixel's place in the order g, and 255 * (p * (1 + s) - g) / s held between
-  0 and 255 and rounded, or with no softness 255 where g is below p."""
+  """The incoming shot's level on every pixel of a frame of a wipe, by the rule: with a pixel's place in the order g, the
+  progress p and the softness s, 255 * (p * (1 + s) - g) / s held between 0 and 255, or with no softness 255 where g is
+  below p."""
   width, height = size
-  p, s = rounded(share * 65536), rounded(softness * 1024)
-  levels = numpy.zeros((height, width), dtype=numpy.int64)
-  for y in range(height):
-    for x in range(width):
-      g = {"wipeRight": Fraction(2 * x + 1, 2 * width), "wipeLeft": 1 - Fraction(2 * x + 1, 2 * width),
-        "wipeDown": Fraction(2 * y + 1, 2 * height), "wipeUp": 1 - Fraction(2 * y + 1, 2 * height),
-        "lumaWipe": Fraction(patternLevel(x, y), 255)}[kind]
-      if s == 0:
-        levels[y, x] = 255 if g < Fraction(p, 65536) else 0
-      else:
-        level = 255 * (Fraction(p, 65536) * (1 + Fraction(s, 1024)) - g) / Fraction(s, 1024)
-        levels[y, x] = rounded(max(Fraction(0), min(Fraction(255), level)))
-  return levels
+  x, y = numpy.meshgrid((numpy.arange(width) + 0.5) / width, (numpy.arange(height) + 0.5) / height)
+  g = {"wipeRight": x, "wipeLeft": 1 - x, "wipeDown": y, "wipeUp": 1 - y, "lumaWipe":
+    patternLevel(*numpy.meshgrid(numpy.arange(width), numpy.arange(height))) / 255}[kind]
+  s = float(softness)
+  return numpy.where(g < share, 255, 0) if s == 0 else 255 * numpy.clip((share * (1 + s) - g) / s, 0, 1)
 
 
-class TransitionTestCase(unittest.TestCase):
+class TransitionTestCase(LevelTestCase):
   project = property(lambda self: holder.name)
 
   def context(self):
@@ -117,28 +107,23 @@ class MixTests(TransitionTestCase):
     self.join(name, 2, "crossfade", 6)
     self.assertEqual(self.pieces(name), [(0, 7, ["1"]), (7, 13, ["1>2"]), (13, 20, ["2"])])
     found = composite(self.context(), name)
-    levels = [rounded(255 * share) for share in progress(6)]
-    self.assertEqual(levels, [36, 73, 109, 146, 182, 219])
     for frame in range(20):
-      level = 0 if frame < 7 else 255 if frame > 12 else levels[frame - 7]
-      self.assertTrue((found[frame, 0] == merged(ramp, 255, level)).all() and (found[frame, 1] == merged(ramp.T, 255, level)).all()
-        and (found[frame, 2] == level).all(), frame)
+      share = 0 if frame < 7 else 1 if frame > 12 else (frame - 6) / 7
+      self.assertLevels(found[frame], [merged(ramp, 255, share), merged(ramp.T, 255, share), merged(0 * ramp, 255, share)], frame)
 
   def testATransitionLiesBeforeAboutOrAfterItsCutAndOfAnOddNumberTheOneMoreFrameLiesAfterIt(self):
     for place, frames, first in (("centred", 5, 8), ("endsAtCut", 4, 6), ("startsAtCut", 4, 10), ("centred", 1, 10)):
       name = self.stills([("V1", 0, 10, "blue"), ("V1", 10, 10, "white")], suffix=f"{place}{frames}")
       self.join(name, 2, "crossfade", frames, place)
-      levels = [rounded(255 * share) for share in progress(frames)]
-      self.assertEqual([int(frame[0, 3, 3]) for frame in composite(self.context(), name)],
-        [0] * first + levels + [255] * (20 - first - frames), (place, frames))
-    self.assertEqual([rounded(255 * share) for share in progress(1)], [128])
+      self.assertLevels(composite(self.context(), name)[:, 0, 3, 3], [0] * first + [255 * (j + 1) / (frames + 1) for j in
+        range(frames)] + [255] * (20 - first - frames), (place, frames))
 
   def testAnEasedTransitionGoesByItsEasing(self):
     for easing, levels in (("easeIn", [5, 21, 47, 83, 130, 187]), ("easeOut", [68, 125, 172, 208, 234, 250]),
         ("easeInOut", [14, 51, 100, 155, 204, 241])):
       name = self.stills([("V1", 0, 10, "blue"), ("V1", 10, 10, "white")], suffix=easing)
       self.join(name, 2, "crossfade", 6, easing=easing)
-      self.assertEqual(levels, [rounded(255 * share) for share in progress(6, easing)])
+      self.assertEqual(levels, [round(255 * share) for share in progress(6, easing)])
       self.assertEqual([int(frame[0, 3, 3]) for frame in composite(self.context(), name, 7, 13)], levels, easing)
 
   def testADipGoesToTheColourOverTheFirstHalfOfTheWayAndFromItOverTheSecond(self):
@@ -146,15 +131,11 @@ class MixTests(TransitionTestCase):
       name = self.stills([("V1", 0, 10, "ramp"), ("V1", 10, 10, "blue")], suffix=kind)
       self.join(name, 2, kind, 7, easing="linear")
       found = composite(self.context(), name, 7, 14)
-      # At eighths of the way: to the colour at levels 64, 128 and 191, all colour on the middle frame, and from
-      # it at 64, 128 and 191.
-      down = [rounded(255 * min(1, 2 * share)) for share in progress(7)]
-      up = [rounded(255 * max(0, 2 * share - 1)) for share in progress(7)]
-      self.assertEqual((down, up), ([64, 128, 191, 255, 255, 255, 255], [0, 0, 0, 0, 64, 128, 191]))
-      for frame in range(7):
-        dipped = [merged(plane, colour, down[frame]) for plane in (ramp, ramp.T, numpy.zeros((64, 64), dtype=numpy.int64))]
-        wanted = [merged(plane, level, up[frame]) for plane, level in zip(dipped, (0, 0, 255))]
-        self.assertTrue(all((found[frame, channel] == wanted[channel]).all() for channel in range(3)), (kind, frame))
+      # At eighths of the way: a quarter, a half and three quarters of the way to the colour, all colour on the middle
+      # frame, and as much of the way from it.
+      for frame, (down, up) in enumerate(((0.25, 0), (0.5, 0), (0.75, 0), (1, 0), (1, 0.25), (1, 0.5), (1, 0.75))):
+        self.assertLevels(found[frame], [merged(merged(plane, colour, down), level, up) for plane, level in zip((ramp, ramp.T,
+          0 * ramp), (0, 0, 255))], (kind, frame))
       self.assertTrue((found[3] == colour).all())
 
   def testAWipeSwitchesEveryPixelAtItsPlaceInTheOrderHardOrSoft(self):
@@ -169,14 +150,13 @@ class MixTests(TransitionTestCase):
         self.assertTrue((found[0, 0] == 0).all() and (found[10, 0] == 255).all())
         for frame, share in enumerate(progress(9), 1):
           wanted = wipeLevels(kind, Fraction(softness), share)
-          self.assertTrue((found[frame, 0] == wanted).all() and (found[frame, 1] == wanted).all()
-            and (found[frame, 2] == 255).all(), frame)
+          self.assertLevels(found[frame], [wanted, wanted, 0 * wanted + 255], frame)
     # A hard wipe to the right goes a tenth of the way, 6.4 columns, a frame: a column is uncovered once the edge
     # has passed its centre.
     self.assertEqual([int((wipeLevels("wipeRight", Fraction(0), share)[0] == 255).sum()) for share in progress(9)],
       [6, 13, 19, 26, 32, 38, 45, 51, 58])
     # A soft edge a quarter of the way wide: on the middle frame the levels fall from 255 to 0 over 16 columns.
-    self.assertEqual(wipeLevels("wipeRight", Fraction(1, 4), Fraction(1, 2))[0, 22:42].tolist(),
+    self.assertEqual(numpy.round(wipeLevels("wipeRight", Fraction(1, 4), 0.5)[0, 22:42]).tolist(),
       [255, 255, 247, 231, 215, 199, 183, 167, 151, 135, 120, 104, 88, 72, 56, 40, 24, 8, 0, 0])
 
   def testAWipeInADraftOfAnotherSizeLiesWhereTheFullSizeHasIt(self):
@@ -184,7 +164,7 @@ class MixTests(TransitionTestCase):
     self.join(name, 2, "wipeDown", 7, softness=Fraction(1, 8))
     draft = composite(self.context(), name, 7, 14, profile=Profile(64, False, "draft", False))
     for frame, share in enumerate(progress(7)):
-      self.assertTrue((draft[frame, 0] == wipeLevels("wipeDown", Fraction(1, 8), share)).all(), frame)
+      self.assertLevels(draft[frame, 0], wipeLevels("wipeDown", Fraction(1, 8), share), frame)
 
 
 class HandleTests(TransitionTestCase):
@@ -262,22 +242,22 @@ class StackTests(TransitionTestCase):
     found = composite(self.context(), name)
     for channel in range(3):
       outgoing, incoming = self.screened(channel), self.windowed(channel)
-      for frame, level in ((2, 0), (4, 51), (5, 102), (6, 153), (7, 204), (9, 255)):
-        self.assertTrue((found[frame, channel] == merged(merged(outgoing, incoming, level), 255, 51)).all(), (frame, channel))
+      for frame, share in ((2, 0), (4, 0.2), (5, 0.4), (6, 0.6), (7, 0.8), (9, 1)):
+        self.assertLevels(found[frame, channel], merged(merged(outgoing, incoming, share), 255, 0.2), (frame, channel))
     self.assertTrue((self.screened(0) != self.windowed(0)).any())
 
   def screened(self, channel):
     """Blue with the orange picture, 32 columns wide in the middle of the frame, screened onto it."""
     blue, orange = (0, 0, 255)[channel], (255, 128, 0)[channel]
-    picture = numpy.full((64, 64), blue, dtype=numpy.int64)
-    picture[:, 16:48] = 255 - (255 - blue) * (255 - orange) // 255
+    picture = numpy.full((64, 64), blue, dtype=numpy.float64)
+    picture[:, 16:48] = 255 - (255 - blue) * (255 - orange) / 255
     return picture
 
   def windowed(self, channel):
     """Blue with the window laid on it four pixels to the right of where it lay: the ramp, opaque in its left half
     and with the alpha 4 * y in its right."""
     column, row = numpy.meshgrid(numpy.arange(64) - 4, numpy.arange(64))
-    alpha = numpy.where(column < 0, 0, numpy.where(column < 32, 255, 4 * row))
+    alpha = numpy.where(column < 0, 0, numpy.where(column < 32, 255, 4 * row)) / 255
     return merged((0, 0, 255)[channel], (4 * numpy.maximum(column, 0), 4 * row, 0 * row)[channel], alpha)
 
   def testATransitionBetweenTwoShotsThatBothCoverTheFrameHidesWhatIsBelowIt(self):
@@ -289,8 +269,7 @@ class StackTests(TransitionTestCase):
       (16, 20, ["4", "5>6"]), (20, 24, ["6"])])
     found = composite(self.context(), name, 16, 20)
     # narrow leaves the blue below it showing at its sides, and the crossfade to white goes from that.
-    self.assertEqual([found[k, :, 5, 5].tolist() for k in range(4)], [[merged(0, 255, level), merged(0, 255, level), 255]
-      for level in (51, 102, 153, 204)])
+    self.assertEqual([found[k, :, 5, 5].tolist() for k in range(4)], [[level, level, 255] for level in (51, 102, 153, 204)])
 
   def testATransitionIsAPieceOfItsOwnWhoseNameCoversBothShotsAndTheRamp(self):
     placed = [("V1", 0, 12, "plain", "1", "1"), ("V1", 12, 12, "late", "1", "1"), ("V1", 24, 12, "jitter", "0.2", "1")]
@@ -338,8 +317,7 @@ class StackTests(TransitionTestCase):
       f"no source named clouds is logged in {self.project}")
     self.join(name, 2, "lumaWipe", 6, pattern="pattern")
     renderer = cutRender.CutRenderer(self.context(), loadTimeline(self.project, name))
-    proofs = renderer.compiled(renderer.stretchPieces(7, 13)[0], Profile(None, False, "final", False)).graph.proofs
-    self.assertEqual([(proof.role, proof.entry.shot, proof.wanted) for proof in proofs],
+    self.assertEqual([(proof.role, proof.entry.shot, proof.wanted) for proof in proofsOf(renderer, 7, 13)],
       [("shown", 1, [0]), ("shown", 2, [0]), ("pattern", 2, [0])])
 
 
@@ -402,10 +380,10 @@ class TransitionReviewTests(TransitionTestCase):
       "height": 2 * (64 + 3 * sourceFrames.labelLineHeight), "tileWidth": 64, "tileHeight": 64 + 3 * sourceFrames.labelLineHeight,
       "shot": 2, "fromShot": 1, "kind": "crossfade", "cutFrame": 10, "firstFrame": 7, "lastFrame": 12, "framesFollowing": 0,
       "nextFirstFrame": None})
-    self.assertEqual([(tile["row"], tile["column"], tile["frame"], tile["shots"], tile["inTransition"], tile["progress"],
-      tile["weight"]) for tile in result["tiles"]], [(0, 0, 6, [1], False, None, None), (0, 1, 7, [1, 2], True, "1/7", 36),
-      (0, 2, 8, [1, 2], True, "2/7", 73), (0, 3, 9, [1, 2], True, "3/7", 109), (1, 0, 10, [1, 2], True, "4/7", 146),
-      (1, 1, 11, [1, 2], True, "5/7", 182), (1, 2, 12, [1, 2], True, "6/7", 219), (1, 3, 13, [2], False, None, None)])
+    self.assertEqual([(tile["row"], tile["column"], tile["frame"], tile["shots"], tile["inTransition"], tile["progress"])
+      for tile in result["tiles"]], [(0, 0, 6, [1], False, None), (0, 1, 7, [1, 2], True, "1/7"),
+      (0, 2, 8, [1, 2], True, "2/7"), (0, 3, 9, [1, 2], True, "3/7"), (1, 0, 10, [1, 2], True, "4/7"),
+      (1, 1, 11, [1, 2], True, "5/7"), (1, 2, 12, [1, 2], True, "6/7"), (1, 3, 13, [2], False, None)])
     picture = self.pixels(result)
     # The red of each tile's picture is near the level it was mixed at: the draft is encoded.
     tall = 64 + 3 * sourceFrames.labelLineHeight
@@ -417,9 +395,8 @@ class TransitionReviewTests(TransitionTestCase):
       "the transition into shot 2 is shown from frame 6 to 13, got 3"])
 
   def testTheNotesOfAStripSayWhatADipAndAWipeMixBy(self):
-    self.assertEqual([cutReview.weightNote(kind, weight) for kind, weight in (("crossfade", 36), ("dipToBlack", (128, 0)),
-      ("dipToWhite", (255, 64)), ("wipeLeft", 16384), ("lumaWipe", 65536))], ["in 36/255", "dip 128/255", "in 64/255",
-      "wipe 0.250", "wipe 1.000"])
+    self.assertEqual([cutReview.progressNote(kind, Fraction(share)) for kind, share in (("crossfade", "1/7"),
+      ("dipToBlack", "1/4"), ("dipToWhite", "5/8"), ("wipeLeft", "1/4"))], ["in 0.143", "dip 0.500", "in 0.250", "wipe 0.250"])
 
   def testAMatchCutPictureLaysTheLastFrameBeforeACutOverTheFirstAfterIt(self):
     # The ramp moved eight pixels to the right is cut to the ramp where it lies; the outgoing shot fades out, and
@@ -437,8 +414,8 @@ class TransitionReviewTests(TransitionTestCase):
     picture = self.pixels(result)
     moved = numpy.array([[4 * (x - 8) if x >= 8 else 0 for x in range(64)]] * 64)
     tiles = [picture[:64, column * 64:column * 64 + 64, 0] for column in range(4)]
-    self.assertTrue((tiles[0] == moved).all() and (tiles[1] == ramp).all() and (tiles[2] == merged(moved, ramp, 128)).all()
-      and (tiles[3] == abs(moved - ramp)).all())
+    self.assertTrue((tiles[0] == moved).all() and (tiles[1] == ramp).all() and (tiles[3] == abs(moved - ramp)).all())
+    self.assertLevels(tiles[2], (moved + ramp) / 2)
     across = cutReview.matchCutPicture(self.context(), name, 3, 1, 64)
     self.assertEqual((across["outgoing"]["shot"], across["incoming"], os.path.basename(across["file"])),
       (1, {"shot": 3, "frame": 30, "source": "blue", "sourceFrame": 0}, "match0001to0003w64.png"))
@@ -451,9 +428,9 @@ class TransitionReviewTests(TransitionTestCase):
     self.join(name, 2, "dipToBlack", 6)
     result = cutReview.cutLayerSheet(self.context(), name, None, 9, 64)
     self.assertEqual((result["layers"], result["resultColumn"], result["hidden"]), ([
-      {"column": 0, "shot": 1, "track": "V1", "blend": "normal", "opacityLevel": 255, "isTransformed": False,
+      {"column": 0, "shot": 1, "track": "V1", "blend": "normal", "opacity": "1.000", "isTransformed": False,
         "transition": "dipToBlack"},
-      {"column": 1, "shot": 2, "track": "V1", "blend": "normal", "opacityLevel": 255, "isTransformed": False,
+      {"column": 1, "shot": 2, "track": "V1", "blend": "normal", "opacity": "1.000", "isTransformed": False,
         "transition": "dipToBlack"}], 2, []))
 
   def testAPreviewNamesATransitionByBothItsShots(self):

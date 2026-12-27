@@ -5,7 +5,7 @@ import os
 from videoEdit import colourGrades, cutSound, keyframes, shotStabilizing, shotTime, shotTitles, songMap, sourceLibrary, textStyles
 from videoEdit.cutLayers import fittedBox, largestPictureSide, rounded
 from videoEdit.exactTime import formatTime
-from videoEdit.projectFiles import ProjectError
+from videoEdit.projectFiles import ProjectError, projectLight
 from videoEdit.timelineEdits import touchedShots
 from videoEdit.sourceFrames import displaySize
 from videoEdit.timelineModel import Timeline, changeTimeline, loadTimeline
@@ -29,12 +29,20 @@ class ProjectContext:
     self.styles = None
     self.grades = None
     self.songRead = False
+    self.light = None
 
   def timeline(self, name):
     """A timeline of the project, as its file holds it when this call first reads it."""
     if name not in self.timelines:
       self.timelines[name] = loadTimeline(self.folder, name)
     return self.timelines[name]
+
+  def lightOf(self, track, entry):
+    """The space blur, glow and resampling of a shot's picture work in: as the shot states, or its track, or the
+    project, whose marker is read once a call."""
+    if self.light is None:
+      self.light = projectLight(self.folder)
+    return entry.light or track.light or self.light
 
   def shownWithin(self, name):
     """The names of the timelines a timeline shows, itself among them when it comes round to itself, through

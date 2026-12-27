@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import composite, composites, timelineOf
+from layerCut import LevelTestCase, composite, composites, proofsOf, timelineOf
 from standardCut import build
 from syntheticMedia import frameHeight, frameWidth, identityIn, loggedProject, roots, runFFmpeg, tools
 from videoEdit import cutRender, cutReview, timelineChecks
@@ -31,7 +31,7 @@ def tearDownModule():
   holder.cleanup()
 
 
-class NestedTestCase(unittest.TestCase):
+class NestedTestCase(LevelTestCase):
   project = property(lambda self: holder.name)
 
   def context(self):
@@ -75,11 +75,13 @@ class ShownTests(NestedTestCase):
     self.assertEqual(self.shown("scene"), shownFrames)
     whole = self.showing([(0, 30, "scene", "0", "1")])
     self.assertEqual(self.shown(whole), shownFrames)
-    # From its frame 10 at twice the speed, and backwards from its last frame; each shot is one piece.
+    # From its frame 10 at twice the speed, and backwards from its last frame; a shot's piece ends where
+    # one of the shown timeline's does, on its frames 12 and 16.
     name = self.showing([(4, 10, "scene", "1/3", "2"), (14, 30, "scene", "29/30", "-1")], suffix="timed")
     self.assertEqual(self.shown(name), [(0, 0)] * 4 + [shownFrames[10 + 2 * k] for k in range(10)] + shownFrames[::-1])
     pieces, _ = composites(self.context(), name)
-    self.assertEqual([(piece.first, piece.end, piece.shots) for piece in pieces], [(0, 4, []), (4, 14, [1]), (14, 44, [2])])
+    self.assertEqual([(piece.first, piece.end, piece.shots) for piece in pieces], [(0, 4, []), (4, 5, [1]), (5, 7, [1]),
+      (7, 14, [1]), (14, 28, [2]), (28, 32, [2]), (32, 44, [2])])
 
   def testATimelineOfAnotherRateIsShownByTheFrameRule(self):
     # On 24 a second, frame k shows the frame of the 30 a second timeline on screen at k / 24: frame 5k // 4.
@@ -106,16 +108,16 @@ class ShownTests(NestedTestCase):
     self.assertTrue((found[:, :, :, 96:288] == lone).all() and (found[:, :, :, :96] == 0).all()
       and (found[:, :, :, 288:] == 0).all())
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 1, None, "opacity", Fraction(1, 2)))
-    self.assertTrue((composite(self.context(), name)[:, :, :, 96:288] == (2 * lone * 128 + 255) // 510).all())
+    self.assertLevels(composite(self.context(), name)[:, :, :, 96:288], lone / 2)
 
   def testADraftCompositesTheShownTimelineAtTheSizeItIsNeeded(self):
     name = self.showing([(0, 6, "scene", "0", "1")])
     renderer = cutRender.CutRenderer(self.context(), loadTimeline(self.project, name))
     piece, = renderer.stretchPieces(0, 6)
-    sizes = {width: [chain for chain in renderer.compiled(piece, Profile(width, False, "draft", False)).chains
-      if chain.startswith("color=c=black:s=")] for width in (None, 96)}
-    self.assertEqual([[chain.split(":")[1] for chain in chains] for chains in sizes.values()],
-      [["s=192x108", "s=192x108"], ["s=96x54", "s=96x54"]])
+    # Two stacks, the shot's and the shown timeline's, each start from a plane of black.
+    extents = {width: [extent for kernel, extent, *_ in renderer.scene(piece, Profile(width, False, "draft", False))[0].passes
+      if kernel == "plane"] for width in (None, 96)}
+    self.assertEqual(extents, {None: [(192, 108)] * 2, 96: [(96, 54)] * 2})
     self.assertEqual(self.shown(name), shownFrames[:6])
 
 
@@ -141,15 +143,13 @@ class NestedCacheTests(NestedTestCase):
     self.assertEqual((self.keys(name)[0] not in (before[0], after[0]), self.shown(name, 0, 6)),
       (True, [(1, 31), (1, 32), (7, 0), (7, 0), (7, 0), (1, 36)]))
 
-  def testEveryFrameOfTheShownTimelinesLayersIsProvenAndTheFramesPickedFromItAre(self):
+  def testAShotsPieceEndsWhereTheShownTimelinesDoAndEveryFrameOfItsLayersIsProven(self):
     name = self.showing([(0, 6, "scene", "0.3", "2")])
     renderer = cutRender.CutRenderer(self.context(), loadTimeline(self.project, name))
-    proofs = renderer.compiled(renderer.stretchPieces(0, 6)[0], Profile(None, False, "final", False)).graph.proofs
-    # The shot shows the timeline's frames 9, 11, 13, 15, 17 and 19. The timeline's pieces from its frame 9 to its
-    # frame 19 are composited: plain's frames 39 to 41, four frames of nothing, and late's frames 24 to 26. Of those
-    # eleven frames, stamped 0 to 10, the six are picked by their stamps.
-    self.assertEqual([(proof.role, proof.entry.shot, proof.wanted) for proof in proofs], [("shown", 1, [39, 40, 41]),
-      ("shown", 2, [24, 24, 25, 26]), ("nested", 1, [0, 2, 4, 6, 8, 10])])
+    # The shot shows the timeline's frames 9, 11, 13, 15, 17 and 19: two frames of plain, two of nothing and two of late.
+    self.assertEqual([(piece.first, piece.end) for piece in renderer.stretchPieces(0, 6)], [(0, 2), (2, 4), (4, 6)])
+    self.assertEqual([[(proof.role, proof.entry.shot, proof.wanted) for proof in proofsOf(renderer, *stretch)]
+      for stretch in ((0, 2), (2, 4), (4, 6))], [[("shown", 1, [39, 41])], [], [("shown", 2, [24, 26])]])
 
 
 class NestedRefusalTests(NestedTestCase):

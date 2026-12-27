@@ -15,7 +15,7 @@ void work(uint3 id : SV_DispatchThreadID) {
   switch (p.how.x) {
     case 0: made = lerp(one, two, p.numbers.x); break;                                       // two for one by a share
     case 1: made = lerp(one, two, c[place].a); break;                                        // two for one by a plane
-    case 2: made.rgb = one.rgb + p.numbers.x * (one.rgb - two.rgb); break;                   // sharpened against a blur
+    case 2: made.rgb = clamp(one.rgb + p.numbers.x * (one.rgb - two.rgb), 0, one.a); break;  // sharpened against a blur
     case 3: {                                                                                // the bright part of one
       float3 level = straight(one);
       float3 bright = p.how.y != 0 ? toLight(clamp(level, 0, 4)) * smoothstep(p.numbers.y, 1, max(level.r, max(level.g, level.b))) * p.numbers.x
@@ -23,10 +23,14 @@ void work(uint3 id : SV_DispatchThreadID) {
       made = float4(bright * one.a, one.a);
       break;
     }
-    case 4: made.rgb = one.rgb + two.rgb - one.rgb * two.rgb; break;                         // screened with a glow
-    case 5: made.rgb = min(one.rgb + two.rgb, one.a); break;                                 // a glow added
+    case 4: made.rgb = one.rgb + (one.a - one.rgb) * clamp(two.rgb, 0, 1); break;            // screened with a glow
+    case 5: made.rgb = min(one.rgb + two.rgb * one.a, one.a); break;                         // a glow added
     case 6: made.rgb = toLevel(toLight(straight(one)) + two.rgb) * one.a; break;             // light added to it
     case 7: made = one * two.a; break;                                                       // kept where a plane leaves it
+    case 9: made.rgb = one.rgb * two.a; break;                                               // darkened by a plane
+    case 10: made.rgb = min(one.rgb * p.numbers.x, one.a); break;                            // brightened by a number
+    case 11: made = lit(one); break;                                                         // as light
+    case 12: made = shown(float4(max(one.rgb, 0), clamp(one.a, 0, 1))); break;               // light as it is shown
     case 8: made.rgb = clamp(one.rgb + (two.rgb - 128.0 / 255) * one.a, 0, one.a); break;      // a grain about 128
   }
   dst[place] = made;

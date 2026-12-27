@@ -7,10 +7,11 @@ from fractions import Fraction
 import cv2
 import numpy
 
-from videoEdit import colourReview, keyframes, shotColour
-from videoEdit.cutRender import CutRenderer, Graph, Profile, renderSize
-from videoEdit.cutReview import checkerboard, cutFrame, frameLabel, ownPictures
+from videoEdit import colourReview, keyframes
+from videoEdit.cutRender import CutRenderer, Profile, renderSize
+from videoEdit.cutReview import cutFrame, frameLabel
 from videoEdit.exactTime import formatTime
+from videoEdit.layerPictures import checkered, clipOf, taken
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder
 from videoEdit.sourceFrames import Tile, writePicture
 from videoEdit.timelineModel import cleanRanges, loadTimeline, lookParts, neutralLook
@@ -53,17 +54,19 @@ def mostChanged(timeline, without, withLooks):
   return [Fraction(int(left)), Fraction(int(top)), Fraction(width), Fraction(height)]
 
 
+def composite(renderer, frame, size):
+  """What adds a frame of a renderer's timeline to a scene."""
+  piece, = renderer.stretchPieces(frame, frame + 1)
+  return lambda scene: renderer.compositor.stack(scene, piece, [frame], size)
+
+
 def closeUps(context, timeline, cuts, frame, region, size):
   """(planes of the part of a frame named, or of the part that changes most, as each cut composites it at the
   timeline's own size, enlarged pixel by pixel to a tile's size, and their difference made visible; the part; by how
   many times the difference is shown)."""
   whole = (timeline.width, timeline.height)
-  graph, labels = Graph(), []
-  for cut in cuts:
-    renderer = CutRenderer(context, cut)
-    piece, = renderer.stretchPieces(frame, frame + 1)
-    labels.append(renderer.stacked(graph, piece, whole, False))
-  without, withLooks = (pixels[..., :3] for pixels in colourReview.levelsOf(context, graph, labels, whole))
+  without, withLooks = (pixels[..., :3] for pixels in taken(context.tools, [composite(CutRenderer(context, cut), frame, whole)
+    for cut in cuts]))
   region = mostChanged(timeline, without, withLooks) if region is None else region
   left, top, right, bottom = colourReview.regionOf(timeline, whole, region)
   parts = [pixels[top:bottom, left:right] for pixels in (without, withLooks)]
@@ -108,33 +111,23 @@ def lookPicture(context, name, shot, time, frame, tileWidth, region=None):
   numbers = [(what, look, onFrame(look, found - base)) for what, look, base in looks]
   lines = [line for what, look, own in numbers for line in lookLines(what, look, own)]
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
-    graph, labels, said = Graph(), [], []
-    for cut, words in ((bare, (f"shot {shot} without its looks", frameLabel(timeline, found))),
-        (timeline, (f"shot {shot} with its looks", *lines))):
-      renderer = CutRenderer(context, cut)
-      piece, = renderer.stretchPieces(found, found + 1)
-      labels.append(renderer.stacked(graph, piece, size, False))
-      said.append(words)
-    columns = ["withoutLooks", "withLooks"]
-    if renderer.layers.isKeyed(entry):
-      keyed = renderer.keyed(graph, renderer.placed(graph, entry, found, found + 1, size, False), entry, found, found + 1,
-        size)
-      laid = renderer.layer(graph, entry, found, found + 1, size, False)
-      graph.chains += [f"[{keyed}]alphaextract,format=gbrp[matte]", checkerboard(renderer, size, "checker"),
-        f"[checker][{laid}]overlay=format=gbrp:alpha=straight[overchecker]"]
-      labels[1:1], said[1:1] = ["matte", "overchecker"], [("what the key leaves", "white stays"),
-        ("as laid on", "over a checkerboard")]
+    renderer = CutRenderer(context, timeline)
+    compositor, isKeyed = renderer.compositor, renderer.layers.isKeyed(entry)
+    without, withLooks, *own = taken(context.tools, [composite(CutRenderer(context, bare), found, size), composite(renderer,
+      found, size), *([lambda scene: compositor.keyed(scene, compositor.placed(scene, entry, [found], size), entry, [found]),
+      lambda scene: compositor.layer(scene, entry, [found], size)] if isKeyed else [])])
+    drawn, columns = [without[..., :3], withLooks[..., :3]], ["withoutLooks", "withLooks"]
+    said = [(f"shot {shot} without its looks", frameLabel(timeline, found)), (f"shot {shot} with its looks", *lines)]
+    if isKeyed:
+      drawn[1:1] = numpy.repeat(own[0][..., 3:], 3, axis=2), checkered(own[1])
+      said[1:1] = ("what the key leaves", "white stays"), ("as laid on", "over a checkerboard")
       columns[1:1] = ["key", "asLaidOn"]
     close, part, times = closeUps(context, timeline, (bare, timeline), found, region, size)
     where = "close at " + " ".join(formatTime(number) for number in part)
-    across = max(len(labels), len(close))
-    cells = [(place, 0) for place in range(len(labels))] + [(place, 1) for place in range(len(close))]
-    for place, words in enumerate((("without", where), ("with", where), (f"difference, {times} times", where))):
-      label = graph.label("close")
-      graph.chains.append(f"[{graph.planeInput(close[place][None], timeline.frameRate)}:0]format=gbrp,setsar=1[{label}]")
-      labels.append(label)
-      said.append(words)
-    clip = ownPictures(context, graph, labels, folder)
+    across = max(len(drawn), len(close))
+    cells = [(place, 0) for place in range(len(drawn))] + [(place, 1) for place in range(len(close))]
+    said += [("without", where), ("with", where), (f"difference, {times} times", where)]
+    clip = clipOf(context.tools, [*drawn, *close], folder)
     tiles = [Tile(clip, place, size, words) for place, words in enumerate(said)]
     cellWidth, cellHeight = writePicture(context.tools, tiles, cells, picture)
   return {"file": picture, "shot": shot, "frame": found, "time": formatTime(timeline.timeOf(found)),

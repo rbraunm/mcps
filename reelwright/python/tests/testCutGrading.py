@@ -8,7 +8,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import build, composite, timelineOf
+from layerCut import build, composite, rounding, timelineOf
 from syntheticMedia import layerSide, makeStill, pixelAt, readPicture, roots, runFFmpeg, tools
 from videoEdit import (clipMeasures, colourDrift, colourFormulas, colourGrades, colourReview, projectFiles,
   shotColour, sourceLibrary)
@@ -111,7 +111,7 @@ class SettingTests(GradingTestCase):
     wanted = colourFormulas.recovered(colourFormulas.balanced(colours, 0, 1), -0.5, 0.5)
     wanted = colourFormulas.wheeled(wanted, [0.02, 0, 0.04], [1.1] * 3, [1, 0.95, 1.05])
     wanted = colourFormulas.saturated(colourFormulas.turned(wanted, 20), 1, 0.5)
-    self.assertLessEqual(float(numpy.abs(self.shown(name).reshape(-1, 3) - numpy.clip(wanted, 0, 1) * 255).max()), 2)
+    self.assertLessEqual(float(numpy.abs(self.shown(name).reshape(-1, 3) - numpy.clip(wanted, 0, 1) * 255).max()), rounding)
 
   def testAWheelsNumberIsKeyframedByItsName(self):
     name = self.built([("V1", 0, 3, "tones")])
@@ -123,7 +123,7 @@ class SettingTests(GradingTestCase):
     red = composite(self.context(), name)[:, 0]
     picture = levelsOf(tones)[..., 0]
     for frame, share in enumerate((1, 0.5, 0)):
-      self.assertLessEqual(float(numpy.abs(red[frame] - picture * share).max()), 1)
+      self.assertLessEqual(float(numpy.abs(red[frame] - picture * share).max()), rounding)
 
   def testARangeChangesTheSkyAloneAndItsMatteShowsWhat(self):
     name = self.built([("V1", 0, 2, "scene")])
@@ -132,7 +132,7 @@ class SettingTests(GradingTestCase):
     self.edit(name, lambda cut: edits.setColourRange(cut, 1, None, None, bounds, {"exposure": Fraction(-1), "saturation":
       Fraction(1, 2)}, False))
     found, picture = self.shown(name), levelsOf(scene)
-    self.assertLessEqual(float(numpy.abs(found[32:] - picture[32:]).max()), 1)
+    self.assertLessEqual(float(numpy.abs(found[32:] - picture[32:]).max()), rounding)
     dark = numpy.array([60, 90, 190]) * 2 ** (-1 / 2.2)
     grey = float(dark @ [0.2126, 0.7152, 0.0722])
     self.assertLessEqual(float(numpy.abs(found[5, 5] - (grey + (dark - grey) / 2)).max()), 1.5)
@@ -175,7 +175,7 @@ class BalanceTests(GradingTestCase):
     self.assertEqual(found, {"from": "#967864"})
     self.colour(name, wheels={"gain": gains})
     stone = self.shown(name)[50, 30]
-    self.assertLessEqual(float(numpy.abs(stone - 0.2126 * 150 - 0.7152 * 120 - 0.0722 * 100).max()), 1)
+    self.assertLessEqual(float(numpy.abs(stone - 0.2126 * 150 - 0.7152 * 120 - 0.0722 * 100).max()), rounding)
     self.assertIn("is a colour and no grey", self.refusal(lambda: colourReview.balanceOf(self.context(), name, 1,
       [Fraction(50), Fraction(55)])))
 

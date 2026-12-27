@@ -11,14 +11,14 @@ from fractions import Fraction
 import cv2
 import numpy
 
-from videoEdit import shotColour, timelineEdits
+from videoEdit import shotColour, sourceFrames, timelineEdits
 from videoEdit.colourFormulas import (beforeRanges, brightnessShares, hueOf, saturationOf, throughRange, weightsOf)
-from videoEdit.cutRender import CutRenderer, Graph, Profile, renderSize
-from videoEdit.cutReview import checkerboard, cutFrame, frameLabel, ownPictures
+from videoEdit.cutRender import CutRenderer, Profile, renderSize
+from videoEdit.cutReview import cutFrame, frameLabel
 from videoEdit.exactTime import formatTime
-from videoEdit.mediaTools import provenFrames
+from videoEdit.layerPictures import checkerboard, checkered, clipOf, laidOver, taken
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
-from videoEdit.sourceFrames import Tile, clipOf, inRows, provenPixels, writePicture
+from videoEdit.sourceFrames import Tile, inRows, provenPixels, writePicture
 from videoEdit.timelineModel import largestOffset, loadTimeline
 
 measuredWidth = 480
@@ -67,37 +67,20 @@ def stillLevels(context, name, region):
 
 def sourcePicture(context, name):
   """The pixels of the first frame of a logged source, at its display size."""
-  return next(provenPixels(context.tools, clipOf(context.tools, context.roots, context.folder, name), [0]))[1]
+  return next(provenPixels(context.tools, sourceFrames.clipOf(context.tools, context.roots, context.folder, name), [0]))[1]
 
 
-def layerChain(renderer, graph, entry, frame, size, coloured):
-  """Adds the chains of a shot's picture on one frame as it is placed, keyed and masked, with its own colour
-  settings where coloured says so and never its track's, its looks or its opacity; returns the label."""
-  label = renderer.keyed(graph, renderer.placed(graph, entry, frame, frame + 1, size, False), entry, frame, frame + 1, size)
-  if coloured:
-    label = renderer.coloured(graph, label, entry, frame, frame + 1, False, renderer.layers.ownColours(entry))
-  if entry.masks:
-    label = renderer.fadedBy(graph, label, renderer.maskPlane(graph, entry, frame, frame + 1, size, False))
-  return label
+def alone(renderer, entry, frame, size, coloured):
+  """What adds a shot's picture on one frame to a scene as it is placed, keyed and masked, with its own colour settings
+  where coloured says so and never its track's, its looks or its opacity."""
+  compositor, at = renderer.compositor, [frame]
 
-
-def levelsOf(context, graph, labels, size):
-  """The pixels of one frame of each labelled chain of a graph, [chain, row, column, 4] as red, green, blue and
-  alpha, every source frame proven as in a render."""
-  chains = [*graph.chains, *(f"[{label}]trim=end_frame=1,setpts={place},format=rgba[{label}read]"
-    for place, label in enumerate(labels))]
-  shown = f"[{labels[0]}read]"
-  if len(labels) > 1:
-    chains.append("".join(f"[{label}read]" for label in labels) + f"interleave=nb_inputs={len(labels)}[read]")
-    shown = "[read]"
-  with tempfile.TemporaryDirectory() as folder, graph.onDisk() as inputs:
-    written = os.path.join(folder, "read.txt")
-    with open(written, "w", encoding="utf-8", newline="\n") as graphFile:
-      graphFile.write(";\n".join(chains))
-    output, report = context.tools.runFFmpeg([*inputs, "-/filter_complex", written, "-map", shown, "-an", "-frames:v",
-      str(len(labels)), "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgba", "-"], reads=provenFrames)
-  graph.check(report)
-  return numpy.frombuffer(output, dtype=numpy.uint8).reshape(len(labels), size[1], size[0], 4)
+  def made(scene):
+    image = compositor.keyed(scene, compositor.placed(scene, entry, at, size), entry, at)
+    if coloured:
+      image = compositor.coloured(scene, image, entry, at, renderer.layers.ownColours(entry))
+    return compositor.masked(scene, image, entry, at)
+  return made
 
 
 def requireRegion(region):
@@ -138,9 +121,8 @@ def measured(context, renderer, entry, frames, region, coloured):
   """(levels, weights) of a shot's picture on the given frames of the timeline, inside a region of the frame."""
   timeline = renderer.timeline
   size = renderSize(timeline, Profile(min(measuredWidth, timeline.width), False, "draft", False))
-  graph = Graph()
-  labels = [layerChain(renderer, graph, entry, frame, size, coloured) for frame in frames]
-  return weighed(levelsOf(context, graph, labels, size), regionOf(timeline, size, region))
+  return weighed(numpy.stack(taken(context.tools, [alone(renderer, entry, frame, size, coloured) for frame in frames])),
+    regionOf(timeline, size, region))
 
 
 def measuredPicture(context, renderer, name, sides):
@@ -152,16 +134,15 @@ def measuredPicture(context, renderer, name, sides):
   picture = os.path.join(reviewFolder(context.folder, "cut", name),
     "measured" + "-".join(f"{entry.shot:04d}f{frame}" for _, entry, frame, _, _ in sides) + ".png")
   with tempfile.TemporaryDirectory() as folder:
-    graph = Graph()
-    graph.chains += [checkerboard(renderer, size, "checker"),
-      f"[checker]split={len(sides)}" + "".join(f"[checker{place}]" for place in range(len(sides)))]
-    for place, (_, entry, frame, region, coloured) in enumerate(sides):
+    drawn = []
+    for pixels, (_, _, _, region, _) in zip(taken(context.tools, [alone(renderer, entry, frame, size, coloured)
+        for _, entry, frame, _, coloured in sides]), sides):
       left, top, right, bottom = regionOf(timeline, size, region)
-      graph.chains.append(f"[{layerChain(renderer, graph, entry, frame, size, coloured)}]crop={right - left}:"
-        f"{bottom - top}:{left}:{top},scale={size[0]}:{size[1]}:force_original_aspect_ratio=decrease:flags=neighbor,"
-        f"pad={size[0]}:{size[1]}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1[cut{place}]")
-      graph.chains.append(f"[checker{place}][cut{place}]overlay=format=gbrp:alpha=straight[tile{place}]")
-    clip = ownPictures(context, graph, [f"tile{place}" for place in range(len(sides))], folder)
+      factor = min(size[0] / (right - left), size[1] / (bottom - top))
+      fitted = cv2.resize(pixels[top:bottom, left:right], (max(1, round((right - left) * factor)), max(1, round((bottom - top)
+        * factor))), interpolation=cv2.INTER_NEAREST)
+      drawn.append(laidOver(checkerboard(size), fitted, ((size[0] - fitted.shape[1]) // 2, (size[1] - fitted.shape[0]) // 2)))
+    clip = clipOf(context.tools, drawn, folder)
     tiles = [Tile(clip, place, size, (f"shot {entry.shot} {label}", frameLabel(timeline, frame),
       "the whole frame" if region is None else "region " + " ".join(formatTime(number) for number in region)))
       for place, (label, entry, frame, region, _) in enumerate(sides)]
@@ -207,10 +188,8 @@ def pickedColour(context, name, shot, point):
   with makingDerived(context.folder):
     renderer = CutRenderer(context, timeline)
     size = renderSize(timeline, Profile(min(measuredWidth, timeline.width), False, "draft", False))
-    graph = Graph()
-    placed = renderer.placed(graph, entry, found, found + 1, size, False)
-    levels, weights = weighed(levelsOf(context, graph, [placed], size),
-      regionOf(timeline, size, region))
+    levels, weights = weighed(numpy.stack(taken(context.tools, [lambda scene: renderer.compositor.placed(scene, entry, [found],
+      size)])), regionOf(timeline, size, region))
   means, _ = shotColour.statistics(levels, weights)
   return "#" + "".join(f"{round(float(level)):02X}" for level in means)
 
@@ -432,17 +411,8 @@ def colourPicture(context, name, shot, time, frame, tileWidth, scopes, rangeNumb
   picture = os.path.join(reviewFolder(context.folder, "cut", name),
     f"colour{shot:04d}-{found:06d}{''.join(scopes)}{'' if rangeNumber is None else f'range{rangeNumber}'}w{tileWidth}.png")
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
-    graph = Graph()
-    labels = [layerChain(renderer, graph, other, at, size, coloured) for _, other, at, coloured in shown]
-    pictures = levelsOf(context, graph, labels, size)
-    measures = [weighed(pixels[None], (0, 0, *size)) for pixels in pictures]
-    graph = Graph()
-    labels = [layerChain(renderer, graph, other, at, size, coloured) for _, other, at, coloured in shown]
-    graph.chains += [checkerboard(renderer, size, "checker"),
-      f"[checker]split={len(labels)}" + "".join(f"[checker{place}]" for place in range(len(labels)))]
-    graph.chains += [f"[checker{place}][{label}]overlay=format=gbrp:alpha=straight"
-      + f"[tile{place}]" for place, label in enumerate(labels)]
-    drawn, own = [f"tile{place}" for place in range(len(labels))], []
+    pictures = taken(context.tools, [alone(renderer, other, at, size, coloured) for _, other, at, coloured in shown])
+    measures, own = [weighed(pixels[None], (0, 0, *size)) for pixels in pictures], []
     for scope in scopes:
       own += [((f"{scope} of shot {other.shot} {what}",), scopePicture(scope, pixels, size))
         for (what, other, _, _), pixels in zip(shown, pictures)]
@@ -450,10 +420,7 @@ def colourPicture(context, name, shot, time, frame, tileWidth, scopes, rangeNumb
       bare = pictures[[what for what, _, _, _ in shown].index("without its colour")][..., :3]
       own += [((f"range {rangeNumber}, {words}",), part) for words, part in zip(("white is changed", "what lies in it"),
         rangeMatte(renderer, entry, found, bare, rangeNumber))]
-    for place, (_, pixels) in enumerate(own):
-      drawn.append(f"own{place}")
-      graph.chains.append(f"[{graph.planeInput(pixels[None], timeline.frameRate)}:0]format=gbrp,setsar=1[own{place}]")
-    clip = ownPictures(context, graph, drawn, folder)
+    clip = clipOf(context.tools, [*(checkered(pixels) for pixels in pictures), *(pixels for _, pixels in own)], folder)
     tiles = [Tile(clip, place, size, (f"shot {other.shot} {what}", frameLabel(timeline, at), *statisticsLabels(measure)))
       for place, ((what, other, at, _), measure) in enumerate(zip(shown, measures))]
     tiles += [Tile(clip, len(shown) + place, size, words) for place, (words, _) in enumerate(own)]

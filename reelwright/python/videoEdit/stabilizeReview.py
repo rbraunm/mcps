@@ -1,14 +1,13 @@
 """A shot's motion measured and shown, before and after its stabilizing (shotStabilizing.py has the rule)."""
 import os
-import tempfile
 
 import cv2
 import numpy
 
 from videoEdit import sourceMotion
 from videoEdit.cutLayers import fittedBox
-from videoEdit.cutRender import CutRenderer, Graph
-from videoEdit.mediaTools import provenFrames
+from videoEdit.cutRender import CutRenderer
+from videoEdit.engine import Scene, builtEngine
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder
 
 measuredWidth = 480
@@ -17,17 +16,12 @@ mostMeasuredFrames = 2000
 
 def shotPixels(renderer, entry, first, end, size):
   """A shot's own picture, before its transform, on the timeline's frames first to end - 1, as [frame, row, column,
-  3] of red, green and blue at a size: what the compiler's chain of the shot puts out, its frames proven."""
-  graph = Graph()
-  chain = renderer.sourceChain(graph, entry, first, end, size, False)
-  with tempfile.TemporaryDirectory() as folder, graph.onDisk() as inputs:
-    written = os.path.join(folder, "read.txt")
-    with open(written, "w", encoding="utf-8", newline="\n") as graphFile:
-      graphFile.write(f"{chain},format=rgb24[read]")
-    output, report = renderer.tools.runFFmpeg([*inputs, "-/filter_complex", written, "-map", "[read]", "-an", "-frames:v",
-      str(end - first), "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], reads=provenFrames)
-  graph.check(report)
-  return numpy.frombuffer(output, dtype=numpy.uint8).reshape(end - first, size[1], size[0], 3)
+  3] of red, green and blue at a size: what the compositor's passes of the shot put out, its frames proven."""
+  at, compositor = list(range(first, end)), renderer.compositor
+  scene = Scene(builtEngine(), len(at))
+  image = compositor.picturePart(scene, entry, at, size, (0, 0, *size))
+  levels = numpy.frombuffer(scene.carriedOut(renderer.tools, scene.pack(image, 1)), dtype=numpy.uint8)
+  return levels.reshape(len(at), size[1], size[0], 4)[..., :3]
 
 
 def moves(pictures, perPixel):

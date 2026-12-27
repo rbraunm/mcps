@@ -64,8 +64,8 @@ class TimeToolTests(TimelineToolTestCase):
       {"speeds": ["0"] * 5, "sourceTimes": ["1"] * 5, "sourceFrames": [24] * 5})
     self.assertEqual([(tile["frame"], tile["sourceFrame"], tile["isSourceFrame"]) for tile in looks["shotTimeStrip"]["tiles"]],
       [(40, 60, True), (43, 58, False)])
-    self.assertEqual(([(tile["frame"], tile["weight"]) for tile in looks["transitionStrip"]["tiles"]],
-      looks["transitionStrip"]["kind"]), ([(15, None), (16, 51), (17, 102), (18, 153), (19, 204), (20, None)], "crossfade"))
+    self.assertEqual(([(tile["frame"], tile["progress"]) for tile in looks["transitionStrip"]["tiles"]],
+      looks["transitionStrip"]["kind"]), ([(15, None), (16, "0.2"), (17, "0.4"), (18, "0.6"), (19, "0.8"), (20, None)], "crossfade"))
     self.assertEqual((looks["matchCutPicture"]["outgoing"], looks["matchCutPicture"]["incoming"]),
       ({"shot": 1, "frame": 19, "source": "plain", "sourceFrame": 30}, {"shot": 2, "frame": 20, "source": "late",
       "sourceFrame": 24}))

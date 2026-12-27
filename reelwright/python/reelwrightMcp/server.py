@@ -13,6 +13,7 @@ from videoEdit import (clipCondition, colourDrift, colourGrades, colourReview, c
 from videoEdit import projectFiles
 from videoEdit.cutLayers import Layers
 from videoEdit.dailyLog import configureLogging
+from videoEdit.engine import builtEngine
 from videoEdit.exactTime import TimeError, formatTime, parseTime
 from videoEdit.mediaCache import MediaCache
 from videoEdit.mediaRoots import projectRoot, rootsFromEnvironment
@@ -83,7 +84,8 @@ instructions = (
   "shot numbers and timecode burned in for the owner to give notes against, and renderCut the final picture, both "
   "with the song from the timeline's songStart. Tracks are layers from the bottom: where shots of several tracks "
   "cover a frame they are laid on one another over black, each by its blend mode (setBlendMode), its own alpha and "
-  "its opacity, in R'G'B' at 8 bits; a layer laid on with normal at full opacity whose source is opaque and "
+  "its opacity, in R'G'B' in floating point on the graphics card; blur, glow and the resampling of a moved or scaled "
+  "picture work on amounts of light in a new project (setLight); a layer laid on with normal at full opacity whose source is opaque and "
   "covers the frame hides what is below. A logged still fills a shot of any length. Opacity and a shot's transform "
   "(position, scale, rotation, anchor, crop, in pixels of the timeline's frame about the fitted, centred picture) "
   "are keyframed values: a number, or keyframes with hold, linear, eased or Bezier interpolation, on frames counted "
@@ -223,6 +225,7 @@ def buildServer(environment):
     roots = rootsFromEnvironment(environment)
     ownFolder = machineFolder(environment)
     tools = toolsFromEnvironment(environment, MediaCache(os.path.join(ownFolder, cacheFileName)))
+    builtEngine()
   except (SettingError, MediaError) as error:
     raise SystemExit(f"the {serverName} MCP server cannot start: {error}") from error
   configureLogging(os.path.join(ownFolder, "logs"), serverName)
@@ -268,7 +271,7 @@ def buildServer(environment):
   def createProject(projectFolder: str) -> dict:
     """Makes a folder a reelwright project by writing its marker file, reelwright.json. projectFolder: the folder's
     full path; it is made when only it is missing and the folder that holds it exists. Every other tool refuses a
-    folder without the marker, so a mistyped path never starts a second project."""
+    folder without the marker, so a mistyped path never starts a second project. Its light is linear (setLight)."""
     return inFolder("createProject", projectFolder, lambda: {"projectFolder": projectFiles.createProject(projectFolder),
       "marker": projectFiles.markerFileName})
 
@@ -756,10 +759,23 @@ def buildServer(environment):
     difference, exclusion, subtract, divide, burn, dodge, vividLight, linearLight, pinLight, hardMix, reflect, glow,
     heat, freeze, negation, phoenix, extremity, grainMerge, grainExtract, multiply128, softDifference, geometric,
     harmonic, hardOverlay, and, or, xor; each is an exact formula of the level below and the layer's level, per
-    channel of R'G'B' in 8 bits, which the README lists. A shot's mode null means its track's. Whatever the mode,
+    channel of R'G'B' as it is shown, which the README lists. A shot's mode null means its track's. Whatever the mode,
     the blend is then merged onto what is below by the layer's alpha times its opacity. The stack starts from
     black, so the lowest layer of a frame blends with black."""
     return edited("setBlendMode", projectFolder, timeline, lambda cut: timelineEdits.setBlend(cut, shot, track, mode))
+
+  @server.tool()
+  def setLight(projectFolder: str, light: str | None, shot: int | None = None, track: str | None = None,
+      timeline: str = "main") -> dict:
+    """Sets how blur, glow and the resampling of a moved, turned or scaled picture mix pixels: linear, on amounts of
+    light, as a lens does, so bright things glow and spread and an edge between bright and dark keeps its weight; or
+    display, on the levels as they are shown, darker and flatter. For the whole project, with neither shot nor track
+    given (a new project has linear); for a track's shots or for one shot, where null means what stands over it. All
+    else (opacity, fades, blend modes, titles, colour, sharpening) works on the levels as shown whatever this says."""
+    if shot is None and track is None:
+      return inProject("setLight", projectFolder, lambda folder: dict(zip(("before", "after"), projectFiles.setProjectLight(folder,
+        light))))
+    return edited("setLight", projectFolder, timeline, lambda cut: timelineEdits.setLight(cut, shot, track, light))
 
   @server.tool()
   def setKeyframe(projectFolder: str, value: str, level: str, frame: int | None = None,
@@ -1438,7 +1454,7 @@ def buildServer(environment):
     stays as it is, or with reset goes back to changing nothing. A shot's settings change its own picture; a
     track's change the picture of every shot on it, after the shot's own; the settings of an adjustment (a shot
     placed with adjustment: true) change the frame as the layers below it have built it, where its masks leave it
-    and at its opacity. They work on R'G'B' at full range, 8 bits, each channel as x from 0 to 1, in this order,
+    and at its opacity. They work on R'G'B' at full range, each channel as x from 0 to 1, in this order,
     nothing cut off in between, with y = 0.2126 red + 0.7152 green + 0.0722 blue: curves; warmth (-4 to 4): red up
     and blue down, 19 percent at 1; tint (-4 to 4): towards magenta, below 0 towards green; exposure (-8 to 8), stops
     of light; shadows (-1 to 1): the dark parts opened or closed, black and white staying; highlights (-1 to 1): below
@@ -1460,9 +1476,7 @@ def buildServer(environment):
     16 pixels) and set. balance: the same by measurement alone, from the palest twentieth of the shot's pixels, refused
     where the shot holds no grey to go by; both return balancedBy. lut: the full path of a .cube file (a 1D table, or a 3D table of up to 129 a side), in
     the project or under a media root; it is known by its content from then on, and a file that holds other
-    content stops a render; none takes it off. The settings are worked out for 64 levels of each channel and
-    ffmpeg's haldclut takes every pixel's colour from between them, so a result lies within a level or two of
-    the formulas, which the README lists. colourPicture shows a shot with and without its settings beside its
+    content stops a render; none takes it off. The README lists the formulas. colourPicture shows a shot with and without its settings beside its
     neighbours, with scopes."""
     def balancing(folder):
       if greyAt is None and not balance:
@@ -1705,8 +1719,8 @@ def buildServer(environment):
     then masks and opacity. off true takes the named look off; the look none takes every look off. Each number is
     a keyframed value: setKeyframe with value blur, sharpen, glow.strength, glow.threshold, glow.radius,
     grain.amount, vignette.amount, vignette.radius, vignette.softness, key.tolerance, key.softness or key.despill
-    and a shot or a track (a shot's on its own frames, a track's on the timeline's). The README states each look
-    as the ffmpeg filters and formulas that make it. lookPicture shows a shot without and with its looks, and a
+    and a shot or a track (a shot's on its own frames, a track's on the timeline's). The README states each look's
+    formula. lookPicture shows a shot without and with its looks, and a
     key as a matte; shakeShot writes a camera shake."""
     def pick(folder):
       if colour is not None or shot is None or look != "chromaKey":
@@ -1966,9 +1980,9 @@ def buildServer(environment):
     out; of an odd number of frames the one more lies after it), endsAtCut or startsAtCut. Frame j of its n frames,
     counted from 0, lies at x = (j + 1) / (n + 1) of the way, so neither end is full: the frame before it is all the
     outgoing shot and the frame after it all the incoming one. easing: linear (taken when left out), easeIn (x * x),
-    easeOut or easeInOut makes the progress p of x. kind: crossfade (the incoming picture at the level
-    round(255 * p) of 255 over the outgoing one);
-    dipToBlack, dipToWhite (to the colour over the first half of the way, at level round(255 * 2p), and from it
+    easeOut or easeInOut makes the progress p of x. kind: crossfade (the incoming picture at the
+    opacity p over the outgoing one);
+    dipToBlack, dipToWhite (to the colour over the first half of the way, and from it
     over the second half); wipeRight, wipeLeft, wipeDown, wipeUp (the incoming shot is uncovered by an edge that
     travels that way) and lumaWipe (the pixels switch in the order of the grey levels of pattern, a logged still
     stretched to the frame, dark first). softness, for a wipe, from 0 (a hard edge) to 1: the share of the way
@@ -2099,7 +2113,7 @@ def buildServer(environment):
     full opacity, every pixel of its source opaque, its picture covering the frame), with the frames and that shot.
     layered: the stretches where more than one layer reaches the screen, with the shots from the bottom and their
     blend modes. unseen: shots on frames where nothing of them can reach a pixel though nothing hides them, by why:
-    opacity (level 0), crop (nothing left of the picture), outsideFrame (the transform puts the picture outside the
+    opacity (0), crop (nothing left of the picture), outsideFrame (the transform puts the picture outside the
     frame), betweenPixels (the picture is under a pixel across there and no pixel's centre lies in it); wholeShot
     says whether that holds for all of the shot. blendedOntoBlack: stretches whose lowest layer has another blend
     mode than normal, so it blends with black. looks: shots that have a look, their own (own) or their track's
@@ -2245,7 +2259,7 @@ def buildServer(environment):
     """Writes the layers of one frame of the cut as a row: each layer that reaches the screen alone over a grey
     checkerboard, as it is laid on the stack (placed by its transform, faded by its opacity; transparent where the
     checkerboard shows), from the bottom layer on the left, and last the frame as the render has it. Each layer is
-    labelled with its shot and track and with its blend mode and opacity level of 255. Returns the layers by
+    labelled with its shot and track and with its blend mode and opacity. Returns the layers by
     column, and under hidden the shots that cover the frame and are hidden by a layer above."""
     return inProject("cutLayerSheet", projectFolder, lambda folder: cutReview.cutLayerSheet(context(folder), timeline,
       optionalTime(time), frame, tileWidth))
@@ -2326,11 +2340,11 @@ def buildServer(environment):
     """Writes a title across its life, in two rows: on top the frame of the cut before its shot, frames spread
     evenly from the shot's first to its last (frames of them, 2 to 12) with the middle of the first and of the last
     change of its opacity, where it comes in and goes out, and the frame after the shot, each as the render has it
-    and labelled before, with its opacity level of 255, or after; under each of the shot's own frames the title
+    and labelled before, with its opacity, or after; under each of the shot's own frames the title
     alone as it is laid on the stack (placed by the shot's transform, masked, faded) over a checkerboard, labelled
     with its size there and with whether its drawing reaches an edge of the frame, where a line too long is cut
     off. Returns the tiles, the text as its lines stand once its width has broken them, and per frame of the shot
-    the title's numbers, its opacity level and ink: the left, top, right and bottom its letters, outline, shadow
+    the title's numbers, its opacity and ink: the left, top, right and bottom its letters, outline, shadow
     and box reach to, in pixels of the frame, before the shot's transform. output: the name of one of the
     timeline's outputs; the strip is then of that output's frame, in which the title is laid out again, and its
     numbers are that frame's pixels (tileWidth is then the width of a tile of that frame)."""
@@ -2345,7 +2359,7 @@ def buildServer(environment):
     transform over a checkerboard, with a yellow outline of what the frame shows of it on that frame; the lower
     tiles all show the same stretch of the untransformed frame, wide enough for the picture and every outline
     (view, in pixels of the timeline). Each lower tile is labelled with the shot's scale, rotation, position and
-    opacity level there; the result gives every value of the transform on each of the frames, exact."""
+    opacity there; the result gives every value of the transform on each of the frames, exact."""
     return inProject("shotMotionStrip", projectFolder, lambda folder: cutReview.shotMotionStrip(context(folder),
       timeline, shot, frames, tileWidth))
 
@@ -2354,9 +2368,9 @@ def buildServer(environment):
       firstFrame: int | None = None, timeline: str = "main") -> dict:
     """Writes the transition a shot comes in by, frame by frame, in rows of columns tiles: the frame of the cut
     before it, every frame of it and the frame after it, each labelled with its layers (the transition as 3>4),
-    its frame and time, and with what the transition mixes by there: the incoming shot's level of 255 for a
-    crossfade, the colour's level and then the incoming shot's for a dip, the share of the way for a wipe. The
-    result gives each tile's exact progress and weight. A picture holds 100 tiles: a longer transition is shown
+    its frame and time, and with what the transition mixes by there: the incoming shot's opacity for a
+    crossfade, the colour's and then the incoming shot's for a dip, the share of the way for a wipe. The
+    result gives each tile's exact progress. A picture holds 100 tiles: a longer transition is shown
     from firstFrame on, and nextFirstFrame continues it."""
     return inProject("transitionStrip", projectFolder, lambda folder: cutReview.transitionStrip(context(folder), timeline,
       shot, columns, tileWidth, firstFrame))
@@ -2422,7 +2436,7 @@ def buildServer(environment):
     nothing else goes with shot. All of these are keyframed values:
     setKeyframe with value output.<name>.centreX, output.<name>.centreY or output.<name>.zoom and neither shot nor
     track (on the timeline's frames), or reframe.<name>.centreX and so on with the shot (on the shot's frames).
-    scaler: how ffmpeg's scale filter brings the timeline's frame to the output's size: bicubic (taken), lanczos
+    scaler: how the timeline's frame is brought to the output's size: bicubic (taken), lanczos
     (sharper, with some ringing at hard edges), spline or bilinear (softest). An output that shows the frame larger
     than it is, is an enlargement by that scaler and holds no more detail than the timeline's frame; nothing here
     invents detail. The picture is H.264 (libx264) at quality, x264's constant rate factor from 0 to 51 (16 when

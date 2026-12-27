@@ -1,11 +1,11 @@
-"""Masks: where a shot's picture shows. A mask is a grey level for every pixel of the frame, 0 where the picture
-is taken away and 255 where it stays, and a shot's masks, combined in the order they are listed, are multiplied
-into its alpha: alpha * level, a 255th of the product rounded down.
+"""Masks: where a shot's picture shows. A mask is a share for every pixel of the frame, 0 where the picture is taken
+away and 1 where it stays, and a shot's masks, combined in the order they are listed, are multiplied into its alpha.
 
-A drawn shape (a rectangle, an ellipse, an outline through points) is worked out here, per pixel of the render, from
-the distance d of the pixel's centre inside the shape's edge, in pixels of the timeline's frame, negative outside:
+A drawn shape (a rectangle, an ellipse, an outline through points) is worked out by the engine's kernel `shape`, per pixel
+of the render, from the distance d of the pixel's centre inside the shape's edge, in pixels of the timeline's frame,
+negative outside:
 
-  level = round(255 * hold(1/2 + d / max(feather, pixel)))        hold: brought into 0 to 1
+  share = hold(1/2 + d / max(feather, pixel))        hold: brought into 0 to 1
 
 with pixel the width of one of the render's pixels in those pixels (1 for a render at the timeline's size of a shot
 that is not scaled). So the edge goes from nothing to all over feather pixels, half of them either side of the
@@ -22,11 +22,11 @@ A shape of no width or no height covers nothing. A rectangle and an ellipse are 
 centre. A mask in the space picture is drawn on the shot as it lies in the frame without its transform and goes
 through the transform with the picture; one in the space frame stays where it is drawn. A matte is another shot's
 picture as its transform places it in the frame, whatever its opacity: its alpha, or its brightness
-(54 * red + 183 * green + 19 * blue + 128) / 256, rounded down, times its alpha over 255.
+0.2126 * red + 0.7152 * green + 0.0722 * blue times its alpha.
 
 The masks of a shot are combined from the first: with M what the masks before left (nothing before a mask that
-adds, everything before one that subtracts or intersects) and m the mask's own level, 255 - m for an inverted one,
-add gives max(M, m), subtract min(M, 255 - m) and intersect min(M, m)."""
+adds, everything before one that subtracts or intersects) and m the mask's own share, 1 - m for an inverted one,
+add gives max(M, m), subtract min(M, 1 - m) and intersect min(M, m)."""
 import math
 
 import numpy
@@ -34,8 +34,8 @@ import numpy
 from videoEdit import keyframes
 
 curveSteps = 8
-# The masks of a shot whose levels change from frame to frame are handed to ffmpeg a frame each, so the shot is cut
-# into pieces of at most this many frames, counted from its first.
+# A shot whose masks, colour settings, look or title change from frame to frame is cut into pieces of at most this many
+# frames, counted from its first, so that a change of one keyframe renders the frames about it and not the whole shot.
 maskedFrames = 96
 outlineWidth = 1.5
 
@@ -107,12 +107,10 @@ def inside(mask, values, x, y):
   return numpy.where(slope > 0, k * (1 - k) / numpy.where(slope > 0, slope, 1), min(a, b))
 
 
-def drawn(mask, values, mapped, size):
-  """(the levels of a drawn mask over a render of a size, before it is inverted; whether each pixel lies on the
-  shape's own line). mapped is (a, b, c, d, e, f): the centre of the render's pixel (X, Y) lies at
+def lineOf(mask, values, mapped, size):
+  """Whether each pixel of a render of a size, [row, column], lies on a drawn mask's own line. mapped is (a, b, c, d, e, f): the centre of the render's pixel (X, Y) lies at
   (a * X + b * Y + c, d * X + e * Y + f) in the mask's own pixels. Only the pixels the shape can reach are worked
   out."""
-  levels = numpy.zeros((size[1], size[0]), dtype=numpy.uint8)
   onLine = numpy.zeros((size[1], size[0]), dtype=bool)
   a, b, c, d, e, f = mapped
   across = a * e - b * d
@@ -123,21 +121,11 @@ def drawn(mask, values, mapped, size):
   firstX, firstY = (max(0, math.floor(min(corner[axis] for corner in corners))) for axis in (0, 1))
   endX, endY = (min(size[axis], math.ceil(max(corner[axis] for corner in corners)) + 1) for axis in (0, 1))
   if firstX >= endX or firstY >= endY:
-    return levels, onLine
+    return onLine
   columns, rows = numpy.meshgrid(numpy.arange(firstX, endX, dtype=numpy.float64),
     numpy.arange(firstY, endY, dtype=numpy.float64))
   distance = inside(mask, values, a * columns + b * rows + c, d * columns + e * rows + f)
   if distance is None:
-    return levels, onLine
-  levels[firstY:endY, firstX:endX] = numpy.floor(255 * numpy.clip(0.5 + distance / max(values[0], pixel), 0, 1) + 0.5)
+    return onLine
   onLine[firstY:endY, firstX:endX] = numpy.abs(distance) <= outlineWidth * pixel / 2
-  return levels, onLine
-
-
-def combined(left, mask, level):
-  """What is left of a picture after one more mask: left is None before the first."""
-  own = 255 - level if mask.inverted else level
-  if mask.combine == "add":
-    return own if left is None else numpy.maximum(left, own)
-  return (255 - own if mask.combine == "subtract" else own) if left is None else numpy.minimum(left,
-    255 - own if mask.combine == "subtract" else own)
+  return onLine

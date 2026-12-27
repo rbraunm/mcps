@@ -177,6 +177,7 @@ def calls(project, spare):
     "removeTrack": [{"name": "spare", "timeline": "scene"}],
     "moveTrack": [{"name": "V1", "position": 1, "timeline": "main"}],
     "setBlendMode": [{"mode": "screen", "track": "V2", "timeline": "main"}, {"mode": None, "shot": 3}],
+    "setLight": [{"light": "display", "track": "V2", "timeline": "main"}, {"light": "linear", "shot": 3}, {"light": "display"}],
     "setKeyframe": [{**curve, "frame": 4, "level": "0.5", "interpolation": "bezier", "bezier": ["0.2", "0", "0.8", "1"],
       "timeline": "main"}, {"value": "opacity", "track": "V2", "frame": 4, "level": "0.5"}, {**curve, "level": "0.5"},
       {"value": "opacity", "track": "V2", "level": "0.5"},
@@ -314,7 +315,7 @@ def calls(project, spare):
 
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
-editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
+editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setLight", "setKeyframe", "removeKeyframe",
   "animateFraming", "setMask", "patchShot", "followMotion", "mendJoin", "stabilizeShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setColourRange", "correctDrift", "setLook", "shakeShot", "setOutput", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")

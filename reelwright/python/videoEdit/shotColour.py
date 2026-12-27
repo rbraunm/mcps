@@ -1,12 +1,7 @@
 """Colour: what a shot's, a track's or an adjustment layer's colour settings do to a picture, and how one shot's
-colour is measured against another's. The formulas are colourFormulas.py's; here they become the table a picture is
-sent through.
-
-A picture is not sent through the formulas pixel by pixel. They are worked out for latticeSide levels of each channel,
-evenly spread from 0 to 255 (a Hald table of 64 * 64 * 64 colours), and ffmpeg's haldclut filter takes each pixel's
-colour from that table, between the eight entries around it, tetrahedrally. Settings that follow one another (a grade,
-a shot's own, its track's) are worked out through one another into one table, so there is one such step however many
-settings apply. A table that leaves every colour as it is, is not applied at all.
+colour is measured against another's. The formulas are colourFormulas.py's; the engine's kernel `grade` works them out on
+every pixel (gradedImage). Settings that follow one another (a grade, a shot's own, its track's) are a pass each, and
+settings that change nothing are none.
 
 Matching measures two pictures and makes curves: per channel a straight line that gives the target the
 reference's mean, or its mean and spread, or the line through the levels at which matching shares of the two pictures' pixels
@@ -17,15 +12,10 @@ from fractions import Fraction
 import numpy
 
 from videoEdit import keyframes
-from videoEdit.colourFormulas import brightnessShares, channels, graded, throughTable
+from videoEdit.colourFormulas import brightnessShares, channels, curved, graded
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineModel import neutralColour
 
-haldLevel = 8
-latticeSide = haldLevel * haldLevel
-haldSide = haldLevel ** 3
-# Goes into the key of every piece with colour settings, and up with any change of a formula.
-colourRule = 2
 largestTable = 129
 # The entries a channel of a table written here: what every program reads.
 cubeSide = 33
@@ -108,9 +98,8 @@ def through(colours, stages):
   return colours
 
 
-def lattice(side=latticeSide):
-  """Every colour of a lattice, [count, 3] in 0 to 1, in the order of a Hald table and of a .cube file: red changing
-  fastest."""
+def lattice(side):
+  """Every colour of a lattice, [count, 3] in 0 to 1, in the order of a .cube file: red changing fastest."""
   steps = numpy.arange(side) / (side - 1)
   blue, green, red = numpy.meshgrid(steps, steps, steps, indexing="ij")
   return numpy.stack([red.ravel(), green.ravel(), blue.ravel()], axis=1)
@@ -122,19 +111,6 @@ def writeCube(path, title, stages, side=cubeSide):
   with open(path, "w", encoding="ascii", newline="\n") as cube:
     cube.write(f"TITLE \"{title}\"\nLUT_3D_SIZE {side}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n")
     cube.writelines(f"{red:.6f} {green:.6f} {blue:.6f}\n" for red, green, blue in rows)
-
-
-def haldOf(stages):
-  """The Hald table of colour settings applied one after another, as a picture [row, column, 3] of 8-bit levels;
-  stages are as through takes them."""
-  return numpy.floor(through(lattice(), stages) * 255 + 0.5).astype(numpy.uint8).reshape(haldSide, haldSide, 3)
-
-
-def throughHald(levels, hald):
-  """8-bit colours [count, 3] through a Hald table between its entries, trilinearly: what a setting does to
-  measured pixels, to within what ffmpeg's tetrahedral reading differs."""
-  table = hald.reshape(latticeSide, latticeSide, latticeSide, 3).transpose(2, 1, 0, 3).astype(numpy.float64) / 255
-  return throughTable(levels / 255, (table, [0.0] * 3, [1.0] * 3)) * 255
 
 
 def statistics(levels, weights):
@@ -216,3 +192,33 @@ def matchingCurves(target, reference, method):
         points.append((end, near[1] + (end - near[0]) * slope))
     curves.append(tidied(points))
   return curves
+
+
+# How finely the engine's tables hold a curve: levels between two entries are taken by straight lines.
+curveSteps = 4096
+
+
+def gradedImage(scene, image, colour, numbers, cube):
+  """Adds to a scene of the engine the pass that puts an image through a colour's settings, numbers being its keyframed
+  numbers on each frame, or one row for all of them, in the order of its valueNames; returns the image. The kernel
+  `grade` works out the formulas of colourFormulas.py on every pixel."""
+  names, rows = colour.valueNames, numpy.array(numbers, dtype=numpy.float64)
+  numbered = lambda *wanted: numpy.stack([rows[:, names.index(name)] for name in wanted], axis=1)
+  curves = numpy.zeros(0) if colour.curves is None else numpy.concatenate([curved(curved(numpy.arange(curveSteps + 1) / curveSteps,
+    getattr(colour.curves, channel), colour.curves.smooth), colour.curves.master, colour.curves.smooth) for channel in channels])
+  ranges = [numpy.concatenate([numpy.repeat([[float(level) for level in (own.hue, own.hueWidth, *own.saturations, *own.brightnesses,
+    own.softness)]], len(rows), axis=0), numbered(*(f"range{place}.{name}" for name in ("exposure", "warmth", "tint", "hue",
+    "saturation")))], axis=1) for place, own in enumerate(colour.ranges, 1)]
+  table, low, high = (numpy.zeros(0), [0.0] * 3, [1.0] * 3) if cube is None else cube
+  # A 3D table is laid with red changing fastest.
+  entries = (table.transpose(2, 1, 0, 3) if table.ndim == 4 else table).ravel()
+  held = numpy.concatenate([numpy.repeat(curves[None], len(rows), axis=0), *ranges, numpy.repeat(entries[None], len(rows), axis=0),
+    numpy.zeros((len(rows), 4))], axis=1).astype(numpy.float32)
+  wheel = lambda name: numpy.ones((1, 3)) if colour.wheels is None else numbered(*(f"{name}.{channel}" for channel in channels))
+  side = 0 if cube is None else table.shape[0] * (1 if table.ndim == 4 else -1)
+  ofFrame = lambda row: row[0] if len(row) == 1 else row
+  return scene.run("grade", image.size, {"a": image, "table": scene.changing(held if (held != held[0]).any() else held[:1])}, size=image.size,
+    how=[colour.curves is not None, colour.wheels is not None, len(colour.ranges), side],
+    numbers=ofFrame(numbered("exposure", "contrast", "saturation", "vibrance")), more=ofFrame(numbered("warmth", "tint", "hue")),
+    toned=ofFrame(numbered("highlights", "shadows")), lift=ofFrame(wheel("lift")), gamma=ofFrame(wheel("gamma")),
+    gain=ofFrame(wheel("gain")), low=low, high=high, at=[0, len(curves), len(curves) + 12 * len(ranges)])

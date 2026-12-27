@@ -5,7 +5,7 @@ import math
 import unittest
 from fractions import Fraction
 
-from layerCut import build, composite, keyed, plain, timelineOf
+from layerCut import LevelTestCase, build, composite, keyed, plain, timelineOf
 from syntheticMedia import layerProject, layerSide, readPicture, roots, tools
 from videoEdit import cutReview
 from videoEdit import timelineEdits as edits
@@ -30,7 +30,7 @@ def tearDownModule():
 
 def levelOf(inside, feather):
   """The level a pixel has whose centre lies a distance inside a shape's edge, as the rule states it."""
-  return math.floor(255 * max(0, min(1, 0.5 + inside / max(feather, 1))) + 0.5)
+  return 255 * max(0, min(1, 0.5 + inside / max(feather, 1)))
 
 
 def insideBox(x, y, centre, size):
@@ -56,7 +56,7 @@ def matte(shot, channel, combine="add", inverted=False):
   return edits.newMask("matte", combine, inverted, None, None, None, None, None, None, None, shot, channel)
 
 
-class MaskTestCase(unittest.TestCase):
+class MaskTestCase(LevelTestCase):
   project = property(lambda self: holder.name)
 
   def context(self):
@@ -90,19 +90,19 @@ class ShapeTests(MaskTestCase):
 
   def testAFeatheredRectangleRampsOverItsFeatherHalfEitherSideOfItsLineAndRoundsItsCorners(self):
     name = self.masked([box("rectangle", (32, 30), (24, 20), feather="8")])
-    self.assertEqual(self.left(name), expected(lambda x, y: levelOf(insideBox(x, y, (32, 30), (24, 20)), 8)))
+    self.assertLevels(self.left(name), expected(lambda x, y: levelOf(insideBox(x, y, (32, 30), (24, 20)), 8)))
     # Along the middle row the level goes from nothing four pixels outside the line to all four pixels inside.
     self.assertEqual(self.left(name)[30][14:26], [0, 0, 16, 48, 80, 112, 143, 175, 207, 239, 255, 255])
 
   def testAnEllipseIsRoundAndAnInvertedOneShowsWhatLiesOutsideIt(self):
     name = self.masked([box("ellipse", (30, 34), (40, 40), feather="6")])
-    self.assertEqual(self.left(name), expected(lambda x, y: levelOf(insideCircle(x, y, (30, 34), 20), 6)))
+    self.assertLevels(self.left(name), expected(lambda x, y: levelOf(insideCircle(x, y, (30, 34), 20), 6)))
     inverted = self.masked([box("ellipse", (30, 34), (40, 40), feather="6", inverted=True)], suffix="inverted")
-    self.assertEqual(self.left(inverted), expected(lambda x, y: 255 - levelOf(insideCircle(x, y, (30, 34), 20), 6)))
+    self.assertLevels(self.left(inverted), expected(lambda x, y: 255 - levelOf(insideCircle(x, y, (30, 34), 20), 6)))
 
   def testATurnedRectangleIsTheRectangleTurnedClockwiseAboutItsCentre(self):
     name = self.masked([box("rectangle", (32, 32), (40, 8), rotation=Fraction(90))])
-    self.assertEqual(self.left(name), expected(lambda x, y: 255 if 28 <= x < 36 and 12 <= y < 52 else 0))
+    self.assertLevels(self.left(name), expected(lambda x, y: 255 if 28 <= x < 36 and 12 <= y < 52 else 0))
 
   def testAnOutlineIsFilledByTheEvenOddRuleAndACurvedOneBulgesBeyondItsStraightSides(self):
     points = [[Fraction(x), Fraction(y)] for x, y in ((8, 8), (56, 8), (56, 56), (8, 56))]
@@ -117,7 +117,7 @@ class ShapeTests(MaskTestCase):
 
   def testAShapeOfNoWidthCoversNothing(self):
     name = self.masked([box("ellipse", (32, 32), (0, 20))])
-    self.assertEqual(self.left(name), expected(lambda x, y: 0))
+    self.assertLevels(self.left(name), expected(lambda x, y: 0))
 
 
 class CombinedTests(MaskTestCase):
@@ -128,11 +128,11 @@ class CombinedTests(MaskTestCase):
     for combine, rule in (("add", lambda a, b: max(a, b)), ("subtract", lambda a, b: min(a, 255 - b)),
         ("intersect", min)):
       name = self.masked([rectangle, box("ellipse", (40, 32), (24, 24), feather="4", combine=combine)], suffix=combine)
-      self.assertEqual(self.left(name), expected(lambda x, y: rule(first(x, y), second(x, y))), combine)
+      self.assertLevels(self.left(name), expected(lambda x, y: rule(first(x, y), second(x, y))), combine)
 
   def testAFirstMaskThatSubtractsTakesItsShapeOutOfTheWholePicture(self):
     name = self.masked([box("rectangle", (32, 32), (16, 16), combine="subtract")])
-    self.assertEqual(self.left(name), expected(lambda x, y: 0 if 24 <= x < 40 and 24 <= y < 40 else 255))
+    self.assertLevels(self.left(name), expected(lambda x, y: 0 if 24 <= x < 40 and 24 <= y < 40 else 255))
 
 
 class MovingTests(MaskTestCase):
@@ -142,7 +142,7 @@ class MovingTests(MaskTestCase):
     keyed(self.project, name, "mask1.feather", [(2, "0", "hold"), (3, "8", "hold")], shot=2)
     found = composite(self.context(), name)
     for frame, centre, feather in ((0, 16, 0), (1, 24, 0), (2, 32, 0), (3, 40, 8)):
-      self.assertEqual(found[frame, 0].tolist(), expected(lambda x, y: levelOf(insideBox(x, y, (centre, 32), (16, 16)),
+      self.assertLevels(found[frame, 0], expected(lambda x, y: levelOf(insideBox(x, y, (centre, 32), (16, 16)),
         feather)), frame)
 
   def testAShotWhoseMasksChangeIsCutEveryNinetySixFramesFromItsFirstAndOneWhoseMasksStayIsNot(self):
@@ -157,12 +157,12 @@ class MovingTests(MaskTestCase):
       name = self.masked([box("rectangle", (24, 32), (16, 16), space=space)], suffix=space)
       self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "positionX", Fraction(10)))
       inside = lambda x, y: left <= x < left + 16 and 24 <= y < 40
-      self.assertEqual(self.left(name), expected(lambda x, y: 255 if inside(x, y) else 0), space)
+      self.assertLevels(self.left(name), expected(lambda x, y: 255 if inside(x, y) else 0), space)
 
   def testAMaskInThePicturesSpaceIsScaledWithItsShotAboutTheAnchor(self):
     name = self.masked([box("rectangle", (32, 32), (16, 8))])
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "scale", Fraction(2)))
-    self.assertEqual(self.left(name), expected(lambda x, y: 255 if 16 <= x < 48 and 24 <= y < 40 else 0))
+    self.assertLevels(self.left(name), expected(lambda x, y: 255 if 16 <= x < 48 and 24 <= y < 40 else 0))
 
   def testATrimOfAShotsHeadKeepsItsMasksOnTheirFrames(self):
     name = self.masked([box("rectangle", (16, 32), (16, 16))])
@@ -187,15 +187,15 @@ class MatteTests(MaskTestCase):
     self.assertEqual([found[frame, 0].tolist() for frame in (0, 3)], [expected(lambda x, y: 0)] * 2)
 
   def testABrightnessMatteIsTheOtherShotsWeightedBrightnessAndInvertsAndCombinesLikeAnyMask(self):
-    brightness = lambda x, y: (54 * 4 * x + 183 * 4 * y + 128) // 256
+    brightness = lambda x, y: 0.2126 * 4 * x + 0.7152 * 4 * y
     name = self.masked([matte(3, "brightness")], placed=self.placed("ramp"))
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 3, None, "opacity", Fraction(0)))
-    self.assertEqual(self.left(name, 1), expected(brightness))
+    self.assertLevels(self.left(name, 1), expected(brightness))
     both = self.masked([box("rectangle", (32, 32), (32, 32)), matte(3, "brightness", "intersect", True)],
       placed=self.placed("ramp"), suffix="both")
     self.edit(both, lambda cut: edits.clearKeyframes(cut, 3, None, "opacity", Fraction(0)))
     inside = lambda x, y: 16 <= x < 48 and 16 <= y < 48
-    self.assertEqual(self.left(both, 1), expected(lambda x, y: min(255 if inside(x, y) else 0, 255 - brightness(x, y))))
+    self.assertLevels(self.left(both, 1), expected(lambda x, y: min(255 if inside(x, y) else 0, 255 - brightness(x, y))))
 
   def testAMatteIsAShotWithoutAMatteOrATransitionAndStaysWhileItIsOne(self):
     name = self.masked([matte(3, "alpha")], placed=self.placed("window"))
@@ -298,10 +298,7 @@ class PatchTests(MaskTestCase):
     self.assertEqual([(track.name, [(entry.shot, entry.opacity, entry.transform.positionX) for entry in track.entries])
       for track in cut.tracks], [("V1", [(1, 1, 0)]), ("patch1", [(2, 1, 10)]), ("patch2", [(3, Fraction(1, 2), -10)])])
     # ramp's red is 4 * x: the mean of the picture from ten pixels to the left and to the right is the picture.
-    # Half opacity is the level 128 of 255, so the upper patch weighs a little more than the lower.
-    inside = lambda x, y: 28 <= x < 36 and 28 <= y < 36
-    self.assertEqual(composite(self.context(), name)[0, 0].tolist(),
-      expected(lambda x, y: (2 * (4 * (x - 10) * 127 + 4 * (x + 10) * 128) + 255) // 510 if inside(x, y) else 4 * x))
+    self.assertEqual(composite(self.context(), name)[0, 0].tolist(), expected(lambda x, y: 4 * x))
 
   def testAPatchNeedsSomethingElseToShowAndATrackAboveItsShot(self):
     name = timelineOf(self)

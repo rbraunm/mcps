@@ -123,7 +123,7 @@ class ServerProcessTests(ServerTestCase):
         "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource",
         "lookPicture", "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "mendJoin", "mixPicture", "moveShot", "moveTrack", "nestedStrip", "outputPicture", "patchShot", "placeLyrics", "placeShot",
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
-        "removeTrack", "renderCut", "reverseShot", "segmentSource", "setActiveTake", "setBlendMode", "setColour", "setColourRange", "setGrade", "setInBetweens", "setKeyframe", "setLook", "setMask",
+        "removeTrack", "renderCut", "reverseShot", "segmentSource", "setActiveTake", "setBlendMode", "setColour", "setColourRange", "setGrade", "setInBetweens", "setKeyframe", "setLight", "setLook", "setMask",
         "setMediaRoot", "setMix", "setOutput", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
         "setSourceSync", "setTextStyle", "setTitle", "setTransition", "shakeShot", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
         "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "stabilizeShot", "titleStrip", "trackMotion",
@@ -299,7 +299,7 @@ class ServerProcessTests(ServerTestCase):
       self.assertEqual((json.loads(created.content[0].text), listed.structured_content),
         ({"projectFolder": folder, "marker": "reelwright.json"}, {"result": []}))
       with open(os.path.join(folder, "reelwright.json"), encoding="utf-8") as marker:
-        self.assertEqual(json.load(marker), {"format": 8})
+        self.assertEqual(json.load(marker), {"format": 9, "light": "linear"})
       self.assertEqual((again.is_error, again.content[0].text), (True, "Error executing tool createProject: "
         f"{folder} is already a reelwright project"))
 

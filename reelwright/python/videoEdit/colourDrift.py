@@ -34,9 +34,10 @@ import numpy
 from videoEdit import clipMeasures, colourReview, shotColour
 from videoEdit.colourFormulas import brightnessShares, channels, wheeled
 from videoEdit.cutLayers import Layers, runsOf
-from videoEdit.cutRender import CutRenderer, Graph, Profile, renderSize
-from videoEdit.cutReview import checkerboard, frameLabel, ownPictures
+from videoEdit.cutRender import CutRenderer, Profile, renderSize
+from videoEdit.cutReview import frameLabel
 from videoEdit.keyframes import Keyframe, valueAt
+from videoEdit.layerPictures import checkered, clipOf, taken
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
 from videoEdit.sourceFrames import Tile, writePicture
 from videoEdit.timelineEdits import changesBetween
@@ -245,17 +246,15 @@ def driftPicture(context, name, before, after, shot, seen, wheels, reference, ti
   mended = numpy.stack([numpy.median(corrected(tiles, wheels, frame), axis=0) for frame, tiles in enumerate(seen)])
   picture = os.path.join(reviewFolder(context.folder, "cut", name), f"drift{shot:04d}w{tileWidth}.png")
   with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder:
-    graph, labels, said, cells = Graph(), [], [], []
+    made, said, cells = [], [], []
     for row, (what, cut) in enumerate((("as it was", before), ("corrected", after))):
       renderer = CutRenderer(context, cut)
       for column, frame in enumerate(frames):
-        labels.append(f"seen{row}and{column}")
-        label = colourReview.layerChain(renderer, graph, cut.located(shot)[1], frame, size, True)
-        graph.chains += [checkerboard(renderer, size, f"{labels[-1]}under"),
-          f"[{labels[-1]}under][{label}]overlay=format=gbrp:alpha=straight[{labels[-1]}]"]
+        made.append(colourReview.alone(renderer, cut.located(shot)[1], frame, size, True))
         said.append((what, frameLabel(cut, frame)))
         cells.append((column, row))
-    clip, tilesFile = ownPictures(context, graph, labels, folder), os.path.join(folder, "tiles.png")
+    clip = clipOf(context.tools, [checkered(pixels) for pixels in taken(context.tools, made)], folder)
+    tilesFile = os.path.join(folder, "tiles.png")
     writePicture(context.tools, [Tile(clip, place, size, words) for place, words in enumerate(said)], cells, tilesFile)
     shown = cv2.imread(tilesFile)[..., ::-1]
     beside = numpy.zeros((chartHeight, 0, 3), dtype=numpy.uint8)

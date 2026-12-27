@@ -1,7 +1,6 @@
 """Colour as pixels: what each setting does to levels, a shot's settings and its track's one after the other,
 keyframes, the table of a .cube file, adjustment layers, and the match of one shot's colour to another's. The
-stills hold known levels, so every expectation is worked out from the stated formulas; a rendered level may lie a
-level from the formula, because a picture's colour is taken from between the entries of a table."""
+stills hold known levels, so every expectation is worked out from the stated formulas and held to them to the rounding of 8 bits."""
 import os
 import tempfile
 import unittest
@@ -9,7 +8,7 @@ from fractions import Fraction
 
 import numpy
 
-from layerCut import build, composite, keyed, plain, timelineOf
+from layerCut import build, composite, keyed, plain, rounding, timelineOf
 from syntheticMedia import layerSide, makeStill, readPicture, roots, tools
 from videoEdit import colourReview, projectFiles, shotColour, sourceLibrary
 from videoEdit import timelineEdits as edits
@@ -77,7 +76,7 @@ class ColourTestCase(unittest.TestCase):
 
   def furthest(self, found, wanted):
     """How far the levels found lie from those the formula gives, at most."""
-    return float(numpy.abs(found - numpy.floor(held(wanted) + 0.5)).max())
+    return float(numpy.abs(found - held(wanted)).max())
 
 
 class SettingTests(ColourTestCase):
@@ -88,30 +87,30 @@ class SettingTests(ColourTestCase):
   def testExposureMultipliesEveryChannelByTwoToTheStopsOverTwoPointTwo(self):
     name = self.built()
     self.coloured(name, exposure="1")
-    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], levels(tones) * 2 ** (1 / 2.2)), 1)
+    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], levels(tones) * 2 ** (1 / 2.2)), rounding)
     self.coloured(name, exposure="-2")
-    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], levels(tones) * 2 ** (-2 / 2.2)), 1)
+    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], levels(tones) * 2 ** (-2 / 2.2)), rounding)
 
   def testContrastTurnsAboutTheMiddleLevel(self):
     name = self.built()
     self.coloured(name, contrast="1.5")
-    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], 127.5 + (levels(tones) - 127.5) * 1.5), 2)
+    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], 127.5 + (levels(tones) - 127.5) * 1.5), rounding)
 
   def testSaturationMovesEveryChannelFromTheBrightnessAndNoneMakesGrey(self):
     name = self.built()
     self.coloured(name, saturation="1.6")
     picture = levels(tones)
     self.assertLessEqual(self.furthest(composite(self.context(), name)[0], brightness(picture)
-      + (picture - brightness(picture)) * 1.6), 1)
+      + (picture - brightness(picture)) * 1.6), rounding)
     self.coloured(name, saturation="0")
     found = composite(self.context(), name)[0]
-    self.assertLessEqual(self.furthest(found, numpy.stack([brightness(picture)] * 3)), 1)
+    self.assertLessEqual(self.furthest(found, numpy.stack([brightness(picture)] * 3)), rounding)
 
   def testWarmthRaisesRedAndLowersBlueAndLeavesGreen(self):
     name = self.built()
     self.coloured(name, warmth="2")
     self.assertLessEqual(self.furthest(composite(self.context(), name)[0],
-      levels(tones) * numpy.array([2 ** 0.5, 1, 2 ** -0.5])[:, None, None]), 1)
+      levels(tones) * numpy.array([2 ** 0.5, 1, 2 ** -0.5])[:, None, None]), rounding)
 
   def testACurveIsStraightLinesThroughItsPointsAndAChannelsCurveComesBeforeTheMaster(self):
     name = self.built([("V1", 0, 2, "grey")])
@@ -122,11 +121,7 @@ class SettingTests(ColourTestCase):
     grey = levels(lambda x, y: (4 * x, 4 * x, 4 * x))
     wanted = numpy.stack([through(master, through(red, grey[0])), through(master, grey[1]), through(master, grey[2])])
     found = composite(self.context(), name)[0]
-    # Away from a bend of a curve a level is within one of the curve; at the bend the table's entries, four
-    # levels apart, cut the corner.
-    bend = numpy.abs(grey[0] - 100) < 6
-    self.assertLessEqual(self.furthest(found[:, ~bend], wanted[:, ~bend]), 1)
-    self.assertLessEqual(self.furthest(found, wanted), 3)
+    self.assertLessEqual(self.furthest(found, wanted), rounding)
 
   def testTheSettingsApplyInTheirStatedOrderAndAShotsOwnBeforeItsTracks(self):
     name = self.built()
@@ -134,9 +129,9 @@ class SettingTests(ColourTestCase):
     picture = levels(tones) * numpy.array([2 ** (-1 / 4 + 1 / 2.2), 2 ** (1 / 2.2), 2 ** (1 / 4 + 1 / 2.2)])[:, None, None]
     picture = 127.5 + (picture - 127.5) * 0.8
     own = held(brightness(picture) + (picture - brightness(picture)) * 1.2)
-    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], own), 2)
+    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], own), rounding)
     self.coloured(name, track="V1", contrast="1.4")
-    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], 127.5 + (own - 127.5) * 1.4), 3)
+    self.assertLessEqual(self.furthest(composite(self.context(), name)[0], 127.5 + (own - 127.5) * 1.4), rounding)
 
   def testSettingsLeftOutStayAndResetPutsBackWhatChangesNothing(self):
     name = self.built()
@@ -154,9 +149,8 @@ class MovingTests(ColourTestCase):
     name = self.built([("V1", 0, 200, "tones")])
     keyed(self.project, name, "exposure", [(0, "0", "linear"), (3, "1.5", "linear")], shot=1)
     found = composite(self.context(), name, 0, 5)
-    # Where a channel reaches 255 and is held there, the table's entries cut the corner by a level more.
     for frame, stops in enumerate((0, 0.5, 1, 1.5, 1.5)):
-      self.assertLessEqual(self.furthest(found[frame], levels(tones) * 2 ** (stops / 2.2)), 2, frame)
+      self.assertLessEqual(self.furthest(found[frame], levels(tones) * 2 ** (stops / 2.2)), rounding, frame)
     cut = loadTimeline(self.project, name)
     self.assertEqual([(piece.first, piece.end) for piece in Layers(self.context(), cut).pieces(0, 200)],
       [(0, 96), (96, 192), (192, 200)])
@@ -170,9 +164,8 @@ class MovingTests(ColourTestCase):
     self.assertNotEqual(keys(), before)
     found = composite(self.context(), name, 2, 6)
     picture = levels(tones)
-    # A setting that is keyframed goes through the table on every frame, also where its numbers change nothing.
-    self.assertLessEqual(self.furthest(found[0], picture), 1)
-    self.assertLessEqual(self.furthest(found[2], numpy.stack([brightness(picture)] * 3)), 1)
+    self.assertLessEqual(self.furthest(found[0], picture), rounding)
+    self.assertLessEqual(self.furthest(found[2], numpy.stack([brightness(picture)] * 3)), rounding)
 
 
 class TableTests(ColourTestCase):
@@ -191,7 +184,7 @@ class TableTests(ColourTestCase):
     self.coloured(name, table=table)
     picture = levels(tones)
     self.assertLessEqual(self.furthest(composite(self.context(), name)[0],
-      numpy.stack([picture[2], 255 - picture[1], picture[0]])), 1)
+      numpy.stack([picture[2], 255 - picture[1], picture[0]])), rounding)
 
   def testATableOfOneDimensionWorksOnEachChannelOverTheInputsItStates(self):
     _, table = self.cube(["LUT_1D_SIZE 3", "LUT_1D_INPUT_RANGE 0.0 1.0", "0 0 1", "0.25 0.5 0.5", "1 1 0"])
@@ -200,8 +193,7 @@ class TableTests(ColourTestCase):
     grey = levels(lambda x, y: (4 * x, 4 * x, 4 * x))[0]
     wanted = numpy.stack([numpy.interp(grey, [0, 127.5, 255], [0, 63.75, 255]), grey, 255 - grey])
     found = composite(self.context(), name)[0]
-    bend = numpy.abs(grey - 127.5) < 6
-    self.assertLessEqual(self.furthest(found[:, ~bend], wanted[:, ~bend]), 1)
+    self.assertLessEqual(self.furthest(found, wanted), rounding)
 
   def testATableWhoseFileHoldsOtherContentThanWasSetStopsTheRender(self):
     path, table = self.cube(["LUT_1D_SIZE 2", "0 0 0", "1 1 1"])
@@ -250,7 +242,7 @@ class AdjustmentTests(ColourTestCase):
     found = composite(self.context(), name)
     self.assertEqual([found[frame].tolist() for frame in (0, 3)], [levels(tones).tolist()] * 2)
     for frame in (1, 2):
-      self.assertLessEqual(self.furthest(found[frame], levels(tones) * 2 ** (-1 / 2.2)), 1)
+      self.assertLessEqual(self.furthest(found[frame], levels(tones) * 2 ** (-1 / 2.2)), rounding)
 
   def testAnAdjustmentWorksWhereItsMasksLeaveItAndAtItsOpacity(self):
     name = self.adjusted(saturation="0")
@@ -260,10 +252,10 @@ class AdjustmentTests(ColourTestCase):
     grey = numpy.stack([brightness(picture)] * 3)
     found = composite(self.context(), name)[1]
     self.assertEqual(found[:, :, 32:].tolist(), picture[:, :, 32:].tolist())
-    self.assertLessEqual(self.furthest(found[:, :, :32], grey[:, :, :32]), 1)
+    self.assertLessEqual(self.furthest(found[:, :, :32], grey[:, :, :32]), rounding)
     self.edit(name, lambda cut: edits.clearKeyframes(cut, 2, None, "opacity", Fraction(1, 2)))
     half = composite(self.context(), name)[1]
-    self.assertLessEqual(self.furthest(half[:, :, :32], (picture[:, :, :32] * 127 + grey[:, :, :32] * 128) / 255), 1)
+    self.assertLessEqual(self.furthest(half[:, :, :32], (picture[:, :, :32] + grey[:, :, :32]) / 2), rounding)
 
   def testAnAdjustmentHasNoPictureSoItTakesNoTransformSpeedOrTransition(self):
     name = self.adjusted()
@@ -326,7 +318,7 @@ class MatchTests(ColourTestCase):
     self.assertLess(report["after"]["distance"], straight["after"]["distance"])
     self.assertLessEqual(report["after"]["distance"], 1.0)
     self.assertGreater(report["before"]["distance"], 20)
-    self.assertLessEqual(self.furthest(composite(self.context(), name, 4, 5)[0], levels(tones)), 4)
+    self.assertLessEqual(self.furthest(composite(self.context(), name, 4, 5)[0], levels(tones)), 3)
 
   def testAMatchReplacesTheShotsSettingsAndMeasuresInsideARegionOrOnOneFrame(self):
     name = self.built([("V1", 0, 4, "tones"), ("V1", 4, 4, "shifted")])
@@ -392,25 +384,6 @@ class PictureTests(ColourTestCase):
     self.assertEqual((len(result["tiles"]), result["height"], result["width"]), (2, 2 * result["tileHeight"], 2 * 64))
     with self.assertRaisesRegex(ProjectError, "a scope is one of"):
       colourReview.colourPicture(self.context(), name, 1, None, 2, 64, ["spectrum"])
-
-
-class TrapTests(unittest.TestCase):
-  def testHaldclutTakesALevelFromBetweenTheEntriesOfTheLatticeToWithinOneLevel(self):
-    """What the colour settings lean on: a table that leaves every lattice colour as it is gives back every level
-    of a ramp to within one, and the same on every run."""
-    hald = shotColour.haldOf([])
-    with tempfile.TemporaryDirectory() as folder:
-      table, ramp = os.path.join(folder, "table.rgb"), os.path.join(folder, "ramp.rgb")
-      hald.tofile(table)
-      numpy.array([[(level, 255 - level, (level * 7) % 256) for level in range(256)]], dtype=numpy.uint8).tofile(ramp)
-      raw = lambda size, path: ["-f", "rawvideo", "-pixel_format", "rgb24", "-video_size", size, "-i", path]
-      output, _ = tools.runFFmpeg([*raw("256x1", ramp), *raw("512x512", table), "-filter_complex",
-        "[0:0]format=gbrap,format=rgba[picture];[picture][1:0]haldclut=interp=tetrahedral,format=gbrap", "-frames:v", "1",
-        "-f", "rawvideo",
-        "-pix_fmt", "rgba", "-"])
-    found = numpy.frombuffer(output, dtype=numpy.uint8).reshape(256, 4).astype(int)
-    wanted = numpy.array([(level, 255 - level, (level * 7) % 256, 255) for level in range(256)])
-    self.assertEqual((int(numpy.abs(found - wanted).max()), found[:, 3].tolist()), (1, [255] * 256))
 
 
 if __name__ == "__main__":

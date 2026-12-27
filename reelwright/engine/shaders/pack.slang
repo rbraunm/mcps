@@ -3,7 +3,7 @@
 struct Params {
   int2 size;
   int2 spare;         // so that what follows lies on sixteen bytes in every build
-  int4 how;           // 0 planes at 16 bits, 1 packed at 8
+  int4 how;           // 0 planes at 16 bits, 1 packed at 8; the word of the bytes put out it starts on
 };
 #include "common.slang"
 
@@ -15,7 +15,7 @@ void work(uint3 id : SV_DispatchThreadID) {
     if (id.x >= uint(p.size.x) || id.y >= uint(p.size.y)) return;
     uint place = id.y * p.size.x + id.x;
     float3 colour = straight(a[place]);
-    bytesOut[place] = level(colour.r, 255) | level(colour.g, 255) << 8 | level(colour.b, 255) << 16 | level(a[place].a, 255) << 24;
+    bytesOut[p.how.y + place] = level(colour.r, 255) | level(colour.g, 255) << 8 | level(colour.b, 255) << 16 | level(a[place].a, 255) << 24;
     return;
   }
   // Two pixels to a word; a frame's width is even.

@@ -17,10 +17,10 @@ highest track, and the output's own framing where no such shot has one. A refram
 every edit.
 
 The picture. The timeline is composited as for its own render, at its own size or, where the output needs fewer
-pixels of it than that, at the smallest size that still holds them. That composite is brought by ffmpeg's scale
-filter, with the output's scaler, to the size it has in the output at the largest zoom of the piece, and the
+pixels of it than that, at the smallest size that still holds them. That composite is brought by the
+output's scaler to the size it has in the output at the largest zoom of the piece, and the
 output's frame is taken out of it: on whole pixels where the framing stays the same over the piece (the window's
-corner rounded to the nearest pixel), and by the resampling a transformed shot gets, to a 256th of a pixel, where
+corner rounded to the nearest pixel), and by the resampling a transformed shot gets, of levels, where
 it moves. A piece is also cut every placedFrames frames, counted from the timeline's first, where the framing
 moves. An output larger than the timeline shows is an enlargement by that scaler: bicubic, lanczos, spline or
 bilinear weigh the pixels around each place and invent no detail.

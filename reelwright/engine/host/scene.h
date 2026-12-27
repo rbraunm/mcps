@@ -4,7 +4,7 @@
 //
 //   reelwrightScene 1
 //   bytes <path> <size>                                  the file of constant and per-frame data
-//   frames <count> <lead>                                frames worked through; the first lead of them put out nothing
+//   frames <count>                                       frames worked through
 //   buffer <bytes>                                       a buffer of the card, numbered from 0 as they come, zeroed
 //   fill <buffer> <offset> <bytes>                       once: a buffer's first bytes from the data
 //   stream <buffer> <bytes> <every> <path>               a frame's bytes read on every frame or (every 0) on the first
@@ -49,7 +49,7 @@ struct Change { uint32_t buffer; uint64_t offset, bytes, stride; };
 struct Pass { std::string kernel; uint32_t groups[3]; uint64_t offset, bytes, stride; std::vector<std::pair<uint32_t, uint32_t>> bound; };
 
 struct Scene {
-  uint64_t frames = 0, lead = 0, outputBytes = 0;
+  uint64_t frames = 0, outputBytes = 0;
   int64_t output = -1;
   std::vector<uint64_t> buffers;
   std::vector<Fill> fills;
@@ -99,8 +99,8 @@ inline Scene readScene(const std::string& path) {
       scene.data = wholeFile(rest());
       if (scene.data.size() != size) wrong("states another size than its data has, " + std::to_string(scene.data.size()));
     } else if (kind == "frames") {
-      scene.frames = whole(); scene.lead = whole();
-      if (!scene.frames || scene.lead >= scene.frames) wrong("puts out no frame");
+      scene.frames = whole();
+      if (!scene.frames) wrong("puts out no frame");
     } else if (kind == "buffer") {
       scene.buffers.push_back(whole());
       if (!scene.buffers.back() || scene.buffers.back() % 4) wrong("is of no whole number of words");
@@ -163,6 +163,24 @@ inline void readFrame(const Stream& stream, void* into, uint64_t frame) {
       fail("the stream " + stream.path + " ended on frame " + std::to_string(frame) + ", " + std::to_string(held) + " bytes into it");
     held += got;
   }
+}
+
+// The checksum ffmpeg's showinfo gives a frame's bytes (Adler-32 counted from 0), by which what arrived is known to be
+// what was sent.
+inline uint32_t checksumOf(const void* from, uint64_t bytes) {
+  const uint8_t* at = (const uint8_t*)from;
+  uint32_t low = 0, high = 0;
+  while (bytes) {
+    uint64_t run = std::min<uint64_t>(bytes, 5552);
+    bytes -= run;
+    while (run--) { low += *at++; high += low; }
+    low %= 65521; high %= 65521;
+  }
+  return high << 16 | low;
+}
+
+inline void tellFrame(size_t stream, uint64_t frame, const void* from, uint64_t bytes) {
+  fprintf(stderr, "frame %zu %llu %08X\n", stream, (unsigned long long)frame, checksumOf(from, bytes));
 }
 
 inline void writeFrame(const void* from, uint64_t bytes) {

@@ -1,5 +1,4 @@
 import os
-import random
 import unittest
 from fractions import Fraction
 
@@ -13,16 +12,11 @@ from videoEdit import cutReview, sourceFrames, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.blendModes import blendModes
 from videoEdit.cutLayers import Layers
-from videoEdit.cutRender import CutRenderer, sourcePart
-from videoEdit.mediaTools import pictureInput
 from videoEdit.projectContext import ProjectContext
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import loadSource
-from videoEdit.timelineModel import changeTimeline, createTimeline, loadTimeline
+from videoEdit.timelineModel import changeTimeline, loadTimeline
 
-partSources = {"plain": "plain.mp4", "photo": "ramp.jpg", "ramp": "ramp.png", "grey": "grey.png",
-  "paletteClear": "paletteClear.png", "window": "window.png", "wide": "wide.mp4", "movingGIF": "moving.gif",
-  "greyClip": "grey.mkv"}
 sources = {"still": "still.png", "ramp": "ramp.png", "photo": "ramp.jpg", "blue": "blue.png", "white": "white.png",
   "window": "window.png", "narrow": "narrow.png", "plain": "plain.mp4", "alpha": "alpha.mov"}
 half = Fraction(1, 2)
@@ -276,9 +270,9 @@ class ReviewTests(ToolTestCase):
     cellHeight = frameHeight + 2 * lineHeight
     self.assertEqual(result, {"file": os.path.join(self.project, "review", "cut", name, "layers000004w192.png"), "frame": 4,
       "time": "2/15", "width": 4 * frameWidth, "height": cellHeight, "tileWidth": frameWidth, "tileHeight": cellHeight,
-      "layers": [{"column": 0, "shot": 1, "track": "V1", "blend": "normal", "opacityLevel": 255, "isTransformed": False},
-        {"column": 1, "shot": 2, "track": "V2", "blend": "normal", "opacityLevel": 255, "isTransformed": False},
-        {"column": 2, "shot": 3, "track": "V3", "blend": "add", "opacityLevel": 51, "isTransformed": False}],
+      "layers": [{"column": 0, "shot": 1, "track": "V1", "blend": "normal", "opacity": "1.000", "isTransformed": False},
+        {"column": 1, "shot": 2, "track": "V2", "blend": "normal", "opacity": "1.000", "isTransformed": False},
+        {"column": 2, "shot": 3, "track": "V3", "blend": "add", "opacity": "0.200", "isTransformed": False}],
       "resultColumn": 3, "hidden": []})
     picture = self.pixels(result)
     read = lambda column, top, height: identityIn((result["width"], result["height"], bytes(picture.astype(numpy.uint8))),
@@ -288,17 +282,17 @@ class ReviewTests(ToolTestCase):
     self.assertEqual([tuple(picture[y, frameWidth + x]) for x, y in ((8, 60), (24, 60), (24, 76), (100, 100))],
       [checker(x, y) for x, y in ((8, 60), (24, 60), (24, 76), (100, 100))])
     # narrow is fitted 54 wide in the middle, orange at a fifth of its alpha over the checkerboard, and transparent
-    # beside it: (255, 128, 0) at 51 of 255 over 96 is (128, 102, 77).
+    # beside it: a fifth of (255, 128, 0) over 96 is (128, 102, 77).
     self.assertEqual([tuple(picture[y, 2 * frameWidth + x]) for x, y in ((10, 10), (100, 10), (180, 10))],
       [(96, 96, 96), (128, 102, 77), (160, 160, 160)])
 
-  def testTheLabelsOfALayerSheetNameShotTrackBlendAndLevel(self):
+  def testTheLabelsOfALayerSheetNameShotTrackBlendAndOpacity(self):
     name = self.built([("V1", 0, 4, "plain"), ("V2", 0, 4, "alpha")], size=(frameWidth, frameHeight))
     self.edit(name, lambda cut: edits.setBlend(edits.clearKeyframes(cut, None, "V2", "opacity", Fraction(1, 5)), 2, None,
       "softLight"))
     result = cutReview.cutLayerSheet(self.context(), name, None, 1, frameWidth)
     picture = self.pixels(result)
-    for column, lines in enumerate((("shot 1 on V1", "normal 255/255"), ("shot 2 on V2", "softLight 51/255"),
+    for column, lines in enumerate((("shot 1 on V1", "normal opacity 1.000"), ("shot 2 on V2", "softLight opacity 0.200"),
         ("result", "f1 0.033s"))):
       drawn = runFFmpeg(["-f", "lavfi", "-i", f"color=black:s={frameWidth}x{frameHeight + 2 * lineHeight}", "-vf",
         "format=rgb24," + ",".join(sourceFrames.labelFilters(tools, (frameWidth, frameHeight), lines))
@@ -325,7 +319,7 @@ class ReviewTests(ToolTestCase):
     self.assertEqual({key: value for key, value in result.items() if key != "file"}, {"shot": 2, "width": 240,
       "height": 2 * (64 + 3 * lineHeight), "tileWidth": 80, "tileHeight": 64 + 3 * lineHeight,
       "view": {"left": "-32.000", "top": "0.000", "width": "160.000", "height": "128.000"},
-      "tiles": [{"column": column, "frame": frame, "time": time, "shots": shots, "opacityLevel": 255, **plainValues,
+      "tiles": [{"column": column, "frame": frame, "time": time, "shots": shots, "opacity": "1.000", **plainValues,
         "positionX": moved} for column, (frame, time, moved, shots) in enumerate(((0, "0", "0", [2]),
         (4, "2/15", "16", [1, 2]), (8, "4/15", "32", [1, 2])))]})
     picture = self.pixels(result)
@@ -376,144 +370,6 @@ class ReviewTests(ToolTestCase):
       self.assertEqual(self.refusal(lambda: cutReview.valueCurve(self.context(), name, *arguments)), problem)
 
 
-class TrapTests(unittest.TestCase):
-  """What the compiler leans on in ffmpeg, held here so that another ffmpeg cannot change it unseen."""
-
-  def levels(self, graph, size, frames=1, inputs=("-f", "lavfi", "-i", "color=black:s=16x4:r=30000/1001")):
-    raw = runFFmpeg([*inputs, "-filter_complex", graph, "-frames:v", str(frames), "-f", "rawvideo", "-pix_fmt", "gray", "-"])
-    return numpy.frombuffer(raw, dtype=numpy.uint8).reshape(frames, size[1], size[0]).astype(numpy.int64)
-
-  def testGeqCutsAValueOffAndWrapsItAround(self):
-    # So the compiler adds a half to round, and keeps what it writes inside 0 to 255.
-    self.assertEqual((self.levels("format=gray,geq=lum='X/4+0.74'", (16, 4))[0, 0].tolist(),
-      self.levels("format=gray,geq=lum='250+X'", (16, 4))[0, 0].tolist()),
-      ([0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4], [250, 251, 252, 253, 254, 255, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]))
-
-  def testGeqTakesTheMeanBetweenPixelsAndTheEdgePixelBeyondTheEdge(self):
-    ramp = "format=gray,geq=lum='10*X+Y'"
-    self.assertEqual((self.levels(f"{ramp},geq=lum='p(X+0.25,Y+0.5)*4'", (16, 4))[0, 0, :4].tolist(),
-      self.levels(f"{ramp},geq=lum='p(X-2.5,Y)'", (16, 4))[0, 1, :5].tolist(),
-      self.levels(f"{ramp},geq=lum='p(X+3,Y+9)'", (16, 4))[0, 0, 11:].tolist()), ([12, 52, 92, 132], [1, 1, 1, 6, 16],
-      [143, 153, 153, 153, 153]))
-
-  def testGeqsTimeIsTheFramesTimeFromZero(self):
-    self.assertEqual(self.levels("format=gray,geq=lum='round(T*30000/1001)+100*N'", (16, 4), 5)[:, 0, 0].tolist(),
-      [0, 101, 202, 303 - 256, 404 - 256])
-
-  def testWhatGeqStoresAtOnePixelIsStillThereAtTheNextAndOnTheNextFrame(self):
-    # The numbers of a frame are worked out at its first pixel and kept. With one thread there is one store.
-    raw = runFFmpeg(["-filter_threads", "1", "-f", "lavfi", "-i", "color=black:s=16x4:r=30", "-vf",
-      "format=gray,geq=lum='st(4,ld(4)+1)'", "-frames:v", "2", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
-    self.assertEqual(list(raw), list(range(1, 129)))
-
-  def testTheFrameCountersOfBlendAndOverlayStartAtOneSoTheCompilerNeverCounts(self):
-    inputs = ("-f", "lavfi", "-i", "color=black:s=16x4:r=30", "-f", "lavfi", "-i", "color=white:s=2x4:r=30")
-    self.assertEqual(self.levels("[0:v]format=gray[a];[1:v]format=gray,scale=16:4[b];[a][b]blend=all_expr='10*N+round(T*30)'",
-      (16, 4), 3, inputs)[:, 0, 0].tolist(), [10, 21, 32])
-    moved = self.levels("[0:v]format=gray[a];[1:v]format=gray[b];[a][b]overlay=x='2*n':y=0:format=gbrp,format=gray",
-      (16, 4), 3, inputs)
-    self.assertEqual([[x for x in range(16) if frame[0, x] > 128] for frame in moved], [[2, 3], [4, 5], [6, 7]])
-    byTime = self.levels("[0:v]format=gray[a];[1:v]format=gray[b];[a][b]overlay=x='2*round(t*30)':y=0:format=gbrp,format=gray",
-      (16, 4), 3, inputs)
-    self.assertEqual([[x for x in range(16) if frame[0, x] > 128] for frame in byTime], [[0, 1], [2, 3], [4, 5]])
-
-  def testPerspectiveCountsItsFramesFromOneAndTakesItsMapAsCornersInWholePixelsWithTheFarOnesAtTheSize(self):
-    # The transform's map is picked by this count, which the compiler takes to be 1 on a piece's first frame.
-    counted = self.levels("format=gray,geq=lum='8*X',perspective=x0='on':y0=0:x1='W+on':y1=0:x2='on':y2=H:x3='W+on':y3=H:"
-      "sense=source:eval=frame", (16, 4), 4)
-    self.assertEqual((counted[:, 0, 0] // 8).tolist(), [1, 2, 3, 4])
-    # Pixel X takes the plane at x0 + (x1 - x0) * X / W: with the far corners at half the width, at X / 2.
-    self.assertEqual(self.levels("format=gray,geq=lum='10*X+Y',perspective=x0=0:y0=0:x1=W/2:y1=0:x2=0:y2=H:x3=W/2:y3=H:"
-      "sense=source", (16, 4))[0, 0, :6].tolist(), [0, 5, 10, 15, 20, 25])
-
-  def testPerspectiveMeansFourPixelsByTwoHundredFiftySixthsRoundsAHalfUpAndHoldsTheEdgeBeyondIt(self):
-    moved = lambda shift, lum: self.levels(f"format=gray,geq=lum='{lum}',perspective=x0={shift}:y0=0:x1=W+{shift}:y1=0:"
-      f"x2={shift}:y2=H:x3=W+{shift}:y3=H:sense=source", (16, 4))[0, 0].tolist()
-    self.assertEqual((moved("0.5", "X")[:4], moved("-3.5", "10*X")[:6], moved("3.5", "10*X")[10:]),
-      ([1, 2, 3, 4], [0, 0, 0, 0, 5, 15], [135, 145, 150, 150, 150, 150]))
-    # A place is kept to a 256th of a pixel: of a step from 0 to 255, pixel X at X / 1024 takes round(256 * X /
-    # 1024) / 256 of it.
-    fine = self.levels("format=gray,geq=lum='255*gte(X,1)',perspective=x0=0:y0=0:x1=W/1024:y1=0:x2=0:y2=H:x3=W/1024:y3=H:"
-      "sense=source", (16, 4))[0, 0].tolist()
-    self.assertEqual(fine, [(255 * round(256 * x / 1024) * 256 + 32768) >> 16 for x in range(16)])
-
-  def testTheScalerGivesAPartOfAPictureTheVeryPixelsItGivesTheWholeWhereItsStepsAreExact(self):
-    # So a shot that shows a part of a much enlarged picture has that part alone scaled. Every kind of pixels the
-    # layer tests log, at ratios whose numerator is a power of two, each at parts taken at random.
-    holder, context = layerProject(roots, **partSources)
-    with holder:
-      createTimeline(holder.name, "main", Fraction(30), 64, 64, 0)
-      renderer = CutRenderer(context, loadTimeline(holder.name, "main"))
-      parts = random.Random(7)
-      compared = 0
-      for name in partSources:
-        video = context.source(name).measured.video
-
-        def pixels(filters):
-          return tools.runFFmpeg([*pictureInput(context.sourcePath(name)), "-vf", ",".join(filters), "-frames:v", "1", "-f",
-            "rawvideo", "-pix_fmt", "gbrap", "-"])[0]
-        for ratio in (Fraction(1), Fraction(2), Fraction(4), Fraction(8, 3), Fraction(1, 2), Fraction(16, 3)):
-          scaled = (video.width * ratio, video.height * ratio)
-          if any(side.denominator != 1 for side in scaled):
-            continue
-          scaled = tuple(int(side) for side in scaled)
-          for _ in range(3):
-            width, height = parts.randint(1, scaled[0]), parts.randint(1, scaled[1])
-            part = (parts.randint(0, scaled[0] - width), parts.randint(0, scaled[1] - height), width, height)
-            if sourcePart((video.width, video.height), scaled, part) is None:
-              continue
-            whole = pixels([*renderer.scaling(video, scaled, (0, 0, *scaled)),
-              f"crop={part[2]}:{part[3]}:{part[0]}:{part[1]}"])
-            self.assertEqual(len(whole), 4 * width * height)
-            self.assertTrue(pixels(renderer.scaling(video, scaled, part)) == whole, (name, ratio, part))
-            compared += 1
-      self.assertGreater(compared, 60)
-
-  def testAPartOfTheSourceIsScaledAloneOnlyWhereTheScalersStepsAreExact(self):
-    # Four times, and 8/3: the source's part reaches 8 pixels around what is wanted, on every fourth or twelfth
-    # pixel, which are whole pixels of the scaled picture.
-    self.assertEqual(sourcePart((1920, 1080), (7680, 4320), (2880, 1620, 1920, 1080)),
-      ((712, 396, 496, 288), (1984, 1152), (32, 36)))
-    self.assertEqual(sourcePart((1920, 1080), (5120, 2880), (1001, 500, 700, 300)),
-      ((360, 168, 288, 144), (768, 384), (41, 52)))
-    # Halved, the scaler reaches twice as far.
-    self.assertEqual(sourcePart((1920, 1080), (960, 540), (300, 200, 100, 100)), ((584, 384, 232, 232), (116, 116), (8, 8)))
-    # Three times is a step of 65536 / 3; a width that no colour plane of a quarter divides; and a part that is
-    # all there is.
-    self.assertEqual([sourcePart(stored, scaled, part) for stored, scaled, part in (
-      ((1920, 1080), (5760, 3240), (100, 100, 500, 500)), ((1918, 1080), (3836, 2160), (100, 100, 500, 500)),
-      ((1920, 1080), (7680, 4320), (0, 0, 7680, 4320)), ((64, 64), (128, 128), (20, 20, 90, 90)))], [None] * 4)
-
-  def testFillbordersSmearsAPicturesEdgeOutwardsAndPadPutsNothingAroundAnAlpha(self):
-    smeared = self.levels("format=gray,geq=lum='10*X+Y',crop=4:2:0:0,pad=8:4:2:1:color=black,fillborders=left=2:right=2:"
-      "top=1:bottom=1:mode=smear", (8, 4))[0]
-    self.assertEqual(smeared.tolist(), [[0, 0, 0, 10, 20, 30, 30, 30], [0, 0, 0, 10, 20, 30, 30, 30],
-      [1, 1, 1, 11, 21, 31, 31, 31], [1, 1, 1, 11, 21, 31, 31, 31]])
-
-  def testOverlayMergesByAlphaAsTheRoundedMeanForEveryTripleOfLevels(self):
-    side = 4096
-    x = numpy.tile(numpy.arange(side, dtype=numpy.int32), (side, 1))
-    layer, below, alpha = x % 256, x.T % 256, x // 256 + 16 * (x.T // 256)
-    folder = holder.name
-    for name, planes in (("below.raw", [below] * 3), ("layer.raw", [layer] * 3 + [alpha])):
-      with open(os.path.join(folder, name), "wb") as raw:
-        for plane in planes:
-          raw.write(plane.astype(numpy.uint8).tobytes())
-    merged = runFFmpeg(["-f", "rawvideo", "-pix_fmt", "gbrp", "-s", f"{side}x{side}", "-i", os.path.join(folder, "below.raw"),
-      "-f", "rawvideo", "-pix_fmt", "gbrap", "-s", f"{side}x{side}", "-i", os.path.join(folder, "layer.raw"),
-      "-filter_complex", "[0:v][1:v]overlay=format=gbrp:alpha=straight", "-f", "rawvideo", "-pix_fmt", "gbrp", "-"])
-    found = numpy.frombuffer(merged, dtype=numpy.uint8).reshape(3, side, side)
-    wanted = ((2 * (below * (255 - alpha) + layer * alpha) + 255) // 510).astype(numpy.uint8)
-    self.assertTrue(all((plane == wanted).all() for plane in found))
-
-  def testBlendsMultiplyOfTwoPlanesRoundsDown(self):
-    # A layer's own alpha times its opacity level.
-    graph = ("color=black:s=256x256,format=gray,geq=lum='X'[a];color=black:s=256x256,format=gray,geq=lum='Y'[b];"
-      "[a][b]blend=all_mode=multiply")
-    found = self.levels(graph, (256, 256), inputs=())[0]
-    self.assertTrue((found == numpy.array([[x * y // 255 for x in range(256)] for y in range(256)])).all())
-
-
 class ServerLayerTests(TimelineToolTestCase):
   def setUp(self):
     super().setUp()
@@ -542,12 +398,12 @@ class ServerLayerTests(TimelineToolTestCase):
       ([(2, 3, 3, "#FF8000", None), (3, 6, 3, "#FF8000", None)], [{"colour": "#FF8000"}] * 2))
     context = ProjectContext(tools, roots, self.project)
     pieces, levels = composites(context, "main")
-    # The colour is every pixel of its frames and hides the still below it; at the opacity level 128 of 255 it is
-    # laid on the still, which is blue alone: round((below * 127 + colour * 128) / 255) in each channel.
+    # The colour is every pixel of its frames and hides the still below it; at half its opacity it is laid on the
+    # still, which is blue alone: the mean of the two in each channel, 127.5, 64 and 127.5.
     self.assertEqual(([(piece.first, piece.end, piece.shots) for piece in pieces],
       [numpy.unique(levels[1][:, channel]).tolist() for channel in range(3)],
-      [numpy.unique(levels[2][:, channel]).tolist() for channel in range(3)]),
-      ([(0, 3, [1]), (3, 6, [2]), (6, 9, [1, 3])], [[255], [128], [0]], [[128], [64], [127]]))
+      [set(numpy.unique(levels[2][:, channel])) <= wanted for channel, wanted in enumerate(({127, 128}, {64}, {127, 128}))]),
+      ([(0, 3, [1]), (3, 6, [2]), (6, 9, [1, 3])], [[255], [128], [0]], [True] * 3))
     start = "Error executing tool placeShot: "
     self.assertEqual(refusals, [start + "an adjustment has no picture of its own and a colour none but itself: each goes "
       "without source, nestedTimeline, sourceIn and synced, and without the other",
@@ -628,10 +484,10 @@ class ServerLayerTests(TimelineToolTestCase):
     for _ in range(60):
       middle = (low + high) / 2
       low, high = (middle, high) if 3 * (1 - middle) ** 2 * middle * 0.25 + 3 * (1 - middle) * middle ** 2 * 0.75 + middle ** 3 <= 3 / 7 else (low, middle)
-    level = int(255 * (0.5 + 0.5 * (3 * (1 - low) * low ** 2 + low ** 3)) + 0.5)
-    self.assertEqual((level, looks["cutLayerSheet"]["layers"], looks["cutLayerSheet"]["width"]),
-      (179, [{"column": 0, "shot": 1, "track": "V1", "blend": "normal", "opacityLevel": 255, "isTransformed": False},
-      {"column": 1, "shot": 2, "track": "V2", "blend": "normal", "opacityLevel": level, "isTransformed": True}], 192))
+    opacity = f"{0.5 + 0.5 * (3 * (1 - low) * low ** 2 + low ** 3):.3f}"
+    self.assertEqual((opacity, looks["cutLayerSheet"]["layers"], looks["cutLayerSheet"]["width"]),
+      ("0.703", [{"column": 0, "shot": 1, "track": "V1", "blend": "normal", "opacity": "1.000", "isTransformed": False},
+      {"column": 1, "shot": 2, "track": "V2", "blend": "normal", "opacity": opacity, "isTransformed": True}], 192))
     self.assertEqual(([tile["scale"] for tile in looks["shotMotionStrip"]["tiles"]], looks["shotMotionStrip"]["view"]),
       (["1", "2"], {"left": "0.000", "top": "0.000", "width": "64.000", "height": "64.000"}))
     self.assertEqual((looks["checkTimeline"]["layered"], looks["checkTimeline"]["hidden"]),
