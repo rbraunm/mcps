@@ -44,13 +44,13 @@ class Somebody(Strict):
 
 
 class Thing(Strict):
-  """rod: a sword, staff or stave of a length held where it is said and pointing along; bow, a tall bow with its string to the other
+  """rod: a sword, staff or stave of a length held where it is said and pointing along, a direction of the stage or a way of whoever holds it; bow, a tall bow with its string to the other
   hand; ribbon, from one place to another, sagging by slack; ball; what glows is lit by itself. from and until are frames."""
   what: Literal["rod", "bow", "ribbon", "ball"]
   id: Name | None = None
   at: str | tuple[Finite, Finite, Finite]
   to: str | tuple[Finite, Finite, Finite] | None = None
-  along: tuple[Finite, Finite, Finite] | None = None
+  along: Literal["ahead", "back", "up", "down", "left", "right"] | tuple[Finite, Finite, Finite] | None = None
   length: Size = 3
   thick: Size = 0.07
   slack: Finite = 0

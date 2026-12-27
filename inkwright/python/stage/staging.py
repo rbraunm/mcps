@@ -199,26 +199,39 @@ class Played:
       for first, second in zip(line, line[1:]):
         solids.add(*tube(first, second, [(0, thing.thick), (1, thing.thick)], 8), colour, owner, thing.glows)
       return
-    along = numpy.array(thing.along, float) if thing.along else self.spot(thing.to, spots) - start if thing.to else self.handsWay(thing.at, spots)
+    along = self.wayOf(thing, spots) if isinstance(thing.along, str) else numpy.array(thing.along, float) if thing.along else self.spot(thing.to, spots) - start if thing.to else self.handsWay(thing.at, spots)
     along = unit(along)
     if thing.what == "rod":
       solids.add(*tube(start - along * thing.length * 0.12, start + along * thing.length * 0.88, [(0, thing.thick), (0.9, thing.thick), (1, thing.thick * 0.3)], 8), colour, owner, thing.glows)
       return
     # The bow stands in one hand, its string goes to the other.
-    drawn = self.spot(thing.to, spots) if thing.to else start
-    back = drawn - start
+    strung = 0.45
+    away = numpy.array([0.0, 0, 0])
+    if thing.to:
+      drawn = self.spot(thing.to, spots)
+      away = unit(drawn - start)
+      strung = min(1.3, 0.45 + 0.25 * numpy.linalg.norm(drawn - start))
+    else:
+      away = self.wayOf(thing.model_copy(update={"along": "back"}), spots)
+      drawn = start + away * strung
     shares = numpy.linspace(-1, 1, 11)
-    pull = min(1.2, numpy.linalg.norm(back) * 0.35)
-    away = unit(back) if numpy.linalg.norm(back) > 0.05 else numpy.zeros(3)
-    line = start + along * (shares * thing.length / 2)[:, None] + away * (shares ** 2 * pull)[:, None]
+    line = start + along * (shares * thing.length / 2)[:, None] + away * (shares ** 2 * strung)[:, None]
     for first, second in zip(line, line[1:]):
       solids.add(*tube(first, second, [(0, thing.thick), (1, thing.thick)], 8), colour, owner)
     for tip in (line[0], line[-1]):
-      solids.add(*tube(tip, drawn if numpy.linalg.norm(back) > 0.05 else start + (0, 0, 0), [(0, 0.012), (1, 0.012)], 4), numpy.array([230, 225, 210], numpy.float32), owner)
+      solids.add(*tube(tip, drawn, [(0, 0.012), (1, 0.012)], 4), numpy.array([230, 225, 210], numpy.float32), owner)
+
+  def wayOf(self, thing, spots):
+    """A way as the one who holds the thing stands: ahead, back, up, down, his left or right."""
+    turn = math.radians(spots[f"{thing.at.partition('.')[0]}.facing"][0])
+    ahead, left = numpy.array([math.sin(turn), 0, -math.cos(turn)]), numpy.array([math.cos(turn), 0, math.sin(turn)])
+    return {"ahead": ahead, "back": -ahead, "up": numpy.array([0.0, 1, 0]), "down": numpy.array([0.0, -1, 0]), "left": left, "right": -left}[thing.along]
 
   def handsWay(self, at, spots):
     name, _, hand = at.partition(".")
-    return spots.get(f"{name}.{hand}Way", numpy.array([0.0, 1.0, 0.0]))
+    way = spots.get(f"{name}.{hand}Way", numpy.array([0.0, 1.0, 0.0]))
+    turn = math.radians(spots[f"{name}.facing"][0]) if f"{name}.facing" in spots else 0
+    return way if way @ (math.sin(turn) * 0.6, 1, -math.cos(turn) * 0.6) >= 0 else -way
 
   # From where it is seen.
 
@@ -271,7 +284,7 @@ class Played:
     distance = shows / 2 / math.tan(math.radians(lens) / 2)
     turn, ofHim = sideOf(key.side)
     if ofHim:
-      turn = turn - facing
+      turn = turn + facing
     height = heights[key.height] if isinstance(key.height, str) else key.height
     if isinstance(key.height, str) and key.height == "eye" and names is not None:
       height = heads[0][1]

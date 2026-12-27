@@ -45,6 +45,13 @@ class Staged(unittest.TestCase):
       self.assertTrue(0 < head[1] < 30 and 45 < hips[1] < 110 and feet[1] > 90, (side, head, hips, feet))
       self.assertAlmostEqual(head[0], 80, delta=12)
 
+  def testHisFrontIsWhereHisFaceIsWhicheverWayHeFaces(self):
+    for faces in ("left", "right", "viewer", 40):
+      for side, before in (("his front", True), ("his back", False)):
+        _, _, eye, spots = self.played(people=[{"who": "smith", "faces": faces}], eye=[{"on": "smith", "shows": "waist", "side": side}]).picture(0, 160, 90)
+        eyes, head = (eye.seen(spots[f"smith.{name}"], 160, 90)[0, 2] for name in ("eyes", "head"))
+        self.assertEqual(eyes < head, before, (faces, side))
+
   def testWhoStandsNearerLiesBeforeTheOther(self):
     played = self.played(people=[{"who": "smith", "stands": [0, 0]}, {"who": "jones", "stands": [0, 3]}], eye=[{"on": "smith", "shows": "whole", "side": "front"}])
     picture, depths, eye, spots = played.picture(0, 160, 90)

@@ -133,9 +133,12 @@ class Clothed:
     angles = 2 * math.pi * (numpy.arange(count) + 0.5) / count
     ways = ahead * numpy.cos(angles)[:, None] + aside * numpy.sin(angles)[:, None]
     begin = spot + ahead * (numpy.cos(angles) * (deep + 0.07))[:, None] + aside * (numpy.sin(angles) * (wide + 0.07))[:, None]
-    level = ways * (1, 0, 1)
+    # On one who stands the cloth hangs, on one who lies it goes along his legs.
+    high = self.frames["pelvis"][1]
+    lying = float(numpy.clip((0.75 - high[1]) / 0.5, 0, 1))
+    down, shares = unit(numpy.array([0.0, -1.0, 0.0]) * (1 - lying) - high * lying), numpy.array([0.35, 0.6, 0.85, 1.0])
+    level = ways - down * (ways @ down)[:, None]
     level /= numpy.maximum(numpy.linalg.norm(level, axis=1), 1e-6)[:, None]
-    down, shares = numpy.array([0.0, -1.0, 0.0]), numpy.array([0.35, 0.6, 0.85, 1.0])
     bones = [(self.joints[f"{side}{start}"], self.joints[f"{side}{end}"], thick) for side in sides for start, end, thick in (("Hip", "Knee", 0.48), ("Knee", "Ankle", 0.36))]
     natural = math.degrees(math.atan(coat.flare * 0.6)) + 3
     swings = numpy.append(numpy.arange(84, natural, -5.0), natural)
@@ -153,6 +156,7 @@ class Clothed:
     hang += self.wind * 0.35
     rough = numpy.random.default_rng(3).uniform(1 - coat.ragged, 1, count)
     rows = numpy.stack([begin + hang * (share * coat.skirt * (rough if share == 1 else 1) * numpy.ones(count))[:, None] for share in (0, 0.5, 1)], 0)
+    rows[..., 1] = numpy.maximum(rows[..., 1], 0.04)
     out = numpy.cross(numpy.roll(rows[-1], -1, axis=0) - numpy.roll(rows[-1], 1, axis=0), hang)
     out = out * numpy.sign((out * level).sum(1))[:, None]
     normals = numpy.repeat((out / numpy.maximum(numpy.linalg.norm(out, axis=1), 1e-6)[:, None])[None], 3, axis=0)

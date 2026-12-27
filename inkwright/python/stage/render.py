@@ -7,7 +7,6 @@ import numpy
 
 sharper = 2
 nearest = 0.15
-ink = numpy.array([14, 12, 18], numpy.float32)
 
 
 class Eye:
@@ -62,23 +61,40 @@ class Solids:
     lit = normals @ toLight
     depths, which, shine = numpy.full((high, wide), numpy.inf, numpy.float32), numpy.full((high, wide), -1, numpy.int32), numpy.zeros((high, wide), numpy.float32)
     fill(seen, lit, faces, depths, which, shine)
-    there = which >= 0
-    face = numpy.where(there, which, 0)
-    colours, owners, glows = numpy.concatenate(self.colours), numpy.concatenate(self.owners), numpy.concatenate(self.glows)
-    tone = numpy.where((shine > 0.12) | glows[face], 1.0, 1 - dark).astype(numpy.float32)
-    shown = colours[face] * tone[..., None]
-    shown = numpy.where((tone == 1)[..., None] & ~glows[face][..., None], shown * (numpy.asarray(colour, numpy.float32) / 255), shown)
-    owner = numpy.where(there, owners[face], -1)
-    edges = edgesOf(owner, depths, eye.focal(high))
+    edges = edgesOf(which, numpy.concatenate(self.owners), depths)
     thick = max(1, round(high / 720 * 1.6))
     if thick > 1:
       edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (thick, thick)))
-    shown[edges > 0] = ink
-    alpha = (there | (edges > 0)).astype(numpy.float32)
-    picture = cv2.resize(numpy.dstack([shown * alpha[..., None], alpha * 255]), (width, height), interpolation=cv2.INTER_AREA)
-    cover = numpy.maximum(picture[..., 3:] / 255, 1e-3)
-    picture[..., :3] /= cover
-    return picture.clip(0, 255).astype(numpy.uint8), cv2.erode(depths, numpy.ones((sharper, sharper), numpy.uint8))[::sharper, ::sharper]
+    return mixed(which, shine, depths, edges, numpy.concatenate(self.colours), numpy.concatenate(self.glows), numpy.asarray(colour, numpy.float32) / 255, 1 - dark, width, height)
+
+
+@numba.njit(cache=True, nogil=True)
+def mixed(which, shine, depths, edges, colours, glows, tint, dim, width, height):
+  """The picture at its own size: each pixel the mean of its samples, lit in the colour of the light or black, or ink."""
+  picture, away = numpy.zeros((height, width, 4), numpy.uint8), numpy.full((height, width), numpy.inf, numpy.float32)
+  for row in range(height):
+    for column in range(width):
+      red, green, blue, count, near = 0.0, 0.0, 0.0, 0, numpy.inf
+      for y in range(row * sharper, (row + 1) * sharper):
+        for x in range(column * sharper, (column + 1) * sharper):
+          index = which[y, x]
+          if edges[y, x]:
+            red, green, blue, count = red + 14, green + 12, blue + 18, count + 1
+          elif index >= 0:
+            if glows[index]:
+              one, two, three = 1.0, 1.0, 1.0
+            elif shine[y, x] > 0.12:
+              one, two, three = tint[0], tint[1], tint[2]
+            else:
+              one = two = three = dim
+            red, green, blue, count = red + colours[index, 0] * one, green + colours[index, 1] * two, blue + colours[index, 2] * three, count + 1
+          if depths[y, x] < near:
+            near = depths[y, x]
+      if count:
+        picture[row, column, 0], picture[row, column, 1], picture[row, column, 2] = int(red / count), int(green / count), int(blue / count)
+        picture[row, column, 3] = int(255 * count / (sharper * sharper))
+      away[row, column] = near
+  return picture, away
 
 
 @numba.njit(cache=True, nogil=True)
@@ -112,18 +128,18 @@ def fill(seen, lit, faces, depths, which, shine):
 
 
 @numba.njit(cache=True, nogil=True)
-def edgesOf(owner, depths, focal):
+def edgesOf(which, owners, depths):
   """Where one thing ends before another, or a thing before a farther part of itself."""
-  rows, columns = owner.shape
+  rows, columns = which.shape
   edges = numpy.zeros((rows, columns), numpy.uint8)
   for row in range(rows - 1):
     for column in range(columns - 1):
-      here = owner[row, column]
+      index = which[row, column]
+      here = owners[index] if index >= 0 else -1
       for down, aside in ((1, 0), (0, 1)):
-        there = owner[row + down, column + aside]
-        if here != there:
-          edges[row, column] = 1
-        elif here >= 0 and abs(depths[row, column] - depths[row + down, column + aside]) > 0.16:
+        other = which[row + down, column + aside]
+        there = owners[other] if other >= 0 else -1
+        if here != there or here >= 0 and abs(depths[row, column] - depths[row + down, column + aside]) > 0.16:
           edges[row, column] = 1
   return edges
 
