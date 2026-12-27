@@ -9,6 +9,7 @@ import numpy
 from editSurface.registry import view
 from videoEdit import cutSound, soundFilters, songMap
 from videoEdit.cutRender import CutRenderer
+from videoEdit.heldSound import peaksIn, pieceSize
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder
 from videoEdit.sourceLibrary import requireAsLogged
 from videoEdit.timelineModel import loadTimeline
@@ -32,7 +33,8 @@ def songPathOf(project, mix):
 
 
 def ownSound(project, cut, shot, worked=True):
-  """A shot's sound over its own frames before its gain, with or without what is done to it, and its rate."""
+  """(a shot's sound over its own frames before its gain, a held sound, with or without what is done to it; what its filters did),
+  and its rate."""
   track, entry = next((track, entry) for track in cut.allTracks for entry in track.entries if entry.shot == shot)
   if entry.sound is None:
     raise ProjectError(f"shot {shot} has no sound on")
@@ -41,7 +43,7 @@ def ownSound(project, cut, shot, worked=True):
     raise ProjectError(f"the source of shot {shot} has no sound")
   held = entry if worked else entry.model_copy(update={"sound": entry.sound.model_copy(update={"filters": []})})
   first, end = mix.sample(entry.start), mix.sample(entry.end)
-  return mix.workedVoice(held, audio, first, end, None), mix.rate
+  return mix.workedVoice(track, held, audio, None, of=(first, end)), mix.rate
 
 
 def loudnessOfShots(project, cut, shots):
@@ -50,28 +52,38 @@ def loudnessOfShots(project, cut, shots):
   return {shot: mix.loudnessOf(ownSound(project, cut, shot)[0][0])[0] for shot in shots}
 
 
-def levelsIn(samples, rate, window):
-  """The level of a sound every levelStep seconds, as its mean power over a window, in decibels."""
+def loudnessOfTrack(project, cut, track):
+  """The loudness in LUFS of a track's shots together, through its filters, before its gain."""
+  mix, held = mixOf(project, cut), cut.track(track)
+  sound = mix.trackSound(held)
+  return mix.loudnessOf(cutSound.filtered(sound, mix.rate, held.filters, mix.overTheCut)[0])[0]
+
+
+def levelsIn(sound, rate, window):
+  """The level of a held sound every levelStep seconds, as its mean power over a window, in decibels."""
   step, reach = int(levelStep * rate), max(1, int(window * rate / 2))
-  power = numpy.concatenate([[0], numpy.cumsum((samples.astype(numpy.float64) ** 2).mean(axis=1))])
-  middles = numpy.arange(0, len(samples) + step, step)
-  low, high = numpy.clip(middles - reach, 0, len(samples)), numpy.clip(middles + reach, 0, len(samples))
-  return numpy.maximum(10 * numpy.log10(numpy.maximum((power[high] - power[low]) / numpy.maximum(high - low, 1), 1e-12)), quietest)
+  middles, together, found = numpy.arange(0, len(sound) + step, step), pieceSize // step, []
+  for middle in (middles[place:place + together] for place in range(0, len(middles), together)):
+    begin = max(0, middle[0] - reach)
+    power = numpy.concatenate([[0], numpy.cumsum((sound.read(begin, min(len(sound), middle[-1] + reach)).astype(numpy.float64) ** 2).mean(axis=1))])
+    low, high = numpy.clip(middle - reach - begin, 0, len(power) - 1), numpy.clip(middle + reach - begin, 0, len(power) - 1)
+    found.append(10 * numpy.log10(numpy.maximum((power[high] - power[low]) / numpy.maximum(high - low, 1), 1e-12)))
+  return numpy.maximum(numpy.concatenate(found), quietest)
 
 
 def levelOver(project, cut, shot, track, song, origin, length, window):
   """The level of a sound every levelStep seconds from the frame origin on over length frames, before its own gain."""
   mix = mixOf(project, cut)
-  first, end = mix.sample(origin), mix.sample(origin + length)
   if shot is not None:
     return levelsIn(ownSound(project, cut, shot)[0][0], mix.rate, window)
   if song:
     if mix.song is None:
       raise ProjectError("the project has no song")
-    return levelsIn(mix.songOf(songPathOf(project, mix), first, end), mix.rate, window)
-  held = cut.track(track)
-  samples, _ = mix.summed(held, first, end, None, ())
-  return levelsIn(samples, mix.rate, window)
+    whole = mix.songSound(songPathOf(project, mix))
+  else:
+    whole = mix.trackSound(cut.track(track))
+  start = mix.sample(0)
+  return levelsIn(whole.part(mix.sample(origin) - start, mix.sample(origin + length) - start), mix.rate, window)
 
 
 def simplified(points, tolerance):
@@ -96,14 +108,15 @@ def dips(spans, base, by, fall, rise):
   """Points (second, level) of a level that lies at base and goes down by a number of decibels over each of the spans."""
   points = []
   for start, end in sorted(spans):
-    if points and start - fall <= points[-1][0]:
+    # Two points a rounding apart would be two keyframes of one place.
+    if points and start - fall <= points[-1][0] + 0.05:
       points[-2:] = [(max(end, points[-2][0]), base - by), (max(end, points[-2][0]) + rise, base)]
       continue
     points += [(start - fall, base), (start, base - by), (end, base - by), (end + rise, base)]
   return points
 
 
-def spansHeard(level, threshold, least=0.3):
+def spansHeard(level, threshold, least=1.0):
   """[(start, end)] in seconds over which a level lies over a threshold, pauses shorter than least left out."""
   edges = numpy.flatnonzero(numpy.diff(numpy.concatenate([[0], (level > threshold).astype(numpy.int8), [0]]))) * levelStep
   spans = []
@@ -118,35 +131,39 @@ def spansHeard(level, threshold, least=0.3):
 def voiceFacts(project, cut, shot):
   """What a recording of a voice needs: how loud it speaks, how far its noise lies under that, a hum, how much it hisses, clicks and
   peaks that were cut off."""
-  (samples, _), rate = ownSound(project, cut, shot, worked=False)
-  level = levelsIn(samples, rate, 0.1)
+  (own, _), rate = ownSound(project, cut, shot, worked=False)
+  level = levelsIn(own, rate, 0.1)
   if level.max() <= quietest + 1:
     raise ProjectError(f"shot {shot} is silent: there is no voice to clean")
   voice = float(numpy.quantile(level[level > quietest + 1], 0.9))
   # A steady noise is as loud in one pause as in the next; what lies under a voice without one falls away in every pause.
   low, high = (float(numpy.quantile(level, share)) for share in (0.02, 0.12))
   noise = high if high - low < 5 and low > -75 else None
-  bands, levels = soundFilters.spectrumOf(samples, rate)
+  bands, levels = soundFilters.spectrumOf(own, rate)
   power = lambda low, high: 10 * math.log10(max(1e-14, float((10 ** (levels[(bands >= low) & (bands < high)] / 10)).sum())))
-  hum = soundFilters.humIn(samples, rate)
+  hum = soundFilters.humIn(own, rate)
   return {"voice": round(voice, 1), "noiseUnderTheVoice": None if noise is None else round(voice - noise, 1), "hum": None if hum is None else hum[0],
-    "hiss": round(power(5000, 10000) - power(300, 3000), 1), "clicks": int(numpy.count_nonzero(numpy.diff(soundFilters.clicksIn(samples, 0.5).any(axis=1).astype(int)) == 1)),
-    "cutOffPeaks": int(numpy.count_nonzero(numpy.diff(soundFilters.clippedIn(samples, None).any(axis=1).astype(int)) == 1))}
+    "hiss": round(power(5000, 10000) - power(300, 3000), 1), "clicks": soundFilters.clicksOf(own, 0.5),
+    "cutOffPeaks": soundFilters.cutOffPeaksOf(own)}
 
 
 def overEachOther(project, cut, voice, music):
   """How loud a voice is where it speaks, how loud the music is there as it plays now, and the stretches it speaks on, in seconds."""
-  mix, first, end = mixOf(project, cut), mixOf(project, cut).sample(0), mixOf(project, cut).sample(cut.length)
   bare = cutSound.Mix(project, cut.model_copy(update={"ducking": None}))
-  spoken = bare.busOf(cut.track(voice), first, end, None, (), [])[0]
+  busOver = lambda name: bare.heldOver(0, cut.length, lambda low, high: bare.busOf(cut.track(name), bare.sample(low), bare.sample(high), None, (), [])[0])
+  spoken = busOver(voice)
   if music == "song":
-    if mix.song is None:
+    if bare.song is None:
       raise ProjectError("the project has no song; music names a track")
-    level = bare.songLevel(first, end, [])
-    under = bare.songOf(songPathOf(project, mix), first, end) * (level[:, None] if isinstance(level, numpy.ndarray) else level)
+    path = songPathOf(project, bare)
+
+    def songOver(low, high):
+      level, samples = bare.songLevel(bare.sample(low), bare.sample(high), []), bare.songOf(path, bare.sample(low), bare.sample(high))
+      return samples * (level[:, None] if isinstance(level, numpy.ndarray) else level)
+    under = bare.heldOver(0, cut.length, songOver)
   else:
-    under = bare.busOf(cut.track(music), first, end, None, (), [])[0]
-  speech, played = levelsIn(spoken, mix.rate, 0.2), levelsIn(under, mix.rate, 0.4)
+    under = busOver(music)
+  speech, played = levelsIn(spoken, bare.rate, 0.2), levelsIn(under, bare.rate, 0.4)
   loud = float(numpy.quantile(speech[speech > quietest + 1], 0.8)) if (speech > quietest + 1).any() else quietest
   if loud <= quietest + 1:
     raise ProjectError(f"nothing is heard on the track {voice}")
@@ -173,14 +190,10 @@ def graph(bands, curves, width, height):
   return picture
 
 
-def wave(samples, width, height, ink, label):
-  """A sound as the greatest of its samples under every column, full scale at the edges."""
-  picture = numpy.full((height, width, 3), 18, dtype=numpy.uint8)
-  bounds = numpy.linspace(0, len(samples), width + 1).astype(int)
-  loudest, middle = soundFilters.loudestOf(samples), height // 2
-  for column in range(width):
-    part = loudest[bounds[column]:max(bounds[column] + 1, bounds[column + 1])]
-    peak = float(part.max(initial=0))
+def wave(sound, width, height, ink, label):
+  """A held sound as the greatest of its samples under every column, full scale at the edges."""
+  picture, middle = numpy.full((height, width, 3), 18, dtype=numpy.uint8), height // 2
+  for column, peak in enumerate(peaksIn(sound, width)):
     reach = int(min(1, peak) * (middle - 1))
     picture[middle - reach:middle + reach + 1, column] = ink if peak <= 1 else (60, 60, 255)
   cv2.putText(picture, label, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
@@ -196,31 +209,34 @@ def sound(project, timeline: str, shot: int | None = None, track: str | None = N
   if (shot is not None) + (track is not None) + (of is not None) != 1 or of not in (None, "song", "mix"):
     raise ProjectError("name one sound: a shot, a track, or of: \"song\" or \"mix\"")
   mix, renderer = mixOf(project, cut), CutRenderer(project, cut)
-  first, end = mix.sample(0), mix.sample(cut.length)
   normalised = None
   if shot is not None:
     (before, _), rate = ownSound(project, cut, shot, worked=False)
     (after, did), _ = ownSound(project, cut, shot)
   elif track is not None:
     held = cut.track(track)
-    before, _ = mix.summed(held, first, end, None, ())
-    after, _, did, _ = mix.busOf(held, first, end, None, (), mix.duckSpans(None, ()))
+    before, did, spans = mix.trackSound(held), [], mix.duckSpans(None, ())
+
+    def heard(low, high):
+      samples, _, told, _ = mix.busOf(held, mix.sample(low), mix.sample(high), None, (), spans)
+      did[:] = told
+      return samples
+    after = mix.heldOver(0, cut.length, heard)
   else:
     path = songPathOf(project, mix)
-    mixed = mix.mixed(0, cut.length, path)
-    did = mixed.did.get(of, [])
+    did = mix.mixed(0, 1, path).did.get(of, [])
     if of == "song":
       if mix.song is None:
         raise ProjectError("the project has no song")
-      before, after = mix.songOf(path, first, end), mixed.song
+      before, after = mix.songSound(path), mix.heldOver(0, cut.length, lambda low, high: mix.mixed(low, high, path).song)
     else:
-      before = cutSound.Mix(project, cut.model_copy(update={"mixFilters": []})).mixed(0, cut.length, path).total
+      before = cutSound.Mix(project, cut.model_copy(update={"mixFilters": []})).total(0, cut.length, path)
       after = renderer.finalSound(0, cut.length, path, False)
       normalised = None if cut.loudness is None else renderer.measuredMix(path, False, cut.loudness)["normalising"]
   told, curves, bands = {}, [], None
-  for name, samples in (("before", before), ("after", after)):
-    loudness, peak = mix.loudnessOf(samples)
-    bands, levels = soundFilters.spectrumOf(samples, mix.rate)
+  for name, held in (("before", before), ("after", after)):
+    loudness, peak = mix.loudnessOf(held)
+    bands, levels = soundFilters.spectrumOf(held, mix.rate)
     curves.append((name, levels))
     share = lambda low, high: round(10 * math.log10(max(1e-14, float((10 ** (levels[(bands >= low) & (bands < high)] / 10)).sum()))), 1)
     told[name] = {"loudness": loudness, "truePeak": peak, "low": share(20, 250), "middle": share(250, 4000), "high": share(4000, 20001)}

@@ -677,9 +677,9 @@ class CutRenderer:
 
   def finalMix(self, songPath, readWhole, loudness):
     """(the whole cut's mix at its loudness target, what was measured of it and what brought it there)."""
-    key = {"measured": self.mix.described(0, self.timeline.length), "loudness": loudness.model_dump(mode="json"), "readWhole": readWhole}
-    return cutSound.worked.of(key, lambda: self.mix.brought(self.mix.mixed(0, self.timeline.length, songPath,
-      self.requireWhole if readWhole else None).total, loudness))
+    key = {"rule": cutSound.mixRule, "measured": self.mix.described(0, self.timeline.length), "loudness": loudness.model_dump(mode="json"), "readWhole": readWhole}
+    return cutSound.worked.of(key, lambda: self.mix.brought(self.mix.total(0, self.timeline.length, songPath,
+      self.requireWhole if readWhole else None), loudness))
 
   def measuredMix(self, songPath, readWhole, loudness):
     """What was measured of the whole cut's mix and what brings it to a loudness target, kept in the cache."""
@@ -694,12 +694,12 @@ class CutRenderer:
       return json.load(measured)
 
   def finalSound(self, first, end, songPath, readWhole, output=None):
-    """The mix of a stretch as it is encoded: the part of the whole cut's at its loudness, where it has a target."""
+    """The mix of a stretch as it is encoded, a held sound: the part of the whole cut's at its loudness, where it has a target."""
     loudness = self.loudnessOf(output)
     if loudness is None:
-      return self.mix.mixed(first, end, songPath, self.requireWhole if readWhole else None).total
+      return self.mix.total(first, end, songPath, self.requireWhole if readWhole else None)
     start = self.mix.sample(0)
-    return self.finalMix(songPath, readWhole, loudness)[0][self.mix.sample(first) - start:self.mix.sample(end) - start]
+    return self.finalMix(songPath, readWhole, loudness)[0].part(self.mix.sample(first) - start, self.mix.sample(end) - start)
 
   def soundFile(self, first, end, checkedSong, readWhole, output=None):
     """(the mix of a stretch as a file of the cache, whether the file the cache held failed its proof and was made
@@ -709,10 +709,10 @@ class CutRenderer:
     key = self.soundKey(first, end, output)
 
     def encode(partial):
-      samples = self.finalSound(first, end, songPath, readWhole, output)
+      sound = self.finalSound(first, end, songPath, readWhole, output)
       with tempfile.TemporaryDirectory() as folder:
         raw = os.path.join(folder, "mix.f32")
-        samples.astype(numpy.float32).tofile(raw)
+        sound.writeTo(raw)
         self.tools.runFFmpeg(["-f", "f32le", "-ar", str(self.mix.rate), "-ac", str(cutSound.channels), "-i", raw,
           *self.soundEncoding(output), "-y", partial], reads=ownRender)
     folder = self.soundFolder(readWhole)

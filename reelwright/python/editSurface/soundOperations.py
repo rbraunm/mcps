@@ -16,17 +16,18 @@ from videoEdit.timelineModel import Ducking, SoundFilter, soundNumbers, soundSet
 
 unheard = "how it sounds cannot be told from measurements: someone has to listen"
 Kind = Literal["highPass", "lowPass", "lowShelf", "highShelf", "bell", "notch", "gate", "expander", "compressor", "limiter", "deEsser", "denoise", "declick",
-  "declip", "drive", "width", "echo"]
-# What makes a voice sound as if it came from something: filters in a row, and a change of level.
+  "declip", "drive", "gain", "width", "echo"]
+# What makes a sound seem to come from something: what it lets through; how much evener it is, as a compressor's ratio; how loud it
+# overloads, in LUFS into the curve of drive; and how much quieter than before it comes out.
 characters = {
-  "phone": [("highPass", {"frequency": 320}, {"slope": 24}), ("lowPass", {"frequency": 3300}, {"slope": 48}), ("bell", {"frequency": 1800, "gain": 5, "resonance": 1}, {}),
-    ("compressor", {"threshold": -28, "ratio": 6, "makeup": 6}, {}), ("drive", {"amount": 6}, {}), ("width", {"amount": 0}, {})],
-  "radio": [("highPass", {"frequency": 220}, {"slope": 24}), ("lowPass", {"frequency": 5000}, {"slope": 24}), ("bell", {"frequency": 1200, "gain": 6, "resonance": Fraction(7, 10)}, {}),
-    ("compressor", {"threshold": -26, "ratio": 5, "makeup": 5}, {}), ("drive", {"amount": 12}, {}), ("width", {"amount": 0}, {})],
-  "behindADoor": [("lowPass", {"frequency": 520}, {"slope": 24}), ("lowShelf", {"frequency": 160, "gain": 3}, {}), ("bell", {"frequency": 350, "gain": 4, "resonance": 2}, {}),
-    ("compressor", {"threshold": -24, "ratio": 2, "makeup": -6}, {})],
-  "megaphone": [("highPass", {"frequency": 500}, {"slope": 24}), ("lowPass", {"frequency": 4000}, {"slope": 24}), ("bell", {"frequency": 2200, "gain": 9, "resonance": 2}, {}),
-    ("drive", {"amount": 20}, {}), ("compressor", {"threshold": -20, "ratio": 8, "makeup": 0}, {}), ("width", {"amount": 0}, {})]}
+  "phone": ([("highPass", {"frequency": 320}, {"slope": 24}), ("lowPass", {"frequency": 3300}, {"slope": 48}), ("bell", {"frequency": 1800, "gain": 5, "resonance": 1}, {}),
+    ("width", {"amount": 0}, {})], 4, -12, 0),
+  "radio": ([("highPass", {"frequency": 220}, {"slope": 24}), ("lowPass", {"frequency": 5000}, {"slope": 24}), ("bell", {"frequency": 1200, "gain": 6, "resonance": Fraction(7, 10)}, {}),
+    ("width", {"amount": 0}, {})], 4, -9, 0),
+  "behindADoor": ([("lowPass", {"frequency": 520}, {"slope": 24}), ("lowShelf", {"frequency": 160, "gain": 3}, {}), ("bell", {"frequency": 350, "gain": 4, "resonance": 2}, {})],
+    None, None, 8),
+  "megaphone": ([("highPass", {"frequency": 500}, {"slope": 24}), ("lowPass", {"frequency": 4000}, {"slope": 24}), ("bell", {"frequency": 2200, "gain": 9, "resonance": 2}, {}),
+    ("width", {"amount": 0}, {})], 6, -4, 0)}
 
 
 def made(kind, numbers=None, settings=None):
@@ -93,8 +94,9 @@ def filterSound(edit, kind: Kind, shot: int | None = None, track: str | None = N
   highPass frequency 80; lowPass frequency 8000; lowShelf, highShelf frequency, gain, resonance; bell frequency 1000, gain, resonance 1
   (higher is narrower); notch frequency 50, resonance 30; gate threshold -45, floor -60, attack, hold, release; expander threshold -40,
   ratio 2, floor -24, attack, release; compressor threshold -20, ratio 3, attack 0.01, release 0.15, knee 6, makeup 0; limiter ceiling
-  -1, release 0.08; deEsser frequency 6000, threshold -35, most 10; denoise amount 12; drive amount 6; width amount 1 (0 is mono); echo
-  delay 0.3, feedback 0.3, wet -10, frequency 6000 (put it on the track to let it ring out after a shot). settings, which stay: slope
+  -1, release 0.08; deEsser frequency 6000, threshold -35, most 10; denoise amount 12; drive amount 6; gain amount 0; width amount 1 (0 is mono); echo
+  delay 0.3, feedback 0.3, wet -10, frequency 6000. settings, which stay: ring of echo (1: a shot's repeats go on past its end; 0: they
+  stop with it); slope
   of highPass and lowPass (12, 24, 48); harmonics of notch (4 takes a mains hum out with its overtones); noiseStart and noiseEnd of
   denoise, a stretch of the source that is nothing but noise (else its quietest parts are taken for it); sensitivity of declick, 0 to
   1; level of declip, where the recording was cut off (else found). pictures: sound shows it before and after."""
@@ -293,13 +295,31 @@ def voiceOverMusic(edit, voice: str, music: str = "song", over: Exact = Fraction
 @operation("sound", "telephone walkie talkie transistor muffled wall next room megaphone effect preset")
 def soundAs(edit, character: Literal["phone", "radio", "behindADoor", "megaphone"], shot: int | list[int] | None = None, track: str | None = None, replace: bool = False):
   """Makes a sound as if it came from a phone, a radio, a megaphone or from behind a door: a row of ordinary filters on a shot, several
-  shots or a track, which filterSound changes and setKeyframes moves (the door opening is lowPass's frequency rising). There are
-  no simulated rooms. replace: filters it has may go."""
+  shots or a track, which filterSound changes and setKeyframes moves (the door opening is lowPass's frequency rising). How far it is
+  evened out and overloaded goes by how loud the sound was measured, and it comes out as loud as it went in, behind a door 8 decibels
+  quieter. There are no simulated rooms. replace: filters it has may go."""
+  passes, ratio, overload, quieter = characters[character]
+  told = []
   for one in shot if isinstance(shot, list) else [shot]:
     if one is not None and edit.cut.located(one)[1].sound is None:
       edits.setSound(edit.cut, one, None, True, None, None, None)
     holder, field, what = filtersOf(edit, one, track, None)
     if getattr(holder, field):
       edit.losing(replace, f"the filters of {what}")
-    setattr(holder, field, [made(kind, numbers, settings) for kind, numbers, settings in characters[character]])
-  return {"filters": [kind for kind, _, _ in characters[character]], "note": unheard}
+
+    def loudness(chain):
+      setattr(filtersOf(edit, one, track, None)[0], field, chain)
+      return soundMeasures.loudnessOfShots(edit.project, edit.held, [one])[one] if one is not None else soundMeasures.loudnessOfTrack(edit.project, edit.held, track)
+    was, chain = loudness([]), [made(*held) for held in passes]
+    if was is None:
+      raise ProjectError(f"{what} is too quiet or too short for a loudness to be measured, by which its filters are set")
+    if ratio is not None:
+      level = loudness(chain)
+      chain.append(made("compressor", {"threshold": round(max(-96, level - 6)), "ratio": ratio}))
+      chain.append(made("drive", {"amount": round(min(48, max(0, overload - loudness(chain))))}))
+    # The overload bends, so what it takes to come out as loud as before is measured after it.
+    chain.append(made("gain"))
+    chain[-1].numbers["amount"] = Fraction(round(min(48, max(-96, was - quieter - loudness(chain))) * 10), 10)
+    loudness(chain)
+    told.append({"sound": what, "loudness": round(was, 1), "filters": [held.kind for held in chain]})
+  return {"sounds": told, "note": unheard}

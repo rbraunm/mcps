@@ -36,10 +36,18 @@ Its level. Every sound is multiplied, sample by sample, by
     crossfade, which holds the loudness of two unlike sounds). Each sound goes on beyond its own frames over the
     transition where its handle is its source going on, and is not there where its picture's edge frame is held.
 
+An echo rings on. The repeats of a shot's sound go on past its end, over whatever comes there, until they are 60 decibels down, the
+cut is over, or 30 seconds have passed; the setting ring at 0 has them stop with the shot. What goes into such an echo is the
+sound with its fades and transitions, so that a sound that fades out leaves its echo behind.
+
 Ducking. What is ducked, the song or tracks, goes down by the ducking's amount, in decibels, under every shot with sound on the
-tracks it ducks under, or, by level, wherever those tracks together are heard over the threshold, pauses shorter than the
-fall and the rise left out. It falls there evenly, in decibels, over the fall frames before, and rises evenly over the rise
+tracks it ducks under, or, by level, wherever those tracks together are heard over the threshold, pauses in which it could not
+be up again for a second left out. It falls there evenly, in decibels, over the fall frames before, and rises evenly over the rise
 frames after; where several such places are near, the deepest counts.
+
+In pieces. A cut may be hours long, so nothing here holds all of a sound in memory: what is decoded and what filters make of it are
+held sounds (heldSound.py), on the disk where they are long, and the whole mix is walked through a few seconds at a time. A
+filter's pieces are counted from the first sample of the whole sound, whatever stretch is asked for.
 
 The sounds are added up in double precision; nothing limits the sum but a limiter among the mix's filters. Where the timeline
 has a loudness target, the whole cut's mix is measured by ffmpeg's ebur128 (integrated loudness, and true peak) and brought to
@@ -47,27 +55,31 @@ the target by one gain; where that lifts a true peak above the limit, a limiter 
 raised until the measured loudness is the target. The samples are decoded and resampled by ffmpeg, worked on and added here,
 and encoded by ffmpeg."""
 import dataclasses
-import hashlib
-import json
+import functools
 import math
 import os
 import re
 import tempfile
-import threading
 
 import numpy
 
-from videoEdit import keyframes, shotTime, soundFilters
+from videoEdit import heldSound, keyframes, shotTime, soundFilters
 from videoEdit.exactTime import formatTime
+from videoEdit.heldSound import HeldSound, channels, decibels, worked
 from videoEdit.mediaTools import MediaError, ownRender
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import soundNumbers
 
 # What goes into the key of every encoded sound: the rule by which a mix is put together.
-mixRule = 2
+mixRule = 3
 rateWithoutASong = 48000
-channels = 2
+# The mix is walked through in stretches of about this many seconds.
+walkedSeconds = 10
+# An echo is over once it is this many decibels down, or after this many seconds.
+echoIsOver, longestRing = 60, 30
+# What is ducked by level comes up in a pause only where it can stay up this long, in seconds; shorter it would pump.
+leastUp = 1
 
 
 def soundEncoding(kilobits):
@@ -83,86 +95,23 @@ measuredPeak = re.compile(r"\bPeak:\s+(-?[0-9.]+|-?inf|nan) dBFS")
 unmeasurable = -70.0
 # How near the measured loudness has to come to the target, and how often the gain is raised for it.
 loudnessTolerance, mostRaises = 0.1, 8
-# Under this speed a retimed sound goes out: it stands still at 0.
-standingSpeed = 0.05
-
-
-class WorkedSounds:
-  """What filters made of whole sounds, kept in memory by what decided them, the longest unused going first."""
-
-  def __init__(self, mostBytes):
-    self.mostBytes, self.held, self.guard = mostBytes, {}, threading.Lock()
-
-  def of(self, described, make):
-    key = hashlib.sha256(json.dumps([mixRule, described], sort_keys=True).encode("utf-8")).digest()
-    with self.guard:
-      found = self.held.pop(key, None)
-      if found is not None:
-        self.held[key] = found
-        return found
-    found = make()
-    with self.guard:
-      self.held[key] = found
-      while sum(held[0].nbytes for held in self.held.values()) > self.mostBytes and len(self.held) > 1:
-        self.held.pop(next(iter(self.held)))
-    return found
-
-
-worked = WorkedSounds(1 << 30)
 
 
 def stated(model):
   return model.model_dump(mode="json", exclude_defaults=True)
 
 
-def filtered(samples, rate, filters, levelsOf, noiseIn=None):
-  """(a whole sound with filters done to it in order, what each did). levelsOf(value) gives a keyframed value on every sample;
-  noiseIn(filter) the samples a noise is learnt from, the sound itself where it is None."""
+def filtered(sound, rate, filters, levelsOf, noiseIn=None):
+  """(a whole sound with filters done to it in order, what each did). levelsOf(value, first, end) gives a keyframed value on
+  samples of it; noiseIn(filter) the sound a noise is learnt from, the sound itself where it is None."""
   told = []
   for held in filters:
-    level = {name: numpy.broadcast_to(numpy.asarray(levelsOf(held.value(name)), dtype=numpy.float64), (len(samples),)).copy()
-      for name in soundNumbers[held.kind]}
-    did, kind, gain = {}, held.kind, None
-    if kind in ("highPass", "lowPass"):
-      samples = soundFilters.equalized(samples, rate, kind, level["frequency"], slope=int(held.setting("slope")))
-    elif kind in ("bell", "lowShelf", "highShelf"):
-      samples = soundFilters.equalized(samples, rate, kind, level["frequency"], level["gain"], level["resonance"])
-    elif kind == "notch":
-      for harmonic in range(1, int(held.setting("harmonics")) + 1):
-        samples = soundFilters.equalized(samples, rate, kind, level["frequency"] * harmonic, None, level["resonance"] * harmonic)
-    elif kind == "gate":
-      samples, gain = soundFilters.gateOver(samples, rate, *(level[name] for name in ("threshold", "floor", "attack", "hold", "release")))
-    elif kind == "expander":
-      samples, gain = soundFilters.expanded(samples, rate, *(level[name] for name in ("threshold", "ratio", "floor", "attack", "release")))
-    elif kind == "compressor":
-      samples, gain = soundFilters.compressed(samples, rate, *(level[name] for name in ("threshold", "ratio", "attack", "release", "knee", "makeup")))
-    elif kind == "limiter":
-      samples, gain = soundFilters.limited(samples, rate, level["ceiling"], level["release"])
-    elif kind == "deEsser":
-      samples, gain = soundFilters.deEssed(samples, rate, level["frequency"], level["threshold"], level["most"])
-    elif kind == "denoise":
-      samples = soundFilters.denoised(samples, soundFilters.noiseOf(samples if noiseIn is None else noiseIn(held)), level["amount"])
-    elif kind == "declick":
-      samples, did["clicks"] = soundFilters.withoutClicks(samples, float(held.setting("sensitivity")))
-    elif kind == "declip":
-      cutOffAt = held.setting("level")
-      samples, did["peaksDrawnAnew"] = soundFilters.withoutClipping(samples, None if cutOffAt is None else 10 ** (float(cutOffAt) / 20))
-    elif kind == "drive":
-      samples = soundFilters.driven(samples, level["amount"])
-    elif kind == "width":
-      middle, side = samples.mean(axis=1), (samples[:, 0] - samples[:, 1]) / 2 * level["amount"]
-      samples = numpy.stack([middle + side, middle - side], axis=1)
-    else:
-      samples = soundFilters.echoed(samples, rate, level["delay"], level["feedback"], 10 ** (level["wet"] / 20), level["frequency"])
-    if gain is not None and len(gain):
-      did.update(mostTakenDown=round(float(-gain.min()), 1), shareOfTheTime=round(float((gain < -0.5).mean()), 3))
-    told.append({"filter": kind, **did})
-  return samples, told
-
-
-def decibels(level):
-  """A level of amplitude in decibels, None for none at all."""
-  return None if level <= 0 else round(20 * math.log10(level), 2)
+    def level(name, first, end):
+      return numpy.broadcast_to(numpy.asarray(levelsOf(held.value(name), first, end), dtype=numpy.float64), (end - first,)).copy()
+    noise = soundFilters.noiseOf(sound if noiseIn is None else noiseIn(held)) if held.kind == "denoise" else None
+    sound, did = soundFilters.filteredBy(held.kind, sound, rate, level, lambda name: noise if name == "noise" else held.setting(name))
+    told.append({"filter": held.kind, **did})
+  return sound, told
 
 
 def requireMixable(audio, name):
@@ -214,12 +163,23 @@ class Mixed:
     return numpy.add.reduceat(samples.astype(numpy.int64), bounds) > 0 if len(samples) else numpy.zeros(0, dtype=bool)
 
 
+def keptByShot(work):
+  """A method of a Mix that is worked out once for each shot; its last argument is the shot."""
+  @functools.wraps(work)
+  def kept(self, *arguments):
+    key = (work.__name__, arguments[-1].shot)
+    if key not in self.kept:
+      self.kept[key] = work(self, *arguments)
+    return self.kept[key]
+  return kept
+
+
 class Mix:
-  """The mix of one timeline as one tool call sees it."""
+  """The mix of one timeline as one tool call sees it, which holds it as it is."""
 
   def __init__(self, context, timeline):
     self.context, self.timeline, self.tools = context, timeline, context.tools
-    self.song = context.song()
+    self.song, self.kept = context.song(), {}
     self.rate = rateWithoutASong if self.song is None else self.song.measured.audio.sampleRate
 
   def sample(self, frame):
@@ -249,6 +209,24 @@ class Mix:
     before, after, heldBefore, heldAfter = self.timeline.reach(entry)
     return entry.start - (0 if heldBefore else before), entry.end + (0 if heldAfter else after)
 
+  @keptByShot
+  def ring(self, entry):
+    """How many frames the echo among a shot's own filters rings on for past the sound's end; 0 without one."""
+    longest = 0
+    for held in entry.sound.filters:
+      if held.kind == "echo" and held.setting("ring") != 0:
+        most = {name: float(max(keyframes.levelsOf(held.value(name)))) for name in ("delay", "feedback", "wet")}
+        times = 1 if most["feedback"] <= 0 else 1 + max(0.0, (echoIsOver + most["wet"]) / -(20 * math.log10(most["feedback"])))
+        longest = max(longest, min(longestRing, most["delay"] * math.ceil(times)))
+    return math.ceil(longest * self.timeline.frameRate)
+
+  @keptByShot
+  def heard(self, entry):
+    """(first sample, sample after the last) of the mix a shot is heard on, with the ringing of its echo."""
+    first, end = self.span(entry)
+    return self.sample(first), self.sample(end + self.ring(entry))
+
+  @keptByShot
   def neighbours(self, track, entry):
     """(the transition a shot comes in by, the transition it goes out by with the shot it goes out to), None where
     it comes in or goes out by a cut."""
@@ -257,6 +235,7 @@ class Mix:
     out = following if following is not None and following.transition is not None else None
     return entry.transition, out
 
+  @keptByShot
   def sourceOf(self, entry):
     """(library entry, its measured sound or None, the source time on the shot's first frame, how long after the
     source's time 0 its sound starts) of the sound a shot plays."""
@@ -268,6 +247,7 @@ class Mix:
     start = self.context.requireFits(self.timeline, entry, take)
     return source, audio, start, None if audio is None else self.context.soundStart(take.source)
 
+  @keptByShot
   def sourceSample(self, entry):
     """The sample of a shot's source's sound, at the mix's rate, that plays on the sample its first frame starts
     on."""
@@ -291,18 +271,21 @@ class Mix:
       return (samples >= low).astype(numpy.float64)
     return numpy.clip((samples - low) / (high - low), 0, 1)
 
-  def levelOf(self, track, entry, first, end):
-    """A shot's level on each of the mix's samples first to end - 1, which lie in its span, with its track's where the track has
-    no filters to come between: a number where it is the same on all of them."""
-    sound, timeline = entry.sound, self.timeline
-    gain = self.curve(sound.gain, entry.start, first, end)
+  def gainOf(self, track, entry, first, end):
+    """A shot's gain on each of the mix's samples first to end - 1, as a factor, with its track's where the track has no filters
+    to come between: a number where it is the same on all of them."""
+    gain = self.curve(entry.sound.gain, entry.start, first, end)
     if not track.filters:
       gain = gain + self.curve(track.gain, 0, first, end)
-    level = 10 ** (gain / 20)
+    return 10 ** (gain / 20)
+
+  def shapeOf(self, track, entry, first, end):
+    """What a shot's fades and transitions multiply its sound by on each of the mix's samples first to end - 1; 1 without any."""
+    sound, timeline, shape = entry.sound, self.timeline, 1.0
     if sound.fadeIn:
-      level = level * self.ramp(first, end, self.sample(entry.start), self.sample(entry.start + sound.fadeIn))
+      shape = shape * self.ramp(first, end, self.sample(entry.start), self.sample(entry.start + sound.fadeIn))
     if sound.fadeOut:
-      level = level * (1 - self.ramp(first, end, self.sample(entry.end - sound.fadeOut), self.sample(entry.end)))
+      shape = shape * (1 - self.ramp(first, end, self.sample(entry.end - sound.fadeOut), self.sample(entry.end)))
     into, out = self.neighbours(track, entry)
     for transition, cut, incoming in ((into, entry.start, True), (out.transition if out else None, entry.end, False)):
       if transition is None:
@@ -311,8 +294,8 @@ class Mix:
       share = keyframes.easings[transition.easing](self.ramp(first, end, low, high))
       inside = (numpy.arange(first, end) >= low) & (numpy.arange(first, end) < high)
       # Outside the transition the incoming shot is all there after it, and the outgoing one before it.
-      level = level * numpy.where(inside, numpy.sqrt(share if incoming else 1 - share), 1.0)
-    return level
+      shape = shape * numpy.where(inside, numpy.sqrt(share if incoming else 1 - share), 1.0)
+    return shape
 
   def songLevel(self, first, end, spans):
     """The song's level on each of the mix's samples first to end - 1: its gain, less how far it ducks."""
@@ -338,20 +321,38 @@ class Mix:
       return []
     if ducking.by == "shots":
       return [(self.sample(entry.start), self.sample(entry.end)) for track, entry in self.sounding if track.name in ducking.tracks]
-    start, stop = self.sample(0), self.sample(self.timeline.length)
-    heard = numpy.zeros((stop - start, channels))
-    for track in self.timeline.allTracks:
-      if track.name in ducking.tracks:
-        heard += self.busOf(track, start, stop, requireWhole, without, [])[0]
-    level = soundFilters.envelope(soundFilters.loudestOf(heard), self.rate, 0.02) + 3
-    edges = numpy.flatnonzero(numpy.diff(numpy.concatenate([[0], (level > float(ducking.threshold)).astype(numpy.int8), [0]])))
-    spans, least = [], int((ducking.fall + ducking.rise) * self.rate / self.timeline.frameRate)
-    for low, high in zip(edges[::2] + start, edges[1::2] + start):
+    key = ("spans", requireWhole is not None, tuple(sorted(without)))
+    if key not in self.kept:
+      self.kept[key] = self.spansHeard(requireWhole, without)
+    return self.kept[key]
+
+  def spansHeard(self, requireWhole, without):
+    ducking, memory, over, edges = self.timeline.ducking, numpy.zeros(1), False, []
+    for low, high in self.walk(0, self.timeline.length):
+      start, stop = self.sample(low), self.sample(high)
+      heard = numpy.zeros((stop - start, channels))
+      for track in self.timeline.allTracks:
+        if track.name in ducking.tracks:
+          heard += self.busOf(track, start, stop, requireWhole, without, [])[0]
+      loud = soundFilters.envelope(soundFilters.loudestOf(heard), self.rate, 0.02, memory) + 3 > float(ducking.threshold)
+      edges += (numpy.flatnonzero(numpy.diff(numpy.concatenate([[over], loud]).astype(numpy.int8))) + start).tolist()
+      over = bool(loud[-1])
+    if over:
+      edges.append(self.sample(self.timeline.length))
+    spans, least = [], int((ducking.fall + ducking.rise) * self.rate / self.timeline.frameRate + leastUp * self.rate)
+    for low, high in zip(edges[::2], edges[1::2]):
       if spans and low - spans[-1][1] < least:
-        spans[-1] = (spans[-1][0], int(high))
+        spans[-1] = (spans[-1][0], high)
       else:
-        spans.append((int(low), int(high)))
+        spans.append((low, high))
     return spans
+
+  def walk(self, first, end):
+    """Frames first to end - 1 as [(first, end)] of stretches the mix is worked through in, which lie alike for every stretch of the
+    cut that is asked for."""
+    step = max(1, int(walkedSeconds * self.timeline.frameRate))
+    edges = [first, *range((first // step + 1) * step, end, step), end]
+    return list(zip(edges, edges[1:])) if first < end else []
 
   def duckedUnder(self, first, end):
     """The shots whose frames the song ducks under on the mix's samples first to end - 1, or near enough to them to be
@@ -362,15 +363,19 @@ class Mix:
     return [entry for track, entry in self.sounding if track.name in ducking.tracks
       and self.sample(entry.start - ducking.fall) < end and self.sample(entry.end + ducking.rise) > first]
 
-  def decoded(self, path, audio, first, end):
-    """The samples first to end - 1 of a sound stream brought to the mix's rate, [sample, 2] in single precision:
-    as many as the stream has of them."""
-    filters = ["asetpts=N/SR/TB", *([f"aresample={self.rate}"] if audio.sampleRate != self.rate else []),
-      f"atrim=start_sample={first}:end_sample={end}",
-      "pan=stereo|c0=c0|c1=c0" if audio.channels == 1 else "aformat=channel_layouts=stereo"]
-    output, _ = self.tools.runFFmpeg(["-i", path, "-map", f"0:{audio.stream}", "-af", ",".join(filters), "-f", "f32le",
-      "-c:a", "pcm_f32le", "-"])
-    return numpy.frombuffer(output, dtype=numpy.float32).reshape(-1, channels)
+  def decoded(self, path, identity, audio, first, end):
+    """The samples first to end - 1 of a sound stream brought to the mix's rate, a held sound: as many as the stream has of them."""
+    def make():
+      filters = ["asetpts=N/SR/TB", *([f"aresample={self.rate}"] if audio.sampleRate != self.rate else []),
+        f"atrim=start_sample={first}:end_sample={end}",
+        "pan=stereo|c0=c0|c1=c0" if audio.channels == 1 else "aformat=channel_layouts=stereo"]
+      with tempfile.TemporaryDirectory() as folder:
+        raw = os.path.join(folder, "decoded.f32")
+        self.tools.runFFmpeg(["-i", path, "-map", f"0:{audio.stream}", "-af", ",".join(filters), "-f", "f32le", "-c:a", "pcm_f32le", raw])
+        count = os.path.getsize(raw) // heldSound.sampleBytes
+        with open(raw, "rb") as file:
+          return heldSound.ofPieces(count, heldSound.rawPieces(file)),
+    return worked.of({"decoded": [identity.sha256, audio.stream, self.rate, first, end]}, make)[0]
 
   def framesWithout(self, low, high, first, end):
     """The frames of the timeline, as [first, last] of each run, that lie among the mix's samples low to high - 1
@@ -387,11 +392,14 @@ class Mix:
 
   def checkedPath(self, name, requireWhole):
     """The path of a source's file, checked to hold what was logged; read whole where a render asks for it."""
-    entry, path = self.context.source(name), self.context.sourcePath(name)
-    requireAsLogged(self.tools, path, entry.measured.identity, name, logAgain)
-    if requireWhole is not None:
-      requireWhole(path, entry.measured.identity, name, logAgain)
-    return path
+    key = ("path", name, requireWhole is not None)
+    if key not in self.kept:
+      entry, path = self.context.source(name), self.context.sourcePath(name)
+      requireAsLogged(self.tools, path, entry.measured.identity, name, logAgain)
+      if requireWhole is not None:
+        requireWhole(path, entry.measured.identity, name, logAgain)
+      self.kept[key] = path
+    return self.kept[key]
 
   def checkedSources(self, requireWhole=None):
     """Checks the file of every source whose sound the mix plays."""
@@ -410,70 +418,86 @@ class Mix:
     return numpy.stack([numpy.minimum(1.0, 1 - pan), numpy.minimum(1.0, 1 + pan)], axis=-1)
 
   def decodedPart(self, entry, audio, first, end, requireWhole):
-    """(samples first to end - 1 of a shot's source at the mix's rate, silent where the source has none; the first and the
-    sample after the last it has of them)."""
-    held = audio.duration * self.rate
+    """(samples first to end - 1 of a shot's source at the mix's rate, a held sound, silent where the source has none; the first and
+    the sample after the last it has of them)."""
+    held, name = audio.duration * self.rate, entry.activeTake.source
     wanted = (max(first, 0), min(end, held.numerator // held.denominator))
-    samples = numpy.zeros((end - first, channels), dtype=numpy.float32)
-    if wanted[0] < wanted[1]:
-      found = self.decoded(self.checkedPath(entry.activeTake.source, requireWhole), audio, *wanted)
-      missing = wanted[1] - wanted[0] - len(found)
-      if missing > (resampledShortfall if audio.sampleRate != self.rate else 0):
-        raise MediaError(f"the sound of {entry.activeTake.source} gave {len(found)} samples from its sample "
-          f"{wanted[0]} on where shot {entry.shot} needs {wanted[1] - wanted[0]} of those it was logged with")
-      samples[wanted[0] - first:wanted[0] - first + len(found)] = found
-    return samples, wanted
+    if wanted[0] >= wanted[1]:
+      return HeldSound(end - first), wanted
+    found = self.decoded(self.checkedPath(name, requireWhole), self.context.source(name).measured.identity, audio, *wanted)
+    missing = wanted[1] - wanted[0] - len(found)
+    if missing > (resampledShortfall if audio.sampleRate != self.rate else 0):
+      raise MediaError(f"the sound of {name} gave {len(found)} samples from its sample "
+        f"{wanted[0]} on where shot {entry.shot} needs {wanted[1] - wanted[0]} of those it was logged with")
+    if wanted == (first, end) and not missing:
+      return found, wanted
+    offset = first - wanted[0]
+    return heldSound.ofPieces(end - first, (found.read(low + offset, high + offset) for low, high in heldSound.boundsOf(end - first))), wanted
 
   def placesOf(self, entry, low, high):
     """The place in a retimed shot's source, in samples of the mix's rate, on each sample low to high - 1 of the mix."""
+    return numpy.interp(numpy.arange(low, high, dtype=numpy.float64), *self.path(entry))
+
+  @keptByShot
+  def path(self, entry):
+    """(the sample of the mix on which each frame a retimed shot is heard on begins, the place in its source then)."""
     span, (_, _, start, soundStart) = self.span(entry), self.sourceOf(entry)
     frames = range(span[0] - 1, span[1] + 2)
     offsets = shotTime.offsets(entry.speed, frames[0] - entry.start, frames[-1] + 1 - entry.start, self.timeline.frameRate)
-    return numpy.interp(numpy.arange(low, high, dtype=numpy.float64), [self.sample(frame) for frame in frames],
-      [float((start - soundStart + offset) * self.rate) for offset in offsets])
+    return numpy.array([self.sample(frame) for frame in frames]), numpy.array([float((start - soundStart + offset) * self.rate) for offset in offsets])
 
-  def workedVoice(self, entry, audio, low, high, requireWhole):
-    """(the whole of a shot's sound, its samples low to high - 1 of the mix, retimed and filtered; what its filters did)."""
+  def workedVoice(self, track, entry, audio, requireWhole, of=None):
+    """(the whole of a shot's sound as far as it is heard, retimed and filtered; what its filters did). of: the first sample and the
+    one after the last, in place of all it is heard on."""
     sound, rate = entry.sound, self.rate
-    levels = lambda value: self.curve(value, entry.start, low, high)
+    low, high = self.heard(entry) if of is None else of
+    levels = lambda value, first, end: self.curve(value, entry.start, low + first, low + end)
+    # Past the sound's own end there is only what its echo still rings with.
+    own = high if of is not None else self.sample(self.span(entry)[1])
     if sound.retime is not None or sound.pitch != 0:
-      places = self.placesOf(entry, low, high)
+      ends = [self.placesOf(entry, *part) for part in heldSound.boundsOf(own - low, origin=low)]
       margin = 2 * int(rate * (soundFilters.grainSeconds + 2 * soundFilters.searchSeconds))
-      first, last = int(places.min()) - margin, int(places.max()) + margin
-      samples = self.decodedPart(entry, audio, first, last, requireWhole)[0].astype(numpy.float64)
-      pitch = numpy.broadcast_to(numpy.asarray(levels(sound.pitch), dtype=numpy.float64), (high - low,)).copy()
-      samples = soundFilters.retimed(samples, places - first, pitch, rate, sound.retime != "withPitch")
-      samples = samples * numpy.minimum(1, numpy.abs(numpy.gradient(places)) / standingSpeed)[:, None]
+      first, last = int(min(places.min() for places in ends)) - margin, int(max(places.max() for places in ends)) + margin
+      samples = soundFilters.retimed(self.decodedPart(entry, audio, first, last, requireWhole)[0], own - low,
+        lambda begin, stop: self.placesOf(entry, low + begin, low + stop) - first,
+        lambda begin, stop: numpy.broadcast_to(numpy.asarray(levels(sound.pitch, begin, stop), dtype=numpy.float64), (stop - begin,)),
+        rate, sound.retime != "withPitch")
     else:
       place = self.sourceSample(entry) - self.sample(entry.start)
-      samples = self.decodedPart(entry, audio, low + place, high + place, requireWhole)[0].astype(numpy.float64)
+      samples = self.decodedPart(entry, audio, low + place, own + place, requireWhole)[0]
+    if high > own:
+      samples = heldSound.ofPieces(high - low, (samples.read(first, end) * numpy.reshape(numpy.asarray(self.shapeOf(track, entry, low + first, low + end),
+        dtype=numpy.float32), (-1, 1)) for first, end in heldSound.boundsOf(high - low)))
 
     def noiseIn(held):
       if held.setting("noiseStart") is None:
         whole = min(audio.duration, 600) * rate
-        return self.decodedPart(entry, audio, 0, whole.numerator // whole.denominator, requireWhole)[0].astype(numpy.float64)
+        return self.decodedPart(entry, audio, 0, whole.numerator // whole.denominator, requireWhole)[0]
       start, stop = (int((held.setting(name) - self.context.soundStart(entry.activeTake.source)) * rate) for name in ("noiseStart", "noiseEnd"))
       if not 0 <= start < stop - soundFilters.blockSize:
         raise ProjectError(f"the noise of shot {entry.shot} is learnt from a stretch of its source of a twentieth of a second or more")
-      return self.decodedPart(entry, audio, start, stop, requireWhole)[0].astype(numpy.float64)
+      return self.decodedPart(entry, audio, start, stop, requireWhole)[0]
     return filtered(samples, rate, sound.filters, levels, noiseIn)
 
   def voiceOf(self, track, entry, start, stop, requireWhole):
     """(the Voice of a shot on the mix's samples start to stop - 1, its samples there at its level, None where it has none)."""
-    spanned = [self.sample(frame) for frame in self.span(entry)]
-    low, high = max(spanned[0], start), min(spanned[1], stop)
+    heard = self.heard(entry)
+    low, high = max(heard[0], start), min(heard[1], stop)
     _, audio, _, _ = self.sourceOf(entry)
-    level, row, did = self.levelOf(track, entry, low, high), self.rowOf(track), []
+    level, row, did = self.gainOf(track, entry, low, high), self.rowOf(track), []
+    if not self.ring(entry):
+      level = level * self.shapeOf(track, entry, low, high)
     if audio is None:
       return Voice(track, entry, row, low, high, level, 0.0, "its source has no sound stream", self.framesWithout(low, high, 0, 0), did), None
+    self.checkedPath(entry.activeTake.source, requireWhole)
     if entry.sound.isWorked:
-      whole, did = worked.of({"voice": self.describedVoice(track, entry), "clock": self.clock, "samples": spanned},
-        lambda: self.workedVoice(entry, audio, *spanned, requireWhole))
-      samples, framesWithout = whole[low - spanned[0]:high - spanned[0]], []
+      whole, did = worked.of({"voice": self.describedVoice(track, entry), "clock": self.clock, "samples": heard, "rule": mixRule},
+        lambda: self.workedVoice(track, entry, audio, requireWhole))
+      samples, framesWithout = whole.read(low - heard[0], high - heard[0]), []
     else:
       place = self.sourceSample(entry) - self.sample(entry.start)
-      samples, wanted = self.decodedPart(entry, audio, low + place, high + place, requireWhole)
-      framesWithout = self.framesWithout(low, high, wanted[0] - place, wanted[1] - place)
+      whole, wanted = self.decodedPart(entry, audio, heard[0] + place, heard[1] + place, requireWhole)
+      samples, framesWithout = whole.read(low - heard[0], high - heard[0]), self.framesWithout(low, high, wanted[0] - place, wanted[1] - place)
     silent = None if samples.any() else "every sample of it is zero"
     samples = samples * (level[:, None] if isinstance(level, numpy.ndarray) else numpy.float32(level))
     for value, origin in ((entry.sound.pan, entry.start), *(((track.pan, 0),) if not track.filters else ())):
@@ -486,7 +510,7 @@ class Mix:
     total, voices = numpy.zeros((high - low, channels), dtype=numpy.float64), []
     for entry in track.entries:
       if entry.sound is not None and entry.shot not in without:
-        first, last = (self.sample(frame) for frame in self.span(entry))
+        first, last = self.heard(entry)
         if max(first, low) < min(last, high):
           voice, samples = self.voiceOf(track, entry, low, high, requireWhole)
           voices.append(voice)
@@ -502,11 +526,10 @@ class Mix:
     if track.filters:
       whole = (self.sample(0), self.sample(self.timeline.length))
       described = {"track": [self.describedVoice(track, entry) for entry in track.entries if entry.sound is not None and entry.shot not in without],
-        "filters": [stated(held) for held in track.filters], "clock": self.clock, "samples": whole}
-      made, did = worked.of(described, lambda: filtered(self.summed(track, *whole, requireWhole, without)[0], self.rate, track.filters,
-        lambda value: self.curve(value, 0, *whole)))
+        "filters": [stated(held) for held in track.filters], "clock": self.clock, "samples": whole, "rule": mixRule}
+      made, did = worked.of(described, lambda: filtered(self.trackSound(track, requireWhole, without), self.rate, track.filters, self.overTheCut))
       level = 10 ** (self.curve(track.gain, 0, start, stop) / 20)
-      total = made[start - whole[0]:stop - whole[0]] * (level[:, None] if isinstance(level, numpy.ndarray) else level)
+      total = made.read(start - whole[0], stop - whole[0]) * (level[:, None] if isinstance(level, numpy.ndarray) else level)
       sides = self.panned(track.pan, 0, start, stop, False)
       total = total if sides is None else total * sides
     duck = self.ducked(track.name, start, stop, spans)
@@ -514,19 +537,30 @@ class Mix:
       total, level = total * 10 ** (-duck / 20)[:, None], level * 10 ** (-duck / 20)
     return total, voices, did, level
 
+  def overTheCut(self, value, first, end):
+    """A keyframed value on samples first to end - 1 of a sound that begins with the cut."""
+    start = self.sample(0)
+    return self.curve(value, 0, start + first, start + end)
+
+  def trackSound(self, track, requireWhole=None, without=()):
+    """The sum of a track's shots over the whole cut, before the track's own filters."""
+    return self.heldOver(0, self.timeline.length, lambda low, high: self.summed(track, self.sample(low), self.sample(high), requireWhole, without)[0])
+
+  def heldOver(self, first, end, make):
+    """A held sound of frames first to end - 1, make(first, end) giving the samples of the frames of a stretch of it."""
+    return heldSound.ofPieces(self.sample(end) - self.sample(first), (make(low, high) for low, high in self.walk(first, end)))
+
   def songOf(self, songPath, start, stop):
     """The song's samples on those of the mix, as it was logged, silent before and after it."""
-    audio = self.song.measured.audio
+    audio, cut = self.song.measured.audio, (self.sample(0), max(stop, self.sample(self.timeline.length)))
     requireMixable(audio, "the song")
-    taken = (max(start, 0), min(stop, int(self.song.duration * self.rate)))
-    song = numpy.zeros((stop - start, channels), dtype=numpy.float32)
-    if taken[0] < taken[1]:
-      samples = self.decoded(songPath, audio, *taken)
-      if len(samples) != taken[1] - taken[0]:
-        raise MediaError(f"the song gave {len(samples)} samples from its sample {taken[0]} on where "
-          f"{taken[1] - taken[0]} were asked for")
-      song[taken[0] - start:taken[1] - start] = samples
-    return song
+    taken = (max(cut[0], 0), min(cut[1], int(self.song.duration * self.rate)))
+    if taken[0] >= taken[1]:
+      return numpy.zeros((stop - start, channels), dtype=numpy.float32)
+    song = self.decoded(songPath, self.song.measured.identity, audio, *taken)
+    if len(song) != taken[1] - taken[0]:
+      raise MediaError(f"the song gave {len(song)} samples from its sample {taken[0]} on where {taken[1] - taken[0]} were asked for")
+    return song.read(start - taken[0], stop - taken[0])
 
   def mixed(self, first, end, songPath, requireWhole=None, without=()):
     """A stretch of the mix, from frame first up to, not including, frame end, before its loudness. songPath is the song's
@@ -539,9 +573,9 @@ class Mix:
     if self.song is not None:
       if timeline.songFilters:
         made, did["song"] = worked.of({"song": [self.song.measured.identity.sha256, self.song.measured.audio.stream], "filters": [stated(held)
-          for held in timeline.songFilters], "clock": self.clock, "samples": whole}, lambda: filtered(self.songOf(songPath, *whole).astype(numpy.float64),
-          self.rate, timeline.songFilters, lambda value: self.curve(value, 0, *whole)))
-        song = made[start - whole[0]:stop - whole[0]].astype(numpy.float32)
+          for held in timeline.songFilters], "clock": self.clock, "samples": whole, "rule": mixRule}, lambda: filtered(self.songSound(songPath),
+          self.rate, timeline.songFilters, self.overTheCut))
+        song = made.read(start - whole[0], stop - whole[0])
       else:
         song = self.songOf(songPath, start, stop)
       songLevel = self.songLevel(start, stop, spans)
@@ -557,16 +591,27 @@ class Mix:
           did.update({self.rowOf(track): told} if told else {})
     if timeline.mixFilters:
       made, did["mix"] = self.workedMix(songPath, requireWhole, without)
-      total = made[start - whole[0]:stop - whole[0]]
+      total = made.read(start - whole[0], stop - whole[0]).astype(numpy.float64)
     return Mixed(first, end, start, self.rate, total, song, songLevel, rows, levels, voices, did)
+
+  def walked(self, first, end, songPath, requireWhole=None, without=()):
+    """A stretch of the mix as Mixed after Mixed, each of a few seconds."""
+    return (self.mixed(low, high, songPath, requireWhole, without) for low, high in self.walk(first, end))
+
+  def total(self, first, end, songPath, requireWhole=None, without=()):
+    """The sum of a stretch of the mix as a held sound."""
+    return self.heldOver(first, end, lambda low, high: self.mixed(low, high, songPath, requireWhole, without).total)
+
+  def songSound(self, songPath):
+    """The song over the whole cut, before its filters."""
+    return self.heldOver(0, self.timeline.length, lambda low, high: self.songOf(songPath, self.sample(low), self.sample(high)))
 
   def workedMix(self, songPath, requireWhole, without):
     """The whole cut's mix through the mix's filters, and what they did."""
     timeline = self.timeline
-    bare, whole = Mix(self.context, timeline.model_copy(update={"mixFilters": []})), (self.sample(0), self.sample(timeline.length))
-    return worked.of({"mix": self.described(0, timeline.length), "without": sorted(without), "samples": whole},
-      lambda: filtered(bare.mixed(0, timeline.length, songPath, requireWhole, without).total, self.rate, timeline.mixFilters,
-        lambda value: self.curve(value, 0, *whole)))
+    return worked.of({"mix": self.described(0, timeline.length), "without": sorted(without), "samples": [self.sample(0), self.sample(timeline.length)],
+      "rule": mixRule}, lambda: filtered(Mix(self.context, timeline.model_copy(update={"mixFilters": []})).total(0, timeline.length, songPath,
+        requireWhole, without), self.rate, timeline.mixFilters, self.overTheCut))
 
   @property
   def clock(self):
@@ -576,6 +621,7 @@ class Mix:
     """A keyframed value as it decides samples: what is stated, or, of an expression, what it gives on every frame."""
     return [formatTime(level) for level in keyframes.valuesOver(value, first, end)] if keyframes.isDriven(value) else keyframes.described(value)
 
+  @keptByShot
   def describedVoice(self, track, entry):
     """What decides the samples of a shot's sound, wherever the stretch of it that is asked for lies."""
     source, audio, sourceIn, soundStart = self.sourceOf(entry)
@@ -591,6 +637,12 @@ class Mix:
   def described(self, first, end):
     """What decides the samples of a stretch of the mix, from the project's files alone: no sound is read. Where a filter's
     memory or a ducking by level reaches over the whole cut, that is all of the cut."""
+    key = ("described", first, end)
+    if key not in self.kept:
+      self.kept[key] = self.describedAnew(first, end)
+    return self.kept[key]
+
+  def describedAnew(self, first, end):
     timeline, ducking, length = self.timeline, self.timeline.ducking, self.timeline.length
     isWhole = bool(timeline.mixFilters) or (ducking is not None and ducking.by == "level")
     found = {"clock": self.clock, "stretch": [first, end], "song": None, "ducking": None if ducking is None else [stated(ducking),
@@ -601,7 +653,7 @@ class Mix:
         "gain": self.told(timeline.songGain, 0, length), "filters": [stated(held) for held in timeline.songFilters]}
     for track in timeline.allTracks:
       shots = [self.describedVoice(track, entry) for entry in track.entries if entry.sound is not None
-        and (isWhole or track.filters or (self.span(entry)[0] < end and self.span(entry)[1] > first))]
+        and (isWhole or track.filters or (self.heard(entry)[0] < self.sample(end) and self.heard(entry)[1] > self.sample(first)))]
       if shots:
         found["tracks"].append({"shots": shots, "gain": self.told(track.gain, 0, length), "pan": self.told(track.pan, 0, length),
           "filters": [stated(held) for held in track.filters], "isDucked": ducking is not None and track.name in ducking.ducked})
@@ -609,12 +661,12 @@ class Mix:
       found["length"] = length
     return found
 
-  def loudnessOf(self, samples):
-    """(integrated loudness in LUFS, true peak in decibels of full scale) of samples [sample, 2] as ffmpeg's ebur128
+  def loudnessOf(self, sound):
+    """(integrated loudness in LUFS, true peak in decibels of full scale) of a held sound as ffmpeg's ebur128
     measures them; None for a loudness too quiet or too short to measure, and for the peak of silence."""
     with tempfile.TemporaryDirectory() as folder:
       raw = os.path.join(folder, "mix.f32")
-      samples.astype(numpy.float32).tofile(raw)
+      sound.writeTo(raw)
       _, report = self.tools.runFFmpeg(["-f", "f32le", "-ar", str(self.rate), "-ac", str(channels), "-i", raw, "-af",
         "ebur128=peak=true:framelog=verbose", "-f", "null", "-"], reads=ownRender)
     loudness, peak = measuredLoudness.findall(report), measuredPeak.findall(report)
@@ -624,30 +676,45 @@ class Mix:
     integrated = number(loudness[-1])
     return None if integrated is None or integrated <= unmeasurable else integrated, number(peak[-1])
 
-  def brought(self, samples, loudness):
+  def brought(self, sound, loudness):
     """(the whole cut's mix at its loudness target, what was measured of it and what brought it there): one gain, and where that
     would lift a true peak over the limit a limiter on those peaks, the gain raised until the measured loudness is the target."""
-    integrated, truePeak = self.loudnessOf(samples)
+    integrated, truePeak = self.loudnessOf(sound)
     measured = {"integratedLoudness": integrated, "truePeak": truePeak}
     if integrated is None:
-      return samples, {**measured, "normalising": {"gain": 0.0, "limited": 0.0, "integratedLoudness": None, "truePeak": truePeak,
+      return sound, {**measured, "normalising": {"gain": 0.0, "limited": 0.0, "integratedLoudness": None, "truePeak": truePeak,
         "note": "the mix is too quiet or too short for a loudness to be measured, so it is left as it is"}}
     target, limit = float(loudness.target), float(loudness.truePeak)
-    gain = target - integrated
+    gain, raised = target - integrated, lambda: heldSound.ofPieces(len(sound), (piece * 10 ** (gain / 20) for piece in sound.pieces()))
     if truePeak + gain <= limit:
-      return samples * 10 ** (gain / 20), {**measured, "normalising": {"gain": round(gain, 2), "limited": 0.0, "integratedLoudness": round(target, 2),
+      return raised(), {**measured, "normalising": {"gain": round(gain, 2), "limited": 0.0, "integratedLoudness": round(target, 2),
         "truePeak": round(truePeak + gain, 2)}}
-    ceiling, release = numpy.full(len(samples), limit - 0.1), numpy.full(len(samples), 0.08)
+    levels = {"ceiling": limit - 0.1, "release": 0.08}
+    tried = [(0.0, integrated)]
     for _ in range(mostRaises):
-      made, down = soundFilters.limited(samples * 10 ** (gain / 20), self.rate, ceiling, release)
+      made, did = soundFilters.filteredBy("limiter", raised(), self.rate, lambda name, first, end: numpy.full(end - first, levels[name]), None)
       reached, peak = self.loudnessOf(made)
       isThere = abs(target - reached) <= loudnessTolerance
       if isThere:
         break
-      gain += target - reached
-    return made, {**measured, "normalising": {"gain": round(gain, 2), "limited": round(float(-down.min()), 2),
-      "limitedShareOfTheTime": round(float((down < -0.5).mean()), 4), "integratedLoudness": reached, "truePeak": peak,
+      # What a limiter takes back of each raise grows as slowly as this, so the next goes by what the last two brought.
+      (_, before), tried = tried[-1], [*tried, (gain, reached)]
+      brought = (reached - before) / (gain - tried[-2][0])
+      gain += (target - reached) / min(1.0, max(0.1, brought))
+    return made, {**measured, "normalising": {"gain": round(gain, 2), "limited": did["mostTakenDown"], "limitedShareOfTheTime": did["shareOfTheTime"],
+      "integratedLoudness": reached, "truePeak": peak,
       **({} if isThere else {"note": f"the target of {target} LUFS asks for more than a limiter can give this mix"})}}
+
+
+def joinedRuns(runs):
+  """Runs of frames [first, last] in order, those that go on from one another made one."""
+  joined = []
+  for first, last in runs:
+    if joined and first <= joined[-1][1] + 1:
+      joined[-1][1] = max(joined[-1][1], last)
+    else:
+      joined.append([first, last])
+  return joined
 
 
 def runsOf(values):

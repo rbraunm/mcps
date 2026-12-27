@@ -43,7 +43,7 @@ are looked for.
 | `edit` | Changes the project by one or many operations in order as one step, all of it kept or nothing; tries it with `keep: false`; holds it to what must stay (`require`) |
 | `pictures` | Shows, several views in one call, the pictures in the answer, within a budget |
 | `checkTimeline` | Measures the cut and sorts what it finds into faults, what is worth a look, and what follows from the edit; or the full facts of the parts named |
-| `renderCut` | The cut with its sound, as a draft with shot numbers and time burned in, or final, as itself or as one of its outputs |
+| `renderCut` | The cut with its sound, as a draft with shot numbers and time burned in, or final, as itself or as one of its outputs; or with `soundOnly` its sound alone, as a WAV file of 24 bits |
 | `createProject`, `machine` | A folder made a project; the names that stand for this machine's folders, and the projects worked on here lately |
 | `logSource`, `analyseSource` | A clip, still or sound measured into the library; every frame of a clip looked through for faults |
 | `trackMotion`, `segmentSource` | A thing followed through a clip; a thing cut out of a clip as a matte |
@@ -1748,7 +1748,7 @@ sum of all.
 | `declick`, `declip` | clicks drawn over from what surrounds them; peaks a recording cut off drawn anew |
 | `gate`, `expander` | what is quiet made silent, or quieter |
 | `compressor`, `limiter`, `deEsser` | what is loud held; no true peak over a ceiling; hissing consonants alone |
-| `echo`, `drive`, `width` | repeats, a soft overload, how far left and right lie apart |
+| `echo`, `drive`, `gain`, `width` | repeats, a soft overload, louder or quieter at that place in the row, how far left and right lie apart |
 
 **Every number of a filter is a keyframed value**, as `filter1.frequency` of a shot or a track, `songFilter1.gain`,
 `mixFilter1.threshold`, and so are gain, pan and pitch: **a sound's keyframes may lie at any time**, 12.5 as well as 12, and
@@ -1758,10 +1758,17 @@ between two the value moves on every sample.
 stretched sound is laid together from its start, a limiter looks ahead: so what has a memory is always worked over the whole
 of its sound (the shot, the track, the cut) and the stretch cut out of that.
 
+**A long cut takes no more memory than a short one.** Sounds are worked on in pieces of eleven seconds that hand on what a
+filter remembers, and what comes of them is kept in memory up to 44 seconds a sound and in temporary files of this machine
+beyond that, about 1.4 GB for an hour of each sound held; they go when the server ends or others need the room.
+
+**An echo rings on past its shot**, over whatever comes there, until it is 60 decibels down, 30 seconds have passed or the cut
+ends; the setting `ring` at 0 has it stop with the shot. The shot's fades go into such an echo, not over it.
+
 **Whole jobs in one operation**, each of which writes ordinary settings that can be changed afterwards: `cleanVoice` measures a
 recording and puts on what it needs; `voiceOverMusic` has the music go down only while the voice is heard, by as much as
 the measuring asks for, and opens it where words are understood; `soundAs` makes a sound a phone's, a radio's, a megaphone's or
-one from behind a door; `levelClips` brings clips to one loudness; `drawLevel` draws a gain by a rule: going with another sound,
+one from behind a door, by how loud it was measured; `levelClips` brings clips to one loudness; `drawLevel` draws a gain by a rule: going with another sound,
 holding a level, or dipping at words. **How any of it sounds, no measurement says**: the view `sound` shows a sound before and
 after as waveform and spectrum with its loudness, and someone has to listen.
 
@@ -1785,7 +1792,7 @@ after as waveform and spectrum with its loudness, and someone has to listen.
 
 **Ducking** (`ducking`; `setMix`). What is ducked, the song or tracks (`duck`), goes down by `amount` decibels (12 unless
 given) under the tracks named. By `shots`, under every shot with sound there, whatever is heard in it; by `level`, only while
-those tracks are heard over a `threshold`, short pauses left out. It falls there evenly, in decibels, over the `fall` frames
+those tracks are heard over a `threshold`; in a pause the ducked sound comes up only where it can stay up for a second. It falls there evenly, in decibels, over the `fall` frames
 **before** (a quarter of a second unless given), so that it is already down when the sound starts, and rises over the `rise`
 frames after it (half a second). Where several such places are near one another the deepest counts.
 
@@ -2973,13 +2980,6 @@ $env:ffmpegFolder = 'C:\Program Files\WinGet\Links'
 
 which prints each file's time and result and exits with 1 when any failed; file names after it run those alone. A new
 feature is tried by using it, and gets no test of its own unless it can lose or falsify work.
-
-`tests\byFeature` holds tests that help while one part is worked on (the engine against its rules in double precision, the
-song's beats, what ffmpeg reports of files of every kind, joins, tracks, steadying). The suite never runs them:
-
-```powershell
-$env:PYTHONPATH = 'tests'; ..\.venv\Scripts\python.exe -m unittest discover -s tests\byFeature -p testEngine.py
-```
 
 Registered for Claude Code at user scope:
 

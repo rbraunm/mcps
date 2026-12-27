@@ -173,6 +173,11 @@ def removeTrack(timeline, name):
   return timeline
 
 
+def usualRetime(speed):
+  """How a sound that is not at speed 1 sounds where nothing was said of it."""
+  return "withPitch" if speed < 0 else "keepPitch"
+
+
 def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
   """Puts a new shot on a track. place: the frames must be free. overwrite: what is there gives way. insert:
   everything from start on moves later by length, an entry across start being split there. The new shot takes the
@@ -186,8 +191,10 @@ def placeShot(timeline, trackName, start, length, take, speed, mode, ripple):
     makeRoom(timeline, track, start, length, ripple)
   elif mode != "place":
     raise ProjectError(f"mode is one of ['place', 'overwrite', 'insert'], got {mode!r}")
-  putOn(track, Entry(shot=shot, start=start, length=length, speed=speed, takes=[take], active=take.name,
-    sound=plainSound() if timeline.isSoundTrack(track) else None))
+  sound = plainSound() if timeline.isSoundTrack(track) else None
+  if sound is not None and speed != 1:
+    sound.retime = usualRetime(speed)
+  putOn(track, Entry(shot=shot, start=start, length=length, speed=speed, takes=[take], active=take.name, sound=sound))
   return timeline
 
 
@@ -351,7 +358,7 @@ def setShotSpeed(timeline, shot, speed, sourceOut):
     speed = fittedSpeed(timeline, entry.length, entry.activeTake.sourceIn, sourceOut)
   entry.speed = speed
   if entry.sound is not None and speed != 1 and entry.sound.retime is None:
-    entry.sound.retime = "withPitch" if speed < 0 else "keepPitch"
+    entry.sound.retime = usualRetime(speed)
   return timeline
 
 
@@ -1230,8 +1237,8 @@ def isNeutral(colour):
   return colour == neutralColour()
 
 
-def describedTrack(track):
-  return {"name": track.name, "opacity": keyframes.described(track.opacity), "blend": track.blend,
+def describedTrack(track, isSound=False):
+  return {"name": track.name, **({} if isSound else {"opacity": keyframes.described(track.opacity), "blend": track.blend}),
     **({} if track.light is None else {"light": track.light}),
     **({} if isNeutral(track.colour) else {"colour": describedColour(track.colour)}),
     **({} if track.look == neutralLook() else {"look": describedLook(track.look)}),
@@ -1290,8 +1297,8 @@ def settingsBetween(before, after):
   """What differs between two states of a timeline beside its shots, {name: {before, after}}."""
   return {name: {"before": was, "after": now} for name, was, now in (
     ("tracks", [describedTrack(track) for track in before.tracks], [describedTrack(track) for track in after.tracks]),
-    ("soundTracks", [describedTrack(track) for track in before.soundTracks],
-      [describedTrack(track) for track in after.soundTracks]),
+    ("soundTracks", [describedTrack(track, True) for track in before.soundTracks],
+      [describedTrack(track, True) for track in after.soundTracks]),
     ("songStart", before.songStart, after.songStart), ("mix", describedMix(before), describedMix(after)),
     ("outputs", [cutOutputs.described(output) for output in before.outputs],
       [cutOutputs.described(output) for output in after.outputs])) if was != now}

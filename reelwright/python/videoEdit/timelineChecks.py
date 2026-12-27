@@ -206,7 +206,7 @@ def soundOf(context, timeline, first, end):
     return found
   broken = set()
   for track, entry in mix.sounding:
-    if mix.span(entry)[0] >= end or mix.span(entry)[1] <= first:
+    if mix.heard(entry)[0] >= mix.sample(end) or mix.heard(entry)[1] <= mix.sample(first):
       continue
     for take in entry.takes if timeline.isSoundTrack(track) else [entry.activeTake]:
       try:
@@ -222,16 +222,22 @@ def soundOf(context, timeline, first, end):
     if mix.song is not None:
       songPath = context.roots.resolve(context.folder, mix.song.file)
       requireAsLogged(context.tools, songPath, mix.song.measured.identity, "the song", songMap.putBack)
-    mixed = mix.mixed(first, end, songPath, without=broken)
+    loudest, over, shots = 0.0, [], {}
+    for mixed in mix.walked(first, end, songPath, without=broken):
+      level = numpy.abs(mixed.total).max(axis=1)
+      loudest = max(loudest, float(level.max(initial=0)))
+      over += [bool(one) for one in mixed.frameOf(mix, level > 1)]
+      for voice in mixed.voices:
+        shots.setdefault(voice.entry.shot, []).append(voice)
   except (ProjectError, MediaError) as error:
     return {**found, "problem": str(error)}
-  loudest = numpy.abs(mixed.total).max(axis=1) if len(mixed.total) else numpy.zeros(0)
-  found.update(peak=cutSound.decibels(float(loudest.max(initial=0))),
-    framesOverFullScale=stretchesOf([bool(over) for over in mixed.frameOf(mix, loudest > 1)], first),
-    shots=[{"shot": voice.entry.shot, "track": voice.track.name, "ownSound": not timeline.isSoundTrack(voice.track),
-      "source": voice.entry.activeTake.source, "peak": cutSound.decibels(voice.peak),
-      **({} if voice.silent is None else {"silent": voice.silent}),
-      **({"framesWithoutSound": voice.framesWithoutSound} if voice.framesWithoutSound else {})} for voice in mixed.voices])
+  found.update(peak=cutSound.decibels(loudest), framesOverFullScale=stretchesOf(over, first))
+  for shot, parts in shots.items():
+    voice, without = parts[0], cutSound.joinedRuns(run for part in parts for run in part.framesWithoutSound)
+    found["shots"].append({"shot": shot, "track": voice.track.name, "ownSound": not timeline.isSoundTrack(voice.track),
+      "source": voice.entry.activeTake.source, "peak": cutSound.decibels(max(part.peak for part in parts)),
+      **({"silent": voice.silent} if all(part.silent for part in parts) else {}),
+      **({"framesWithoutSound": without} if without else {})})
   return found
 
 

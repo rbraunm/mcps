@@ -101,6 +101,11 @@ def buildServer(environment):
       return [json.dumps(answer[0], ensure_ascii=False), *answer[1:]] if isinstance(answer, list) else json.dumps(answer, ensure_ascii=False)
     told.__annotations__ = {**function.__annotations__, "return": list if function.__annotations__["return"] is list else str}
     server.add_tool(told, description=description, structured_output=False, meta={"anthropic/alwaysLoad": True} if function.__name__ in firstTools else None)
+    made = server._tool_manager.get_tool(function.__name__)
+    # Otherwise an argument there is none of would be dropped without a word.
+    made.fn_metadata.arg_model.model_config["extra"] = "forbid"
+    made.fn_metadata.arg_model.model_rebuild(force=True)
+    made.parameters["additionalProperties"] = False
     return function
 
   def answered(toolName, where, action):
@@ -217,17 +222,22 @@ def buildServer(environment):
 
   @tool
   def renderCut(projectFolder: str, timeline: str = "main", draft: bool = False, firstFrame: int | None = None, lastFrame: int | None = None, output: str | None = None,
-      width: int = 640, into: str | None = None) -> dict:
+      width: int = 640, into: str | None = None, soundOnly: bool = False) -> dict:
     """Renders the cut, or firstFrame to lastFrame of it, with its sound, to a file. draft: true: small (width pixels), with every
     shot's number and the time burned in, for the owner to give notes against. Otherwise final: every source read whole and checked
     against what was logged, at the timeline's size, or as output, one of its named outputs, at that output's size, framing, encoding
-    and loudness. What an earlier render made and no edit touched comes from the cache. Returns the file, how it was encoded, how
-    much was made anew, and the frames no shot covers. into: the full path of an .mp4 the film is also written to, for others to
-    watch, in place of what lay there."""
+    and loudness. soundOnly: its sound alone, as a WAV file of 24 bits. What an earlier render made and no edit touched comes from
+    the cache. Returns the file, how it was encoded, how much was made anew, and the frames no shot covers. into: the full path of an
+    .mp4, for the sound alone a .wav, the render is also written to, for others to watch, in place of what lay there."""
     def rendered(folder):
-      if into is not None and (not os.path.isabs(into) or not into.lower().endswith(".mp4")):
-        raise ProjectError(f"into is the full path of an .mp4, got {into!r:.200}")
-      told = cutReview.renderCut(context(folder), timeline, firstFrame, None if lastFrame is None else lastFrame + 1, width if draft else None, output)
+      form = ".wav" if soundOnly else ".mp4"
+      if into is not None and (not os.path.isabs(into) or not into.lower().endswith(form)):
+        raise ProjectError(f"into is the full path of a file {form}, got {into!r:.200}")
+      if soundOnly and draft:
+        raise ProjectError("a draft is a picture with its sound; soundOnly renders the sound alone, as it is in the final render")
+      end = None if lastFrame is None else lastFrame + 1
+      told = cutReview.renderSound(context(folder), timeline, firstFrame, end, output) if soundOnly else (
+        cutReview.renderCut(context(folder), timeline, firstFrame, end, width if draft else None, output))
       if into is not None:
         os.makedirs(os.path.dirname(into), exist_ok=True)
         shutil.copyfile(told["file"], into + ".partial")

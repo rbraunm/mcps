@@ -102,9 +102,9 @@ class MixTests(unittest.TestCase):
       return edits.setMix(edits.setShotSpeed(cut, 1, Fraction(3, 4), None), None, None, None, None, None, Fraction(-9), Fraction(-6))
     edit(worked)
     made = CutRenderer(ProjectContext(tools, roots, holder.name), loadTimeline(holder.name, "main"))
-    together = made.finalSound(0, 80, song, False)
+    together = made.finalSound(0, 80, song, False).read()
     cutSound.worked.held.clear()
-    self.assertTrue((made.finalSound(13, 71, song, False) == together[13 * frame:71 * frame]).all())
+    self.assertTrue((made.finalSound(13, 71, song, False).read() == together[13 * frame:71 * frame]).all())
     told = made.measuredMix(song, False, made.timeline.loudness)["normalising"]
     self.assertAlmostEqual(told["integratedLoudness"], -9, delta=0.15)
     self.assertLessEqual(told["truePeak"], -6)

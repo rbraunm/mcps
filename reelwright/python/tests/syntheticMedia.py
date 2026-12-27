@@ -1,7 +1,6 @@
 """Sources the tests generate with real ffmpeg. Every video frame carries its clip's number and its own frame number
 as six colour bands (three bits a band, each channel low or high), which survive encoding and scaling, so a test
 can read back exactly which frame of which clip a picture shows."""
-import array
 import atexit
 import base64
 import json
@@ -36,28 +35,6 @@ tools = toolsFromEnvironment(os.environ, newCache())
 def newTools(**settings):
   """Tools as on another machine: the same programs with a media cache of their own, empty."""
   return MediaTools(os.path.dirname(tools.ffmpeg), os.path.dirname(tools.labelFont), newCache(), **settings)
-
-
-def watchedTools(seen, after=None, reports=None):
-  """The tests' tools, noting in seen the program and arguments of every run they start, and in reports, when
-  given, what each run reported; after(program, arguments) is called when a run has ended, standing in for what
-  another program does to a file meanwhile."""
-  class Watched(MediaTools):
-    def run(self, program, arguments, reads):
-      seen.append((os.path.basename(program), arguments))
-      result = super().run(program, arguments, reads)
-      if reports is not None:
-        reports.append(result[1])
-      if after is not None:
-        after(os.path.basename(program), arguments)
-      return result
-
-    def countFFmpegOutput(self, arguments):
-      seen.append((os.path.basename(self.ffmpeg), arguments))
-      return super().countFFmpegOutput(arguments)
-  watched = Watched.__new__(Watched)
-  watched.__dict__.update(tools.__dict__)
-  return watched
 
 
 def newRoots(**folders):
@@ -208,53 +185,6 @@ def projectWith(*fileNames):
   return project
 
 
-def readPicture(path):
-  """(width, height, RGB bytes) of an 8-bit RGB PNG, decoded here so a test reads exactly what a tool wrote."""
-  with open(path, "rb") as pictureFile:
-    content = pictureFile.read()
-  if content[:8] != b"\x89PNG\r\n\x1a\n":
-    raise ValueError(f"{path} is not a PNG")
-  position, packed = 8, b""
-  while position < len(content):
-    length, kind = struct.unpack(">I4s", content[position:position + 8])
-    body = content[position + 8:position + 8 + length]
-    if kind == b"IHDR":
-      width, height, depth, colourType, _, _, interlace = struct.unpack(">IIBBBBB", body)
-      if (depth, colourType, interlace) != (8, 2, 0):
-        raise ValueError(f"{path} is not a plain 8-bit RGB PNG")
-    elif kind == b"IDAT":
-      packed += body
-    position += 12 + length
-  lines = zlib.decompress(packed)
-  stride = width * 3
-  pixels = bytearray()
-  previous = bytes(stride)
-  for row in range(height):
-    start = row * (stride + 1)
-    filterType, line = lines[start], bytearray(lines[start + 1:start + 1 + stride])
-    if filterType == 1:
-      for index in range(3, stride):
-        line[index] = (line[index] + line[index - 3]) & 255
-    elif filterType == 2:
-      line = bytearray((value + above) & 255 for value, above in zip(line, previous))
-    elif filterType == 3:
-      for index in range(stride):
-        left = line[index - 3] if index >= 3 else 0
-        line[index] = (line[index] + (left + previous[index]) // 2) & 255
-    elif filterType == 4:
-      for index in range(stride):
-        above = previous[index]
-        left, aboveLeft = (line[index - 3], previous[index - 3]) if index >= 3 else (0, 0)
-        toLeft, toAbove, toAboveLeft = abs(above - aboveLeft), abs(left - aboveLeft), abs(left + above - 2 * aboveLeft)
-        nearest = left if toLeft <= toAbove and toLeft <= toAboveLeft else above if toAbove <= toAboveLeft else aboveLeft
-        line[index] = (line[index] + nearest) & 255
-    elif filterType != 0:
-      raise ValueError(f"{path} has a row with filter {filterType}")
-    pixels += line
-    previous = bytes(line)
-  return width, height, bytes(pixels)
-
-
 def pixelAt(picture, x, y):
   width, _, pixels = picture
   return tuple(pixels[(y * width + x) * 3:(y * width + x) * 3 + 3])
@@ -274,77 +204,6 @@ def identityIn(picture, left, top, width, height, vertical=False, reverse=False)
   return digits[0] << 3 | digits[1], digits[2] << 9 | digits[3] << 6 | digits[4] << 3 | digits[5]
 
 
-def identityOfPicture(path):
-  picture = readPicture(path)
-  return identityIn(picture, 0, 0, picture[0], picture[1])
-
-
-def identityThroughFFmpeg(path):
-  """identityOfPicture for a picture of the standard frame size, with ffmpeg reading the PNG: for tests that look at
-  hundreds of pictures, which readPicture's own decoder, kept simple to be trusted, is too slow for."""
-  pixels = runFFmpeg(["-i", path, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
-  if len(pixels) != frameWidth * frameHeight * 3:
-    raise ValueError(f"{path} is not {frameWidth} by {frameHeight}")
-  return identityIn((frameWidth, frameHeight, pixels), 0, 0, frameWidth, frameHeight)
-
-
-def makeClickTrack(path, sampleRate, seconds, beatTimes, accentedBeats):
-  """A mono 16-bit WAV: silence with a short click at each beat time, and a low thump under the accented beats."""
-  samples = [0.0] * round(sampleRate * seconds)
-  for beat, time in enumerate(beatTimes):
-    start = round(time * sampleRate)
-    for offset in range(min(round(0.03 * sampleRate), len(samples) - start)):
-      decay = math.exp(-offset / (0.004 * sampleRate))
-      samples[start + offset] += 0.5 * decay * math.sin(2 * math.pi * 2000 * offset / sampleRate)
-    if beat in accentedBeats:
-      for offset in range(min(round(0.15 * sampleRate), len(samples) - start)):
-        decay = math.exp(-offset / (0.04 * sampleRate))
-        samples[start + offset] += 0.45 * decay * math.sin(2 * math.pi * 60 * offset / sampleRate)
-  with wave.open(path, "wb") as track:
-    track.setnchannels(1)
-    track.setsampwidth(2)
-    track.setframerate(sampleRate)
-    track.writeframes(struct.pack(f"<{len(samples)}h", *(round(max(-1.0, min(1.0, sample)) * 32767) for sample in samples)))
-  return path
-
-
-faultyFrameCount = 120
-
-
-def faultyFrame(frameNumber):
-  """One frame of the clip with planted faults: a striped picture with a white square that moves four pixels a
-  frame. Frames 20 to 27 are black; 40 to 47 repeat frame 40; frame 60 alone is the picture inverted; from frame 80
-  the stripes run the other way in other colours; from frame 100 the left quarter is 40 levels brighter."""
-  if 20 <= frameNumber <= 27:
-    return bytes(frameWidth * frameHeight * 3)
-  moving = 40 if 40 <= frameNumber <= 47 else frameNumber
-  squareLeft = (4 * moving) % (frameWidth - 16)
-  rows = []
-  for y in range(frameHeight):
-    row = bytearray()
-    for x in range(frameWidth):
-      if frameNumber < 80:
-        colour = (90, 60, 40) if (x // 24) % 2 == 0 else (60, 90, 120)
-      else:
-        colour = (200, 180, 90) if (y // 18) % 2 == 0 else (20, 30, 140)
-      if frameNumber >= 100 and x < frameWidth // 4:
-        colour = tuple(level + 40 for level in colour)
-      if squareLeft <= x < squareLeft + 16 and 46 <= y < 62:
-        colour = (235, 235, 235)
-      if frameNumber == 60:
-        colour = tuple(255 - level for level in colour)
-      row += bytes(colour)
-    rows.append(bytes(row))
-  return b"".join(rows)
-
-
-def makeFaultyClip(path):
-  frames = b"".join(faultyFrame(frameNumber) for frameNumber in range(faultyFrameCount))
-  runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{frameWidth}x{frameHeight}", "-r", "30", "-i", "-", "-c:v",
-    "libx264", "-qp", "0", "-pix_fmt", "yuv444p", "-g", "30", path], frames)
-  return path
-
-
 def identitiesOfVideo(path, scaled=False):
   """(clip number, frame number) of every frame of a 192 by 108 video, in order; a black frame reads as (0, 0).
   scaled: the video is of another size and of the same shape, and is read scaled down to that size."""
@@ -355,11 +214,6 @@ def identitiesOfVideo(path, scaled=False):
     raise ValueError(f"{path} is not {frameWidth} by {frameHeight}")
   return [identityIn((frameWidth, frameHeight, pixels[offset:offset + size]), 0, 0, frameWidth, frameHeight)
     for offset in range(0, len(pixels), size)]
-
-
-def soundOf(path, sampleRate=48000):
-  """The sound of a file as mono 16-bit samples."""
-  return array.array("h", runFFmpeg(["-i", path, "-map", "0:a:0", "-ac", "1", "-ar", str(sampleRate), "-f", "s16le", "-"]))
 
 
 def writeWave(path, sampleRate, samples):
@@ -400,18 +254,6 @@ def noise(seed, sampleCount):
     state = (state * 1103515245 + 12345) & 0x7fffffff
     samples.append(state / 0x7fffffff - 0.5)
   return samples
-
-
-def makeSoundVideo(path, clipNumber, frameCount, frameRate, samples, sampleRate=48000, soundDelay=None):
-  """Identified frames with a mono sound of the given samples, kept as they are (16-bit PCM in Matroska); with
-  soundDelay the sound starts that many seconds after the first frame."""
-  wavePath = path + ".wav"
-  writeWave(wavePath, sampleRate, samples)
-  frames = b"".join(frameBytes(clipNumber, frameNumber) for frameNumber in range(frameCount))
-  runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{frameWidth}x{frameHeight}", "-r", frameRate, "-i", "-",
-    *([] if soundDelay is None else ["-itsoffset", soundDelay]), "-i", wavePath, *h264, "-c:a", "pcm_s16le", path], frames)
-  os.remove(wavePath)
-  return path
 
 
 def makeStill(path, width, height, pixel):

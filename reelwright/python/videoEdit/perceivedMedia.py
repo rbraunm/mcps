@@ -334,7 +334,7 @@ class SeenCut(Subject):
     samples, loudness = mixed.total, self.renderer.loudnessOf(self.output)
     if loudness is not None:
       song = self.renderer.checkedSong(False)
-      samples = self.renderer.finalMix(None if song is None else song[1], False, loudness)[0]
+      samples = self.renderer.finalMix(None if song is None else song[1], False, loudness)[0].read()
     samples = numpy.clip(samples, -8, 8).astype(numpy.float32)
     if mixed.rate == soundRate:
       return samples

@@ -144,10 +144,11 @@ soundNumbers = {"highPass": {"frequency": (80, *allFrequencies)}, "lowPass": {"f
   "limiter": {"ceiling": (-1, -60, 0), "release": (Fraction(2, 25), 0, 5)},
   "deEsser": {"frequency": (6000, 1000, 16000), "threshold": (-35, -96, 0), "most": (10, 0, 48)},
   "denoise": {"amount": (12, 0, 60)}, "declick": {}, "declip": {},
-  "drive": {"amount": (6, 0, 48)}, "width": {"amount": (1, 0, 4)},
+  "drive": {"amount": (6, 0, 48)}, "gain": {"amount": (0, -96, 48)}, "width": {"amount": (1, 0, 4)},
   "echo": {"delay": (Fraction(3, 10), Fraction(1, 1000), 3), "feedback": (Fraction(3, 10), 0, Fraction(19, 20)), "wet": (-10, -96, 12), "frequency": (6000, *allFrequencies)}}
 soundSettings = {"highPass": {"slope": (24, 12, 48)}, "lowPass": {"slope": (24, 12, 48)}, "notch": {"harmonics": (1, 1, 20)},
-  "denoise": {"noiseStart": (None, 0, 86400), "noiseEnd": (None, 0, 86400)}, "declick": {"sensitivity": (Fraction(1, 2), 0, 1)}, "declip": {"level": (None, -60, 0)}}
+  "denoise": {"noiseStart": (None, 0, 86400), "noiseEnd": (None, 0, 86400)}, "declick": {"sensitivity": (Fraction(1, 2), 0, 1)}, "declip": {"level": (None, -60, 0)},
+  "echo": {"ring": (1, 0, 1)}}
 mostFilters = 16
 retimeKinds = ("keepPitch", "withPitch")
 duckingKinds = ("shots", "level")
