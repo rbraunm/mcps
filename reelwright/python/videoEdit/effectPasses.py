@@ -6,7 +6,9 @@ from fractions import Fraction
 import numpy
 
 from videoEdit import keyframes, pinnedMesh
+from videoEdit.blendModes import normal
 from videoEdit.layerPictures import taken
+from videoEdit.projectFiles import ProjectError
 
 
 def ofFrames(rows):
@@ -18,6 +20,8 @@ def ofFrames(rows):
 bends = {"displace": 0, "turbulence": 1, "wave": 2, "twirl": 3, "bulge": 4, "lens": 5, "aberration": 6}
 # How far, in levels of 255, the kernel `film` sends the middle tones at the amount 1.
 filmDeviation = 0.055 * 255
+# How wide, in shares of the frame's height, what lies round a hole is spread into it, one over another.
+fillShares = (0.25, 0.08, 0.025, 0.008, 0.003)
 mostSmeared, raySteps, longRaySteps = 512, 96, 64
 
 
@@ -159,6 +163,22 @@ class EffectPasses:
     return scene.run("mesh", image.size, {"a": image, "table": scene.changing(evened([drawn[row].ravel() for row in rows])),
       "lists": scene.changing(evened([lists[row][0] for row in rows]))}, size=image.size, tiles=[lists[rows[0]][1], pinnedMesh.tilePixels], how=[linear])
 
+  def behind(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    front = self.compositor.timeline.located(effect.options["shot"])[1]
+    if not any(mask.space == "picture" and mask.shape != "matte" for mask in front.masks):
+      raise ProjectError(f"shot {entry.shot} is painted over behind shot {front.shot}, which has no mask in the space picture that cuts a part out")
+    grown = [level * perPixel for level in numbers["grow"]]
+    covered = self.compositor.maskPlane(scene, front, at, image.size, "picture", perPixel, corner)
+    # The hole reaches a little further than the part, whose soft edge would else be seen round it.
+    covered = self.compositor.combined(scene, self.compositor.softened(scene, covered, [max(0.01, level) for level in grown]), covered, 16, (0.12,))
+    left = self.compositor.combined(scene, image, self.compositor.combined(scene, covered, covered, 17), 7)
+    made = None
+    for share in fillShares:
+      known = self.compositor.softened(scene, left, [share * image.size[1]] * len(at))
+      known = self.compositor.combined(scene, known, known, 16, (1e-6 if made is None else 0.25,))
+      made = known if made is None else self.compositor.laidOn(scene, made, known, normal)
+    return self.compositor.laidOn(scene, made, left, normal)
+
   def meshOf(self, entry):
     """The mesh of a shot's own picture, a clip's as its first frame has it."""
     if entry.shot not in self.meshes:
@@ -190,7 +210,6 @@ def quadrilateral(start, end):
   try:
     found = numpy.linalg.solve(numpy.array(rows, dtype=float), numpy.array(sides, dtype=float))
   except numpy.linalg.LinAlgError:
-    from videoEdit.projectFiles import ProjectError
     raise ProjectError(f"four corners pinned to {[[round(float(level), 1) for level in point] for point in end]} make no picture: three of "
       "them lie on a line") from None
   return numpy.append(found, 1).reshape(3, 3)

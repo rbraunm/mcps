@@ -189,63 +189,52 @@ def outlineOf(shape, on):
   return numpy.concatenate([points, numpy.ones((len(points), 1))], axis=1), True, numpy.zeros(2)
 
 
-def trimmed(points, start, end):
-  """The part of a line of points between two shares of its length."""
-  steps = numpy.hypot(*numpy.diff(points[:, :2], axis=0).T)
-  along = numpy.concatenate([[0], numpy.cumsum(steps)])
-  if along[-1] == 0 or end <= start:
-    return points[:0]
-  along /= along[-1]
-  at = numpy.concatenate([[start], along[(along > start) & (along < end)], [end]])
-  return numpy.stack([numpy.interp(at, along, points[:, column]) for column in range(points.shape[1])], axis=1)
-
-
 def framesOf(drawing, frames, perPixel, corner=(0, 0)):
   """The shapes of a drawing on frames its keyframes count, or on one for all of them where nothing changes."""
   if not any(keyframes.isKeyed(value) or keyframes.isDriven(value) for value in map(drawing.value, drawing.valueNames)):
     frames = frames[:1]
-  return [shapesOn(drawing, frame, perPixel, corner) for frame in frames]
+  known = {}
+  return [shapesOn(drawing, frame, perPixel, corner, known) for frame in frames]
 
 
-def shapesOn(drawing, frame, perPixel, corner=(0, 0)):
+def shapesOn(drawing, frame, perPixel, corner, known):
   """The shapes of a drawing on a frame its keyframes count, for vectorPaths.drawn: in a picture whose pixel is a perPixel-th
-  of the timeline's frame's and whose top left lies at a corner, in its own pixels."""
+  of the timeline's frame's and whose top left lies at a corner, in its own pixels. known holds the outlines worked out on
+  other frames, by the numbers they follow from."""
   on = lambda value: float(keyframes.valueAt(value, frame))
   made, clips, waiting = [], {}, []
-  move = lambda points, matrix, place: numpy.concatenate([points[:, :2] @ matrix.T + place, points[:, 2:]], axis=1)
   for shape in drawing.shapes:
-    points, closed, middle = outlineOf(shape, on)
-    turn, scale = math.radians(on(shape.values["rotation"])), on(shape.values["scale"]) * perPixel
-    matrix = scale * numpy.array([[math.cos(turn), -math.sin(turn)], [math.sin(turn), math.cos(turn)]])
+    key = (shape.name, *(on(shape.values[name]) for name in ("width", "height", "corner")), *(on(getattr(point, axis)) for point in shape.points or ()
+      for axis in "xy"))
+    if key not in known:
+      points, closed, middle = outlineOf(shape, on)
+      known[key] = (points, middle, vectorPaths.Geometry(vectorPaths.filled, [points[:, :2]]), vectorPaths.Geometry(vectorPaths.line,
+        [numpy.concatenate([points, points[:1]]) if closed else points]))
+    points, middle, body, edge = known[key]
+    turn, scale, opacity = math.radians(on(shape.values["rotation"])), on(shape.values["scale"]) * perPixel, on(shape.values["opacity"])
     place = (middle + [on(shape.values["x"]), on(shape.values["y"])]) * perPixel - numpy.array(corner, dtype=float)
-    laid, opacity = move(points, matrix, place), on(shape.values["opacity"])
+    laid = {"opacity": opacity, "scale": scale, "turn": turn, "at": tuple(place)}
     clips[shape.name] = len(made)
     if shape.fill is not None or shape.stroke is None:
-      second, along = None, None
       if shape.gradient != "none":
-        low, high = laid[:, :2].min(axis=0), laid[:, :2].max(axis=0)
+        matrix = scale * numpy.array([[math.cos(turn), math.sin(turn)], [-math.sin(turn), math.cos(turn)]])
+        reaching = points[:, :2] @ matrix + place
+        low, high = reaching.min(axis=0), reaching.max(axis=0)
         if shape.gradient == "linear":
           angle = math.radians(on(shape.values["gradientAngle"])) + turn
           way = numpy.array([math.cos(angle), math.sin(angle)])
-          reach = (laid[:, :2] - place) @ way
+          reach = (reaching - place) @ way
           along = (*(place + way * reach.min()), *(place + way * reach.max()))
         else:
           along = (*((low + high) / 2), *(high if shape.kind != "ellipse" else ((low + high) / 2 + [(high - low).max() / 2, 0])))
-        second = colourOf(shape.fillTo)
-      made.append(vectorPaths.Shape(vectorPaths.filled, [laid[:, :2]], colourOf(shape.fill or "#FFFFFF"), opacity if shape.fill else 0.0,
-        second, along, shape.gradient == "radial"))
+        laid.update(second=colourOf(shape.fillTo), along=along, isRound=shape.gradient == "radial")
+      made.append(vectorPaths.Shape(body, colourOf(shape.fill or "#FFFFFF"), **{**laid, "opacity": opacity if shape.fill else 0.0}))
       waiting.append((len(made) - 1, shape.inside))
-    width = on(shape.values["strokeWidth"]) * scale / 2
-    if shape.stroke is not None and width > 0:
-      line = numpy.concatenate([laid, laid[:1]]) if closed else laid
-      line = trimmed(line, on(shape.values["trimStart"]), on(shape.values["trimEnd"]))
-      if len(line):
-        share = numpy.linspace(0, 1, len(line))
-        run = numpy.minimum(1, share * 2.5) if shape.taper == "start" else numpy.minimum(1, (1 - share) * 2.5) if shape.taper == "end" else (
-          numpy.sin(math.pi * share) ** 0.7 if shape.taper == "both" else 1.0)
-        line[:, 2] *= width * run
-        made.append(vectorPaths.Shape(vectorPaths.line, [line], colourOf(shape.stroke), opacity))
-        waiting.append((len(made) - 1, shape.inside))
+    width, start, end = (on(shape.values[name]) for name in ("strokeWidth", "trimStart", "trimEnd"))
+    if shape.stroke is not None and width > 0 and end > start:
+      made.append(vectorPaths.Shape(edge, colourOf(shape.stroke), opacity, scale, turn, tuple(place), thick=width / 2, start=start, end=end,
+        taper=shape.taper))
+      waiting.append((len(made) - 1, shape.inside))
   for place, inside in waiting:
     made[place].clip = None if inside is None else clips[inside]
   return made

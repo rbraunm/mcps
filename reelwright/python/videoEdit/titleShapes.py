@@ -10,15 +10,14 @@ import math
 import numpy
 
 from videoEdit import keyframes, textMotion, textOutlines, vectorPaths
-from videoEdit.drawings import trimmed
 from videoEdit.timelineModel import titleValues
 
 
 @dataclasses.dataclass
 class Letter:
-  """A glyph with an outline: its rings and its place in ems from the text's top left corner; the part of the text it moves
+  """A glyph: its outline (textOutlines.outline) and its place in ems from the text's top left corner; the part of the text it moves
   with; its word's number, and from where to where across the text that word lies."""
-  rings: tuple
+  outline: tuple | None
   x: float
   y: float
   part: int
@@ -110,7 +109,7 @@ class Drawing:
 
   def matrices(self, numbers, frame):
     """Per part of the text the matrix from ems to pixels of the picture on a frame, how much of it shows, and the share of its
-    outline that is drawn, or None."""
+    outline that is drawn, or None, its scale and its turn."""
     size, title, found = numbers["size"], self.title, []
     start = corner(title, self.whole, size)
     for place, box in enumerate(self.whole.parts):
@@ -121,7 +120,7 @@ class Drawing:
       turn = math.radians(rotation)
       matrix = scale * size * self.perPixel * numpy.array([[math.cos(turn), -math.sin(turn)], [math.sin(turn), math.cos(turn)]])
       goes = (start + (middle + [x, y]) * size) * self.perPixel - self.at - matrix @ middle
-      found.append((matrix, goes, opacity, drawn, scale))
+      found.append((matrix, goes, opacity, drawn, scale, turn))
     return found
 
   def on(self, frame):
@@ -129,46 +128,47 @@ class Drawing:
     numbers = numbersOn(self.title, frame)
     parts = self.matrices(numbers, frame)
     sung = None if self.title.motion is None or self.title.motion.sung is None else sungAt(self.title, self.whole.words, frame, self.length)
-    key = (tuple(numbers.values()), tuple((*matrix.ravel(), *goes, opacity, drawn) for matrix, goes, opacity, drawn, _ in parts), tuple(sung or ()))
+    key = (tuple(numbers.values()), tuple((*matrix.ravel(), *goes, opacity, drawn) for matrix, goes, opacity, drawn, _, _ in parts), tuple(sung or ()))
     if key not in self.known:
       self.known[key] = self.made(numbers, parts, sung)
     return self.known[key]
 
   def made(self, numbers, parts, sung):
-    title, around = self.title, numbers["outline"] * self.perPixel
-    fills, lines, shadows = [], [], []
+    title, fills, lines, shadows = self.title, [], [], []
     moved = numpy.array([numbers["shadowX"], numbers["shadowY"]]) * self.perPixel
     for letter in self.whole.letters:
-      matrix, goes, opacity, drawn, scale = parts[letter.part]
-      if opacity <= 0 or scale <= 0 or not letter.rings:
+      matrix, goes, opacity, drawn, scale, turn = parts[letter.part]
+      if opacity <= 0 or scale <= 0 or letter.outline is None:
         continue
-      rings = [(ring + [letter.x, letter.y]) @ matrix.T + goes for ring in letter.rings]
-      closed = lambda width: [numpy.column_stack([numpy.concatenate([ring, ring[:1]]), numpy.full(len(ring) + 1, width)]) for ring in rings]
-      full, colour = opacity, colourOf(title.colour)
+      (body, edge), em, colour = letter.outline, scale * numbers["size"] * self.perPixel, colourOf(title.colour)
+      at = matrix @ [letter.x, letter.y] + goes
+      laid = lambda geometry, tint, opacity, move=0, **more: vectorPaths.Shape(geometry, tint, opacity, scale=em, turn=turn, at=tuple(at + move), **more)
+      full, wide = opacity, numbers["outline"] / numbers["size"] if numbers["size"] > 0 else 0
       if drawn is not None:
-        thin = max(numbers["size"] * self.perPixel / 60, 0.6)
-        lines.append(vectorPaths.Shape(vectorPaths.line, [trimmed(run, 0, drawn) for run in closed(thin)], colour, opacity))
+        if drawn > 0:
+          lines.append(laid(edge, colour, opacity, wide=1 / 60, end=drawn))
         full = opacity * min(1.0, max(0.0, (drawn - 0.6) / 0.4))
-      if around * scale > 0.05 and full > 0:
-        lines.append(vectorPaths.Shape(vectorPaths.line, closed(around * scale), colourOf(title.outlineColour), full))
-      if full > 0:
-        fill = vectorPaths.Shape(vectorPaths.filled, rings, colour, full)
-        if sung is not None and sung[letter.word] > 0:
-          fill.colour = colourOf(title.motion.sung.colour)
-          if sung[letter.word] < 1:
-            # Sung goes over into unsung across a tenth of an em.
-            edge = letter.span[0] + sung[letter.word] * (letter.span[1] - letter.span[0])
-            fill.second, fill.along = colour, tuple(number for side in (-0.05, 0.05) for number in matrix @ [edge + side, letter.y] + goes)
-        fills.append(fill)
-      if numbers["shadowOpacity"] > 0 and full > 0:
+      if full <= 0:
+        continue
+      if wide * em > 0.05:
+        lines.append(laid(edge, colourOf(title.outlineColour), full, wide=wide))
+      fill = laid(body, colour, full)
+      if sung is not None and sung[letter.word] > 0:
+        fill.colour = colourOf(title.motion.sung.colour)
+        if sung[letter.word] < 1:
+          # Sung goes over into unsung across a tenth of an em.
+          place = letter.span[0] + sung[letter.word] * (letter.span[1] - letter.span[0])
+          fill.second, fill.along = colour, tuple(number for side in (-0.05, 0.05) for number in matrix @ [place + side, letter.y] + goes)
+      fills.append(fill)
+      if numbers["shadowOpacity"] > 0:
         tint = colourOf(title.shadowColour)
-        shadows.append(vectorPaths.Shape(vectorPaths.filled, [ring + moved for ring in rings], tint, full))
-        if around * scale > 0.05:
-          shadows.append(vectorPaths.Shape(vectorPaths.line, [run + [*moved, 0] for run in closed(around * scale)], tint, full))
+        shadows.append(laid(body, tint, full, moved))
+        if wide * em > 0.05:
+          shadows.append(laid(edge, tint, full, moved, wide=wide))
     box = []
     if numbers["boxOpacity"] > 0:
       left, top, right, bottom = self.boxOf(numbers)
-      box = [vectorPaths.Shape(vectorPaths.filled, [numpy.array([[left, top], [right, top], [right, bottom], [left, bottom]])],
+      box = [vectorPaths.Shape(vectorPaths.Geometry(vectorPaths.filled, [numpy.array([[left, top], [right, top], [right, bottom], [left, bottom]])]),
         colourOf(title.boxColour), numbers["boxOpacity"])]
     return box, shadows, lines + fills
 
@@ -187,9 +187,8 @@ def inkBox(path, title, frame=0):
   found = []
   for shapes, more in ((box, 0), (shadows, 2.5 * numbers["shadowBlur"]), (letters, 0)):
     for shape in shapes:
-      for run in shape.runs:
-        reach = more + (run[:, 2].max() if shape.kind == vectorPaths.line else 0)
-        found.append([*(run[:, :2].min(axis=0) - reach), *(run[:, :2].max(axis=0) + reach)])
+      left, top, right, bottom = shape.boxIn()
+      found.append([left - more, top - more, right + more, bottom + more])
   if not found:
     return None
   found = numpy.array(found)

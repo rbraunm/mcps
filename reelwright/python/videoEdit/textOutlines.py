@@ -94,11 +94,11 @@ def outlineBy(font, number):
     run = numpy.concatenate(run)
     run = run[:-1] if len(run) > 1 and numpy.allclose(run[0], run[-1]) else run
     if len(run) > 2:
-      run.flags.writeable = False
       found.append(run)
-  return tuple(found)
+  return None if not found else (vectorPaths.Geometry(vectorPaths.filled, found), vectorPaths.Geometry(vectorPaths.line,
+    [numpy.concatenate([ring, ring[:1]]) for ring in found]))
 
 
 def outline(path, number):
-  """The closed rings of a glyph's outline, each [point, (x, y)], filled by the non-zero rule."""
+  """(a glyph as an outline to fill, the line round it, of no width of its own), or None for one that shows nothing."""
   return outlineBy(fontOf(path), number)

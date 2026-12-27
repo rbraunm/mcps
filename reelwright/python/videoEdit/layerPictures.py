@@ -56,8 +56,9 @@ def clipOf(tools, pictures, folder):
   """Pictures [row, column, 3] of one size as a clip of one frame each, in a file of the folder, for tiles to be cut
   from."""
   height, width = pictures[0].shape[:2]
-  path, raw = os.path.join(folder, "own.mov"), os.path.join(folder, "own.rgb")
+  path, raw = (os.path.join(folder, f"own{len(os.listdir(folder))}.{ending}") for ending in ("mov", "rgb"))
   numpy.stack(pictures).astype(numpy.uint8).tofile(raw)
   tools.runFFmpeg(["-f", "rawvideo", "-pix_fmt", "rgb24", "-video_size", f"{width}x{height}", "-framerate", "1", "-i", raw,
     "-c:v", "png", "-pred", "none", "-y", path], reads=ownRender)
+  os.remove(raw)
   return Clip("own", path, sourceProbe.renderedFrameTimes(tools, path)[0], None, 0, (rgbMatrix, "pc"))

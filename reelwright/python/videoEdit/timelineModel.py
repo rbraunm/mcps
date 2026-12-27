@@ -71,10 +71,11 @@ from typing import Self
 from pydantic import PrivateAttr, ValidationError, model_validator
 
 from videoEdit.blendModes import blendModes
-from videoEdit.drawings import Drawing
+from videoEdit.drawings import Drawing, shapeValues
 from videoEdit.exactTime import ExactRatio, ExactTime, formatTime, parseTime
+from videoEdit.expressions import limits
 from videoEdit.keyframes import Animated, AnimatedSound, ofSound, easings, isDriven, isKeyed, levelsOf, mostFrames
-from videoEdit.layerEffects import Effect
+from videoEdit.layerEffects import Effect, kinds
 from videoEdit.mediaRoots import MediaReference
 from videoEdit.projectFiles import (ProjectError, changeModel, isPlainName, lights, namesIn, plainNameRule, problemsOf, readModel,
   requirePlainName, running)
@@ -1144,6 +1145,15 @@ def effectOf(effects, name, whose):
   return effects[int(found.group(1)) - 1], found.group(2)
 
 
+def withinOf(owner, name):
+  """(the lowest, the highest) a value may be that an expression gives, or None."""
+  own = name.rsplit(".", 1)[-1]
+  if name.startswith("effect"):
+    held = kinds[owner.owned(name)[0].kind].values.get(own)
+    return None if held is None else held[1:]
+  return shapeValues[own][1:] if name.startswith("drawing.") and own in shapeValues else limits.get(own)
+
+
 class Entry(StrictModel):
   # Of a held shot, line is the shot as its timeline's file has it, and isBound whether it is bound to other shots: by a
   # transition, by a matte, or as an adjustment.
@@ -1196,7 +1206,7 @@ class Entry(StrictModel):
     entry = cls.model_validate_json(line)
     object.__setattr__(entry, "line", line)
     object.__setattr__(entry, "isBound", entry.transition is not None or bool(entry.matteShots) or
-      entry.takes[0].isAdjustment or entry.parent is not None)
+      entry.takes[0].isAdjustment or entry.parent is not None or bool(entry.effectShots))
     return hold(entry)
 
   @property
@@ -1284,6 +1294,11 @@ class Entry(StrictModel):
       setSoundOr(holder, own, keyframes)
 
   @property
+  def effectShots(self):
+    """The other shots its effects work by."""
+    return [shot for effect in self.effects for name in ("map", "shot") if (shot := effect.options.get(name)) is not None]
+
+  @property
   def matteShots(self):
     return [mask.matteShot for mask in self.masks if mask.shape == "matte"]
 
@@ -1326,6 +1341,10 @@ class Entry(StrictModel):
         raise ValueError(f"shot {self.shot} is an adjustment: it has no picture of its own, so it has one take, the "
           "speed 1, no pictures between frames, no transform and no transition; its colour, look, masks, opacity and "
           "blend mode are what it does to the frame below it")
+      if any(effect.space != "frame" or effect.kind == "trails" for effect in self.effects) or self.parent is not None or self.depth is not None or (
+          self.step != 1) or levelsOf(self.shutter) != [0]:
+        raise ValueError(f"shot {self.shot} is an adjustment: it has no picture of its own, so its effects work in the space frame, "
+          "none of them is trails, and it has no link, no depth, no shutter and holds no pictures")
       if self.look.key is not None:
         raise ValueError(f"shot {self.shot} is an adjustment: it has no picture of its own to key; a key goes on the "
           "shot or the track whose picture is to be taken away by its colour")
@@ -1486,6 +1505,7 @@ class Timeline(StrictModel):
   _folder: str | None = PrivateAttr(None)
   _beats: object = PrivateAttr(None)
   _bound: object = PrivateAttr(None)
+  _driven: list = PrivateAttr(default_factory=list)
 
   @property
   def entries(self):
@@ -1577,6 +1597,9 @@ class Timeline(StrictModel):
     if self._bound is None:
       driven = lambda owner: [name for name in owner.valueNames if isDriven(owner.value(name))]
       copied = {entry.shot: entry.model_copy(deep=True) for entry in self.allEntries if driven(entry)}
+      for entry in self.allEntries:
+        for name in ("line", "isBound") if entry.shot in copied else ():
+          object.__setattr__(copied[entry.shot], name, getattr(entry, name))
       if not copied and not driven(self) and not any(driven(track) for track in self.allTracks):
         self.__pydantic_private__["_bound"] = self
         return self
@@ -1585,13 +1608,23 @@ class Timeline(StrictModel):
       made._folder = folder
       for track in made.allTracks:
         track.entries[:] = [copied.get(entry.shot, entry) for entry in track.entries]
+      made._driven = []
       owners = [(entry, entry.start, entry.length, f"shot {entry.shot}'s ") for entry in copied.values()]
       owners += [(track, 0, max(1, made.length), f"track {track.name}'s ") for track in made.allTracks]
       for owner, start, length, what in [*owners, (made, 0, max(1, made.length), "the timeline's ")]:
         for name in driven(owner):
-          owner.value(name).bind(made, start, length, what + name, name)
+          owner.value(name).bind(made, start, length, what + name, withinOf(owner, name))
+          made._driven.append((owner, owner.value(name)))
       self.__pydantic_private__["_bound"] = made
     return self._bound
+
+  def requireExpressions(self, shots):
+    """Stops where an expression cannot be worked out on every frame of its owner, or leaves what its value may be: of those of
+    the given shots, of the tracks and the camera, and of all that reach for another's value."""
+    for owner, value in self._driven:
+      if not isinstance(owner, Entry) or owner.shot in shots or "(" in value.expression and any(f"{kind}(" in value.expression for kind in
+          ("shot", "track", "camera")):
+        levelsOf(value)
 
   def mixSample(self, frame, sampleRate):
     """The sample of the mix on which a frame of the timeline starts: samples are counted from the song's first, at
@@ -1779,6 +1812,11 @@ class Timeline(StrictModel):
           raise ValueError(f"shot {entry.shot} lies on the sound track {track.name}: it comes in from the shot before "
             "it by a cut or a crossfade, each sound going on beyond its own frames (the handle source); it has "
             f"{into.kind} with the handles {into.outgoingHandle} and {into.incomingHandle}")
+    for entry in bound:
+      gone = [shot for shot in entry.effectShots if shot not in shots or shot in onSound or shot in adjustments or shot == entry.shot]
+      if gone:
+        raise ValueError(f"an effect of shot {entry.shot} works by shot {gone[0]}, which is no other shot with a picture on the timeline; "
+          "take the effect off first (setEffect with off) to remove that shot")
     linked = {entry.shot: entry.parent for entry in self.allEntries if entry.parent is not None}
     for shot in linked:
       line, other = [shot], linked[shot]

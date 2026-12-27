@@ -265,9 +265,10 @@ class ProjectContext:
     take the active one. A take that already could not (its clip was logged again from a shorter file, or is logged no
     more) stands in no edit's way, so the shot can be repaired: by another active take, by removing or slipping the
     take, by trimming the shot."""
-    before, after = change.before, change.after
+    before, after = change.before.bound(self.folder), change.after.bound(self.folder)
     self.timelines[name] = after
-    touched = touchedShots(change)
+    touched = entriesOf(after, {entry.shot for entry in touchedShots(change)})
+    after.requireExpressions({entry.shot for entry in touched})
     for take in [take for entry in touched for take in entry.takes if take.timeline is not None]:
       if name in {take.timeline} | self.shownWithin(take.timeline):
         raise ProjectError(f"take {take.name} shows the timeline {take.timeline}, which shows {name} itself; a timeline is "

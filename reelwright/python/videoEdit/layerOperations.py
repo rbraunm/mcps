@@ -43,9 +43,15 @@ def setEffect(timeline, kind, shot=None, track=None, place=None, space=None, off
   given = numbers(values)
   for pin, point in enumerate(pins or (), 1):
     given.update({f"pin{pin}.{name}": number(level) for name, level in zip(("x", "y", "toX", "toY"), [*point, *point][:4])})
+  if space is None and shot is not None and owner.isAdjustment:
+    space = "frame"
   before = None if place is None else owner.effects[place - 1]
   if before is not None and before.kind == kind:
     given, options, space = {**before.values, **given}, {**before.options, **(options or {})}, space or before.space
+  isDrawn = shot is not None and owner.activeTake.source is None and owner.activeTake.timeline is None and owner.activeTake.fill is None
+  if before is None and isDrawn and not owner.isAdjustment and "edges" in layerEffects.kinds[kind].options:
+    # A title or a drawing ends in nothing, which a mirror at the frame's edge would fill with its own shapes.
+    options = {"edges": "empty", **(options or {})}
   made = layerEffects.usual(kind, size, given, options, space)
   if place is None:
     owner.effects.append(made)
@@ -110,6 +116,27 @@ def holdPictures(timeline, shot, step):
   transform, its links and the camera go on frame by frame."""
   timeline.located(shot)[1].step = step
   return timeline
+
+
+def partPicture(timeline, shot, points, trackName, away, curved=False, feather=None):
+  """Cuts a part out of a shot's picture onto a track above, away pixels behind the frame's plane, and paints the picture over
+  behind it; the shot gets a depth too where it has none. Returns the part's shot."""
+  under, entry = timeline.located(shot)
+  names = [track.name for track in timeline.tracks]
+  if trackName not in names[names.index(under.name) + 1:]:
+    raise ProjectError(f"the part lies on a picture track above {under.name}, of {names[names.index(under.name) + 1:]}, got {trackName}")
+  if len(entry.effects) >= 23:
+    raise ProjectError(f"shot {shot} has no room for the effect that paints it over behind the part")
+  made = timeline.nextShot
+  part = entry.model_copy(deep=True, update={"shot": made, "transition": None, "masks": [timelineEdits.newMask("outline", "add", False, "picture",
+    Fraction(timeline.height, 240) if feather is None else feather, None, None, None, [[number(x), number(y)] for x, y in points], curved, None, None)]})
+  part.effects = [effect for effect in part.effects if effect.kind != "behind"]
+  timeline.nextShot += 1
+  timelineEdits.putOn(timeline.track(trackName), part)
+  part.depth = sceneSpace.flatDepth(away=number(away))
+  entry.depth = entry.depth or sceneSpace.flatDepth()
+  entry.effects.insert(0, layerEffects.usual("behind", (timeline.width, timeline.height), {}, {"shot": made}))
+  return made
 
 
 def drawing(timeline, trackName, start, length, shapes):

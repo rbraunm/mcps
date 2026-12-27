@@ -24,6 +24,8 @@ from videoEdit.strictModel import StrictModel
 # How many moments of an open shutter are meaned.
 shutterMoments = 32
 nearest = 1 / 64
+# On how many steps through a shot it is looked up how large its picture is shown.
+scaleSamples = 48
 
 
 class Numbers(StrictModel):
@@ -177,7 +179,8 @@ class Space:
       box = self.layers.shown(entry).box
       corners = [(box[2] + box[0] * across, box[3] + box[1] * down) for across in (0, 0.5, 1) for down in (0, 0.5, 1)]
       largest = 1.0
-      for frame in range(*self.layers.span(entry)):
+      first, end = self.layers.span(entry)
+      for frame in sorted({first + (end - 1 - first) * place // scaleSamples for place in range(scaleSamples + 1)}):
         matrix = self.placed(entry, frame)[0]
         for x, y in corners:
           u, v, w = matrix @ [x, y, 1]

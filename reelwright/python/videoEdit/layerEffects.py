@@ -69,6 +69,8 @@ kinds = {
     "centreX": place(True), "centreY": place(False)}, {"edges": beyond}),
   "lens": Kind("the bend of a wide lens: straight lines at the edges bow outwards, below 0 inwards", "frame",
     {"amount": number("0.15", -1, 1)}, {"edges": beyond}),
+  "behind": Kind("the picture painted over from around where another shot, a part cut out of the same picture, shows it: what "
+    "was behind that part when it moves away", "picture", {"grow": length(1 / 180, 512)}, {"shot": (None, whole)}),
   "corners": Kind("the picture's four corners, as it lies in the frame, pinned to four points: a screen, a page, a wall", "picture",
     {f"{side}{axis}": ((lambda w, h, right=right, bottom=bottom, axis=axis: Fraction(w * right if axis == "X" else h * bottom)), -far, far)
       for side, right, bottom in (("topLeft", 0, 0), ("topRight", 1, 0), ("bottomRight", 1, 1), ("bottomLeft", 0, 1)) for axis in "XY"}),
@@ -129,6 +131,8 @@ class Effect(StrictModel):
       if self.options[name] not in allowed if isinstance(allowed, tuple) else not (self.options[name] == usual or type(self.options[name]) is allowed):
         raise ValueError(f"the {name} of a {self.kind} is {f'one of {list(allowed)}' if isinstance(allowed, tuple) else allowed.__name__}, got "
           f"{self.options[name]!r:.40}")
+    if self.kind == "behind" and self.options["shot"] is None:
+      raise ValueError("behind names, as its option shot, the part cut out of the same picture")
     if self.kind == "trails" and not (1 <= self.options["count"] <= mostEcho and 1 <= self.options["every"] <= 24):
       raise ValueError(f"trails leave 1 to {mostEcho} frames behind, every 1 to 24, got {self.options}")
     if "colour" in self.options and not re.match(r"\A#[0-9A-Fa-f]{6}\Z", self.options["colour"] or ""):

@@ -2,7 +2,6 @@
 same rendered pieces a preview is joined from, joined the same way, so what a picture shows is what the render
 shows. Where a picture also shows what a render does not hold by itself (a layer alone, a shot's picture before its
 transform), that is made by the compositor's own passes of the same frame (layerPictures.py)."""
-import bisect
 import dataclasses
 import math
 import os
@@ -22,7 +21,7 @@ from videoEdit.projectFiles import (ProjectError, derivedAlone, derivedFolder, m
   rendersFolderName, reviewFolder, unfinished)
 
 outputsFolderName = "outputs"
-from videoEdit.sourceFrames import (Clip, Tile, inRows, maximumTiles, requireGrid, requireTileCount, writePicture,
+from videoEdit.sourceFrames import (Tile, inRows, maximumTiles, requireGrid, requireTileCount, writePicture,
   writeSnug)
 from videoEdit.timelineEdits import describedMask, nested, owner
 from videoEdit.timelineModel import loadTimeline, titleValues
@@ -60,25 +59,17 @@ def frameLabel(timeline, frame):
 
 def cutTiles(renderer, frames, tileWidth, folder, notes=None, output=None):
   """(tiles showing frames of the cut, or of one of its outputs, named; the shots each shows from the bottom layer
-  up). The pieces that hold the frames are rendered or taken from the cache and joined into one file in folder,
-  and the tiles are frames of that file. Each is labelled with its layers (a transition as 3>4) and its frame, and
+  up). The frames are made by themselves (CutRenderer.pictures) and put into a file in folder, and the tiles are
+  frames of that file. Each is labelled with its layers (a transition as 3>4) and its frame, and
   with its note where notes are given."""
   timeline = renderer.timeline
   profile = Profile(tileWidth, False, "draft" if tileWidth is not None else "final", False, output)
   size = renderSize(timeline, profile)
-  pieces = renderer.stretchPieces(0, timeline.length, output)
-  firsts = [piece.first for piece in pieces]
-  holding = [pieces[bisect.bisect_right(firsts, frame) - 1] for frame in frames]
-  rendered, _, _ = renderer.rendered(sorted(set(holding), key=lambda piece: piece.first), profile)
-  joined = os.path.join(folder, "pieces.mp4")
-  clip = Clip("the cut", joined, renderer.joined(rendered, joined, None), None, 0, sourceColour.outputColour(*size))
-  place, framesBefore = {}, 0
-  for piece, _ in rendered:
-    place[piece] = framesBefore - piece.first
-    framesBefore += piece.frames
-  shots = [piece.shots for piece in holding]
-  return [Tile(clip, frame + place[piece], size, (shotLabel(piece.names), frameLabel(timeline, frame), *note))
-    for frame, piece, note in zip(frames, holding, [()] * len(frames) if notes is None else [(note,) for note in notes])], shots
+  found = renderer.pictures(frames, size, renderer.outputOf(profile))
+  distinct = sorted(found)
+  clip = clipOf(renderer.tools, [found[frame][0][..., :3] for frame in distinct], folder)
+  return [Tile(clip, distinct.index(frame), size, (shotLabel(found[frame][1].names), frameLabel(timeline, frame), *note))
+    for frame, note in zip(frames, [()] * len(frames) if notes is None else [(note,) for note in notes])], [found[frame][1].shots for frame in frames]
 
 
 def regionView(timeline, region, width):

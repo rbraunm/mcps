@@ -72,7 +72,9 @@ void work(uint3 id : SV_DispatchThreadID) {
       }
       sum += strength * along * 3 / p.how.y;
     }
-    dst[at.y * few.x + at.x] = sum * 30 / rays;
+    // However much is bright, rays never lie over a picture as more than white light.
+    sum *= 30.0 / rays;
+    dst[at.y * few.x + at.x] = sum / (1 + max(sum.r, max(sum.g, sum.b)));
     return;
   } else if (p.how.x == 5) {
     int2 few = (p.size + p.how.z - 1) / p.how.z;

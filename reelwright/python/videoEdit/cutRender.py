@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
 from videoEdit import cutOutputs, cutSound, mediaCache, shotColour, shotLooks, songMap, sourceColour, sourceProbe
-from videoEdit.compositor import Compositor
+from videoEdit.compositor import Compositor, over
 from videoEdit.cutLayers import Change, Layers, Piece
 from videoEdit.engine import Scene, builtEngine
 from videoEdit.exactTime import formatTime
@@ -70,6 +70,8 @@ burnInGlyphHeight = Fraction(3, 4)
 proofDigits = 16
 cacheKinds = ("pieces", "groups", "sound")
 proofsAtOnce = 8
+# How many frames of the same shots are made for pictures in one run of the engine, and how many such runs are put together at once.
+picturesTogether, runsAtOnce = 24, 6
 # A cut of fewer pieces is joined straight from them. In a longer one a group ends after a piece whose key is one
 # of every sixteenth, and at the latest after sixty-four pieces.
 smallestGroupedCut = 32
@@ -391,6 +393,30 @@ class CutRenderer:
     picture = self.compositor.picture(scene, piece, renderSize(self.timeline, profile), self.outputOf(profile))
     return scene, self.compositor.stored(scene, picture, self.encodingOf(profile)[1])
 
+  def pictures(self, frames, size, output=None):
+    """{frame: (its picture, levels [row, column, 4] of red, green, blue and alpha, the piece it lies in)} of frames of the
+    cut, or of an output's: what a render has there before it is encoded, made for these frames alone, every source frame
+    proven. Frames that show the same shots are made together."""
+    runs = []
+    for frame in sorted(set(frames)):
+      piece, = self.stretchPieces(frame, frame + 1, None if output is None else output.name)
+      isAlone = output is not None or any(self.layers.shown(entry).inner is not None for entry in piece.entries)
+      if runs and not isAlone and len(runs[-1][0].layers) == len(piece.layers) and len(runs[-1][1]) < picturesTogether and all(was is now for was, now
+          in zip(runs[-1][0].layers, piece.layers)):
+        runs[-1][1].append(frame)
+      else:
+        runs.append((piece, [frame]))
+
+    def made(run):
+      piece, at = run
+      self.checkedPiece(piece, False)
+      scene = Scene(builtEngine(), len(at))
+      image = self.compositor.picture(scene, piece, size, output, at)
+      levels = numpy.frombuffer(scene.carriedOut(self.tools, scene.pack(image, 1)), dtype=numpy.uint8)
+      return {frame: (own, piece) for frame, own in zip(at, levels.reshape(len(at), size[1], size[0], 4))}
+    with ThreadPoolExecutor(max_workers=runsAtOnce) as pool:
+      return {frame: found for part in pool.map(made, runs) for frame, found in part.items()}
+
   def pieceKey(self, piece, profile):
     """The name a piece is kept under: the hash of everything that decides its pixels, which is the scene that makes it,
     or for a plain one its clip's stream. It is worked out from the project's files alone; no media is touched."""
@@ -461,13 +487,13 @@ class CutRenderer:
     rate = ("-crf", formatTime(output.quality)) if output.quality is not None else ("-b:v", f"{output.bitrate}k")
     return ("-c:v", "libx264", "-preset", output.preset, *rate), output.pixelFormat
 
-  def framing(self, piece, output, size):
-    """(the layout of the timeline's frame in an output's render of a size, its placement on each frame of a
-    piece, the size the timeline is composited at for it): its own size, or where the output takes fewer pixels of
+  def framing(self, at, output, size):
+    """(the layout of the timeline's frame in an output's render of a size, its placement on each of the
+    timeline's frames at, the size the timeline is composited at for it): its own size, or where the output takes fewer pixels of
     it than that, the smallest render of it that is at least as wide as it lies in the output."""
     timeline = self.timeline
     layout, placements = cutOutputs.layoutOf(timeline, output, size,
-      cutOutputs.framingOver(timeline, output, piece.first, piece.end))
+      over(lambda first, end: cutOutputs.framingOver(timeline, output, first, end), at))
     width = min(timeline.width, max(smallestRenderWidth, layout.picture[0] + layout.picture[0] % 2))
     return layout, placements, renderSize(timeline, Profile(None if width == timeline.width else width, False, "final", False))
 

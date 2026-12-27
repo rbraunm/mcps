@@ -22,7 +22,8 @@ render of another size; every number may be keyframed, and takes hold on its own
              from 0 where its brightest channel is at threshold to 1 where that is at 1; that light, blurred by
              radius, is added to the picture's, and blend changes nothing. With `light` display, bright = hold(
              strength * (level - threshold) / (1 - threshold)), blurred by radius, is laid back by screen, 1 - (1 -
-             level) * (1 - glow), or by add, min(1, level + glow). A glow stays inside its layer's alpha.
+             level) * (1 - glow), or by add, min(1, level + glow). In light a glow shines out over what lies
+             around its layer; on levels it stays inside the layer's alpha.
   vignette   Each channel is multiplied by v. With d the distance of a pixel's centre from the frame's centre, across
              and down each as a share of half the frame, over sqrt(2) (so 0 at the centre and 1 in the corners), x =
              hold((d - radius) / softness + 1/2) and v = 1 - amount * x * x * (3 - 2 * x).

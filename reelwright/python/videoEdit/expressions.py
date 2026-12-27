@@ -138,10 +138,10 @@ class Followed(StrictModel):
     self._tree = read(self.expression)
     return self
 
-  def bind(self, timeline, start, length, what, name):
-    """Tells the value whose it is: the timeline, the frame of it its frames count from, how many frames that lasts, and
-    what to call it."""
-    self._owner, self._known = (weakref.ref(timeline), start, length, what, limits.get(name.rsplit(".", 1)[-1])), {}
+  def bind(self, timeline, start, length, what, within):
+    """Tells the value whose it is: the timeline, the frame of it its frames count from, how many frames that lasts,
+    what to call it, and the lowest and highest it may be, or None."""
+    self._owner, self._known = (weakref.ref(timeline), start, length, what, within), {}
 
   @property
   def isBound(self):

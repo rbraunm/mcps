@@ -519,12 +519,12 @@ class Compositor:
     return scene.bytesOf("store", count, (2048, -(-count // 8192)), {"a": image, "b": small}, size=image.size, chroma=chroma,
       shares=[red, blue, 0.5 / (1 - blue), 0.5 / (1 - red)], how=[bits])
 
-  def picture(self, scene, piece, size, output=None):
-    """The composite of a piece at a size: the timeline's own frame, or that of one of its outputs."""
-    at = list(range(piece.first, piece.end))
+  def picture(self, scene, piece, size, output=None, at=None):
+    """The composite of a piece, or of the frames at of it, at a size: the timeline's own frame, or that of one of its outputs."""
+    at = list(range(piece.first, piece.end)) if at is None else at
     if output is None:
       return self.stack(scene, piece, at, size)
-    layout, placements, inner = self.renderer.framing(piece, output, size)
+    layout, placements, inner = self.renderer.framing(at, output, size)
     text = self.renderer.text(output)
     shown, titles = cutOutputs.parted(piece, text.timeline, output)
     return text.compositor.stack(scene, titles, at, size, self.framed(scene, self.stack(scene, shown, at, inner), layout, placements,

@@ -28,7 +28,8 @@ float cloud(float3 at, uint seed) { return wander(at, seed) + wander(at * 2.03, 
 
 float4 pixelAt(int2 t) {
   if ((p.how.y & 2) != 0 && (any(t < 0) || any(t >= p.size))) return float4(0);
-  t = ((t % (2 * p.size)) + 2 * p.size) % (2 * p.size);
+  // Not %, whose remainder of a number below 0 is anything on a graphics card.
+  t -= 2 * p.size * int2(floor(float2(t) / float2(2 * p.size)));
   t = min(t, 2 * p.size - 1 - t);
   float4 pixel = a[t.y * p.size.x + t.x];
   return (p.how.y & 1) != 0 ? lit(pixel) : pixel;

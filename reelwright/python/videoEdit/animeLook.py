@@ -31,7 +31,7 @@ def anime1988(timeline, owner, strength):
     layerEffects.usual("aberration", size, {"amount": part(high / 900)}),
     layerEffects.usual("filmGrain", size, {"amount": part(0.42), "size": Fraction(high, 400)})]
   owner.effects = [effect for effect in owner.effects if effect.kind not in {other.kind for other in made}] + made
-  if hasattr(owner, "transform"):
+  if hasattr(owner, "transform") and not owner.isAdjustment:
     if owner.activeTake.showsMedia and owner.step == 1 and not any(take.synced for take in owner.takes):
       owner.step = 2
     # The weave of a gate: a slow wander under a pixel of a small frame, and nothing that the eye can count.
