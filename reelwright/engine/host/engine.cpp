@@ -259,6 +259,7 @@ void Workshop::work(const std::string& number, HANDLE into, const std::string& s
     barrier(commands);
     for (uint32_t place = 0; place < passes; place++) {
       auto& pass = scene.passes[place];
+      if (frame && pass.once) continue;
       memcpy(numbers.mapped + numbersAt[place], scene.data.data() + pass.offset + frame * pass.stride, size_t(pass.bytes));
       uint32_t at = uint32_t(numbersAt[place]);
       vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, kernels[pass.kernel]);

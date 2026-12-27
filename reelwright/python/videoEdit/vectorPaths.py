@@ -131,6 +131,16 @@ def factsAbout(shape, bandsAt):
     1 / scale, shape.thick, shape.wide, tapers[shape.taper], shape.start, shape.end, shape.reach, 0]
 
 
+def boxOf(shapes, size):
+  """[left, top, right, bottom] in whole pixels of a picture of a size that hold every shape that shows."""
+  boxes = [box for shape in shapes if shape.opacity > 0 and shape.scale > 0 and (box := shape.boxIn()) is not None]
+  if not boxes:
+    return [0, 0, 0, 0]
+  left, top, right, bottom = (choose(box[edge] for box in boxes) for edge, choose in enumerate((min, min, max, max)))
+  return [min(max(math.floor(left) - 1, 0), size[0]), min(max(math.floor(top) - 1, 0), size[1]), min(max(math.ceil(right) + 1, 0), size[0]),
+    min(max(math.ceil(bottom) + 1, 0), size[1])]
+
+
 def drawn(scene, frames, size):
   """Adds the pass that draws shapes into a transparent picture of a size; frames is a list of shapes for each frame of the
   scene, or one for all of them."""
@@ -153,4 +163,5 @@ def drawn(scene, frames, size):
       facts[frame, :len(shapes)] = [factsAbout(shape, bandsAt[id(shape.geometry)]) for shape in shapes]
   return scene.run("vector", size, {"a": scene.changing(list(facts)), "table": scene.held((numpy.concatenate(segments) if segments else
     numpy.zeros(1)).astype(numpy.float32)), "lists": scene.held((numpy.concatenate(lists) if lists else numpy.zeros(1)).astype(numpy.uint32))},
-    size=size, shapes=numpy.array([[len(shapes), 0] for shapes in frames]) if len(frames) > 1 else [len(frames[0]), 0])
+    size=size, shapes=numpy.array([[len(shapes), 0] for shapes in frames]) if len(frames) > 1 else [len(frames[0]), 0],
+    box=numpy.array([boxOf(shapes, size) for shapes in frames]) if len(frames) > 1 else boxOf(frames[0], size))

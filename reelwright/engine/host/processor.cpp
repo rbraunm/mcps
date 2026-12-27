@@ -39,6 +39,7 @@ static void work(const std::string& kernelFolder, const std::string& number, HAN
     }
     for (auto& change : scene.changes) memcpy(buffers[change.buffer].data(), scene.data.data() + change.offset + frame * change.stride, size_t(change.bytes));
     for (auto& pass : scene.passes) {
+      if (frame && pass.once) continue;
       std::vector<char> numbers(size_t(std::max<uint64_t>(pass.bytes, 16)));
       memcpy(numbers.data(), scene.data.data() + pass.offset + frame * pass.stride, size_t(pass.bytes));
       Bound bound{numbers.data()};

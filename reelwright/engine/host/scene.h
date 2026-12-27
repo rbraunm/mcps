@@ -13,6 +13,7 @@
 //                                                        frame * stride
 //   pass <kernel> <x> <y> <z> <offset> <bytes> <stride> <slot>=<buffer> ...
 //                                                        groups to run, the kernel's numbers in the data, and what is bound
+//   passOnce ...                                         the same, on the first frame alone: what it writes stays as it is
 //   output <buffer> <bytes>                              written into the output's pipe after a frame's passes; one
 #pragma once
 #include <cstdint>
@@ -40,7 +41,7 @@ struct Failure { std::string why; };
 struct Fill { uint32_t buffer; uint64_t offset, bytes; };
 struct Stream { uint32_t buffer; uint64_t bytes; bool every; std::string path; HANDLE handle; };
 struct Change { uint32_t buffer; uint64_t offset, bytes, stride; };
-struct Pass { std::string kernel; uint32_t groups[3]; uint64_t offset, bytes, stride; std::vector<std::pair<uint32_t, uint32_t>> bound; };
+struct Pass { std::string kernel; uint32_t groups[3]; uint64_t offset, bytes, stride; std::vector<std::pair<uint32_t, uint32_t>> bound; bool once = false; };
 
 struct Scene {
   uint64_t frames = 0, outputBytes = 0;
@@ -117,7 +118,7 @@ inline Scene readScene(const std::string& path) {
       Change change{buffer(), whole(), whole(), whole()};
       if (change.bytes > scene.buffers[change.buffer] || change.bytes % 4) wrong("changes more than its buffer holds");
       inside(change.offset, change.bytes, change.stride); scene.changes.push_back(change);
-    } else if (kind == "pass") {
+    } else if (kind == "pass" || kind == "passOnce") {
       Pass pass;
       words >> pass.kernel;
       for (auto& groups : pass.groups) groups = uint32_t(whole());

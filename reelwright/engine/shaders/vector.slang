@@ -7,6 +7,7 @@
 struct Params {
   int2 size;
   int2 shapes;        // how many
+  int4 box;           // left, top, right and bottom of all of them together: beyond it there is nothing
 };
 #include "common.slang"
 // a: factsOf rows a shape: kind, where its bands stand in the lists, how many, its opacity; the box of its geometry; what
@@ -71,6 +72,7 @@ float covered(int shape, float2 at) {
 void work(uint3 id : SV_DispatchThreadID) {
   int2 at = int2(id.xy);
   if (at.x >= p.size.x || at.y >= p.size.y) return;
+  if (at.x < p.box.x || at.y < p.box.y || at.x >= p.box.z || at.y >= p.box.w) { dst[at.y * p.size.x + at.x] = float4(0); return; }
   float4 made = 0; float2 v = float2(at) + 0.5;
   for (int shape = 0; shape < p.shapes.x; shape++) {
     int row = shape * factsOf; float4 facts = a[row];

@@ -5,7 +5,7 @@ of that on the slot; when a real picture comes it goes in beside it as the activ
 
 Real pictures come in rounds and at two stages, held (a drawing that stands for the slot's length) and moving (the shot), each
 from a folder of its own, under their names in the plan: a film or a picture whose file's name begins with it ("5.3 the
-thrust.mov"); several held drawings of one slot as 5.3a, 5.3b and so on, shown one after another for equal times; or a folder so
+thrust.mov"); several held drawings of one slot as 5.3a, 5.3b and so on, shown one after another; or a folder so
 named with layers and layers.json, from the back to the front:
 
   {"layers": [{"file": "sky.mov", "away": 4000}, {"file": "figure.mov", "away": 0, "lightFrom": "ribbon"},
@@ -23,7 +23,7 @@ import re
 import shutil
 from fractions import Fraction
 
-from videoEdit import layerOperations, sourceLibrary, timelineEdits, timelineModel
+from videoEdit import layerOperations, songMap, sourceLibrary, timelineEdits, timelineModel
 from videoEdit.cutLayers import Layers
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError, isFile
@@ -99,9 +99,24 @@ def drawnFiles(folder, names):
   return {name: [held[part][0] for part in sorted(held)] for name, held in found.items()}, strays
 
 
-def digestOf(tools, paths):
-  """What says whether pictures are the ones brought in before: the contents of their files, by their names."""
-  told = hashlib.sha256()
+def turns(folder, timeline, entry, count):
+  """The frames of a slot on which each of so many drawings starts, and the slot's length: at the last of the points the plan
+  names inside it, where it names enough, else on the song's beats nearest to equal shares."""
+  points = sorted({point.frame for point in entry.plan.points if point.frame > 0})[1 - count:] if count > 1 else []
+  if len(points) != count - 1:
+    song = songMap.loadSong(folder)
+    beats = [] if song is None or song.beatMap is None else [timeline.frameAt(time + timeline.songStart / timeline.frameRate) - entry.start for time in song.beatMap.beats]
+    points = []
+    for place in range(1, count):
+      even, least = entry.length * place // count, (points[-1] if points else 0) + 1
+      points.append(min((beat for beat in beats if least <= beat <= entry.length - count + place), key=lambda beat: abs(beat - even), default=max(even, least)))
+  return [0, *points, entry.length]
+
+
+def digestOf(tools, paths, bounds):
+  """What says whether pictures are the ones brought in before: the contents of their files, by their names, and when they
+  take turns."""
+  told = hashlib.sha256(repr(bounds).encode("ascii") if len(paths) > 1 else b"")
   for path in paths:
     files = [path] if not os.path.isdir(path) else [os.path.join(path, layersFile), *(os.path.join(path, layer["file"]) for layer in layersOf(path)[0])]
     for file in files:
@@ -145,10 +160,9 @@ def fresh(edit, own, cut):
     timelineModel.createTimeline(edit.folder, own, cut.frameRate, cut.width, cut.height, 0)
 
 
-def inTurn(edit, own, paths, cut, length):
-  """The timeline own of drawings shown one after another for equal times."""
+def inTurn(edit, own, paths, cut, bounds):
+  """The timeline own of drawings shown one after another."""
   fresh(edit, own, cut)
-  bounds = [length * place // len(paths) for place in range(len(paths) + 1)]
   names = [f"{own}-{place}" for place in range(1, len(paths) + 1)]
   for name, path in zip(names, paths):
     logged(edit, name, path)

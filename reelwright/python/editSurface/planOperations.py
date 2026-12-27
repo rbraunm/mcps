@@ -61,13 +61,16 @@ def planFilm(edit, track: str, shots: list[Slot], until: Exact):
 
 @operation("timing", "storyboard slot approve description rename placeholder")
 def planShot(edit, shot: int, name: str | None = None, shows: str | None = None, words: str | None = None, staging: str | None = None,
-    animation: str | None = None, like: list[str] | None = None, state: State | None = None, isStartOpen: bool | None = None, off: bool = False):
+    animation: str | None = None, points: list[PointGiven] | None = None, like: list[str] | None = None, state: State | None = None,
+    isStartOpen: bool | None = None, off: bool = False):
   """Makes a shot a slot of the film's plan, or changes what its slot says; off takes it out of the plan."""
   entry = edit.cut.located(shot)[1]
   if off:
     entry.plan = None
     return
   held = {} if entry.plan is None else entry.plan.model_dump()
+  if points is not None:
+    held["points"] = [timelineModel.PlannedPoint(frame=frameNear(edit.cut, point.at) - entry.start, says=point.says) for point in points]
   entry.plan = timelineModel.Planned(**{**held, **{field: value for field, value in (("name", name), ("shows", shows), ("words", words), ("staging", staging),
     ("animation", animation), ("like", like), ("state", state), ("isStartOpen", isStartOpen)) if value is not None}})
 
@@ -144,8 +147,8 @@ def numberSlots(edit, track: str, off: bool = False):
 def bringDrawn(edit, held: str | None = None, moving: str | None = None, names: list[str] | None = None):
   """Brings the pictures drawn for planned shots in, round after round: from the folder held those that stand still for their slot
   (rough or cleaned), from moving the finished shots. A file or a folder of layers belongs to the slot its name begins with; 5.3a,
-  5.3b are drawings of one slot shown in turn; a folder with layers.json (videoEdit/shotPlan.py says how) is layers in depth. Each
-  new or changed one becomes a take of its own, held-1, held-2, moving-1, whole and at its own speed, and the best there is stands
+  5.3b are drawings of one slot shown in turn, changing at the points the plan names inside it, else on a beat; a folder with
+  layers.json (videoEdit/shotPlan.py says how) is layers in depth. Each new or changed one becomes a take of its own, held-1, held-2, moving-1, whole and at its own speed, and the best there is stands
   in the slot: a moving one before a held one, a later one before an earlier. All that stood there before stays as takes, and what
   has not changed is left alone. Named and not put in: what is shorter than its slot (tooShort), whose camera looks past the
   painting (unpainted), and what lies there under no slot's name. names: these slots alone."""
@@ -162,8 +165,9 @@ def bringDrawn(edit, held: str | None = None, moving: str | None = None, names: 
       if names is not None and name not in names:
         continue
       shot, length = slots[name]
-      digest = shotPlan.digestOf(edit.tools, paths)
       cut = edit.held
+      bounds = shotPlan.turns(edit.folder, cut, cut.located(shot)[1], len(paths))
+      digest = shotPlan.digestOf(edit.tools, paths, bounds)
       takes = [take for take in cut.located(shot)[1].takes if take.stage == stage]
       if any(take.note.endswith(digest) for take in takes):
         continue
@@ -174,7 +178,7 @@ def bringDrawn(edit, held: str | None = None, moving: str | None = None, names: 
       isTimeline = len(paths) > 1 or os.path.isdir(paths[0])
       try:
         if len(paths) > 1:
-          shotPlan.inTurn(edit, own, paths, cut, length)
+          shotPlan.inTurn(edit, own, paths, cut, bounds)
         elif isTimeline:
           shotPlan.layered(edit, own, paths[0], cut, length)
         else:

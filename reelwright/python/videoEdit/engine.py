@@ -36,6 +36,7 @@ engineFolder = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.p
 sceneVersion = 1
 howToBuild = "build it: powershell -ExecutionPolicy Bypass -File " + os.path.join(engineFolder, "build.ps1")
 slots = {"a": 1, "b": 2, "c": 3, "d": 4, "dst": 5, "bytesIn": 6, "bytesOut": 7, "table": 8, "lists": 9}
+writtenSlots = ("dst", "bytesOut")
 groupSide = 8
 pipeBytes = 1 << 23
 # At most this many scenes are worked at once, and only as many as hold their images in this share of the card's memory,
@@ -325,9 +326,25 @@ class Scene:
     return {"engine": self.engine.identity, "scene": self.written(output, "", [str(place) for place in range(len(self.streams))]),
       "data": said, "streams": [stream.key for stream in self.decoders]}
 
+  def writtenBy(self, place):
+    """What the pass at a place writes."""
+    bound = self.passes[place][2]
+    return next(bound[slot] for slot in writtenSlots if slot in bound)
+
+  def unchanging(self):
+    """The places of the passes that do the same on every frame."""
+    still = {id(what) for what, *_ in self.fills} | {id(what) for what, _, every, _ in self.streams if not every}
+    places = set()
+    for place, (_, _, bound, _, _, stride) in enumerate(self.passes):
+      if self.frames > 1 and stride == 0 and all(id(what) in still for slot, what in bound.items() if slot not in writtenSlots):
+        places.add(place)
+        still.add(id(self.writtenBy(place)))
+    return places
+
   def written(self, output, dataPath, streamPaths):
     """The scene's text. Images share buffers: one is free again after the last pass that reads it, since each pass
-    writes the whole of its image on every frame."""
+    writes the whole of its image on every frame. A pass whose numbers and pictures are the same on every frame runs on the
+    first alone, and what it hands to one that does change has a buffer of its own for the length of the scene."""
     lines, buffers, numbers = [], [], {}
 
     def buffer(count):
@@ -340,17 +357,20 @@ class Scene:
     lastRead[id(output)] = len(self.passes)
     for what, *_ in (*self.fills, *self.streams, *self.changes):
       numbers[id(what)] = buffer(what.bytes)
+    once = self.unchanging()
+    stays = {id(what) for place, (_, _, bound, *_) in enumerate(self.passes) if place not in once for slot, what in bound.items() if slot not in writtenSlots}
+    stays = {name for name in stays | {id(output)} if any(id(self.writtenBy(place)) == name for place in once)}
     free, passes = {}, []
     for place, (kernel, extent, bound, offset, size, stride) in enumerate(self.passes):
       for what in bound.values():
         if id(what) not in numbers:
           held = free.get(what.bytes, [])
-          numbers[id(what)] = held.pop() if held and not what.kept else buffer(what.bytes)
+          numbers[id(what)] = held.pop() if held and not what.kept and id(what) not in stays else buffer(what.bytes)
       groups = [-(-side // groupSide) for side in extent]
-      passes.append(f"pass {kernel} {groups[0]} {groups[1]} 1 {offset} {size} {stride} "
+      passes.append(f"{'passOnce' if place in once else 'pass'} {kernel} {groups[0]} {groups[1]} 1 {offset} {size} {stride} "
         + " ".join(f"{slots[slot]}={numbers[id(what)]}" for slot, what in bound.items()))
       for what in {id(what): what for what in bound.values()}.values():
-        if lastRead[id(what)] == place and not what.kept:
+        if lastRead[id(what)] == place and not what.kept and id(what) not in stays:
           free.setdefault(what.bytes, []).append(numbers[id(what)])
     lines = [f"reelwrightScene {sceneVersion}", f"bytes {self.at} {dataPath}", f"frames {self.frames}",
       *(f"buffer {count}" for count in buffers), *(f"fill {numbers[id(what)]} {offset} {count}" for what, offset, count in self.fills),
