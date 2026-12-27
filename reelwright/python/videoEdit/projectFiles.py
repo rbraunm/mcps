@@ -214,10 +214,18 @@ class ProjectEdit:
   deferred, for an edit of several steps: the timelines whose check as a whole waits for the last."""
 
   def __init__(self, folder):
-    self.folder, self.staged, self.read, self.number, self.deferred = folder, {}, {}, None, None
+    self.folder, self.staged, self.read, self.number, self.deferred, self.folders = folder, {}, {}, None, None, {}
 
   def nameOf(self, path):
     return os.path.relpath(path, self.folder).replace(os.sep, "/")
+
+  def seen(self, path, isFolder=False):
+    """What the disk showed of a file or a folder when the edit first asked: a project may lie on a slow disk, and an edit goes by
+    what it found, which is held against the disk once more when it ends (isCurrent)."""
+    looked = self.folders if isFolder else self.read
+    if path not in looked:
+      looked[path] = look(path)
+    return looked[path]
 
   def isCurrent(self):
     return all(look(path) == seen for path, seen in self.read.items())
@@ -235,21 +243,20 @@ def isFile(path):
   isStaged, content = stagedFor(path)
   if isStaged:
     return content is not None
-  seen, edit = look(path), running.get()
-  if edit is not None:
-    edit.read.setdefault(path, seen)
-  return seen is not None
+  edit = running.get()
+  return (look(path) if edit is None else edit.seen(path)) is not None
 
 
 def namesIn(projectFolder, folderName):
   """The names, without their ending, of the JSON files in a folder of a project, as they are spelled."""
   folder = os.path.join(projectFolder, folderName)
-  seen = look(folder)
+  edit = running.get()
+  seen = look(folder) if edit is None else edit.seen(folder, True)
   held = heldFolders.get(folder)
   if held is None or held.seen != seen:
     held = heldFolders[folder] = Held(seen, frozenset() if seen is None else frozenset(fileName[:-len(".json")]
       for fileName in os.listdir(folder) if fileName.endswith(".json")))
-  names, edit = held.content, running.get()
+  names = held.content
   if edit is not None and edit.folder == projectFolder:
     changed = {name[len(folderName) + 1:-len(".json")]: content for name, content in edit.staged.items()
       if name.startswith(f"{folderName}/")}
@@ -270,9 +277,8 @@ def readModel(path, model):
     if content is None:
       raise ProjectError(f"{path} does not exist")
     return content
-  seen, held, edit = look(path), heldFiles.get(path), running.get()
-  if edit is not None:
-    edit.read.setdefault(path, seen)
+  held, edit = heldFiles.get(path), running.get()
+  seen = look(path) if edit is None else edit.seen(path)
   if held is not None and held.seen == seen and isinstance(held.content, model):
     return held.content
   try:
