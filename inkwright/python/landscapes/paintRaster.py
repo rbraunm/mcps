@@ -10,7 +10,7 @@ from scipy import ndimage
 
 textureSide = 1024
 bandRows = 40
-threads = 16
+pool = concurrent.futures.ThreadPoolExecutor(16)
 
 
 @functools.cache
@@ -107,7 +107,7 @@ def sampled(texture, x, y):
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
 def fillShapes(points, starts, boxes, order, colours, washes, washMix, washBoxes, fields, paper, brush, paperTone, brushTone,
-    brushTurns, brushSizes, clips, planes, backs, canvas, top):
+    brushTurns, brushSizes, clips, planes, backs, paperSize, canvas, top):
   """Paints the shapes, in their order, into the rows of a picture that begin at top. backs takes a pixel to the place in
   the painting it shows; planes hold how much of each pixel the areas that shapes are kept within cover."""
   rows, columns = canvas.shape[:2]
@@ -164,7 +164,7 @@ def fillShapes(points, starts, boxes, order, colours, washes, washMix, washBoxes
           b += mix * (upper[i, 2] * w0 + upper[i + 1, 2] * w1 + lower[i, 2] * w2 + lower[i + 1, 2] * w3 - b)
         lighter = 1.0
         if grain > 0:
-          lighter += grain * sampled(paper, atX, atY)
+          lighter += grain * sampled(paper, atX / paperSize, atY / paperSize)
         if tone > 0:
           lighter += tone * sampled(brush, turnAcross * atX + turnDown * atY, turnAcross * atY - turnDown * atX)
         rest = 1 - share
@@ -206,6 +206,28 @@ def paintOver(canvas, shapes, order):
       > 0) & (shapes.boxes[order, 0] < canvas.shape[1])]
     fillShapes(shapes.points, shapes.starts, shapes.boxes, touching, shapes.colours, shapes.washes, shapes.washMix,
       shapes.washBoxes, shapes.fields, paper, brush, shapes.paperTone, shapes.brushTone, shapes.brushTurns,
-      shapes.brushSizes, shapes.clips, shapes.planes, shapes.backs, band, top)
-  with concurrent.futures.ThreadPoolExecutor(threads) as pool:
-    list(pool.map(paintBand, range(0, len(canvas), bandRows)))
+      shapes.brushSizes, shapes.clips, shapes.planes, shapes.backs, shapes.paperSize, band, top)
+  list(pool.map(paintBand, range(0, len(canvas), bandRows)))
+
+
+@numba.njit(cache=True, nogil=True, fastmath=True)
+def layRows(canvas, layer, plane, opacity, light):
+  rows, columns = canvas.shape[:2]
+  for row in range(rows):
+    for column in range(columns):
+      share = opacity * (plane[row, column] if len(plane) else 1.0)
+      over = layer[row, column]
+      if share <= 0 or over[3] <= 0:
+        continue
+      place, rest = canvas[row, column], 1.0 if light else 1 - over[3] * share
+      for channel in range(3):
+        place[channel] = place[channel] * rest + over[channel] * share
+      if not light:
+        place[3] = place[3] * rest + over[3] * share
+
+
+def layOver(canvas, layer, plane, opacity, light):
+  """Lays a painted layer over a picture, or adds its light to it, as far as a plane covers it."""
+  def layBand(top):
+    layRows(canvas[top:top + bandRows], layer[top:top + bandRows], plane[top:top + bandRows], opacity, light)
+  list(pool.map(layBand, range(0, len(canvas), bandRows)))

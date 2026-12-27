@@ -111,6 +111,7 @@ class Bush(Mark):
   litShare: Share = 0.45
   flowers: list[tuple[Finite, Finite, Size]] = []
   buds: Whole = 0
+  twigs: Whole = 0
   petal: Name | None = None
   heart: Name | None = None
   stiff: Size = 1

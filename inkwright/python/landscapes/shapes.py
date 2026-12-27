@@ -24,6 +24,7 @@ class Group:
   soft: float = 0.0
   light: bool = False
   opacity: float = 1.0
+  clip: int = -1
 
 
 class ShapeList:
@@ -80,10 +81,12 @@ class Shapes:
 @dataclasses.dataclass(frozen=True)
 class Camera:
   """Where the camera stands: moved aside, up and forward from where the painting was made, in the units of the nearest
-  ground, and how much of the frame it takes in."""
+  ground; and what of the picture it then takes in: x, y the middle of it, zoom and turn."""
   aside: float = 0.0
   rise: float = 0.0
   forward: float = 0.0
+  x: float | None = None
+  y: float | None = None
   zoom: float = 1.0
   turn: float = 0.0
 
@@ -104,11 +107,18 @@ def windAt(field, x, away, time, speed, gustLength):
   return min(max(0.38 + total * 0.95, 0.0), 1.4)
 
 
-@numba.njit(cache=True, nogil=True, fastmath=True, parallel=False)
+@numba.njit(cache=True, nogil=True, fastmath=True)
+def seenFrom(x, y, near, middle, aside, rise, forward, lookX, lookY, zoom):
+  size = 1 / (1 - forward * near)
+  return ((x - middle[0] - aside * near) * size + middle[0] - lookX) * zoom, ((y - middle[1] - rise * near) * size + middle[1]
+    - lookY) * zoom
+
+
+@numba.njit(cache=True, nogil=True, fastmath=True)
 def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, planes, colours, sheens,
     sheenShare, middle, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale):
   """The shapes from first to last as the wind and the camera leave them on a frame, in pixels."""
-  aside, rise, forward, zoom, turn = camera
+  aside, rise, forward, lookX, lookY, zoom, turn = camera
   strength, speed, gustLength = wind
   cosine, sine = math.cos(turn), math.sin(turn)
   for shape in range(first, last):
@@ -121,12 +131,13 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
       near = max(a + b * roots[shape, 0] + c * roots[shape, 1], 1e-4)
       time = frame // steps[shape] * steps[shape] / rate
       ground = (roots[shape, 0] - middle[0]) / near
-      gust = strength * windAt(field, ground, 1 / near, time - lags[shape], speed, gustLength)
+      blowing = windAt(field, ground, 1 / near, time - lags[shape], speed, gustLength)
+      gust = strength * blowing
       beat = math.sin(6.2832 * (time * 1.7 + phases[shape]) - ground / gustLength * 9)
       sway = swings[shape] * (1 - math.exp(-1.3 * gust)) + 0.09 * gust * beat * min(abs(swings[shape]) * 2, 1)
       flutter = leafSwings[shape] * gust * (0.45 + 0.75 * math.sin(6.2832 * (time * 2.3 + phases[shape] * 7)))
       if sheenShare[shape] > 0:
-        shown = min(max((gust - 0.55) * 2.4, 0.0), 1.0) * sheenShare[shape]
+        shown = min(max((blowing - 0.48) * 2.6, 0.0), 1.0) * sheenShare[shape]
         for channel in range(3):
           madeColours[shape, channel] += (sheens[shape, channel] - colours[shape, channel]) * shown
     slidX, slidY = drifts[shape, 0] * frame / rate, drifts[shape, 1] * frame / rate
@@ -144,8 +155,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
         x = roots[shape, 0] + across * math.cos(angle) - down * math.sin(angle)
         y = roots[shape, 1] + across * math.sin(angle) + down * math.cos(angle)
       near = a + b * x + c * y
-      size = zoom / (1 - forward * near)
-      x, y = (x + slidX - middle[0] - aside * near) * size, (y + slidY - middle[1] - rise * near) * size
+      x, y = seenFrom(x + slidX, y + slidY, near, middle, aside, rise, forward, lookX, lookY, zoom)
       x, y = (cosine * x - sine * y + middle[0]) * scale, (sine * x + cosine * y + middle[1]) * scale
       made[corner, 0], made[corner, 1] = x, y
       left, top, right, bottom = min(left, x), min(top, y), max(right, x), max(bottom, y)
@@ -156,8 +166,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
     for place in range(3):
       x, y = middleX + (50.0 if place == 1 else 0.0), middleY + (50.0 if place == 2 else 0.0)
       near = a + b * x + c * y
-      size = zoom / (1 - forward * near)
-      x, y = (x + slidX - middle[0] - aside * near) * size, (y + slidY - middle[1] - rise * near) * size
+      x, y = seenFrom(x + slidX, y + slidY, near, middle, aside, rise, forward, lookX, lookY, zoom)
       seen[place, 0], seen[place, 1] = (cosine * x - sine * y + middle[0]) * scale, (sine * x + cosine * y + middle[1]) * scale
     m00, m10 = (seen[1, 0] - seen[0, 0]) / 50, (seen[1, 1] - seen[0, 1]) / 50
     m01, m11 = (seen[2, 0] - seen[0, 0]) / 50, (seen[2, 1] - seen[0, 1]) / 50

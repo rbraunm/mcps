@@ -22,26 +22,29 @@ class Builder:
   def __init__(self, landscape):
     self.landscape, self.shapes = landscape, ShapeList()
     self.washNames = [name for name, colour in landscape.palette.items() if not isinstance(colour, str)]
-    self.areas, self.clipOutlines = {}, []
+    self.lastGroups, self.clipOutlines = {}, []
     left, top, width, height = landscape.frame
     self.middle = numpy.array([left + width / 2, top + height / 2])
     for part in landscape.parts:
       if not part.hidden:
         self.buildPart(part)
+        self.lastGroups[part.id] = len(self.shapes.groups) - 1
 
   def buildPart(self, part):
     self.part, self.areas, self.areaColours, self.clipOf = part, {}, {}, {}
     self.plane = planeOf(part.depth)
+    self.shapes.groups.append(Group())
     self.shift, self.scale, self.pivot = numpy.array(part.shift), part.scale, numpy.array(part.pivot)
     for mark in part.marks:
       if mark.hidden and mark.kind != "area":
         continue
       self.random = numpy.random.default_rng([zlib.crc32(f"{part.id}.{mark.id}".encode()), mark.seed])
       self.mark = mark
-      group = Group(mark.soft * part.scale, mark.light, mark.opacity)
+      clip = self.clipFor(mark.within)
+      group = Group(mark.soft * part.scale, mark.light, mark.opacity, clip if mark.soft else -1)
       if group != self.shapes.groups[-1]:
         self.shapes.groups.append(group)
-      self.shapes.setting(steps=part.on, drifts=part.drift, paperTone=self.landscape.paper, clips=self.clipFor(mark.within),
+      self.shapes.setting(steps=part.on, drifts=part.drift, paperTone=self.landscape.paper, clips=-1 if mark.soft else clip,
         **self.brushOf(mark.brush))
       try:
         rules[mark.kind](self, mark)
@@ -331,10 +334,12 @@ def drawBush(builder, mark):
   colour, paint = builder.colour(mark.dark)
   bush.add(brushed(core, random, leaf * 0.45)[None], colour, **paint)
   dark = lambda places: builder.colourAt(mark.dark, places)
+  if mark.twigs:
+    addTwigs(bush, dark)
   addSprigs(bush, dark)
   hidden = strewn(builder, [core], leaf * 0.8)
-  hidden = hidden[random.random(len(hidden)) < 0.6]
-  addClusters(bush, hidden, dark(hidden) * 0.7 + builder.colourAt(mark.lit, hidden) * 0.3, 0.9)
+  hidden = hidden[random.random(len(hidden)) < 0.75]
+  addClusters(bush, hidden, dark(hidden) * 0.66 + builder.colourAt(mark.lit, hidden) * 0.34, 0.9)
   # Lit leaves come in patches, more of them where the light falls.
   nodes = strewn(builder, [core], leaf * 1.15)
   patch = numpy.sin(nodes[:, 0] / leaf * 0.8 + mark.seed) * numpy.cos(nodes[:, 1] / leaf * 0.9 + mark.seed * 2)
@@ -345,6 +350,34 @@ def drawBush(builder, mark):
     if mark.petal is None or mark.heart is None:
       raise DrawingError("a bush with flowers names the colours of petal and heart")
     addFlowers(bush)
+
+
+def addTwigs(bush, dark):
+  """Long thin twigs that reach out of a bush, a few small leaves along each and a bud at the end."""
+  random, mark, leaf = bush.random, bush.mark, bush.leaf
+  heads, ways = rootsAlong(bush.builder, bush.outline, True, leaf / bush.builder.nearness(bush.root))
+  chosen = numpy.flatnonzero(ways[:, 1] < 0.15)
+  chosen = chosen[random.permutation(len(chosen))[:mark.twigs]]
+  count = len(chosen)
+  turns = numpy.arctan2(ways[chosen, 1] - 0.8, ways[chosen, 0]) + random.normal(0, 0.3, count)
+  length, bow = leaf * random.uniform(2.4, 4.6, count), random.normal(0, 0.16, count)
+  share = numpy.linspace(0, 1, 7)
+  line = turned(numpy.stack([share * length[:, None], bow[:, None] * length[:, None] * share ** 2], axis=2), turns) + (heads[chosen]
+    - ways[chosen] * leaf)[:, None]
+  way = line[:, 1:] - line[:, :-1]
+  way = numpy.concatenate([way, way[:, -1:]], axis=1)
+  side = numpy.stack([-way[..., 1], way[..., 0]], axis=2) / numpy.hypot(way[..., 0], way[..., 1])[..., None]
+  thick = leaf * 0.05 * (1.2 - share)[None, :, None]
+  bush.add(numpy.concatenate([line - side * thick, (line + side * thick)[:, ::-1]], axis=1), dark(heads[chosen]))
+  along = numpy.arctan2(way[..., 1], way[..., 0])
+  for place in (3, 4, 5):
+    for hand in (-1, 1):
+      some = random.random(count) < 0.75
+      bush.addLeaves(line[some, place], (along[:, place] + hand * random.uniform(0.5, 1.0, count))[some], leaf * random.uniform(0.4, 0.8,
+        some.sum()), dark(line[some, place]))
+  if mark.petal is None:
+    return
+  addBlossoms(bush, line[:, -1], leaf * random.uniform(0.2, 0.3, count), 3)
 
 
 def addSprigs(bush, dark):
