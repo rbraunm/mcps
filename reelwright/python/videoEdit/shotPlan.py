@@ -10,10 +10,13 @@ named with layers and layers.json, from the back to the front:
 
   {"layers": [{"file": "sky.mov", "away": 4000}, {"file": "figure.mov", "away": 0, "lightFrom": "ribbon"},
     {"file": "ribbon.mov", "away": 0, "blend": "screen", "name": "ribbon"}],
-   "camera": {"x": [[0, -40], [60, 40]], "focus": 0}}
+   "camera": {"x": [[0, -40], [60, 40]], "focus": 0},
+   "operations": [{"op": "setEffect", "shot": {"ref": "figure.shot"}, "kind": "softness"}]}
 
 away is how many pixels behind the frame's plane a layer stands (sceneSpace.py), lightFrom the layer whose light falls on it,
-and the camera's numbers are one each or keyframes [frame, value]. A folder or several drawings become a
+and the camera's numbers are one each or keyframes [frame, value]. operations are those of an edit, worked on the layers' own timeline
+once they lie there, a layer's shot and track named as {"ref": "figure.shot"} and {"ref": "figure.track"}: all that makes the shot
+out of its layers stands beside them, and a layer drawn anew falls into it. A folder or several drawings become a
 timeline. The files are copied into the project's folder drawn. Every picture brought in is a take of its own, moving-2 the second moving one; what changed in the folder since is a
 new take, and the older ones stay."""
 import hashlib
@@ -58,14 +61,9 @@ def standing(entry):
   return drawnAs[take.stage] if take.stage in drawnStages else "final" if take.stage == "" else "card" if take.title is not None else take.note or "stand-in"
 
 
-def cardText(plan):
-  words = f"\n\n{plan.words}" if plan.words else ""
-  return f"{plan.name}\n{plan.shows}{words}"
-
-
 def card(timeline, plan):
-  """A take that shows a slot's name, what it is to show and its words, on black."""
-  title = timelineEdits.titleWith(timeline, cardText(plan)[:2000], timelineModel.TitleFont(family="Segoe UI"), {"size": Fraction(timeline.height, 15),
+  """A take that shows a slot's name and what it is to show, on black."""
+  title = timelineEdits.titleWith(timeline, f"{plan.name}\n{plan.shows}"[:2000], timelineModel.TitleFont(family="Segoe UI"), {"size": Fraction(timeline.height, 15),
     "width": Fraction(timeline.width * 8, 10), "colour": "#FFFFFF", "outline": Fraction(0), "shadowOpacity": Fraction(0)})
   return timelineModel.Take(name="card", title=title, sourceIn=Fraction(0), stage="standIn", note="card")
 
@@ -127,19 +125,19 @@ def digestOf(tools, paths, bounds):
 
 
 def layersOf(path):
-  """The layers and the camera a folder's layers.json states, checked."""
+  """The layers, the camera and the operations a folder's layers.json states, checked."""
   try:
     with open(os.path.join(path, layersFile), encoding="utf-8") as held:
       stated = json.load(held)
-    layers, camera = stated["layers"], stated.get("camera", {})
-    strays = sorted({*stated} - {"layers", "camera"} | {key for layer in layers for key in {*layer} - {"file", "away", "blend", "name", "lightFrom", "opacity"}})
+    layers, camera, operations = stated["layers"], stated.get("camera", {}), stated.get("operations", [])
+    strays = sorted({*stated} - {"layers", "camera", "operations"} | {key for layer in layers for key in {*layer} - {"file", "away", "blend", "name", "lightFrom", "opacity"}})
     names = [layer.get("name") or os.path.splitext(layer["file"])[0] for layer in layers]
   except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
     raise ProjectError(f"{os.path.join(path, layersFile)} does not state layers as shotPlan.py has them: {error!r:.200}") from error
-  if strays or not layers or len(set(names)) != len(names):
-    raise ProjectError(f"{os.path.join(path, layersFile)}: it has layers, each with file, away, blend, name, lightFrom and opacity, all of different names, and a "
-      f"camera; got {strays or names}")
-  return [{**layer, "name": name} for layer, name in zip(layers, names)], camera
+  if strays or not layers or len(set(names)) != len(names) or not isinstance(operations, list):
+    raise ProjectError(f"{os.path.join(path, layersFile)}: it has layers, each with file, away, blend, name, lightFrom and opacity, all of different names, a "
+      f"camera, and a list of operations; got {strays or names}")
+  return [{**layer, "name": name} for layer, name in zip(layers, names)], camera, operations
 
 
 def logged(edit, name, file):
@@ -184,14 +182,15 @@ def requirePainted(project, timeline, name):
 
 
 def layered(edit, own, path, cut, length):
-  """The timeline own of the layers of a folder, back to front, at their distances before its camera."""
-  layers, camera = layersOf(path)
+  """The timeline own of the layers of a folder, back to front, at their distances before its camera: {layer: its shot and track}."""
+  layers, camera, _ = layersOf(path)
   for layer in layers:
     logged(edit, f"{own}-{layer['name']}", os.path.join(path, layer["file"]))
   fresh(edit, own, cut)
 
+  shots = {}
+
   def built(cut):
-    shots = {}
     for layer in layers:
       track = plainTrack(layer["name"])
       timelineEdits.addTrack(cut, track)
@@ -218,8 +217,7 @@ def layered(edit, own, path, cut, length):
             interpolation="easeInOut", bezier=None)))
     return cut
   timelineModel.changeTimeline(edit.folder, own, built)
-  edit.context = None
-  requirePainted(edit.project, timelineModel.loadTimeline(edit.folder, own), own)
+  return {name: {"shot": shot, "track": plainTrack(name)} for name, shot in shots.items()}
 
 
 def plainTrack(name):

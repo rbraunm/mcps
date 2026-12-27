@@ -82,6 +82,33 @@ def withReferences(value, made):
   return [withReferences(member, made) for member in value] if isinstance(value, list) else value
 
 
+def perform(editing, operations, made):
+  """Works operations in order on what an Editing stands on, and returns what they told. made holds, by id, what {"ref": ...} may
+  name, and gains what these make."""
+  outputs = []
+  for place, asked in enumerate(operations, 1):
+    if not isinstance(asked, dict) or not isinstance(asked.get("op"), str):
+      raise ProjectError(f"operation {place} is not {{\"op\": its name, ...its arguments}}")
+    given = {name: value for name, value in asked.items() if name not in ("op", "id", "timeline")}
+    label = f"operation {place}, {asked['op']}" + (f" ({asked['id']})" if "id" in asked else "")
+    if asked.get("timeline", editing.timeline) != editing.timeline:
+      editing.settle()
+      editing.timeline = asked["timeline"]
+    try:
+      function = find("operation", asked["op"])
+      output = function.function(editing, **function.arguments(withReferences(given, made))) or {}
+      stated(editing.settle)
+    except pydantic.ValidationError as error:
+      raise ProjectError(f"{label}: {problemsOf(error)}") from error
+    except (ProjectError, MediaError, TimeError) as error:
+      raise ProjectError(f"{label}: {error}") from error
+    if output:
+      outputs.append({"op": asked["op"], **({"id": asked["id"]} if "id" in asked else {}), **plain(output)})
+      if "id" in asked:
+        made[asked["id"]] = output
+  return outputs
+
+
 def run(project, timeline, operations, reason=None, expected=None, require=None, isKept=True, look=None):
   """Runs the operations as one edit and tells what became of the project. look(project), where given, is called with the
   project as the edit leaves it, before anything is kept."""
@@ -94,27 +121,8 @@ def run(project, timeline, operations, reason=None, expected=None, require=None,
 
   def work(edit):
     edit.deferred = {}
-    editing, outputs, made = Editing(project, timeline), [], {}
-    for place, asked in enumerate(operations, 1):
-      if not isinstance(asked, dict) or not isinstance(asked.get("op"), str):
-        raise ProjectError(f"operation {place} is not {{\"op\": its name, ...its arguments}}")
-      given = {name: value for name, value in asked.items() if name not in ("op", "id", "timeline")}
-      label = f"operation {place}, {asked['op']}" + (f" ({asked['id']})" if "id" in asked else "")
-      if asked.get("timeline", editing.timeline) != editing.timeline:
-        editing.settle()
-        editing.timeline = asked["timeline"]
-      try:
-        function = find("operation", asked["op"])
-        output = function.function(editing, **function.arguments(withReferences(given, made))) or {}
-        stated(editing.settle)
-      except pydantic.ValidationError as error:
-        raise ProjectError(f"{label}: {problemsOf(error)}") from error
-      except (ProjectError, MediaError, TimeError) as error:
-        raise ProjectError(f"{label}: {error}") from error
-      if output:
-        outputs.append({"op": asked["op"], **({"id": asked["id"]} if "id" in asked else {}), **plain(output)})
-        if "id" in asked:
-          made[asked["id"]] = output
+    editing = Editing(project, timeline)
+    outputs = perform(editing, operations, {})
     changes = finishDeferred(project.folder, edit)
     for change in changes.values():
       requireHeld(change, require or {})

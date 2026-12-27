@@ -1668,7 +1668,7 @@ that it goes along with the picture, or `frame`, after its colour and looks. The
 
 | Kinds | |
 |---|---|
-| `softness`, `halation`, `rays`, `aberration`, `filmGrain` | what lenses and film do: a soft veil over what is darker, the red rim of bright things, light streaming out of them, colours parting towards the corners, soft clumps of grain |
+| `softness`, `halation`, `rays`, `aberration`, `filmGrain`, `celGrain` | what lenses and film do: a soft veil over what is darker, the red rim of bright things, light streaming out of them, colours parting towards the corners, soft clumps of grain, or the fine grain of a photographed cel |
 | `defocus`, `motionStreak`, `trails` | an even disc of blur, a smear along a line, the frames before left behind |
 | `displace`, `wave`, `twirl`, `bulge`, `lens` | the picture bent, by another shot's brightness or a drawn turbulence, by waves, about a point, as a wide lens bends it; past its edge it goes on as in a mirror, or with `edges` `empty` ends |
 | `corners` | the picture's four corners pinned to four points |
@@ -1677,7 +1677,8 @@ that it goes along with the picture, or `frame`, after its colour and looks. The
 
 In light, the light of `halation`, `rays` and a glow shines out over what lies around a title, a drawing or a cut-out layer. An
 adjustment's effects work in the frame. `stylize` writes a look of several parts as ordinary colour settings and effects:
-`anime1988`, hand-painted cels on 35 mm film, and `dreamy`.
+`anime1988`, hand-painted cels on 35 mm film, `cel1986`, which leaves colours and blacks as they are drawn and adds what a photographed
+cel measures, `celGlow` for a copy of a fire's or a light's layer under it, and `dreamy`.
 
 `lightFrom` has the light of another shot fall on one: what is lit gives it back by its own colour, more the nearer it is, and
 its edges towards the light catch a rim.
@@ -2127,8 +2128,9 @@ names inside the slot, else on the song's beats; what is named for two slots is 
 picture becomes a take of its own (`held-1`, `held-2`, `moving-1`), whole and at its own speed, and the best there is stands in the
 slot, a moving one before a held one, a later one before an earlier; what stood there before stays as takes, and the files are
 copied into the project's folder `drawn`, since the folders they come from are drawn into again. One that is shorter than its slot is named and not put in. Layers may hold transparency (ProRes 4444, PNG) and are stated from the back to the front
-in `layers.json`, with how far behind the frame's plane each stands, which layer's light falls on it, and a camera
-(`videoEdit/shotPlan.py` has the form); a camera that would look past what is painted is refused with the frames, the edge and the
+in `layers.json`, with how far behind the frame's plane each stands, which layer's light falls on it, a camera, and the operations of
+an edit that make the shot out of them, so that a layer drawn anew falls into all of it by one call (`videoEdit/shotPlan.py` has the
+form); a camera that would look past what is painted is refused with the frames, the edge and the
 layer.
 
 The reading `film` counts what stands where, slot by slot; the view `filmPlan` shows it, and `alike` lays the slots that are made

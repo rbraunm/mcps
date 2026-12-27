@@ -556,7 +556,7 @@ class Layers:
     if self.space.isFree(entry) or entry.activeTake.drawing is not None and any(keyframes.isKeyed(value) or keyframes.isDriven(value)
         for value in map(entry.activeTake.drawing.value, entry.activeTake.drawing.valueNames)):
       return True
-    if entry.title is not None and entry.title.motion is not None or any(effect.kind == "filmGrain" for effect in self.effects(entry)):
+    if entry.title is not None and entry.title.motion is not None or any(effect.kind in ("filmGrain", "celGrain") for effect in self.effects(entry)):
       return True
     return any(len(set(keyframes.valuesOver(value, first - base, end - base))) > 1 for effects, base in (
       (entry.effects, entry.start), (self.trackOf[entry.shot].effects, 0)) for effect in effects for value in effect.values.values())

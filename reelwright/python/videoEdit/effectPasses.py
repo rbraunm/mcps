@@ -78,15 +78,18 @@ class EffectPasses:
   def aberration(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
     return self.warped(scene, image, "aberration", linear, ofFrames([[0, 0, 0, level * perPixel] for level in numbers["amount"]]))
 
-  def filmGrain(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+  def celGrain(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    return self.filmGrain(scene, image, effect, numbers, entry, at, perPixel, corner, linear, 1)
+
+  def filmGrain(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear, even=0):
     return scene.run("film", image.size, {"a": image}, size=image.size, frame=ofFrames([[frame, effect.options["seed"]] for frame in at]),
-      numbers=ofFrames([[amount, size * perPixel, colour] for amount, size, colour in zip(numbers["amount"], numbers["size"], numbers["colour"])]))
+      numbers=ofFrames([[amount, size * perPixel, colour, even] for amount, size, colour in zip(numbers["amount"], numbers["size"], numbers["colour"])]))
 
   def grained(self, scene, image, at, deviations, size, seed):
     """An image with the grain of a look: its deviation in levels of 255, clumps of a size in pixels of the timeline's frame."""
     perPixel = image.size[0] / self.compositor.timeline.width
     return scene.run("film", image.size, {"a": image}, size=image.size, frame=ofFrames([[frame, seed] for frame in at]),
-      numbers=ofFrames([[deviation / filmDeviation, 2 * float(size) * perPixel, 0] for deviation in deviations]))
+      numbers=ofFrames([[deviation / filmDeviation, 2 * float(size) * perPixel, 0, 0] for deviation in deviations]))
 
   def lightFrom(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
     number = effect.options["shot"]

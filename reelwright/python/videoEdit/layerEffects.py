@@ -49,6 +49,8 @@ kinds = {
     "frame", {"amount": length(1 / 540, 200)}),
   "filmGrain": Kind("grain as film has it: soft clumps of a size, strongest in the middle tones, partly its own in every colour",
     "frame", {"amount": share("0.5", 4), "size": length(1 / 540, 64), "colour": share("0.35")}, {"seed": (1, whole)}),
+  "celGrain": Kind("the fine grain of a photographed cel: alike in dark and light, and none in pure black and pure white", "frame",
+    {"amount": share("0.19", 4), "size": length(1 / 900, 64), "colour": share("0.35")}, {"seed": (1, whole)}),
   "trails": Kind("the layer's earlier frames left behind, each fainter than the one after it", "frame",
     {"strength": share("0.6")}, {"count": (4, whole), "every": (1, whole)}),
   "defocus": Kind("out of focus as a lens is: every point becomes an even disc of the radius, so bright points become discs",

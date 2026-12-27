@@ -5,6 +5,11 @@ where it is a clip's; its colours are deep and full; the darks go down to a blac
 into a warm cream; what is bright glows warm, as light shone through the cel from behind does, and is rimmed red where it
 passed through the film; the lines are a little soft; the grain shows; red and blue part a hair at the edges; and the picture
 weaves a little in the gate.
+cel1986: a photographed cel of the middle 1980s, by what one such picture measures: every edge a little soft, a fine grain, alike
+in dark and light and gone in pure black and white, and nothing else, for its colours are the paint's, its blacks stay black, and no light runs
+over the lines in front of it.
+celGlow: what fire and light throw on the painted ground behind them there: for a copy of their layer that lies under it, so that
+the drawing keeps its own colours. The glow has the drawing's colours, half as bright at its edge, a tenth a twentieth of the height out.
 dreamy: a soft veil of light. memory: nearly grey, warm and soft, darker towards the corners. moonlit: a day picture taken for
 night, blue and dim. bleached: silver left in the print, little colour, hard darks and lights."""
 from fractions import Fraction
@@ -46,6 +51,21 @@ def anime1988(timeline, owner, strength):
       owner.setValue("scale", 1 + Fraction(1, 100))
 
 
+def cel1986(timeline, owner, strength):
+  size, k = (timeline.width, timeline.height), float(strength)
+  part = lambda level: Fraction(round(1000 * level * k), 1000)
+  owner.look = owner.look.model_copy(update={"blur": part(timeline.height / 1150)})
+  owner.effects = [effect for effect in owner.effects if effect.kind not in ("filmGrain", "celGrain")] + [layerEffects.usual("celGrain", size,
+    {"amount": part(0.19)})]
+
+
+def celGlow(timeline, owner, strength):
+  size, k = (timeline.width, timeline.height), float(strength)
+  part = lambda level: Fraction(round(1000 * level * k), 1000)
+  owner.effects = [effect for effect in owner.effects if effect.kind != "halation"] + [layerEffects.usual("halation", size, {"amount": part(amount),
+    "threshold": Fraction(3, 10), "radius": Fraction(round(timeline.height * radius), 1080)}, {"colour": "#FFFFFF"}) for amount, radius in ((1, 16), (0.3, 50))]
+
+
 def dreamy(timeline, owner, strength):
   size, k = (timeline.width, timeline.height), float(strength)
   part = lambda level: Fraction(round(1000 * level * k), 1000)
@@ -84,4 +104,4 @@ def bleached(timeline, owner, strength):
   owner.effects = [effect for effect in owner.effects if effect.kind != "filmGrain"] + [layerEffects.usual("filmGrain", size, {"amount": part(0.6)})]
 
 
-looks = {"anime1988": anime1988, "dreamy": dreamy, "memory": memory, "moonlit": moonlit, "bleached": bleached}
+looks = {"anime1988": anime1988, "cel1986": cel1986, "celGlow": celGlow, "dreamy": dreamy, "memory": memory, "moonlit": moonlit, "bleached": bleached}

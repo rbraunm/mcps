@@ -162,10 +162,12 @@ def setTextStyle(edit, textStyle: str = "project", style: Style | None = None, r
 
 @operation("text", "subtitles karaoke song words captions")
 def placeLyrics(edit, track: str, textStyle: str = "project", style: Style | None = None, firstLine: int | None = None, lastLine: int | None = None,
-    lead: int = 0, hold: int = 0, fadeIn: int = 3, fadeOut: int = 3, layouts: dict[str, Layout] | None = None, remove: bool = False, replace: bool = False):
+    lead: int = 0, hold: int = 0, fadeIn: int = 3, fadeOut: int = 3, layouts: dict[str, Layout] | None = None, remove: bool = False, replace: bool = False,
+    pairs: list[int] = []):
   """Places the song's lyric lines (setSongLyrics) as titles on a track, each over its time in the song, in place of those an
   earlier call put there. A caption unless style says otherwise: an eighteenth of the frame's height in size, at the bottom.
-  lead, hold: frames a line shows early and longer, up to the next one. layouts: {output: layout} of every line there.
+  lead, hold: frames a line shows early and longer, up to the next one. pairs: the first lines of two that stand together, one under the other,
+  from the start of the first to the end of the second, where lines sung fast would each be gone before they are read. layouts: {output: layout} of every line there.
   remove takes the track's lyric titles away. replace: lyric titles changed by hand since may go."""
   cut, skipped, style = edit.cut, [], style or Style()
   earlier = [entry for entry in cut.track(track).entries if entry.title is not None and entry.title.lyricLine is not None]
@@ -178,15 +180,21 @@ def placeLyrics(edit, track: str, textStyle: str = "project", style: Style | Non
     raise ProjectError(f"the song has {len(song.lyrics)} lyric lines, numbered from 1; got lines {first} to {last}")
   caption = {"size": Fraction(cut.height, 18), "y": Fraction(cut.height * 9, 10), "verticalAlign": "bottom", "style": textStyle, **style.fields}
   font = fontOf(edit, styleNamed(edit, textStyle).font, *style.ofFont)
+  strays = [number for number in pairs if not first <= number < last or number - 1 in pairs]
+  if strays:
+    raise ProjectError(f"a pair is a line and the one after it, both of the lines {first} to {last} and in no other pair; got {strays[:20]}")
   if earlier and not replace:
-    texts = {number: line.text for number, line in enumerate(song.lyrics, 1)}
     own = [entry.shot for entry in earlier if entry.masks or entry.colour != timelineModel.neutralColour() or entry.look != timelineModel.neutralLook()
-      or entry.transform != timelineModel.identityTransform() or entry.title.text != texts.get(entry.title.lyricLine)]
+      or entry.transform != timelineModel.identityTransform() or entry.title.text != "\n".join(line.text for line in
+        song.lyrics[entry.title.lyricLine - 1:entry.title.lyricLine + entry.title.text.count("\n")])]
     if own:
       edit.losing(False, f"what was changed by hand of the lyric titles {own[:20]}")
   frameOf = lambda time: cut.songStart + int((time * cut.frameRate + Fraction(1, 2)) // 1)
-  lines = [(number, frameOf(line.start), max(frameOf(line.end), frameOf(line.start) + 1), line.text)
-    for number, line in enumerate(song.lyrics, 1) if first <= number <= last]
+  lines = []
+  for number in range(first, last + 1):
+    if number - 1 not in pairs:
+      shown = song.lyrics[number - 1:number + (number in pairs)]
+      lines.append((number, frameOf(shown[0].start), max(frameOf(shown[-1].end), frameOf(shown[0].start) + 1), "\n".join(line.text for line in shown)))
 
   def titled(text, number):
     title = edits.titleWith(cut, text, font, caption, lyricLine=number)

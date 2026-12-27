@@ -3,7 +3,7 @@
 struct Params {
   int2 size;
   int2 frame;         // the frame of the timeline; the seed
-  float4 numbers;     // the amount; a clump's size in pixels; the share that is each colour's own
+  float4 numbers;     // the amount; a clump's size in pixels; the share that is each colour's own; how evenly it lies over dark and light
 };
 #include "common.slang"
 
@@ -27,7 +27,7 @@ void work(uint3 id : SV_DispatchThreadID) {
   int2 at = int2(id.xy);
   if (at.x >= p.size.x || at.y >= p.size.y) return;
   float4 pixel = a[at.y * p.size.x + at.x]; float3 colour = straight(pixel); float2 v = float2(at) + 0.5;
-  float x = clamp(brightnessOf(colour), 0, 1), tone = 0.35 + 2.6 * x * (1 - x);
+  float x = clamp(brightnessOf(colour), 0, 1), tone = lerp(0.35 + 2.6 * x * (1 - x), min(1, 0.12 + 20 * min(x, 1 - x)), p.numbers.w);
   float3 own = float3(clumps(v, 1), clumps(v, 2), clumps(v, 3));
   float3 grain = lerp(float3(clumps(v, 0)), own, p.numbers.z);
   dst[at.y * p.size.x + at.x] = float4(clamp(colour + grain * tone * p.numbers.x * 0.055, 0, 1) * pixel.a, pixel.a);

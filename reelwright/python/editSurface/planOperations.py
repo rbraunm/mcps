@@ -4,6 +4,7 @@ import os
 from fractions import Fraction
 from typing import Literal
 
+from editSurface.editing import Editing, perform
 from editSurface.layerOperations import Given
 from editSurface.registry import Exact, operation, reading, view
 from editSurface.timingOperations import frameNear
@@ -180,7 +181,10 @@ def bringDrawn(edit, held: str | None = None, moving: str | None = None, names: 
         if len(paths) > 1:
           shotPlan.inTurn(edit, own, paths, cut, bounds)
         elif isTimeline:
-          shotPlan.layered(edit, own, paths[0], cut, length)
+          layers = shotPlan.layered(edit, own, paths[0], cut, length)
+          within = Editing(edit.project, own)
+          perform(within, shotPlan.layersOf(paths[0])[2], layers)
+          shotPlan.requirePainted(within.project, within.held, own)
         else:
           source = shotPlan.logged(edit, own, paths[0])
           frames = length if source.kind == "still" else int(source.duration * cut.frameRate)

@@ -184,15 +184,17 @@ def animateLyrics(edit, motion: Motion | None = None, leave: Motion | None = Non
       continue
     starts, ends = None, None
     if sung is not None and not off:
-      line = song.lyrics[entry.title.lyricLine - 1]
-      first, end = (float(cut.songStart + time * cut.frameRate) - entry.start for time in (line.start, line.end))
-      words = entry.title.text.split()
-      if line.words is not None and len(line.words) == len(words):
-        starts, ends = ([max(0, round(float(cut.songStart + word[side] * cut.frameRate) - entry.start)) for word in line.words] for side in (0, 1))
-      else:
-        guessed.append(entry.title.lyricLine)
-        whole = sum(len(word) + 1 for word in words)
-        starts = [max(0, round(first + sum(len(word) + 1 for word in words[:place]) / whole * (end - first))) for place in range(len(words))]
+      starts, ends, frameOf = [], [], lambda time: max(0, round(float(cut.songStart + time * cut.frameRate) - entry.start))
+      for number, text in enumerate(entry.title.text.split("\n"), entry.title.lyricLine):
+        line, words = song.lyrics[number - 1], text.split()
+        if line.words is None or len(line.words) != len(words):
+          guessed.append(number)
+          whole = sum(len(word) + 1 for word in words)
+          ways = [sum(len(word) + 1 for word in words[:place]) / whole for place in range(len(words) + 1)]
+          times = [line.start + (line.end - line.start) * Fraction(way) for way in ways]
+          starts, ends = starts + [frameOf(time) for time in times[:-1]], ends + [frameOf(time) for time in times[1:]]
+        else:
+          starts, ends = starts + [frameOf(word[0]) for word in line.words], ends + [frameOf(word[1]) for word in line.words]
     layerOperations.animateText(cut, entry.shot, motion, off, **({} if off else {"leave": leave, "sung": sung, "starts": starts, "ends": ends, "wander": wander, **given}))
     moved.append(entry.shot)
   if not moved:
@@ -205,8 +207,9 @@ def animateLyrics(edit, motion: Motion | None = None, leave: Motion | None = Non
 def stylize(edit, look: Literal[tuple(animeLook.looks)], shot: int | None = None, track: str | None = None, strength: Exact = Fraction(1), replace: bool = False):
   """Gives a shot or a track a look made of several things at once, written as the ordinary colour settings and effects it is made
   of, each of which can then be changed. anime1988: hand-painted cels on 35 mm film as television showed them in the late 1980s:
-  deep full colour, warm lights that glow, grain, soft lines, a weave in the gate, and a clip held on twos. dreamy: a soft veil
-  of light. memory: nearly grey, warm, soft. moonlit: day for night. bleached: little colour, hard darks and lights. On an adjustment shot over a
+  deep full colour, warm lights that glow, grain, soft lines, a weave in the gate, and a clip held on twos. cel1986: a photographed
+  cel, soft edges and fine grain alone, colours and blacks as drawn. celGlow: the glow fire and light throw behind them, for a copy of their
+  layer that lies under it. dreamy: a soft veil of light. memory: nearly grey, warm, soft. moonlit: day for night. bleached: little colour, hard darks and lights. On an adjustment shot over a
   scene it lies on the whole of it, on a track on each of its shots; only a shot or a track of shots weaves in the gate. replace: the colour
   settings and effects there may be changed."""
   owner = edit.cut.track(track) if shot is None and track is not None else edit.cut.located(shot)[1] if shot is not None and track is None else None
