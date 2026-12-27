@@ -155,8 +155,8 @@ through the place, and a column with a `depth` moves as what stands there does. 
 
 `play` with `into`, a folder, writes every column and the landscape behind and before them as films of their own with transparency
 (what never changes as a picture), and `layers.json`, which states them from the back to the front. The shot's camera is in each of
-them, its way through a landscape too, so they fit on one another as they are. A column that gives light, with `isLight` or a fire,
-is named `isLight`: the editor spreads its light. A part of the landscape that is haze alone is a film to be added. Handed over
+them, its way through a landscape too, so they fit on one another as they are. What gives light, a column with `isLight` or a fire, a part of the
+landscape with a `halo`, is named `isLight` and comes without its halo: the editor spreads its light. A part of the landscape that is haze alone is a film to be added. Handed over
 again into the same folder, a shot keeps what `layers.json` says besides: blend modes, opacities and the editor's `operations`.
 [reelwright](../reelwright)'s `bringDrawn` takes such a folder whole.
 

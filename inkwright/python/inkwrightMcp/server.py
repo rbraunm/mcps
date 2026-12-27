@@ -149,7 +149,7 @@ def buildServer(environment):
     its exposure sheet as text. clear makes the movie a .mov with an alpha channel, to lay over something else. into, a
     folder, hands the shot over in place of the movie: every column, and the landscape behind and before them, as a film of
     its own at that width with an alpha channel, and layers.json, which an editor lays them by. What gives light (a
-    column with isLight or a fire) is named there; the camera is in every film."""
+    column with isLight or a fire, a part with a halo) is named there and comes without its halo; the camera is in every film."""
     with told():
       opened = studio.openProject(projectFolder)
       with opened.library() as library:

@@ -140,6 +140,8 @@ class DrawingTests(unittest.TestCase):
     place = {"frame": [0, 0, 160, 90], "palette": {"night": "#203060", "hill": "#406020", "fence": "#a08040", "ember": "#ff8000"}, "parts": [
       {"id": "sky", "depth": 400, "marks": [area("air", "night", -60, -60, 220, 150)]},
       {"id": "haze", "depth": 9, "marks": [{**area("glow", "ember", 100, 40, 140, 60), "light": True, "soft": 6, "opacity": 0.5}]},
+      {"id": "fire", "depth": 9, "marks": [{"id": "blaze", "kind": "drawn", "layers": [{"colour": "ember", "outlines": ["12,30! 26,30! 26,48! 12,48!"]}],
+        "halo": {"colour": "ember", "reach": 9}}]},
       {"id": "hill", "depth": 8, "marks": [area("slope", "hill", -60, 55, 220, 150)]}, {"id": "near", "depth": 2, "marks": [area("bar", "fence", -60, 74, 220, 80)]}]}
     key = lambda *values: [{"frame": frame, "value": value, "way": "even"} for frame, value in values]
     column = lambda name, x, **more: {"id": name, "drawings": [{"frame": 0, "part": "square"}], "moves": {"x": key((0, x)), "y": key((0, 50)),
@@ -153,7 +155,7 @@ class DrawingTests(unittest.TestCase):
       states = movies.framesOf(library, shot)
       layers = handingOver.handOver(library, shot, states, folder, 320, ffmpeg)
       whole = [pictures.framePicture(library, shot, state, Window(0, 0, 160, 90, 2), None) for state in states]
-    self.assertEqual([(layer["name"], layer.get("isLight", False)) for layer in layers], [("placeBehind", False), ("haze", False), ("placeBehind2", False),
+    self.assertEqual([(layer["name"], layer.get("isLight", False)) for layer in layers], [("placeBehind", False), ("haze", False), ("fire", True), ("placeBehind2", False),
       ("far", False), ("he", False), ("lamp", True), ("placeBefore", False)])
 
     def film(layer):
@@ -169,7 +171,10 @@ class DrawingTests(unittest.TestCase):
         shown = films[layer["name"]]
         picture = shown[min(frame, len(shown) - 1)]
         laid = laid + picture[..., :3] if layer.get("blend") == "add" else laid * (1 - picture[..., 3:]) + picture[..., :3] * picture[..., 3:]
-      self.assertLess(float(abs(laid - whole[frame][..., :3]).mean()), 0.006)
+      # At the left the shot shows the halo, which is left to the editor.
+      self.assertLess(float(abs(laid - whole[frame][..., :3])[:, 130:].mean()), 0.006)
+    self.assertEqual(float(films["fire"][0][:, 130:, 3].max()), 0)
+    self.assertLess(float((films["fire"][0][..., 3] > 0.01).sum()), 1.3 * 14 * 18 * 4)
     listing = os.path.join(folder, "layers.json")
     with open(listing, encoding="utf-8") as held:
       stated = json.load(held)

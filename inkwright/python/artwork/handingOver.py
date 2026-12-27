@@ -1,6 +1,7 @@
 """A shot handed to an editor: every column, and the landscape behind and before them, as a film of its own, clear where it shows
-nothing, with layers.json to say how they lie. A column that gives light (it says so, or shows a fire) is named as one: the editor spreads its
-light. A part of the landscape that is haze, light alone, lies apart, to be added to what is behind it. The shot's camera is in every film, so that they fit as they are."""
+nothing, with layers.json to say how they lie. What gives light (a column that says so or shows a fire, a part of the landscape with a halo) is
+named as a light and comes without its halo: the editor spreads its light. A part of the landscape that is haze, light alone, lies
+apart too, to be added to what is behind it. The shot's camera is in every film, so that they fit as they are."""
 import dataclasses
 import json
 import os
@@ -42,9 +43,10 @@ def layersOf(library, shot):
         layers.append(Layer(f"{name}{count + 1 if count else ''}", parts=tuple(together), soft=soft))
         together.clear()
     for part in parts:
-      if all(mark.light for mark in part.marks):
+      isLight, isHaze = any(getattr(mark, "halo", None) for mark in part.marks), all(mark.light for mark in part.marks)
+      if isLight or isHaze:
         close()
-        layers.append(Layer(part.id if part.id not in taken else f"{part.id}OfPlace", parts=(part.id,), isHaze=True, soft=soft))
+        layers.append(Layer(part.id if part.id not in taken else f"{part.id}OfPlace", parts=(part.id,), isLight=isLight, isHaze=isHaze and not isLight, soft=soft))
       else:
         together.append(part.id)
     close()
@@ -73,7 +75,7 @@ def pictureOf(library, shot, state, layer, window):
   if layer.column is not None:
     return painted(state.shapes(0.05 / window.scale, layer.column), library, window)
   picture = painterOf(library, shot.landscape.of).painted(window, state.number, state.standing, shot.rate, layer.parts, layer.soft,
-    state.magnification, state.lights)
+    state.magnification, state.lights, halos=not layer.isLight)
   if layer.isHaze:
     picture[..., 3] = 1
   return picture
