@@ -47,7 +47,8 @@ class Solids:
     self.normals.append(normals)
     self.faces.append(faces + self.count)
     self.count += len(places)
-    self.colours.append(numpy.repeat(numpy.asarray(colour, numpy.float32)[None], len(faces), axis=0))
+    colour = numpy.asarray(colour, numpy.float32)
+    self.colours.append(colour if colour.ndim == 2 else numpy.repeat(colour[None], len(faces), axis=0))
     self.owners.append(numpy.full(len(faces), owner, numpy.int32))
     self.glows.append(numpy.full(len(faces), float(glows), numpy.float32))
 

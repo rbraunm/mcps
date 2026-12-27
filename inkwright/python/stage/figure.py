@@ -56,7 +56,7 @@ class Clothed:
 
   def add(self, part, colour, mesh, glows=False):
     places, faces_, normals = mesh
-    self.solids.add(places, faces_, normals, coloured(colour), self.number + parts.index(part), glows)
+    self.solids.add(places, faces_, normals, colour if isinstance(colour, numpy.ndarray) else coloured(colour), self.number + parts.index(part), glows)
 
   def trunkAt(self, shares):
     """Middle, half breadth, half depth and frame of the trunk at shares of the spine."""
@@ -257,6 +257,8 @@ class Clothed:
     self.patch(look.burns or "#2a0d10", lips + lower, 0.02, bool(look.burns))
     if mouth > 0.03 and not look.burns:
       self.patch("#e8e0d4", [(x * breadth * 0.8, level + corners * abs(x) * 0.5 + 0.28 * mouth * (1 - x * x) - 0.004) for x in (-1, -0.5, 0, 0.5, 1)] + [(x * breadth * 0.75, level + 0.05 * mouth - 0.008) for x in (1, 0, -1)], 0.026)
+    if look.lines > 0.02:
+      self.lines(look.lines)
     if look.scar:
       self.patch(look.scar, [(0.2, 0.36), (0.19, 0.36), (0.1, 0.16), (0.115, 0.16)], 0.02)
     self.solids.heads.append((begun, self.solids.count, frame[0]))
@@ -265,7 +267,17 @@ class Clothed:
     if look.beard:
       self.beard(look.beard, mouth)
 
-  def shell(self, part, colour, heights, line, thick, rough, seed):
+  def lines(self, deep):
+    """Folds of an old face: beside the mouth, under the eyes, across the brow, down the cheeks."""
+    folds = [[(0.075 * side, 0.235), (0.125 * side, 0.15), (0.13 * side, 0.07)] for side in (1, -1)] + [[(0.07 * side, 0.355), (0.14 * side, 0.335), (0.2 * side, 0.355)] for side in (1, -1)]
+    folds += [[(-0.13, 0.62), (0, 0.6), (0.13, 0.62)], [(-0.1, 0.68), (0, 0.665), (0.1, 0.68)], [(0.235, 0.3), (0.21, 0.2), (0.15, 0.1)], [(-0.235, 0.3), (-0.21, 0.2), (-0.15, 0.1)]]
+    for fold in folds:
+      first, middle, last = numpy.array(fold)
+      way = unit(last - first)
+      broad = numpy.array([-way[1], way[0]]) * 0.013 * deep
+      self.patch("#3a2218", [first, middle + broad, last, middle - broad], 0.016)
+
+  def shell(self, part, colour, heights, line, thick, rough, seed, bald=2):
     """A mass that lies on the head wherever line, a height for each way round from the front, lets it."""
     count = 28
     angles = numpy.linspace(-math.pi, math.pi, count, endpoint=False)
@@ -281,6 +293,9 @@ class Clothed:
       off = 1 + (thick + chance.uniform(0, rough, count)) / numpy.maximum(wide, 0.12)
       ahead, aside = numpy.cos(angles), numpy.sin(angles)
       top = numpy.where(height > 0.9, thick * 0.8, 0)
+      if height > bald:
+        # Where he is bald the hair lies under the skin.
+        off, top = numpy.full(count, 0.9), numpy.full(count, -0.05)
       places.append(self.joints["skull"] + (middle + deep * ahead * off)[:, None] * frame[0] + (up + top)[:, None] * frame[1] + (wide * aside * off)[:, None] * frame[2])
       normals.append(ahead[:, None] * frame[0] + aside[:, None] * frame[2] + (max(0, height - 0.45) * 1.8) * frame[1])
     normals = numpy.concatenate(normals)
@@ -289,10 +304,10 @@ class Clothed:
   def hair(self, hair):
     fringe = 0.74 - hair.fringe
     line = lambda way: fringe + 0.02 * way / 40 if way < 42 else fringe - (fringe - 0.26) * (way - 42) / 24 if way < 66 else 0.26 if way < 86 else 0.3 - (way - 86) / 30 * (0.3 + hair.length) if way < 116 else -hair.length
-    heights = [-hair.length, 0.0, 0.2, 0.4, 0.55, 0.68, 0.8, 0.9, 0.95, 0.965]
-    if hair.crown:
-      heights = [height for height in heights if height < 0.9 - hair.crown]
-    self.shell("hair", hair.colour, sorted(heights), line, hair.thick, hair.rough, 1)
+    heights = [*numpy.linspace(-hair.length, 0.1, 3), 0.2, 0.4, 0.55, 0.68, 0.8, 0.9, 0.95, 0.965]
+    shares = numpy.clip(numpy.interp(numpy.linspace(0, 1, len(heights) - 1), [0, 0.25, 0.62], [1, 1, 0]), 0, 1)
+    colours = numpy.concatenate([numpy.repeat((coloured(hair.tips or hair.colour) * share + coloured(hair.colour) * (1 - share))[None], 56, axis=0) for share in shares])
+    self.shell("hair", colours, heights, line, hair.thick, hair.rough, 1, 0.9 - hair.crown if hair.crown > 0.005 else 2)
 
   def beard(self, beard, mouth):
     count = 13

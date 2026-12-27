@@ -80,6 +80,21 @@ class Staged(unittest.TestCase):
     self.assertLess(depths[int(row), int(column)], away + 0.1)
     self.assertTrue(numpy.isinf(depths[2, 2]))
 
+  def testOneWhoBecomesAnotherIsHalfOfEachHalfWayAndWhollyTheOtherAtTheEnd(self):
+    old = {"look": {"skin": "#808080", "hair": {"colour": "#e0e0e0", "length": 0.6}, "gaunt": 1, "cloak": {"colour": "#404040"}}, "volumes": {"neck": [[0, 0.1], [1, 0.1]]}}
+    young = {"look": {"skin": "#c0a080", "hair": {"colour": "#402010", "length": 0.2}}, "volumes": {"neck": [[0, 0.3], [0.5, 0.2], [1, 0.3]]}}
+    for name, value in (("old", old), ("young", young)):
+      with open(os.path.join(self.folder.name, "people", f"{name}.json"), "w", encoding="utf-8") as file:
+        json.dump(value, file)
+    played = self.played(people=[{"who": "old", "becomes": [{"who": "young", "at": 0, "over": 1, "share": 0.5}, {"who": "young", "at": 10, "over": 20}]}])
+    first, half, end = (played.personAt("old", frame) for frame in (0, 5, 40))
+    self.assertEqual((first.look.skin, half.look.skin, end.look.skin), ("#808080", "#a09080", "#c0a080"))
+    self.assertAlmostEqual(half.look.hair.length, 0.4)
+    self.assertLess(int(half.look.hair.colour[1:3], 16), int(half.look.hair.tips[1:3], 16))
+    self.assertEqual([tuple(round(value, 3) for value in row) for row in half.volumes.neck], [(0, 0.2), (0.5, 0.15), (1, 0.2)])
+    self.assertEqual((first.look.cloak is None, end.look.cloak is None, end.look.hair.colour), (False, True, "#402010"))
+    self.assertEqual(played.picture(20, 80, 45)[0].shape, (45, 80, 4))
+
   def testOneOnHisBackLiesOnTheGround(self):
     spots = self.played(people=[{"who": "smith", "does": [{"pose": "lies"}]}]).scene(0)[1]
     self.assertLess(spots["smith.head"][1], 1)

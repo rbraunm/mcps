@@ -3,6 +3,7 @@ import functools
 import json
 import math
 import os
+import re
 
 import numpy
 
@@ -10,6 +11,7 @@ from artwork.curves import DrawingError
 from people.between import between
 from people.model import BodyPose, Person, merged
 from people.solving import Body, facings, turned, unit
+from stage.becoming import become
 from stage.figure import Clothed, coloured, flip, parts
 from stage.model import Does, EyeKey, Stage
 from stage.render import Eye, Solids, awayAt, tube
@@ -43,14 +45,29 @@ def inFolder(model, folder, kind, name):
   return readAs(model, path, os.stat(path).st_mtime_ns)
 
 
+def mirrored(pose):
+  """The pose done the other way round: left is right."""
+  other = {"left": "right", "right": "left"}
+  turned_ = lambda way: way if way is None or isinstance(way, str) else (way[0], way[1], -way[2])
+  place = lambda at: re.sub("left|right", lambda found: other[found[0]], at) if isinstance(at, str) else turned_(at)
+  return pose.model_copy(update={"hips": -pose.hips, "twist": -pose.twist, "bend": -pose.bend, "lean": (pose.lean[0], -pose.lean[1]), "tilt": -pose.tilt, "rolls": -pose.rolls,
+    "look": turned_(pose.look), "pelvis": pose.pelvis.model_copy(update={"left": -pose.pelvis.left}),
+    "feet": {other[side]: foot.model_copy(update={"at": foot.at and (foot.at[0], -foot.at[1]), "toes": None if foot.toes is None else -foot.toes}) for side, foot in pose.feet.items()},
+    "hands": {other[side]: hand.model_copy(update={"at": place(hand.at), "toward": turned_(hand.toward), "elbow": turned_(hand.elbow)}) for side, hand in pose.hands.items()}})
+
+
 @functools.lru_cache(maxsize=4096)
-def solvedAs(folder, who, stamp, pose, facing):
-  person = personIn(folder, who)
+def solvedAs(folder, who, stamp, pose, facing, isMirrored):
+  return solvedFor(personIn(folder, who), folder, who, pose, facing, isMirrored)
+
+
+def solvedFor(person, folder, who, pose, facing, isMirrored):
   known = {each.id: each for each in [*inFolder(Person, folder, "people", everyone).poses, *person.poses]}
   if pose not in known:
     raise DrawingError(f"{who} knows no pose {pose}; there are {', '.join(known)}")
   try:
-    return Body(person, merged(known[pose], known).model_copy(update={"facing": facing}))
+    whole = merged(known[pose], known)
+    return Body(person, (mirrored(whole) if isMirrored else whole).model_copy(update={"facing": facing}))
   except ValueError as error:
     raise DrawingError(f"{who}, {pose}: {error}") from error
 
@@ -70,6 +87,7 @@ class Played:
     if len(self.somebodies) != len(self.stage.people):
       raise DrawingError("two people of a stage have the same name: give one of them an id")
     self.people = {one.called: personIn(folder, one.who) for one in self.stage.people}
+    self.others = {each.who: personIn(folder, each.who) for one in self.stage.people for each in one.becomes}
     self.stamp = tuple(os.stat(os.path.join(folder, "people", f"{name}.json")).st_mtime_ns for name in (everyone, *sorted({one.who for one in self.stage.people})))
     self.keys = {name: self.filled(one) for name, one in self.somebodies.items()}
     self.eyes, self.freed, self.told = [], False, []
@@ -111,6 +129,19 @@ class Played:
     way = numpy.array(places[other]) - places[name]
     return math.degrees(math.atan2(way[0], -way[-1])) if numpy.linalg.norm(way) > 0.01 else 0
 
+  def personAt(self, name, frame):
+    """Who he is by then: himself, or on his way to be another."""
+    person = self.people[name]
+    before, gone, into = person, 0.0, None
+    for each in sorted(self.somebodies[name].becomes, key=lambda each: each.at):
+      if frame <= each.at:
+        break
+      if each.who != into:
+        before, gone, into = person, 0.0, each.who
+      gone += (each.share - gone) * eased(min(1.0, (frame - each.at) / each.over), "steady")
+      person = become(before, self.others[into], gone)
+    return person
+
   def bodies(self, frame):
     moments = {name: self.moment(keys, frame) for name, keys in self.keys.items()}
     ground = lambda spot: numpy.array([spot[0], spot[1] if len(spot) == 3 else 0, spot[-1]], float)
@@ -121,18 +152,23 @@ class Played:
     for name, (here, there, share) in moments.items():
       one, even = self.somebodies[name], eased(share, there.way)
       flat = lambda does: self.facingOf(name, does.faces, places)
-      first = solvedAs(self.folder, one.who, self.stamp, here.pose, round(flat(here), 1))
+      person = self.personAt(name, frame)
+      if person is self.people[name]:
+        solve = lambda does: solvedAs(self.folder, one.who, self.stamp, does.pose, round(flat(does), 1), bool(does.mirrored))
+      else:
+        solve = lambda does: solvedFor(person, self.folder, one.who, does.pose, round(flat(does), 1), bool(does.mirrored))
+      first = solve(here)
       if share <= 0:
         body = first
       elif there.walks:
-        body = self.walking(one, here, there, share, places[name])
+        body = self.walking(person, here, there, share)
       else:
-        body = between(first, solvedAs(self.folder, one.who, self.stamp, there.pose, round(flat(there), 1)), even) if (here.pose, flat(here)) != (there.pose, flat(there)) else first
+        body = between(first, solve(there), even) if (here.pose, here.mirrored, flat(here)) != (there.pose, there.mirrored, flat(there)) else first
       face = there.face if share > 0.5 else here.face
       result[name] = [body, places[name], face, there.looks if share > 0.5 else here.looks, there.hands if share > 0.5 else here.hands]
     return result
 
-  def walking(self, one, here, there, share, place):
+  def walking(self, person, here, there, share):
     """Two steps make a stride; the foot that stands stays where it was set down."""
     start, end = (numpy.array([spot[0], spot[-1]], float) for spot in (here.to, there.to))
     way = end - start
@@ -149,7 +185,7 @@ class Played:
       "pelvis": {"forward": -(back + ahead) / 2, "sink": 0.12},
       "hands": {stands: {"toward": [0.5 * math.cos(math.pi * (1 - part)), -1, 0.12 if stands == "left" else -0.12], "stretch": 0.96},
         swings: {"toward": [-0.5 * math.cos(math.pi * (1 - part)), -1, 0.12 if swings == "left" else -0.12], "stretch": 0.96}}}
-    return Body(self.people[one.called], BodyPose.model_validate(pose))
+    return Body(person, BodyPose.model_validate(pose))
 
   def scene(self, frame):
     """The solids of the frame, and where hands, heads and shoulders are."""
@@ -169,7 +205,7 @@ class Played:
         gaze = unit(target - (body.joints["head"] * flip + place)) if target is not None else unit(numpy.array(looks, float))
         body = lookingTo(body, gaze * flip)
       spots |= placesOf(name, body, place)
-      look = self.people[name].look
+      look = self.personAt(name, frame).look
       clothed[name] = Clothed(solids, body, look.model_copy(update={"threads": True}) if one.threads else look, (place[0], place[2], place[1]), number, face, gaze, self.stage.wind)
     count = len(bodies) * len(parts)
     for index, thing in enumerate(self.stage.things):

@@ -8,8 +8,9 @@ from artwork.models import Colour, Finite, NotNegative, Size, Strict
 
 class Hair(Strict):
   """length: how far below the ears it hangs at the back; fringe: how far it comes down the brow; thick, how far it stands off;
-  rough, how uneven it is; crown, how far the top goes bald."""
+  rough, how uneven it is; crown, how far the top goes bald; tips, the colour of the ends when they have another than the roots."""
   colour: Colour
+  tips: Colour | None = None
   length: Finite = 0.1
   fringe: Finite = 0.1
   thick: NotNegative = 0.08
@@ -41,7 +42,7 @@ class Cloak(Strict):
 
 
 class Look(Strict):
-  """burns: eyes and mouth are fire of that colour; noHand: the sleeve ends in an empty cuff; sword: one sheathed at the left hip;
+  """gaunt: how hollow the cheeks are; lines: how deep the folds of the face; burns: eyes and mouth are fire of that colour; noHand: the sleeve ends in an empty cuff; sword: one sheathed at the left hip;
   threads: black threads in the whites of the eyes."""
   skin: Colour = "#c98f70"
   hair: Hair | None = None
@@ -54,6 +55,7 @@ class Look(Strict):
   eyes: Colour = "#7f95aa"
   burns: Colour | None = None
   gaunt: Annotated[float, Field(ge=0, le=1)] = 0
+  lines: Annotated[float, Field(ge=0, le=1)] = 0
   noHand: Literal["left", "right"] | None = None
   scar: Colour | None = None
   sword: Colour | None = None

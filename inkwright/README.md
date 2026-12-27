@@ -140,7 +140,9 @@ hands, heads and shoulders are.
 A low eye (`ground`, `knee`) stands so far off that it looks up at somebody and not under him. Where `waist` to `eyes` is asked for and the
 face is turned away or something stands before it, the eye goes to the nearest side from which the face is free, by the same way from one cut to the next; `Played.told` says
 where and how far. Who wants somebody's back says `his back`, or goes round him by more than 110 degrees. A light from below leaves a shape on
-every face. `"threads": true` at one of the people puts black threads into the whites of his eyes.
+every face. `"becomes": [{"who": "jones", "at": 4,
+"over": 70, "share": 0.5}]` lets somebody go over into another person: every number of his body, hair, face and clothes is on its way from
+frame 4 on, the hair takes its new colour from the roots, and what cannot be between the two changes at half. `"threads": true` at one of the people puts black threads into the whites of his eyes.
 
 ## Drawing from a picture
 

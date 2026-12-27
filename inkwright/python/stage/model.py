@@ -15,17 +15,28 @@ Word = Literal["calm", "afraid", "rage", "grief", "laughing", "smile", "cold", "
 class Does(Strict):
   """What somebody has become by the frame at: a pose by name, a place he has come to, whom or what he faces and looks at, what his face
   says and what his hands have hold of. He comes into it over the frames before: sudden in 4, steady in 12, slow all the time since what
-  he did last, or over so many; walks lets him walk to the place. What is not said stays."""
+  he did last, or over so many; walks lets him walk to the place;
+  mirrored does the pose with the other hand. What is not said stays."""
   at: Frame = 0
   pose: Name | None = None
   to: Spot | None = None
   walks: bool = False
+  mirrored: bool | None = None
   faces: str | Finite | None = None
   looks: str | tuple[Finite, Finite, Finite] | None = None
   face: Word | None = None
   hands: dict[Literal["left", "right"], str | tuple[Finite, Finite, Finite]] | None = None
   way: Way = "steady"
   over: Frame | None = None
+
+
+class Becomes(Strict):
+  """Somebody goes over into another person, every number of him on its way to that of the other: from the frame at, over so many frames,
+  as far as share."""
+  who: Name
+  at: Frame = 0
+  over: Annotated[Finite, Field(gt=0)] = 24
+  share: Share = 1
 
 
 class Somebody(Strict):
@@ -36,6 +47,7 @@ class Somebody(Strict):
   stands: Spot = (0, 0)
   faces: str | Finite = "left"
   does: Annotated[list[Does], Field(min_length=1)] = [Does()]
+  becomes: list[Becomes] = []
   still: bool = False
   threads: bool = False
 
@@ -89,11 +101,14 @@ class Light(Strict):
 
 
 class Stage(Strict):
-  """place names the rough form of the place and states what it is like now; line says who stands left and who right of one another."""
+  """place names the rough form of the place and states what it is like now; line says who stands left and who right of one another;
+  goes and floods are for whoever paints the place and the light."""
   about: str = ""
   place: str | None = None
   states: list[str] = []
   line: list[Name] = []
+  goes: list[dict[str, object]] = []
+  floods: list[dict[str, object]] = []
   length: Annotated[int, Field(ge=1)]
   people: list[Somebody] = []
   things: list[Thing] = []
