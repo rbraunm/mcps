@@ -1,22 +1,40 @@
-"""Makes one edit of a project in a process of its own and dies at the numbered move of a file into its place."""
-import json
+"""Makes one edit and gathers it into git, in a process of its own that dies before the numbered step it takes on the
+disk: its record written, a file opened, moved or removed, or git started."""
 import os
 import sys
 
-from testProjectHistory import historyOf
+from testProjectHistory import historyOf, writeJSON
 
-folder, movesLeft, changes = sys.argv[1], int(sys.argv[2]), json.loads(sys.argv[3])
-moveFile = os.replace
-
-
-def moveOrDie(source, target):
-  global movesLeft
-  if movesLeft == 0:
-    os._exit(7)
-  movesLeft -= 1
-  moveFile(source, target)
+folder, stepsLeft = sys.argv[1], int(sys.argv[2])
+counting = False
 
 
-os.replace = moveOrDie
-with historyOf(folder).editing() as held:
-  held.apply({name: None if text is None else text.encode() for name, text in changes.items()}, "both halves")
+def die(event, arguments):
+  global stepsLeft
+  if counting and event in ("open", "os.rename", "os.remove", "os.truncate", "subprocess.Popen", "write"):
+    if stepsLeft == 0:
+      os._exit(7)
+    stepsLeft -= 1
+
+
+writeToDisk = os.write
+
+
+def writeOrDie(file, content):
+  die("write", None)
+  return writeToDisk(file, content)
+
+
+history = historyOf(folder)
+history.settle()
+sys.addaudithook(die)
+os.write = writeOrDie
+with history.editing() as held:
+  held.read("project.json")
+  counting = True
+  held.apply({"project.json": writeJSON({"name": "two"}), "parts/blade.json": None, "parts/grip.json":
+    writeJSON({"length": 9})}, "both halves")
+history.gather()
+counting = False
+history.worker.stop()
+print(int(sys.argv[2]) - stepsLeft)
