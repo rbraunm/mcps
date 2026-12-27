@@ -12,7 +12,7 @@ from people.solving import sides, unit
 
 ink = "ink"
 darkest = 0.3
-rimWidth = 0.06
+rimWidth = 0.042
 pleats = 12
 
 
@@ -175,7 +175,7 @@ class Figure:
 
   def bare(self, name, tube, begin):
     skin = self.person.skin
-    self.fill(name, ink, [(tube.at(begin, 1, 0.02), True), (tube.at(1.05, 1, 0.02), True), (tube.at(1.05, -1, 0.04), True), (tube.at(begin, -1, 0.04), True)])
+    self.fill(name, ink, [(tube.at(begin, 1, 0.02), True), (tube.at(1.05, 1, 0.02), True), (tube.at(1.05, -1, 0.02), True), (tube.at(begin, -1, 0.02), True)])
     self.fill(f"{name}Skin", skin.style, [(tube.at(begin, 0.9), True), (tube.at(1.05, 0.9), True), (tube.at(1.05, -0.85), True), (tube.at(begin, -0.85), True)])
     self.fill(f"{name}Shade", skin.dark, [(tube.at(begin, tube.shade - 0.2), True), (tube.at(1.05, tube.shade), True), (tube.at(1.05, -0.85), True),
       (tube.at(begin, -0.85), True)])
@@ -247,11 +247,10 @@ class Figure:
     middle, whole, _ = self.across(0.94)
     outer = min(1.25, float((top[lit] - middle) @ whole / (whole @ whole)) * 0.8)
     self.fill("trunkLit", coat.style, [(self.on(waist + 0.03, reach(0.94)), True), (self.on(0.42, 0.93), False), (self.on(0.7, 0.9), True), (self.on(0.86, outer * 0.86), False),
-      (self.on(0.97, outer * 0.72), True), (self.on(1.0, 0.36), True), (self.on(0.93, reach(0.12)), True), (self.on(0.8, reach(0.0)), True),
-      # From the armpit away from the light a long wedge goes across the breast, and from the belt others rise.
-      (self.on(0.55, reach(0.7)), True), (self.on(0.66, reach(-0.02)), True), (self.on(0.46, reach(-0.06)), False), (self.on(0.33, reach(0.04)), True),
-      (self.on(0.54, reach(0.46)), True), (self.on(waist + 0.03, reach(0.3)), True), (self.on(waist + 0.03, reach(0.52)), True), (self.on(waist + 0.2, reach(0.7)), True),
-      (self.on(waist + 0.03, reach(0.66)), True)])
+      (self.on(0.97, outer * 0.72), True), (self.on(1.0, 0.36), True), (self.on(0.93, reach(0.12)), True), *self.pulled(dark, reach),
+      # From the belt others rise.
+      (self.on(0.46, reach(-0.06)), False), (self.on(0.33, reach(0.04)), True), (self.on(0.54, reach(0.46)), True), (self.on(waist + 0.03, reach(0.3)), True),
+      (self.on(waist + 0.03, reach(0.52)), True), (self.on(waist + 0.2, reach(0.7)), True), (self.on(waist + 0.03, reach(0.66)), True)])
     if coat.dark:
       self.fill("trunkDark", coat.dark, [(self.on(0.72, -0.5), True), (self.on(0.5, -0.46), False), (self.on(0.3, -0.62), True), (self.on(0.42, -0.72), False),
         (self.on(0.6, -0.78), True)])
@@ -262,6 +261,19 @@ class Figure:
         way, front = self.across(share)[2], self.frontAcross(share)[0]
         if abs(front) < 0.75:
           self.placed(f"toggle{number}", coat.toggle, self.on(share, front), math.degrees(math.atan2(way[0], -way[1])), self.scale / 100)
+
+  def pulled(self, side, reach):
+    """The edge of the light across the breast: an arm that is stretched or raised pulls the cloth into long folds towards its shoulder,
+    one that hangs leaves a single wedge from the armpit."""
+    joints = self.body.joints
+    arm = joints[f"{side}Elbow"] - joints[f"{side}Shoulder"]
+    lifted = float(numpy.clip((unit(arm) @ self.body.frames["chest"][1] + 0.35) / 1.1, 0, 1))
+    if lifted < 0.2:
+      return [(self.on(0.8, reach(0.0)), True), (self.on(0.55, reach(0.7)), True), (self.on(0.66, reach(-0.02)), True)]
+    # The higher the arm, the steeper the folds run up to it.
+    top, far = 0.8 + 0.22 * lifted, 0.45 + 0.3 * lifted
+    return [(self.on(top, -far), True), (self.on(0.78, reach(0.05)), True), (self.on(top - 0.1, -far - 0.12), True), (self.on(0.6, reach(0.62)), True), (self.on(top - 0.2, -far + 0.05), True),
+      (self.on(0.6, reach(0.1)), True), (self.on(top - 0.3, -far * 0.7), True), (self.on(0.5, reach(0.5)), True)]
 
   def belt(self):
     coat = self.clothes.coat
@@ -392,7 +404,7 @@ class Figure:
   def neck(self):
     joints, frames, skin = self.body.joints, self.body.frames, self.person.skin
     neck = Tube(self, joints["neck"] - frames["chest"][1] * 0.1, joints["skull"] + frames["head"][1] * 0.15, self.person.volumes.neck, 0)
-    self.fill("neck", ink, [(neck.at(0, 1, 0.02), True), (neck.at(1, 1, 0.02), True), (neck.at(1, -1, 0.04), True), (neck.at(0, -1, 0.04), True)])
+    self.fill("neck", ink, [(neck.at(0, 1, 0.02), True), (neck.at(1, 1, 0.02), True), (neck.at(1, -1, 0.02), True), (neck.at(0, -1, 0.03), True)])
     self.fill("neckSkin", skin.style, [(neck.at(0, 0.9), True), (neck.at(0.6, 0.86), False), (neck.at(1, 0.9), True), (neck.at(0.8, -0.1), True), (neck.at(0.1, -0.5), True)])
     self.fill("neckShade", skin.dark, [(neck.at(0.55, 0.88), True), (neck.at(1, 0.9), True), (neck.at(1, -0.8), True), (neck.at(0.05, -0.86), True), (neck.at(0.2, -0.2), True)])
 
