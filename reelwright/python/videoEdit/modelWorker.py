@@ -12,7 +12,7 @@ import sys
 
 import numpy
 
-halfPrecision = ("transcribe", "witness")
+halfPrecision = ("transcribe",)
 held = {}
 
 
@@ -45,16 +45,20 @@ def kindFor(job):
 
 
 def requireRoom(model):
-  """Stops, saying how much is missing, where the card has less memory free than a model was measured to need."""
+  """Stops, saying how much is missing, where the card has less memory free than a model was measured to need. The card's
+  own tool is asked: PyTorch tells what Windows would lend this process, which is all of the card, and a model that
+  is then moved in and out of the machine's memory works a hundred times slower and says nothing."""
+  import subprocess
+
   import torch
   if not torch.cuda.is_available():
     return
-  torch.cuda.empty_cache()
-  free, _ = torch.cuda.mem_get_info()
-  needed = model["memory"] * 2 ** 20
-  if free < needed:
-    raise MemoryError(f"{model['name']} needs {model['memory']} MB of the graphics card's memory, and {free // 2 ** 20} MB "
-      "are free; close what else uses the card, or ask again when it is done")
+  told = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"], capture_output=True, text=True,
+    stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW, check=True)
+  free = int(told.stdout.split()[torch.cuda.current_device()])
+  if free < model["memory"]:
+    raise MemoryError(f"it needs {model['memory']} MB of the graphics card's memory, and {free} MB are free; close what else "
+      "uses the card, or ask again when it is done")
 
 
 def pretrained(job, model, modelClass, processorClass=None, **more):
@@ -328,21 +332,29 @@ def liken(model, pictures, cells):
   return numpy.concatenate(wholes), numpy.concatenate(places) if cells else None
 
 
-def witness(model, pictures, question, longest):
-  """What a small model that looks at pictures in order says to a question."""
+def speak(model, text):
+  """A text spoken, as samples at 48000 a second."""
   import torch
-  from transformers import AutoModelForImageTextToText, AutoProcessor
-  network, processor = pretrained("witness", model, AutoModelForImageTextToText, AutoProcessor)
-  told = [{"role": "user", "content": [*({"type": "image", "image": picture} for picture in pillowed(pictures)),
-    {"type": "text", "text": question}]}]
-  given = processor.apply_chat_template(told, add_generation_prompt=True, tokenize=True, return_dict=True, return_tensors="pt").to(device())
-  with torch.inference_mode():
-    said = network.generate(**given, max_new_tokens=longest, do_sample=False)
-  return processor.batch_decode(said[:, given["input_ids"].shape[1]:], skip_special_tokens=True)[0].strip()
+  from huggingface_hub import hf_hub_download
+  from safetensors.torch import load_file
+  from scipy import signal
+  from transformers import AutoProcessor, GradiumPhononTTSForConditionalGeneration
+  network, processor = pretrained("speak", model, GradiumPhononTTSForConditionalGeneration, AutoProcessor)
+  voice = load_file(hf_hub_download(model["name"], "default-voice.safetensors", revision=model["revision"], cache_dir=model["folder"]))["speaker_wavs"][0].T.float()
+  spoken = []
+  for part in processor.split_text(text):
+    asked = [{"role": "user", "content": [{"type": "audio"}, {"type": "text", "text": part}]}]
+    given = processor.apply_chat_template(asked, tokenize=True, return_dict=True, add_generation_prompt=True, processor_kwargs={"audio_prompt_latents": [voice]}).to(network.device)
+    torch.manual_seed(0)
+    with torch.inference_mode():
+      told = network.generate(**given)
+    sound = processor.decode(told.audio_latents, told.audio_latents_mask)
+    spoken.append(torch.as_tensor(sound[0] if isinstance(sound, (list, tuple)) else sound).reshape(-1).float().cpu().numpy())
+  return signal.resample_poly(numpy.concatenate(spoken), 2, 1).astype(numpy.float32)
 
 
 jobs = {function.__name__: function for function in (separate, transcribe, align, hear, hearAlike, detect, read, depth, look, liken,
-  witness)}
+  speak)}
 
 
 def message(stream):

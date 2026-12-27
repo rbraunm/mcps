@@ -8,11 +8,11 @@ from videoEdit import eyeCuts, eyeFindings, eyeMeasures, eyePictures, eyeRemakes
 from videoEdit.drawing import series, warning
 from videoEdit.evidence import Finding, Line, act, answered, certain, clock, expected, likely, seconds, taste, toLookAt
 from videoEdit.eyeFindings import directionOf, placeOf
-from videoEdit.modelRunner import isInstalled, modelOf, requireInstalled
+from videoEdit.modelRunner import modelOf, requireModels, whatIsMissing
 from videoEdit.perceivedMedia import Kept
 from videoEdit.projectFiles import ProjectError
 
-details = ("whole", "shots", "moment")
+details = ("whole", "close", "moment")
 longestMoment = 3
 # An answer tells this many shots one by one; the cursor goes on from there.
 shotsAtOnce = 12
@@ -293,7 +293,7 @@ def paceWords(seen):
 
 def limitsOf(seen):
   size = seen.subject.scaled(eyeMeasures.eyeSide)
-  models = "no model asked: people, faces and text were not looked for" if seen.things is None else \
+  models = f"no model asked, so no people, faces or text ({whatIsMissing(seen.subject.tools)})" if seen.things is None else \
     f"people and things on {len(seen.things)} frames, text every {eyeThings.textStride} s"
   return f"movement on all {len(seen.measures)} frames at {size[0]} by {size[1]}; {models}; not judged: whether it feels right, what a face expresses, what is meant"
 
@@ -305,9 +305,9 @@ def requireAsked(subject, first, stop, detail, names):
   if len(names) > mostNames or any(not isinstance(name, str) or not name.strip() or len(name) > longestName or "." in name for name in names):
     raise ProjectError(f"lookFor holds up to {mostNames} things, each in a few words such as \"a red car\", without a full stop")
   if detail == "moment" and subject.endOf(stop - 1) - subject.timeOf(first) > longestMoment:
-    raise ProjectError(f"the detail moment tells at most {longestMoment} seconds, frame by frame; give start and end nearer to each other, or ask for shots")
+    raise ProjectError(f"the detail moment tells at most {longestMoment} seconds, frame by frame; give start and end nearer to each other, or ask for close")
   if names:
-    requireInstalled("looking for things named in words")
+    requireModels(subject.tools, "looking for things named in words")
   return tuple(name.strip().lower() for name in names)
 
 
@@ -315,10 +315,10 @@ def watch(subject, start, end, detail, names=(), cursor=None):
   """The answer of the tool watch."""
   first, stop = subject.stretch(cursor if cursor is not None else start, end)
   names = requireAsked(subject, first, stop, detail, names)
-  seen = sight(subject, first, stop, isInstalled(), names)
+  seen = sight(subject, first, stop, whatIsMissing(subject.tools) is None, names)
   span = f"{clock(subject.timeOf(first))} to {clock(subject.endOf(stop - 1))}"
   shots, following = list(zip(range(1, len(seen.shots) + 1), seen.shots, seen.told)), None
-  if detail == "shots" and len(shots) > shotsAtOnce:
+  if detail == "close" and len(shots) > shotsAtOnce:
     following = seconds(subject.timeOf(shots[shotsAtOnce][1].first))
     shots = shots[:shotsAtOnce]
   lines = [Line(f"{span}: {paceWords(seen)}", 9.0)]
@@ -348,7 +348,7 @@ def marksOf(seen):
 
 def watchPictures(seen, shots, detail, span, tag):
   context, subject = seen.subject.context, seen.subject
-  chosen = eyePictures.chosenFrames(seen.measures, seen.shots, seen.sudden, {"whole": 16, "shots": 12, "moment": 8}[detail])
+  chosen = eyePictures.chosenFrames(seen.measures, seen.shots, seen.sudden, {"whole": 16, "close": 12, "moment": 8}[detail])
   pictures = [{**eyePictures.framesSheet(context, subject, chosen, f"watch-{detail}-{tag}", f"{subject.name}, {span}: the frames that matter, and random ones",
     marks=marksOf(seen)), "why": "each tile says why it was chosen; boxes: blue people and things, orange faces, yellow a sudden change"}]
   if detail != "whole" or len(seen.shots) == 1:

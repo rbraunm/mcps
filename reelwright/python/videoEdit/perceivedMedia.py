@@ -36,6 +36,8 @@ draftWidth = 960
 soundRate = 48000
 # A sound of another rate than soundRate may come out of the resampler this many samples from its stated length.
 soundSlack = 128
+# A hundredth of a second of a shot is heard where its mean level is over -60 decibels of full scale.
+quietest = 0.001
 
 
 def digest(described):
@@ -103,6 +105,7 @@ class Subject:
     return self.frameTimes.timeOf(frame) if self.frameTimes is not None else frame / self.frameRate
 
   def frameAt(self, time):
+    time = time if isinstance(time, Fraction) else Fraction(str(round(time, 6)))
     return min(self.count - 1, max(0, self.frameTimes.indexAt(time) if self.frameTimes is not None
       else int(time * self.frameRate)))
 
@@ -299,13 +302,20 @@ class SeenCut(Subject):
       yield from numbered(first, streamed(self.tools, ["-copyts", "-i", joined, "-vf", chain, "-an", "-frames:v",
         str(end - first), "-fps_mode", "passthrough"], end - first, size, ownRender))
 
+  def mixed(self):
+    """The cut's mix as it is before the whole cut's loudness gain, made once a call."""
+    if not hasattr(self, "heldMix"):
+      song = self.renderer.checkedSong(False)
+      mix = Mix(self.context, self.timeline)
+      mix.checkedSources()
+      self.heldMix = mix.mixed(0, self.timeline.length, None if song is None else song[1])
+    return self.heldMix
+
   def decodedSound(self):
-    song = self.renderer.checkedSong(False)
-    mix = Mix(self.context, self.timeline)
-    mix.checkedSources()
-    mixed = mix.mixed(0, self.timeline.length, None if song is None else song[1])
+    mixed = self.mixed()
     samples, loudness = mixed.total, self.renderer.loudnessOf(self.output)
     if loudness is not None:
+      song = self.renderer.checkedSong(False)
       samples = samples * 10 ** (self.renderer.loudnessGain(None if song is None else song[1], False, loudness) / 20)
     samples = numpy.clip(samples, -8, 8).astype(numpy.float32)
     if mixed.rate == soundRate:
@@ -316,6 +326,37 @@ class SeenCut(Subject):
       output, _ = self.tools.runFFmpeg(["-f", "f32le", "-ar", str(mixed.rate), "-ac", "2", "-i", raw, "-af",
         f"aresample={soundRate}", "-f", "f32le", "-c:a", "pcm_f32le", "-"], reads=ownRender)
     return numpy.frombuffer(output, dtype=numpy.float32).reshape(-1, 2)
+
+  def soundingShots(self):
+    """What each shot with sound does to the ear, against what the timeline says of it: {"shot", "track", "start" and
+    "stop" of its place, "firstHeard" and "lastHeard" (None where nothing of it is louder than quietest), "under": how many
+    decibels it lies over what else sounds while it is heard, "ducksSong", "jump": the greatest leap of its track's wave
+    at either end beyond what the wave does beside it, with "jumpAt" and "jumpTime"}, in seconds."""
+    mixed, ducking = self.mixed(), self.timeline.ducking
+    part, found = mixed.rate // 100, []
+    for voice in mixed.voices:
+      first, end = voice.first - mixed.start, voice.end - mixed.start
+      own = mixed.rows[voice.row][first:end] if voice.row in mixed.rows else numpy.zeros((0, 2), numpy.float32)
+      count = len(own) // part
+      level = numpy.sqrt((own[:count * part].astype(numpy.float64) ** 2).reshape(count, -1).mean(1)) if count else numpy.zeros(0)
+      there = numpy.flatnonzero(level > quietest)
+      told = {"shot": voice.entry.shot, "track": voice.track.name, "start": first / mixed.rate, "stop": end / mixed.rate, "firstHeard": None, "lastHeard": None,
+        "under": None, "ducksSong": ducking is not None and voice.track.name in ducking.tracks, "jump": None, "jumpAt": None, "jumpTime": None}
+      if len(there):
+        rest = (mixed.total[first:end] - own)[there[0] * part:(there[-1] + 1) * part]
+        power = lambda samples: float((samples ** 2).mean())
+        told.update(firstHeard=(first + int(there[0]) * part) / mixed.rate, lastHeard=(first + (int(there[-1]) + 1) * part) / mixed.rate,
+          under=None if power(rest) < 1e-8 else 10 * float(numpy.log10(power(own[there[0] * part:(there[-1] + 1) * part].astype(numpy.float64)) / power(rest))))
+        row = mixed.rows[voice.row]
+        for place, name in ((first, "starts"), (end, "ends")):
+          if 0 < place < len(row):
+            steps = numpy.abs(numpy.diff(row[max(0, place - 480):place + 480].astype(numpy.float64), axis=0)).max(1)
+            at = place - max(0, place - 480) - 1
+            beyond = float(steps[at] - 4 * numpy.median(steps))
+            if beyond > (told["jump"] or 0):
+              told.update(jump=beyond, jumpAt=name, jumpTime=place / mixed.rate)
+      found.append(told)
+    return found
 
 
 def numbered(first, pictures):

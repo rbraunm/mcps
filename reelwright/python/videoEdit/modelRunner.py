@@ -2,11 +2,13 @@
 the process that runs them (modelWorker.py), started when one is needed and ended after idleSeconds without a job, so
 that a server that waits holds nothing of the graphics card.
 
-An optional part: without its packages every measure that needs a model stops with the line that installs them, and what
-needs none works as before. The weights are fetched once from where their makers publish them into this machine's
-models folder. No sound and no picture leaves the machine here."""
+An optional part in two steps: its packages are installed, and the weights are fetched once, by the command fetchLine,
+from where their makers publish them into this machine's models folder. Nothing fetches them unasked: until both are
+done a tool that can do without models does, and says so in its answer, and one that cannot stops with the line that
+is missing. No sound and no picture leaves the machine here."""
 import atexit
 import importlib.util
+import json
 import os
 import pickle
 import struct
@@ -20,8 +22,11 @@ from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError, unfinished
 
 idleSeconds = 90
+longestJob = 900
 installLine = (".venv\\Scripts\\python.exe -m pip install --only-binary=:all: --index-url "
   "https://download.pytorch.org/whl/cu135 --extra-index-url https://pypi.org/simple -e \".[perception]\"")
+fetchLine = ".venv\\Scripts\\python.exe -m videoEdit.modelRunner"
+readyFileName = "perceptionModels.json"
 neededPackages = ("torch", "torchaudio", "torchvision", "transformers", "PIL")
 # memory is what the model was measured to take of the graphics card at work, in MB; size what is fetched, in MB.
 models = {
@@ -47,6 +52,8 @@ models = {
     "size": 1536, "memory": 2300, "maker": "Google", "does": "holds pictures against descriptions in words"},
   "liken": {"name": "facebook/dinov2-with-registers-base", "revision": "a1d738ccfa7ae170945f210395d99dde8adb1805",
     "licence": "Apache-2.0", "size": 346, "memory": 1200, "maker": "Meta", "does": "tells whether two pictures show the same thing"},
+  "speak": {"name": "gradium/phonon-31m-en", "revision": "a924866d9e6e2ad91fc3c797d3ef28587f021026", "licence": "Apache-2.0", "size": 104,
+    "memory": 800, "maker": "Gradium", "does": "speaks English text in one voice"},
 }
 models["hearAlike"] = models["hear"]
 
@@ -60,10 +67,39 @@ def isInstalled():
   return all(importlib.util.find_spec(name) is not None for name in neededPackages)
 
 
-def requireInstalled(what):
+def fetchedRevisions(tools):
+  """{model: revision} of the weights that were fetched whole onto this machine."""
+  path = None if tools.modelsFolder is None else os.path.join(tools.modelsFolder, readyFileName)
+  if path is None or not os.path.exists(path):
+    return {}
+  with open(path, encoding="utf-8") as readyFile:
+    recorded = json.load(readyFile)
+  return {model["name"]: model["revision"] for model in models.values() if recorded.get(model["name"]) == model["revision"] and isThere(tools, model)}
+
+
+def isThere(tools, model):
+  """Whether a model's files are where they were fetched to: a clean-up of the hub's folder may have taken them."""
+  if "url" in model:
+    return os.path.exists(weightsFile(tools, model))
+  parts = (model["finder"], model["reader"]) if "finder" in model else (model,)
+  return all(os.path.isdir(os.path.join(tools.modelsFolder, "hub", f"models--{part['name'].replace('/', '--')}", "snapshots", part["revision"])) for part in parts)
+
+
+def whatIsMissing(tools):
+  """Why the models cannot be asked on this machine, with the line that changes it; None where they can."""
   if not isInstalled():
-    raise ProjectError(f"{what} needs models, which are an optional part of this server and are not installed; from the "
-      f"reelwright folder: {installLine}")
+    return f"the packages of the optional perception part are not installed; from the reelwright folder: {installLine}"
+  there = fetchedRevisions(tools)
+  missing = [model for model in models.values() if there.get(model["name"]) != model["revision"]]
+  if missing:
+    size = sum(model["size"] for model in {model["name"]: model for model in missing}.values())
+    return f"the weights of {len({model['name'] for model in missing})} models are not on this machine; from the reelwright folder this fetches them ({size / 1000:.1f} GB): {fetchLine}"
+  return None
+
+
+def requireModels(tools, what):
+  if missing := whatIsMissing(tools):
+    raise ProjectError(f"{what} needs models: {missing}")
 
 
 class ModelRunner:
@@ -92,28 +128,30 @@ class ModelRunner:
 
   def run(self, tools, job, **arguments):
     """The answer of a job, run in the worker."""
-    requireInstalled(models[job]["does"])
-    if tools.modelsFolder is None:
-      raise ProjectError("this machine has no folder for the models' weights: LOCALAPPDATA is not set")
+    requireModels(tools, f"what {models[job]['does']}")
     self.folder = tools.modelsFolder
     model = {**models[job], "folder": os.path.join(tools.modelsFolder, "hub")}
     if "url" in model:
-      model["file"] = fetched(tools, model)
+      model["file"] = weightsFile(tools, model)
     with self.guard:
       if self.timer is not None:
         self.timer.cancel()
       process = self.started()
+      overdue = threading.Timer(longestJob, process.kill)
+      overdue.start()
       try:
         body = pickle.dumps((job, {"model": model, **arguments}), protocol=5)
         process.stdin.write(struct.pack("<Q", len(body)) + body)
         process.stdin.flush()
         head = process.stdout.read(8)
         if len(head) < 8:
-          raise OSError("it ended without an answer")
+          raise OSError(f"it ended without an answer, or took longer than {longestJob} seconds")
         done, told = pickle.loads(process.stdout.read(struct.unpack("<Q", head)[0]))
       except OSError as error:
         self.end()
         raise MediaError(f"the process that runs the models failed at {model['name']}: {error}") from error
+      finally:
+        overdue.cancel()
       self.timer = threading.Timer(idleSeconds, self.stop)
       self.timer.daemon = True
       self.timer.start()
@@ -125,17 +163,46 @@ class ModelRunner:
     return told
 
 
-def fetched(tools, model):
-  """The path of a weights file that is no model of the hub, fetched once and held to its published hash."""
-  path = os.path.join(tools.modelsFolder, "torchaudio", os.path.basename(model["url"]))
-  if not os.path.exists(path):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with unfinished(path) as partial:
-      urllib.request.urlretrieve(model["url"], partial)
-      if hashOf(partial) != model["sha256"]:
-        raise MediaError(f"what {model['url']} gave is not the file it should be; nothing was kept")
-  return path
+def weightsFile(tools, model):
+  return os.path.join(tools.modelsFolder, "torchaudio", os.path.basename(model["url"]))
+
+
+def fetchAll(tools, say):
+  """Fetches the weights of every model, each at its pinned revision, and records which are there whole."""
+  from huggingface_hub import snapshot_download
+  there = fetchedRevisions(tools)
+  for model in {model["name"]: model for model in models.values()}.values():
+    if there.get(model["name"]) == model["revision"]:
+      say(f"there: {model['name']}")
+      continue
+    say(f"fetching {model['name']} ({model['size']} MB, {model['licence']}), which {model['does']}")
+    if "url" in model:
+      path = weightsFile(tools, model)
+      os.makedirs(os.path.dirname(path), exist_ok=True)
+      if not os.path.exists(path) or hashOf(path) != model["sha256"]:
+        with unfinished(path) as partial:
+          urllib.request.urlretrieve(model["url"], partial)
+          if hashOf(partial) != model["sha256"]:
+            raise MediaError(f"what {model['url']} gave is not the file it should be; nothing was kept")
+    for part in (model.get("finder"), model.get("reader")) if "finder" in model else () if "url" in model else (model,):
+      snapshot_download(part["name"], revision=part["revision"], cache_dir=os.path.join(tools.modelsFolder, "hub"),
+        ignore_patterns=["*.onnx", "onnx/*", "*.msgpack", "*.h5", "original/*", "*.gguf", "*.pdparams"])
+    there[model["name"]] = model["revision"]
+    with unfinished(os.path.join(tools.modelsFolder, readyFileName)) as partial, open(partial, "w", encoding="utf-8") as readyFile:
+      json.dump(there, readyFile, indent=2)
 
 
 runner = ModelRunner()
 atexit.register(runner.stop)
+
+
+def main():
+  from videoEdit.mediaCache import MediaCache
+  from videoEdit.mediaTools import machineFolder, toolsFromEnvironment
+  if not isInstalled():
+    raise SystemExit(whatIsMissing(toolsFromEnvironment(os.environ, MediaCache(os.path.join(machineFolder(os.environ), "mediaCache.sqlite3")))))
+  fetchAll(toolsFromEnvironment(os.environ, MediaCache(os.path.join(machineFolder(os.environ), "mediaCache.sqlite3"))), print)
+
+
+if __name__ == "__main__":
+  main()

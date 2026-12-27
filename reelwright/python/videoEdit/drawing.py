@@ -18,7 +18,7 @@ warning, serious = (0x19, 0xb2, 0xfa), (0x4b, 0x4b, 0xe5)
 textSize = 15
 mostSide = 2000
 # How far a letter of the label font advances, as a share of the size OpenCV is told.
-advance = 0.625
+advance = 0.76
 
 
 @functools.cache

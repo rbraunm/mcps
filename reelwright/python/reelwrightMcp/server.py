@@ -7,6 +7,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
+from reelwrightMcp import perceptionTools
 from videoEdit import (clipCondition, colourDrift, colourGrades, colourReview, cutJoins, cutOutputs, cutReview, lookReview, otioExport, shotColour, shotTitles, songMap, songPictures,
   sourceAnalysis, sourceFrames, sourceLibrary, sourceMattes, sourceMotion, sourceSync, shotStabilizing, stabilizeReview,
   textStyles, timelineChecks, timelineEdits, timelineModel)
@@ -229,7 +230,7 @@ def buildServer(environment):
   except (SettingError, MediaError) as error:
     raise SystemExit(f"the {serverName} MCP server cannot start: {error}") from error
   configureLogging(os.path.join(ownFolder, "logs"), serverName)
-  server = MCPServer(name=serverName, instructions=instructions)
+  server = MCPServer(name=serverName, instructions=instructions + perceptionTools.instructions)
 
   def inFolder(toolName, projectFolder, action):
     try:
@@ -2568,4 +2569,5 @@ def buildServer(environment):
     shot has no piece, so its pieces went with the others."""
     return inProject("pruneCache", projectFolder, lambda folder: cutReview.pruneCache(context(folder)))
 
+  perceptionTools.register(server, inProject, context, optionalTime)
   return server

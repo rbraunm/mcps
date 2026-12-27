@@ -10,8 +10,8 @@ import cv2
 import numpy
 from scipy import signal
 
-from videoEdit.eyeFindings import directionOf, smooth, surrounding
-from videoEdit.eyeMeasures import eyeSide, gridColumns, gridRows
+from videoEdit.eyeFindings import directionOf, runs, smooth, surrounding
+from videoEdit.eyeMeasures import alikeness, eyeSide, gridColumns, gridRows, thumbnailSize
 from videoEdit.eyeThings import drawnTo, pullOf
 from videoEdit.modelRunner import runner
 from videoEdit.perceivedMedia import draftWidth, grey
@@ -20,6 +20,8 @@ sideFrames = 8
 # Two pictures are of one thing from nearly one place where at least leastSame corners of one are found in the other by
 # one similarity that changes the size by less than nearSize and the place by less than nearPlace percent of the width.
 leastSame, nearSize, nearPlace = 25, 1.3, 25.0
+# And as a whole the two look alike by this much: one place seen with another person before it is another shot.
+nearLook = 0.65
 # A movement slower than this, in percent of the width a second, has no way the eye would follow over a cut.
 leastWay = 3.0
 
@@ -27,11 +29,15 @@ leastWay = 3.0
 def movementOver(part, first, end):
   """(x, y) in percent of the width a frame of the way things go over some frames of measures, the camera's move in
   it, weighed towards what moves most."""
-  x = (part["moveXGrid"][first:end] + part["panX"][first:end, None, None]) * 100
-  y = (part["moveYGrid"][first:end] + part["panY"][first:end, None, None]) * 100
-  weight = numpy.hypot(x, y) ** 2 * (part["believedGrid"][first:end] > 0.06)
+  if end <= first:
+    return 0.0, 0.0
+  there = part["believedGrid"][first:end] > 0.06
+  # The mean over the frames first, held ones too: a figure drawn on every third frame goes a third as fast as its steps.
+  x = ((part["moveXGrid"][first:end] + part["panX"][first:end, None, None]) * there).mean(0) * 100
+  y = ((part["moveYGrid"][first:end] + part["panY"][first:end, None, None]) * there).mean(0) * 100
+  weight = numpy.hypot(x, y) ** 2
   total = float(weight.sum())
-  return (float((x * weight).sum() / total), float((y * weight).sum() / total)) if total > 1e-6 else (0.0, 0.0)
+  return (float((x * weight).sum() / total), float((y * weight).sum() / total)) if total > 1e-9 else (0.0, 0.0)
 
 
 def movingOver(part, first, end):
@@ -87,6 +93,7 @@ def cutsOf(subject, measures, shots, things=None, texts=None):
     speeds = [math.hypot(*way) * rate for way in ways]
     colours = [numpy.array([part[name][place] for name in ("lightness", "green", "yellow")]) for part, place in ((out, -1), (into, 0))]
     same = sameFrom(grey(pictures[last]), grey(pictures[first]), size[0])
+    whole = alikeness(*(cv2.resize(grey(pictures[frame]), thumbnailSize, interpolation=cv2.INTER_AREA).astype(numpy.float32) for frame in (last, first)))
     turn = None
     if min(speeds) > leastWay:
       along = sum(one * other for one, other in zip(*ways)) / (math.hypot(*ways[0]) * math.hypot(*ways[1]))
@@ -94,7 +101,7 @@ def cutsOf(subject, measures, shots, things=None, texts=None):
     found.append({"frame": after.first, "how": after.enters, "eyeFrom": here, "eyeTo": there, "ways": ways, "speeds": speeds, "turn": turn,
       "eyeGoes": math.hypot(there[0] - here[0], (there[1] - here[1]) * subject.size[1] / subject.size[0]),
       "lightJump": float(colours[1][0] - colours[0][0]), "colourJump": float(numpy.linalg.norm(colours[1] - colours[0])), "same": same,
-      "jumpCut": same is not None and after.enters == "cut" and 1 / nearSize < same[1] < nearSize and same[2] < nearPlace,
+      "jumpCut": same is not None and whole > nearLook and after.enters == "cut" and 1 / nearSize < same[1] < nearSize and same[2] < nearPlace,
       "looked": (last, first), "swapped": None if things is None else swappedSides(subject, last, first, things)})
   return found
 
@@ -179,8 +186,10 @@ def eventsOf(measures, shots, rate, texts=(), sudden=()):
     events += [(shot.clearFirst + int(place), "movement stops short", min(1.0, float(before[place]) / 15)) for place in numpy.flatnonzero(stops)]
   steps = numpy.diff(measures["lightness"], prepend=measures["lightness"][0])
   starts = {shot.first for shot in shots}
-  events += [(measures.first + int(place), "flash", min(1.0, abs(float(steps[place])) / 30)) for place in numpy.flatnonzero(numpy.abs(steps) > 9)
-    if measures.first + int(place) not in starts]
+  for start, end in runs(numpy.abs(steps) > 9, bridge=6):
+    top = start + int(numpy.abs(steps[start:end]).argmax())
+    if measures.first + top not in starts:
+      events.append((measures.first + top, "flash", min(1.0, float(numpy.abs(steps[start:end]).sum()) / 40)))
   events += [(change["frame"], "sudden change", min(1.0, change["strength"] / 30)) for change in sudden]
   events += [(run.first, "text comes in", 0.5) for run in texts if run.first > measures.first]
   return sorted(events)

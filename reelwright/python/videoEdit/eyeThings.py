@@ -18,7 +18,11 @@ thingRule, textRule, depthRule = 1, 2, 1
 usualThings = ("person", "human face", "mouth", "hand")
 # The least a detector's own number is for a thing to be told; on drawn footage people came at 0.4 to 0.85.
 leastSureness = 0.35
+# A face is seen in lettering and in leaves up to 0.45.
+leastFace = 0.48
 textStride = 0.5
+# What was answered of these many pictures is kept before the next are asked about.
+picturesAtOnce = 24
 # Reading speed for a grown reader who also looks at the picture: 17 characters a second, and never under 5/6 s, as
 # subtitles are made.
 charactersASecond, shortestReading = 17.0, 0.83
@@ -65,9 +69,10 @@ def frameByFrame(subject, kept, frames, job, described, ask):
   """{frame: what a model said of it}, asking the model only for frames whose content it has not been asked about."""
   key = lambda frame: {"job": job, "model": models[job]["revision"], **described, **subject.keyOf(frame, frame + 1)}
   missing = [frame for frame in frames if not kept.has("things", key(frame))]
-  if missing:
-    pictures = subject.pictures(missing, subject.scaled(draftWidth))
-    for frame, said in zip(missing, ask([pictures[frame] for frame in missing])):
+  for place in range(0, len(missing), picturesAtOnce):
+    part = missing[place:place + picturesAtOnce]
+    pictures = subject.pictures(part, subject.scaled(draftWidth))
+    for frame, said in zip(part, ask([pictures[frame] for frame in part])):
       kept.get("things", key(frame), lambda: ({}, said))
   return {frame: kept.get("things", key(frame), None)[1] for frame in frames}
 
@@ -82,7 +87,7 @@ def thingsOn(subject, kept, frames, names=usualThings):
     chosen = []
     for name, sureness, *box in sorted(told, key=lambda one: -one[1]):
       box = tuple(100 * side for side in box)
-      if sureness >= leastSureness and all(other.name != name or overlap(box, other.box) < 0.5 for other in chosen):
+      if sureness >= (leastFace if name == "human face" else leastSureness) and all(other.name != name or overlap(box, other.box) < 0.5 for other in chosen):
         chosen.append(Thing(name, sureness, box))
     found[frame] = chosen
   return found
@@ -141,7 +146,7 @@ def textRuns(subject, kept, first, end):
     for run in open_:
       match = max((line for line in lines if overlap(line[2], run["box"]) > 0.35), key=lambda line: alikeTexts(line[0], run["text"]),
         default=None)
-      if match is not None and alikeTexts(match[0], run["text"]) > 0.6:
+      if match is not None and alikeTexts(match[0], run["text"]) > 0.8:
         lines = [line for line in lines if line is not match]
         run["last"], run["seen"] = place, [*run["seen"], match]
         if match[1] > run["sureness"]:
@@ -172,9 +177,13 @@ def textRuns(subject, kept, first, end):
       begin -= 1
     while stop + 1 < high and there(stop + 1):
       stop += 1
-    found.append(TextRun(run["text"], begin, stop + 1, run["box"], run["sureness"],
-      min(contrastOf(pixels, run["box"]) for pixels in pictures.values())))
-  return sorted(found, key=lambda run: (run.first, run.box[1]))
+    # The contrast is that of the text at its full strength, not of its fading in: of three frames well inside it.
+    inside = subject.pictures({begin + (stop - begin) * share // 10 for share in (3, 5, 7)}, size)
+    found.append(TextRun(run["text"], begin, stop + 1, run["box"], run["sureness"], min(contrastOf(pixels, run["box"]) for pixels in inside.values())))
+  # A line that fades in is now and then read as a scrap of itself first: a short run on the line of a longer one.
+  whole = [run for run in found if not any(other is not run and other.end - other.first > 3 * (run.end - run.first) and other.first <= run.end and other.end >= run.first
+    and min(run.box[3], other.box[3]) - max(run.box[1], other.box[1]) > 0.5 * (run.box[3] - run.box[1]) for other in found)]
+  return sorted(whole, key=lambda run: (run.first, run.box[1]))
 
 
 def readingTime(text):
