@@ -14,7 +14,6 @@ from artwork.evaluation import evaluated
 from artwork.fitting import fitted, lightnessOf
 from artwork.library import Library, kinds, modelOf, problemsOf, stylesFile
 
-reserved = ("styles", *kinds, "parts")
 Address = Annotated[str, Field(min_length=1)]
 
 
@@ -80,12 +79,8 @@ def splitAddress(address):
   """The file an address lies in and its steps inside that file. The numbers of a control's keys may hold a dot, and
   what follows one is an address of its own."""
   head, _, rest = address.partition(".")
-  if head == "styles":
-    path, steps = stylesFile, ["styles", *([rest] if rest else [])]
-    if rest:
-      style, _, field = rest.partition(".")
-      steps = ["styles", style, *(field.split(".") if field else [])]
-    return path, steps
+  if head in ("styles", "pens"):
+    return stylesFile, address.split(".")
   if head in kinds:
     thing, _, rest = rest.partition(".")
     path = f"{head}/{thing}.json"
@@ -106,7 +101,7 @@ def placeIn(members, step, address):
   for index, member in enumerate(members):
     if isinstance(member, dict) and member.get("id") == step:
       return index
-    if isinstance(member, str) and member.startswith(f"{step}="):
+    if isinstance(member, str) and "@" not in step and re.match(rf"{step}(?:=|[!<>~]|\Z)", member):
       return index
   if step.isdigit() and int(step) < len(members):
     return int(step)

@@ -11,7 +11,7 @@ from artwork.studio import nameOf
 def overview(library, edit):
   parts = {name: library.part(name) for name in library.names("parts")}
   return {"edit": edit, "styles": {name: style.colour for name, style in
-    library.model("styles.json").styles.items()},
+    library.model("styles.json").styles.items()}, "pens": list(library.model("styles.json").pens),
     "parts": {name: line(part.about, f"{len(part.marks)} marks", f"controls {', '.join(part.controls)}" if part.controls
       else "", f"places {', '.join(library.placedIn(name))}" if library.placedIn(name) else "") for name, part in
       parts.items()},

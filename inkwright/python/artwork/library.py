@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from artwork import models
 from artwork.curves import DrawingError
-from artwork.evaluation import evaluated, settingsOf
+from artwork.evaluation import evaluated
 
 markerFile, stylesFile = "inkwright.json", "styles.json"
 kinds = {"poses": models.Pose, "sheets": models.Sheet, "references": models.Reference}
@@ -124,6 +124,12 @@ class Library:
       raise DrawingError(f"there is no style {name}; the styles are {', '.join(styles) or 'none yet'}")
     return styles[name]
 
+  def pen(self, name):
+    pens = self.model(stylesFile).pens
+    if name not in pens:
+      raise DrawingError(f"there is no pen {name}; the pens are {', '.join(pens) or 'none yet'}")
+    return pens[name]
+
   def mediaPath(self, media):
     path = os.path.join(self.folder, mediaFolder, media)
     if not mediaName.match(media) or not os.path.isfile(path):
@@ -174,14 +180,11 @@ def checkDrawn(library, name):
           f"{stated.most:g} and not at rest, {stated.rest:g}")
       for address in key:
         checkAddress(library, name, part, address)
-  settings = settingsOf(library, name, [], {})
-  evaluated(library, name, [], {}, checkTolerance).shapes()
   for control, stated in part.controls.items():
     if not stated.least <= stated.rest <= stated.most:
       raise DrawingError(f"{name}'s control {control} rests at {stated.rest:g}, outside {stated.least:g} to "
         f"{stated.most:g}")
-    for value in {stated.least, stated.most, *map(float, stated.keys)}:
-      evaluated(library, name, [], {**settings, control: value}, checkTolerance).shapes()
+  evaluated(library, name, [], {}, checkTolerance).check()
 
 
 drivenFields = {"ellipse": ("at", "width", "height", "turn"), "blade": ("at", "turn", "length", "bend", "late", "taperLate",

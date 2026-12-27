@@ -6,7 +6,7 @@ import numpy
 
 from artwork import constructions
 from artwork.curves import DrawingError, Line, joined, lineThrough, parseKnot, parsePiece, parsePlace, steadyInterpolation
-from artwork.strokes import sweptOutline
+from artwork.strokes import penned, sweptOutline
 
 
 @dataclasses.dataclass(frozen=True)
@@ -221,6 +221,11 @@ class Evaluation:
     address = f"marks.{mark.id}"
     turn, scale, stretch = (self.number(f"{address}.{field}", getattr(mark, field)) for field in ("turn", "scale",
       "stretch"))
+    if mark.rides:
+      stand = parsePlace(mark.at)
+      if stand.line is None:
+        raise DrawingError(f"{self.partName}'s mark {mark.id} rides, and stands on no line but at {mark.at}")
+      turn += self.line(stand.line).headingAt(stand.along)
     matrix = placing(self.place(f"{address}.at", mark.at), scale, stretch, turn, mark.flip)
     settings = settingsOf(self.library, mark.part, mark.poses, mark.set)
     controls = self.library.part(mark.part).controls
@@ -229,6 +234,39 @@ class Evaluation:
       settings[control] = self.number(f"{address}.set.{control}", settings[control])
       settings[control] = min(max(settings[control], controls[control].least), controls[control].most)
     return Evaluation(self.library, mark.part, settings, self.tolerance / scale), matrix
+
+  def check(self):
+    """Works out every mark, shown or not, and then every value that a key of a control gives."""
+    marks = {mark.id: mark for mark in self.part.marks}
+    if len(marks) != len(self.part.marks):
+      raise DrawingError(f"{self.partName} has two marks of one id: "
+        f"{', '.join(sorted({mark.id for mark in self.part.marks if [other.id for other in self.part.marks].count(mark.id) > 1}))}")
+    self.shapes(every=True)
+    for name, control in self.part.controls.items():
+      for key in control.keys.values():
+        for address, value in key.items():
+          self.checkKey(address, value)
+
+  def checkKey(self, address, value):
+    kind, _, rest = address.partition(".")
+    thing, _, field = rest.partition(".")
+    if kind == "points" or field == "at":
+      self.resolve(parsePlace(value))
+    elif kind == "paths" and field == "knots":
+      if len(value) != len(self.part.paths[thing].knots):
+        raise DrawingError(f"{self.partName}.{address} has {len(self.part.paths[thing].knots)} knots, and a control's key "
+          f"gives it {len(value)}")
+      for knot in value:
+        self.resolve(parseKnot(knot).place)
+    elif kind == "paths":
+      self.resolve(parseKnot(value).place)
+    elif isinstance(value, list):
+      base = getattr(self.part.constructions[thing] if kind == "constructions" else next(mark for mark in self.part.marks
+        if mark.id == thing), field)
+      if len(value) != len(base):
+        raise DrawingError(f"{self.partName}.{address} has {len(base)} pairs, and a control's key gives it {len(value)}")
+    elif isinstance(value, bool) or not isinstance(value, (int, float)):
+      raise DrawingError(f"{self.partName}.{address} is a number, and a control's key gives it {value!r}")
 
   def shows(self, mark):
     for name, (first, last) in mark.when.items():
@@ -239,23 +277,25 @@ class Evaluation:
         return False
     return True
 
-  def rings(self, mark):
+  def rings(self, mark, matrix=upright):
     address = f"marks.{mark.id}"
     if mark.kind == "stroke":
       line = self.pieces(mark.along, mark.closed)
       widths = self.profile(f"{address}.widths", mark.widths)
-      weight = self.number(f"{address}.weight", mark.weight)
-      return sweptOutline(line, steadyInterpolation(widths[:, 0], widths[:, 1], line.shares) * weight / 2, self.tolerance)
+      widths = steadyInterpolation(widths[:, 0], widths[:, 1], line.shares) * self.number(f"{address}.weight", mark.weight)
+      if mark.pen:
+        widths = penned(line, widths, self.library.pen(mark.pen), sum(map(ord, mark.id)), matrix)
+      return sweptOutline(line, widths / 2, self.tolerance)
     if mark.kind == "fill":
       return [self.pieces(mark.within).points]
     raise DrawingError(f"{self.partName}'s mark {mark.id} is a {mark.kind}, and only strokes and fills hold others "
       "inside them")
 
-  def shapes(self, matrix=upright, prefix="", inside=()):
+  def shapes(self, matrix=upright, prefix="", inside=(), every=False):
     marks = {mark.id: mark for mark in self.part.marks}
     shapes = []
     for mark in self.part.marks:
-      if not self.shows(mark):
+      if not (self.shows(mark) or every):
         continue
       address = f"marks.{mark.id}"
       own = combined(matrix, placing(mark.shift, 1, 1, 0, False))
@@ -280,7 +320,7 @@ class Evaluation:
       if mark.style is None:
         continue
       cuts = [[moved(own, self.pieces(hole).points)] for hole in mark.holes] if mark.kind == "fill" else []
-      shapes.append(Shape(prefix + mark.id, mark.kind, mark.style, [moved(own, ring) for ring in self.rings(mark)],
+      shapes.append(Shape(prefix + mark.id, mark.kind, mark.style, [moved(own, ring) for ring in self.rings(mark, own)],
         held, cuts, self.number(f"{address}.opacity", mark.opacity), self.number(f"{address}.soft", mark.soft)
         * scaleOf(matrix), own))
     return shapes

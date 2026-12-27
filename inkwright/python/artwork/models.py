@@ -134,6 +134,7 @@ class Stroke(Mark):
   along: Pieces
   widths: Profile
   weight: NotNegative = 1
+  pen: Name | None = None
   closed: bool = False
 
 
@@ -153,13 +154,15 @@ class Paint(Mark):
 
 
 class Placed(Mark):
-  """Another part, placed by its own origin."""
+  """Another part, placed by its own origin. One that rides stands on a spot along a line and turns with the line: its
+  turn is then measured from the direction the line runs in there."""
   kind: Literal["part"]
   part: Name
   at: Place = "0,0"
   scale: Size = 1
   stretch: Size = 1
   turn: Finite = 0
+  rides: bool = False
   flip: bool = False
   poses: list[Name] = []
   set: dict[Name, Finite] = {}
@@ -192,6 +195,21 @@ class Style(Strict):
   texture: Texture | None = None
 
 
+class Pen(Strict):
+  """How a hand draws: the widths of a stroke are its own times what the pen does to them. Lean makes a line heavier
+  where its right side faces the light, which is where an outline drawn clockwise lies in the shadow, and lighter on
+  the other side. At corners and at its ends a line comes down to a share of its width, over a reach, and uneven lets
+  it swell and thin by itself, over spots of a size."""
+  weight: NotNegative = 1
+  light: Finite = -120
+  lean: Share = 0
+  corners: Share = 1
+  ends: Share = 1
+  reach: Size = 10
+  uneven: Share = 0
+  spots: Size = 20
+
+
 class Sheet(Strict):
   """A picture: a frame in its own units with parts placed in it."""
   about: str = ""
@@ -218,6 +236,7 @@ class Reference(Strict):
 
 class Styles(Strict):
   styles: dict[Name, Style] = {}
+  pens: dict[Name, Pen] = {}
 
 
 class Marker(Strict):

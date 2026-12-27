@@ -73,6 +73,11 @@ def parsePlace(text):
   return placeOf(text, match)
 
 
+def standsOn(place):
+  """The landmark a knot stands on names the knot, unless it has a name of its own."""
+  return place.point if place.point and "." not in place.point and place.offset == (0, 0) else None
+
+
 def parseKnot(text):
   match = knotPattern.match(text)
   if not match:
@@ -87,7 +92,8 @@ def parseKnot(text):
   tension = float(match["tension"] or 1)
   if tension < 0.75:
     raise DrawingError(f"a tension is 0.75 or more (1 is the plain curve, more pulls it straighter), got {text!r}")
-  return Knot(match["name"], placeOf(text, match), corner, into, out, tension)
+  place = placeOf(text, match)
+  return Knot(match["name"] or standsOn(place), place, corner, into, out, tension)
 
 
 def parsePiece(text):
@@ -125,6 +131,13 @@ class Line:
   def at(self, where):
     share = self.shareOf(where)
     return numpy.array([numpy.interp(share, self.shares, self.points[:, axis]) for axis in (0, 1)])
+
+  def headingAt(self, where):
+    """The direction of travel at a spot, in degrees."""
+    share = self.shareOf(where)
+    after = min(max(int(numpy.searchsorted(self.shares, share, side="right")), 1), len(self.points) - 1)
+    across, down = self.points[after] - self.points[after - 1]
+    return math.degrees(math.atan2(down, across))
 
   def cut(self, first, last):
     first, last = self.shareOf(first), self.shareOf(last)

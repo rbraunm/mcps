@@ -15,6 +15,7 @@ def namedBy(model):
   if not isinstance(model, (models.Part, models.Sheet)):
     return set()
   named = {f"styles.{mark.style}" for mark in model.marks if mark.style}
+  named |= {f"pens.{mark.pen}" for mark in model.marks if mark.kind == "stroke" and mark.pen}
   for mark in model.marks:
     if mark.kind == "part":
       named |= {f"parts/{mark.part}.json", *(f"poses/{pose}.json" for pose in mark.poses)}
@@ -26,7 +27,7 @@ def namedBy(model):
 def offered(path, model):
   """What others may ask of a thing by name: while a change keeps all of it, they stand."""
   if isinstance(model, models.Styles):
-    return {f"styles.{name}" for name in model.styles}
+    return {*(f"styles.{name}" for name in model.styles), *(f"pens.{name}" for name in model.pens)}
   if isinstance(model, models.Part):
     return {*((name, control.least, control.most) for name, control in model.controls.items()), *model.points,
       *model.constructions, *(mark.id for mark in model.marks if mark.kind == "part")}

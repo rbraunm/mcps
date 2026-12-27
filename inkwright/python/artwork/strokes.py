@@ -3,11 +3,46 @@ import math
 
 import numpy
 
+from artwork.raster import mottleAt
+
 sharpestCorner = 4
 
 
 def arcPoints(largest, tolerance):
   return max(4, min(48, math.ceil(math.pi / math.acos(max(0.0, 1 - tolerance / largest))) + 1)) if largest > tolerance else 4
+
+
+def penned(line, widths, pen, seed, matrix):
+  """The widths as a pen draws them; the light stays where it is when the part is turned or flipped."""
+  factor = numpy.full(len(widths), pen.weight, float)
+  along = line.shares * line.length
+  if pen.lean:
+    directions = line.directions() @ matrix[:, :2].T
+    if numpy.linalg.det(matrix[:, :2]) < 0:
+      directions = -directions
+    directions /= numpy.hypot(*directions.T)[:, None]
+    light = math.radians(pen.light)
+    facing = -directions[:, 1] * math.cos(light) + directions[:, 0] * math.sin(light)
+    factor *= 1 + pen.lean * facing
+  if pen.uneven:
+    factor *= 1 + pen.uneven * numpy.array([mottleAt(place / pen.spots, 0.5, seed) for place in along])
+  stops = [(0, pen.ends), *((corner, pen.corners) for corner in line.corners if 0 < corner < len(along) - 1),
+    (len(along) - 1, pen.ends)]
+  recovering = numpy.ones(len(widths))
+  for index, (stop, share) in enumerate(stops):
+    if share == 1:
+      continue
+    for neighbour, side in ((stops[index - 1][0] if index else None, -1), (stops[index + 1][0] if index + 1 < len(stops)
+        else None, 1)):
+      if neighbour is None:
+        continue
+      room = min(pen.reach, abs(along[neighbour] - along[stop]) * 0.45)
+      if room <= 0:
+        continue
+      span = slice(neighbour, stop + 1) if side < 0 else slice(stop, neighbour + 1)
+      way = numpy.clip(numpy.abs(along[span] - along[stop]) / room, 0, 1)
+      recovering[span] = numpy.minimum(recovering[span], share + (1 - share) * numpy.sin(way * math.pi / 2))
+  return widths * factor * recovering
 
 
 def sweptOutline(line, radii, tolerance):
