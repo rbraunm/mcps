@@ -8,6 +8,7 @@ import numpy
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from artwork.curves import DrawingError, parseKnot, parsePiece, parsePlace
+from landscapes.outlines import parsedOutline
 
 nameRule = "letters and digits, starting with a letter"
 namePattern = re.compile(r"\A[A-Za-z][A-Za-z0-9]{0,63}\Z")
@@ -250,14 +251,54 @@ class Sheet(Strict):
   marks: list[AnyMark] = []
 
 
+class Flame(Strict):
+  """One narrow flame, as on a candle: the place of its foot, how high and how broad it is."""
+  at: tuple[Finite, Finite]
+  height: Size
+  width: Size
+
+
+class Fire(Strict):
+  """A living fire. What burns is shapes, closed outlines "x,y x,y! ...", or the outline of a part, and a flame if there is
+  one. size is how high the tallest tongues shoot, broad how broad a tongue is of that, density how many there are, rise how
+  many times its size the fire climbs in a second, towards which way it goes, sway how far tongues bend. tones are styles from
+  the outermost to the heart. After cycle drawings, twelve to a second, it begins again."""
+  about: str = ""
+  shapes: list[Annotated[str, checked(parsedOutline)]] = []
+  of: Name | None = None
+  flame: Flame | None = None
+  size: Size
+  broad: Annotated[float, Field(gt=0.05, le=1)] = 0.3
+  density: Size = 1
+  rise: Size = 2.2
+  towards: Finite = -90
+  sway: Share = 0.17
+  tones: Annotated[list[Name], Field(min_length=2, max_length=4)]
+  cycle: Annotated[int, Field(ge=4, le=240)] = 12
+  seed: Annotated[int, Field(ge=0)] = 0
+
+  @model_validator(mode="after")
+  def burnsSomething(self):
+    if bool(self.shapes) and self.of is not None or not (self.shapes or self.of or self.flame):
+      raise ValueError("a fire burns shapes or the outline of a part, has a flame, or both")
+    return self
+
+
 class Drawing(Strict):
   """What a column shows from a frame on, until its next one: a part at a setting, with other drawings swapped in for
-  parts placed in it, or nothing."""
+  parts placed in it, a fire, which goes on drawing by drawing, or nothing."""
   frame: Annotated[int, Field(ge=0)]
-  part: Name | None
+  part: Name | None = None
+  fire: Name | None = None
   poses: list[Name] = []
   set: dict[Name, Finite] = {}
   swap: dict[Name, Name] = {}
+
+  @model_validator(mode="after")
+  def showsOne(self):
+    if self.part is not None and self.fire is not None:
+      raise ValueError("a drawing shows a part or a fire")
+    return self
 
 
 class Swap(Strict):
@@ -289,7 +330,7 @@ Keys = Annotated[list[Key], Field(min_length=1)]
 
 class Column(Strict):
   """One layer of a shot: its drawings with the frames they are exposed from, and what moves meanwhile. Moves are keys
-  of x, y, scale, stretch, turn, opacity or set.<control>, looked up anew every on frames, so that a layer moves on ones, twos
+  of x, y, scale, stretch, turn, opacity, left (how much of a fire there is, 1 to 0) or set.<control>, looked up anew every on frames, so that a layer moves on ones, twos
   or threes. It is turned and scaled about its pivot, a place of the part's own units, which then lies at x, y. swaps
   exchanges drawings inside it at frames of their own, as mouths are; redrawn has its lines drawn anew, a little
   otherwise, every so many frames, which keeps a held drawing alive. A palette gives its styles other colours, for

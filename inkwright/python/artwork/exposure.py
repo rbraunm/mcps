@@ -1,18 +1,21 @@
 """An exposure sheet worked out: what every column shows on a frame, and where."""
 import bisect
+import dataclasses
 import math
 
 import numpy
 
 from artwork.curves import DrawingError
-from artwork.evaluation import checkSwaps, combined, evaluated, placing, settingsOf, swapsOf
+from artwork.evaluation import checkSwaps, combined, evaluated, moved, placing, settingsOf, swapsOf, upright
+from artwork.fire import fireShapes
 from artwork.library import stylesFile
 from landscapes.rules import rgbOf
 from landscapes.shapes import Camera, Shining
 
 curves = {"even": (0, 0, 1, 1), "ease": (0.42, 0, 0.58, 1), "in": (0.42, 0, 1, 1), "out": (0, 0, 0.58, 1)}
 tracings = 3
-placeMoves = ("x", "y", "scale", "stretch", "turn", "opacity")
+placeMoves = ("x", "y", "scale", "stretch", "turn", "opacity", "left")
+trailed = (-0.12, -0.3, -0.6)
 
 
 def curved(curve, way):
@@ -42,6 +45,13 @@ def valueAt(keys, frame):
     else first.way, way)
 
 
+def matrixOf(column, moves):
+  """Where a column's moves put it, turned and scaled about its pivot."""
+  place = [moves.get("x", column.pivot[0]), moves.get("y", column.pivot[1])]
+  return combined(placing(place, moves.get("scale", 1.0), moves.get("stretch", 1.0), moves.get("turn", 0.0), column.flip),
+    numpy.array([[1.0, 0, -column.pivot[0]], [0, 1.0, -column.pivot[1]]]))
+
+
 def drawingAt(column, frame):
   after = bisect.bisect_right([drawing.frame for drawing in column.drawings], frame)
   return column.drawings[after - 1] if after else None
@@ -50,9 +60,11 @@ def drawingAt(column, frame):
 class ColumnState:
   """A column on one frame: what it shows, at which setting, by which matrix. Two frames of equal states look alike."""
 
-  def __init__(self, library, column, frame):
+  def __init__(self, library, column, frame, rate):
     self.drawing = drawingAt(column, frame)
     self.key = None
+    if self.drawing is not None and self.drawing.fire is not None:
+      self.burn(library, column, frame, rate)
     if self.drawing is None or self.drawing.part is None:
       return
     looked = frame - (frame - self.drawing.frame) % column.on
@@ -71,16 +83,30 @@ class ColumnState:
       if now and now[-1].part and mark in placed:
         self.swaps[mark] = now[-1].part
     self.tracing = frame // column.redrawn % tracings if column.redrawn else 0
-    place = [moves.get("x", column.pivot[0]), moves.get("y", column.pivot[1])]
-    self.matrix = combined(placing(place, moves.get("scale", 1.0), moves.get("stretch", 1.0), moves.get("turn", 0.0),
-      column.flip), numpy.array([[1.0, 0, -column.pivot[0]], [0, 1.0, -column.pivot[1]]]))
+    self.matrix = matrixOf(column, moves)
     self.key = (column.id, self.drawing.part, tuple(sorted(settings.items())), tuple(sorted(self.swaps.items())),
       self.tracing, self.opacity, column.palette, tuple(self.matrix.ravel().round(6)))
     self.palette = column.palette
 
+  def burn(self, library, column, frame, rate):
+    """A fire lies in the shot as its column moves it, and what has risen from it stays where it was then."""
+    since = frame - self.drawing.frame
+    self.number, looked = since // column.on, frame - since % column.on
+    self.left = min(max(valueAt(column.moves["left"], looked), 0.0), 1.0) if "left" in column.moves else 1.0
+    self.opacity = valueAt(column.moves["opacity"], looked) if "opacity" in column.moves else 1.0
+    self.where = lambda seconds: matrixOf(column, {name: valueAt(keys, max(looked + seconds * rate, self.drawing.frame)) for name,
+      keys in column.moves.items()})
+    self.matrix, self.palette = upright, column.palette
+    self.key = (column.id, "fire", self.drawing.fire, self.number % library.fire(self.drawing.fire).cycle, self.left, self.opacity,
+      column.palette, tuple(value for seconds in (0, *trailed) for value in self.where(seconds).ravel().round(6)))
+
   def shapes(self, library, columnID, tolerance):
     if self.key is None:
       return []
+    if self.drawing.fire is not None:
+      shapes = [dataclasses.replace(shape, rings=[moved(self.matrix, ring) for ring in shape.rings], matrix=self.matrix) for shape in
+        fireShapes(library, self.drawing.fire, self.drawing.set, self.number, self.left, self.where, tolerance, f"{columnID}/")]
+      return [shape.coloured(self.palette) for shape in shapes] if self.palette else shapes
     evaluation = evaluated(library, self.drawing.part, [], self.settings, tolerance, self.swaps, self.tracing)
     shapes = evaluation.shapes(self.matrix, f"{columnID}/")
     return [shape.coloured(self.palette) for shape in shapes] if self.palette else shapes
@@ -118,7 +144,7 @@ class FrameState:
     if not 0 <= frame < shot.length:
       raise DrawingError(f"the shot has the frames 0 to {shot.length - 1}, not {frame}")
     self.library, self.camera, self.number = library, cameraAt(shot, frame), frame
-    self.columns = [(column, ColumnState(library, column, frame)) for column in shot.columns]
+    self.columns = [(column, ColumnState(library, column, frame, shot.rate)) for column in shot.columns]
     self.key = tuple(state.key for _, state in self.columns), tuple(self.camera.ravel().round(6))
     if shot.landscape is not None:
       # The wind and the clouds of a landscape go on from frame to frame.

@@ -10,8 +10,9 @@ from pydantic import Field
 
 from artwork import models
 from artwork.curves import DrawingError, parseKnot
-from artwork.evaluation import evaluated
+from artwork.evaluation import evaluated, upright
 from artwork.exposure import FrameState
+from artwork.fire import fireShapes
 from artwork.library import Library
 from artwork.painting import Window, asBytes, painted
 from landscapes.backdrops import withLandscape
@@ -25,7 +26,7 @@ lineInk, knotInk, landmarkInk = (220, 30, 30), (0, 90, 220), (0, 140, 60)
 
 
 class Panel(models.Strict):
-  """One picture: a part, sheets.<name>, references.<name>, landscapes.<name> or a frame of shots.<name>, in a window of units."""
+  """One picture: a part, sheets.<name>, references.<name>, landscapes.<name>, a drawing of fires.<name> or a frame of shots.<name>, in a window of units."""
   of: str
   set: dict[models.Name, models.Finite] = {}
   poses: list[models.Name] = []
@@ -65,6 +66,9 @@ def windowOf(panel, library):
     return library.sheet(panel.of.removeprefix("sheets.")).frame
   if panel.of.startswith("shots."):
     return library.shot(panel.of.removeprefix("shots.")).frame
+  if panel.of.startswith("fires."):
+    fire = panel.of.removeprefix("fires.")
+    return boundsOf([shape for number in range(0, library.fire(fire).cycle, 2) for shape in fireAt(library, fire, number, 0.2)])
   return boundsOf(library.shapes(panel.of, panel.poses, panel.set, 0.5))
 
 
@@ -95,9 +99,15 @@ def shapesOf(panel, library, tolerance):
 def shapesAsStated(panel, library, tolerance):
   if panel.of.startswith("shots."):
     return FrameState(library, library.shot(panel.of.removeprefix("shots.")), panel.frame or 0).shapes(tolerance)
+  if panel.of.startswith("fires."):
+    return fireAt(library, panel.of.removeprefix("fires."), panel.frame or 0, tolerance)
   if panel.frame is not None:
     raise DrawingError(f"{panel.of} is no shot and has no frames")
   return library.shapes(panel.of, panel.poses, panel.set, tolerance, panel.swap)
+
+
+def fireAt(library, name, number, tolerance):
+  return fireShapes(library, name, {}, number, 1.0, lambda seconds: upright, tolerance, "")
 
 
 def groundOf(of, library):

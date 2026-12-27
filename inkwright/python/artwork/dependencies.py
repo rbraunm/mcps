@@ -84,6 +84,11 @@ class Dependencies:
         checkDrawn(library, f"sheets.{path[7:-5]}")
       elif isinstance(model, models.Shot):
         checkShot(library, path[6:-5], model)
+      elif isinstance(model, models.Fire):
+        for tone in model.tones:
+          library.style(tone)
+        if model.of:
+          library.part(model.of)
       elif isinstance(model, models.Pose):
         settingsOf(library, model.part, [path[6:-5]], {})
         checkSwaps(library, model.part, model.swap)

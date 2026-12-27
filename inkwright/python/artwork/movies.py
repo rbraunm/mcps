@@ -105,7 +105,7 @@ def chart(shot):
   lines = {}
   for column in shot.columns:
     ends = [drawing.frame for drawing in column.drawings[1:]] + [shot.length]
-    drawings = [f"{drawing.frame}-{end - 1} {drawing.part or 'nothing'}" + (f" {' '.join(drawing.poses)}" if drawing.poses
+    drawings = [f"{drawing.frame}-{end - 1} {drawing.part or drawing.fire or 'nothing'}" + (f" {' '.join(drawing.poses)}" if drawing.poses
       else "") + "".join(f" {name}={value:g}" for name, value in drawing.set.items()) for drawing, end in
       zip(column.drawings, ends)]
     lines[column.id] = {"on": column.on, "drawings": drawings, **{move: " ".join(f"{key.frame}:{key.value:g}" for key in keys)

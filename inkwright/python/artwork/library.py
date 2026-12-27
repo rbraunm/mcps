@@ -17,7 +17,7 @@ from landscapes.recipes import Landscape
 
 markerFile, stylesFile = "inkwright.json", "styles.json"
 kinds = {"poses": models.Pose, "sheets": models.Sheet, "shots": models.Shot, "references": models.Reference,
-  "characters": models.Character, "landscapes": Landscape}
+  "characters": models.Character, "landscapes": Landscape, "fires": models.Fire}
 filePatterns = (markerFile, stylesFile, "parts/*.json", *(f"{folder}/*.json" for folder in kinds))
 projectFormat = 1
 mediaFolder = "media"
@@ -51,12 +51,15 @@ def namedBy(model):
     return {f"parts/{model.part}.json", *(f"parts/{part}.json" for part in model.swap.values())}
   if isinstance(model, models.Shot):
     drawings = [drawing for column in model.columns for drawing in column.drawings]
-    return {*(f"parts/{drawing.part}.json" for drawing in drawings if drawing.part), *(f"poses/{pose}.json" for drawing in
+    return {*(f"fires/{drawing.fire}.json" for drawing in drawings if drawing.fire), *(f"parts/{drawing.part}.json" for drawing in
+      drawings if drawing.part), *(f"poses/{pose}.json" for drawing in
       drawings for pose in drawing.poses), *(f"parts/{part}.json" for drawing in drawings for part in
       drawing.swap.values()), *(f"parts/{swap.part}.json" for column in model.columns for swaps in column.swaps.values()
       for swap in swaps if swap.part), *(f"palettes.{column.palette}" for column in model.columns if column.palette),
       *(f"characters/{character}.json" for character in model.cast), *([f"styles.{model.ground}"] if model.ground else []),
       *([f"landscapes/{model.landscape.of}.json"] if model.landscape else [])}
+  if isinstance(model, models.Fire):
+    return {*(f"styles.{tone}" for tone in model.tones), *([f"parts/{model.of}.json"] if model.of else [])}
   if isinstance(model, Landscape):
     return {f"references/{name}.json" for name in model.references()}
   if not isinstance(model, (models.Part, models.Sheet)):
@@ -137,6 +140,9 @@ class Library:
         continue
       if name.startswith("sheets."):
         self.sheet(name.removeprefix("sheets."))
+      if name.startswith("fires."):
+        self.sealedFire(name.removeprefix("fires."))
+        continue
       if name.startswith("landscapes."):
         self.sealedLandscape(name.removeprefix("landscapes."))
         continue
@@ -146,6 +152,8 @@ class Library:
         if shot.landscape:
           self.sealedLandscape(shot.landscape.of)
         drawings = [drawing for column in columns for drawing in column.drawings]
+        for fire in {drawing.fire for drawing in drawings if drawing.fire}:
+          self.sealedFire(fire)
         self.sealed({*(drawing.part for drawing in drawings if drawing.part), *(part for drawing in drawings for part in
           drawing.swap.values()), *(swap.part for column in columns for swaps in column.swaps.values() for swap in swaps if
           swap.part)}, {pose for drawing in drawings for pose in drawing.poses}, False)
@@ -157,6 +165,10 @@ class Library:
     if closes:
       self.view = None
     return self
+
+  def sealedFire(self, name):
+    if self.fire(name).of:
+      self.sealed([self.fire(name).of], [], False)
 
   def sealedLandscape(self, name):
     for reference in self.landscape(name).references():
@@ -179,6 +191,9 @@ class Library:
 
   def character(self, name):
     return self.model(f"characters/{name}.json", f"character {name}")
+
+  def fire(self, name):
+    return self.model(f"fires/{name}.json", f"fire {name}")
 
   def landscape(self, name):
     return self.model(f"landscapes/{name}.json", f"landscape {name}")
