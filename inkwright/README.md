@@ -94,6 +94,17 @@ pose is refused with what is missing.
 that picture without names. The facts tell what the eye passes over: how much of an arm is lost in the body's outline, whether the
 head stands clear, where the weight falls, whether an arm passes before the face half way to the next pose.
 
+With `skin`, `clothes` (coat, trousers, boots with their styles and how they are cut), `drawn` (his heads and hands as parts, each
+with the way it looks) and things `hung` at his belt, the change `figure` draws him in a pose:
+
+```json
+{"do": "figure", "at": "smithPull", "person": "smith", "pose": "pull", "light": [-0.75, -0.5, -0.45], "rim": "white"}
+```
+
+Everything is black first; on it lies what the light leaves, a few long shapes with corners. Sleeves are pulled straight or fold at
+the inside of a bend, the skirt of the coat lies over a raised thigh, an arm lies before or behind him as it does in space. What
+comes out is an ordinary part: `copy` it and `draw` the layers again that a pose deserves better, under their own names.
+
 ## Drawing from a picture
 
 1. `importReference` the concept picture, saying where the drawing's 0,0 lies in it and how many of its pixels make a unit.
