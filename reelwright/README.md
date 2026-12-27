@@ -782,10 +782,9 @@ and is laid back on that frame.
 the deflicker, and of the blend modes whose formula says so. A glow in light is not held, so a picture may be brighter than
 white until the frame leaves.
 
-**What leaves.** Each channel is brought into 0 to 1 and rounded once, to 16 bits. ffmpeg's scaler turns that into the
-render's matrix at limited range, at the bits and the colour subsampling of the encoding, **with its ordered dither where that
-is 8 bits**, so that a slow gradient does not break into bands. A picture for review is rounded to 8 bits instead, without
-dither.
+**What leaves.** Each channel is brought into 0 to 1, turned into the render's matrix at limited range, the colour brought to
+the size it is stored at by the scaler's bicubic weights, and rounded once, to the 8 bits an encoder takes, **with an ordered
+dither**, so that a slow gradient does not break into bands. A picture for review is rounded to 8 bits without dither.
 
 ### What "the same" means
 

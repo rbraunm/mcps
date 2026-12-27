@@ -3,7 +3,7 @@ frame, taken through its key, its colour settings, its looks, its masks and its 
 
 What an image is. Red, green and blue as they are shown (R'G'B', 0 to 1 and beyond), premultiplied by the alpha
 beside them, in single precision. A source's stored levels become that by the matrix and range the colour rule gives
-(sourceColour.py), and nothing is rounded again until the picture leaves the engine, at 16 bits a channel.
+(sourceColour.py), and nothing is rounded again until the picture leaves the engine, in the format its encoder takes, dithered.
 
 Which space an operation runs in belongs to the operation:
   as shown   opacity, masks and coverage, dissolves, dips and wipes, titles, the named blend modes, colour settings,
@@ -21,7 +21,7 @@ import math
 
 import numpy
 
-from videoEdit import cutOutputs, imageWeights, keyframes, shotCleaning, shotColour, shotLooks, shotMasks, shotTitles
+from videoEdit import cutOutputs, imageWeights, keyframes, shotCleaning, shotColour, shotLooks, shotMasks, shotTitles, sourceColour
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import Change, rounded
 from videoEdit.engine import Lazy
@@ -413,6 +413,17 @@ class Compositor:
       left, top = rounded(sampled[2]), rounded(sampled[3])
       image = self.set(scene, self.scaled(scene, image, picture, (0, 0, *picture), kernel=output.scaler), layout.size, -left, -top)
     return self.laidOn(scene, self.black(scene, layout.size), image, normal)
+
+  def stored(self, scene, image, pixelFormat):
+    """Adds the passes that turn a finished frame into the bytes of the planar format an encoder takes, in the matrix of its
+    size at limited range, dithered: the colour brought to the size it is stored at by the scaler's weights."""
+    (width, height), (_, across, down, _) = image.size, takenAsStored[pixelFormat]
+    chroma = width // across, height // down
+    red, blue = matrixShares[sourceColour.outputColour(width, height)[0]]
+    small = self.scaled(scene, image, chroma, (0, 0, *chroma))
+    count = width * height + 2 * chroma[0] * chroma[1]
+    return scene.bytesOf("store", count, (2048, -(-count // 8192)), {"a": image, "b": small}, size=image.size, chroma=chroma,
+      shares=[red, blue, 0.5 / (1 - blue), 0.5 / (1 - red)])
 
   def picture(self, scene, piece, size, output=None):
     """The composite of a piece at a size: the timeline's own frame, or that of one of its outputs."""

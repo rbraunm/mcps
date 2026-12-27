@@ -128,7 +128,7 @@ class Image:
 class Data:
   """A buffer of a scene that holds what is worked out here or comes from a stream: its bytes."""
   def __init__(self, count):
-    self.bytes, self.kept = -(-count // 4) * 4, True
+    self.count, self.bytes, self.kept = count, -(-count // 4) * 4, True
 
 
 class Lazy:
@@ -209,6 +209,12 @@ class Scene:
       laid[:, offset:offset + 4 * count] = written.view(numpy.uint8).reshape(len(laid), 4 * count)
     return self.put(laid), size, size if changing else 0
 
+  def bytesOf(self, kernel, count, extent, bound, /, **numbers):
+    """Adds a pass whose kernel writes count bytes; returns the buffer that holds them, for the scene to put out."""
+    out = Data(count)
+    self.passes.append((kernel, extent, {**bound, "bytesOut": out}, *self.packed(kernel, numbers)))
+    return out
+
   def pack(self, image, how):
     """Adds the pass that turns an image into the bytes the scene puts out: how 0 is gbrp16le, 1 packed rgba."""
     out = Data(image.size[0] * image.size[1] * (6 if how == 0 else 4))
@@ -266,7 +272,7 @@ class Scene:
       *(f"buffer {count}" for count in buffers), *(f"fill {numbers[id(what)]} {offset} {count}" for what, offset, count in self.fills),
       *(f"stream {numbers[id(what)]} {count} {int(every)} {streamPaths[decoder]}" for what, count, every, decoder in self.streams),
       *(f"change {numbers[id(what)]} {offset} {count} {stride}" for what, offset, count, stride in self.changes), *passes,
-      f"output {numbers[id(output)]} {output.bytes}"]
+      f"output {numbers[id(output)]} {output.count if isinstance(output, Data) else output.bytes}"]
     return "\n".join(lines) + "\n"
 
   def carriedOut(self, tools, output, encoder=None, onProcessor=False):

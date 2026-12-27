@@ -411,7 +411,7 @@ class CutRenderer:
     """(the scene of the engine that makes a piece's frames, the bytes it puts out)."""
     scene = Scene(builtEngine(), piece.frames)
     picture = self.compositor.picture(scene, piece, renderSize(self.timeline, profile), self.outputOf(profile))
-    return scene, scene.pack(picture, 0)
+    return scene, self.compositor.stored(scene, picture, self.encodingOf(profile)[1])
 
   def pieceKey(self, piece, profile):
     """The name a piece is kept under: the hash of everything that decides its pixels, which is the scene that makes it,
@@ -441,9 +441,8 @@ class CutRenderer:
     written = outputArguments(self.timeline, encoding, pixelFormat, piece.frames, partial)
     if not self.isPlain(piece, profile):
       scene, output = self.scene(piece, profile)
-      filters = [sourceColour.stated((sourceColour.rgbMatrix, "pc")), f"scale={into}", *ending]
-      scene.carriedOut(self.tools, output, (["-f", "rawvideo", "-pix_fmt", "gbrp16le", "-video_size", f"{size[0]}x{size[1]}",
-        "-framerate", str(rate), "-i", "-", "-vf", ",".join(filters), *written], ownRender))
+      scene.carriedOut(self.tools, output, (["-f", "rawvideo", "-pix_fmt", pixelFormat, "-video_size", f"{size[0]}x{size[1]}",
+        "-framerate", str(rate), "-i", "-", "-vf", ",".join(ending), *written], ownRender))
       return
     if not piece.layers:
       self.tools.runFFmpeg(["-f", "lavfi", "-i", f"color=c=black:s={size[0]}x{size[1]}:r={rate},format=gbrp", "-vf",
