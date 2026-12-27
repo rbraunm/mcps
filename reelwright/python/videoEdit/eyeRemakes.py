@@ -24,7 +24,7 @@ longSide = 518
 # A patch counts by what it differs beyond three times its own usual difference and this.
 leastRemade = 0.2
 # The sum over a frame's patches from which a remake is told: clean drawn clips stayed under 0.5 on 45 of 48 steps.
-tellFrom = 0.6
+tellFrom = 1.5
 
 
 def lookedAt(subject):

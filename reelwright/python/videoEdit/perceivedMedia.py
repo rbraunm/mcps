@@ -136,6 +136,11 @@ class Subject:
     """The stretches of chunkFrames frames, counted from frame 0, that a stretch of frames touches."""
     return [(place, min(self.count, place + chunkFrames)) for place in range(first // chunkFrames * chunkFrames, end, chunkFrames)]
 
+  def numberOf(self, place, first, end):
+    """What a shot found in the pictures is called: its place among those of the stretch, counted from 1; for a cut, the
+    number its shot has on the timeline, which is what every editing tool calls it."""
+    return str(place + 1)
+
   def pixels(self, first, end, size):
     """Yields (frame, [height, width, 3] of red, green and blue) for the frames first to end - 1, in order."""
     raise NotImplementedError
@@ -155,6 +160,11 @@ class Subject:
         if frame in keep:
           found[frame] = pixels
     return found
+
+  def seams(self):
+    """The frames on which a draft goes on in another encoded piece: all of the picture changes a little there, and nothing
+    is drawn anew."""
+    return ()
 
   def stateOf(self, first, end):
     """The state of the pictures of a stretch: another as soon as one of them is."""
@@ -271,9 +281,17 @@ class SeenCut(Subject):
   def held(self, first, end):
     return [piece for piece in self.pieces if piece.first < end and piece.first + piece.frames > first]
 
+  def seams(self):
+    return tuple(piece.first for piece in self.pieces)
+
   def keyOf(self, first, end):
     return {"pieces": [[self.renderer.pieceKey(piece, self.profile), piece.first - first, piece.frames]
       for piece in self.held(first, end)], "frames": end - first}
+
+  def numberOf(self, place, first, end):
+    middle = (first + end) // 2
+    shown = [entry.shot for piece in self.held(middle, middle + 1) for entry in piece.entries if entry.activeTake.showsMedia]
+    return "+".join(map(str, shown[:3])) if shown else f"without a clip at frame {middle}"
 
   def originOf(self, first, end):
     found = []

@@ -8,7 +8,7 @@ import os
 
 from pydantic import Field
 
-from videoEdit import sourceMotion
+from videoEdit import sourceLibrary, sourceMotion
 from videoEdit.projectFiles import changeModel, isFile, readModel
 from videoEdit.strictModel import StrictModel
 from videoEdit.timelineModel import loadTimeline, timelineNames
@@ -69,6 +69,9 @@ def inputOf(folder, timeline, own, given):
   if "song" in given:
     from videoEdit import songMap
     return digest(songMap.loadSong(folder).model_dump(mode="json")[given["song"]]) if isFile(songMap.songPath(folder)) else None
+  if "source" in given:
+    path = sourceLibrary.entryPath(folder, given["source"])
+    return readModel(path, sourceLibrary.SourceEntry).measured.identity.sha256 if isFile(path) else None
   return {"placeInTheSong": str(timeline.songTimeOf(own.start))}[given["setting"]]
 
 

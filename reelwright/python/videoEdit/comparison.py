@@ -49,7 +49,7 @@ def compareVersions(one, other, start, end):
     lines.append(Line(f"to the ear: {(one if one.hasSound else other).name} has sound, {(other if one.hasSound else one).name} has none", 8.0))
   lines += [Line(text, importance) for text, importance in changed]
   return answered(other, "whole", lines, findings, pictures, "the two are held against each other by measure: that one has fewer findings than the other does not make it the better one; "
-    "which one serves the piece is for a viewer", {name: eyeAccount.ways.get(name) or earAccount.ways[name] for name in used}, limit=8000, against=one.name)
+    "which one serves the piece is for a viewer", {name: eyeAccount.ways.get(name) or earAccount.ways[name] for name in used}, limit=9000, against=one.name)
 
 
 def differencesOf(before, after):
@@ -70,7 +70,13 @@ def middleOf(sight, shot):
 
 def pairedShots(one, other):
   """[(shot number of the one or None, of the other or None)]: which shot of the one is which of the other, by the
-  longest run of like shots that keep their order, and after that those that moved."""
+  longest run of like shots that keep their order, and after that those that moved. Two that are cut at nearly all
+  the same moments are one cut in two shapes or two looks, and are paired as they stand."""
+  starts = [[sight.length(sight.measures.first, shot.first + 1) for shot in sight.shots] for sight in (one, other)]
+  together = [(a, b) for a, start in enumerate(starts[0]) for b, begins in enumerate(starts[1]) if abs(start - begins) < 0.1]
+  if len(together) >= 0.8 * max(map(len, starts)) and len({a for a, _ in together}) == len({b for _, b in together}) == len(together):
+    alone = [[place for place in range(len(held)) if place not in {pair[side] for pair in together}] for side, held in enumerate(starts)]
+    return together, [], *alone
   likes = numpy.array([[max(alikeness(middleOf(one, a), middleOf(other, b)), 0) for b in other.shots] for a in one.shots])
   rows, columns = likes.shape
   best = numpy.zeros((rows + 1, columns + 1))
@@ -107,16 +113,16 @@ def eyeChanges(one, other):
   pairs, moved, left, added = pairedShots(one, other)
   if len(one.shots) > 1 or len(other.shots) > 1:
     for a in left:
-      lines.append(Line(f"shot {a + 1} of the first ({clock(at(one, one.shots[a].first))}, {at(one, one.shots[a].end) - at(one, one.shots[a].first):.2f} s) is not in the second", 7.5))
+      lines.append(Line(f"shot {one.shots[a].name} of the first ({clock(at(one, one.shots[a].first))}, {at(one, one.shots[a].end) - at(one, one.shots[a].first):.2f} s) is not in the second", 7.5))
     for b in added:
-      lines.append(Line(f"shot {b + 1} of the second ({clock(at(other, other.shots[b].first))}, {at(other, other.shots[b].end) - at(other, other.shots[b].first):.2f} s) is not in the first", 7.5))
+      lines.append(Line(f"shot {other.shots[b].name} of the second ({clock(at(other, other.shots[b].first))}, {at(other, other.shots[b].end) - at(other, other.shots[b].first):.2f} s) is not in the first", 7.5))
     for a, b in moved:
-      lines.append(Line(f"shot {a + 1} of the first is shot {b + 1} of the second: it has moved", 7.2))
+      lines.append(Line(f"shot {one.shots[a].name} of the first is shot {other.shots[b].name} of the second: it has moved", 7.2))
   worst = []
   for a, b in pairs or ([(0, 0)] if len(one.shots) == len(other.shots) == 1 else []):
     told, difference = shotChanges(one, other, a, b, at)
     if told:
-      lines.append(Line(f"shot {a + 1}" + (f" (shot {b + 1} of the second)" if a != b else "") + ": " + "; ".join(told), 5.5 + min(1.5, difference / 10)))
+      lines.append(Line(f"shot {one.shots[a].name}" + (f" (shot {other.shots[b].name} of the second)" if one.shots[a].name != other.shots[b].name else "") + ": " + "; ".join(told), 5.5 + min(1.5, difference / 10)))
     worst.append((difference, a, b))
   if not lines[1:]:
     lines.append(Line("no difference to the eye was measured beyond what an encoder makes", 8.0))
@@ -156,6 +162,9 @@ def shotChanges(one, other, a, b, at):
       (sight.told[place]["cadence"]["kind"], sight.told[place]["cadence"].get("every")) for sight, place in ((one, a), (other, b))]
     if plain[0] != plain[1]:
       told.append(f"was: {said[0]}; now: {said[1]}")
+  if one.subject.size[0] * other.subject.size[1] != one.subject.size[1] * other.subject.size[0]:
+    # Frames of two shapes hold other parts of the scene: place against place says nothing.
+    return told, 0.0
   common = min(len(mine), len(theirs))
   grids = [numpy.stack([part[f"{name}Grid"][:common] for name in ("lightness", "green", "yellow")], -1) for part in (mine, theirs)]
   apart = numpy.linalg.norm(grids[1] - grids[0], axis=-1)
@@ -171,20 +180,20 @@ def shotChanges(one, other, a, b, at):
 def besidePicture(one, other, pairs):
   """The shots that differ most: the first version, the second, and where and how much they differ, a row each."""
   pen, rows = Pen(one.subject.tools), []
-  size = eyePictures.tileSize(one.subject, 420)
+  sizes = [eyePictures.tileSize(sight.subject, 420 if sight.subject.size[0] >= sight.subject.size[1] else 200) for sight in (one, other)]
   for a, b in pairs:
     first, second = one.shots[a], other.shots[b]
-    share = 0.5
     grids = [sight.measures.over(shot.clearFirst, shot.clearEnd)["lightnessGrid"] for sight, shot in ((one, first), (other, second))]
     common = min(len(grid) for grid in grids)
-    place = int(numpy.abs(grids[0][:common] - grids[1][:common]).mean((1, 2)).argmax()) if common else int(share)
+    place = int(numpy.abs(grids[0][:common] - grids[1][:common]).mean((1, 2)).argmax()) if common else 0
     frames = first.clearFirst + place, second.clearFirst + place
-    pictures = one.subject.pictures([frames[0]], size)[frames[0]], other.subject.pictures([frames[1]], size)[frames[1]]
-    apart = numpy.abs(pictures[0].astype(numpy.float32) - pictures[1]).max(2)
-    heat = ramp(apart / max(16.0, float(apart.max())))
-    rows.append(tiled([captioned(pen, turned(pictures[0]), [f"first, shot {a + 1}, {eyePictures.stamp(one.subject, frames[0])}"], [quiet]),
-      captioned(pen, turned(pictures[1]), [f"second, shot {b + 1}, {eyePictures.stamp(other.subject, frames[1])}"], [quiet]),
-      captioned(pen, heat, [f"their difference, up to {apart.max():.0f} levels"], [quiet])], 3))
+    pictures = one.subject.pictures([frames[0]], sizes[0])[frames[0]], other.subject.pictures([frames[1]], sizes[1])[frames[1]]
+    beside = []
+    if sizes[0] == sizes[1]:
+      apart = numpy.abs(pictures[0].astype(numpy.float32) - pictures[1]).max(2)
+      beside = [captioned(pen, ramp(apart / max(16.0, float(apart.max()))), [f"their difference, up to {apart.max():.0f} levels"], [quiet])]
+    rows.append(tiled([captioned(pen, turned(pictures[0]), [f"first, shot {first.name}, {eyePictures.stamp(one.subject, frames[0])}"], [quiet]),
+      captioned(pen, turned(pictures[1]), [f"second, shot {second.name}, {eyePictures.stamp(other.subject, frames[1])}"], [quiet]), *beside], 3))
   sheet = headed(pen, stacked(rows), "the shots that differ most, on the frame they differ most")
   return {"file": kept(other.subject.context, other.subject, f"against-{one.subject.name}".replace(" ", "-"), sheet), "shows": "first, second and their difference",
     "why": "the shots whose pictures lie farthest apart"}

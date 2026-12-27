@@ -183,7 +183,23 @@ def textRuns(subject, kept, first, end):
   # A line that fades in is now and then read as a scrap of itself first: a short run on the line of a longer one.
   whole = [run for run in found if not any(other is not run and other.end - other.first > 3 * (run.end - run.first) and other.first <= run.end and other.end >= run.first
     and min(run.box[3], other.box[3]) - max(run.box[1], other.box[1]) > 0.5 * (run.box[3] - run.box[1]) for other in found)]
-  return sorted(whole, key=lambda run: (run.first, run.box[1]))
+  return joinedLines(sorted(whole, key=lambda run: (run.box[1], run.first)))
+
+
+def joinedLines(runs):
+  """Lines that stand under each other over the same frames are one text: it is read, and has to stand, as a whole."""
+  joined = []
+  for run in runs:
+    height = run.box[3] - run.box[1]
+    above = next((other for other in joined if abs(other.first - run.first) <= 2 and abs(other.end - run.end) <= 2 and -0.5 * height < run.box[1] - other.box[3] < height
+      and min(run.box[2], other.box[2]) - max(run.box[0], other.box[0]) > 0.5 * min(run.box[2] - run.box[0], other.box[2] - other.box[0])), None)
+    if above is None:
+      joined.append(run)
+      continue
+    box = (min(above.box[0], run.box[0]), above.box[1], max(above.box[2], run.box[2]), run.box[3])
+    joined[joined.index(above)] = TextRun(f"{above.text} {run.text}", min(above.first, run.first), max(above.end, run.end), box, min(above.sureness, run.sureness),
+      min(above.contrast, run.contrast))
+  return sorted(joined, key=lambda run: (run.first, run.box[1]))
 
 
 def readingTime(text):

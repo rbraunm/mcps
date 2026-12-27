@@ -124,7 +124,8 @@ def run(project, timeline, operations, reason=None, expected=None, require=None,
     told.update({"made": outputs, **netChange(project.folder, changes, shared), "warnings": editing.warnings})
     links.keep(project.folder, editing.links)
     shots = {shot for change in changes.values() for shot in (*change.added, *change.changed, *change.removed, *change.moved)}
-    told["stale"] = links.stale(project.folder, None if shared else changes, None if shared else shots)
+    isMoved = any(change.before.songStart != change.after.songStart for change in changes.values())
+    told["stale"] = links.stale(project.folder, None if shared else changes, None if shared or isMoved else shots)
     edit.reason = said
     if look is not None:
       told["look"] = look(ProjectContext(project.tools, project.roots, project.folder))

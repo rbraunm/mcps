@@ -201,7 +201,7 @@ def oversOf(samples):
   at a level the wave reaches again and again and never passes."""
   level = numpy.abs(samples)
   found = [Fault("over", first / soundRate, (last + 1) / soundRate, 20 * float(numpy.log10(level[first:last + 1].max())), count)
-    for first, last, count in grouped(numpy.flatnonzero(level.max(1) > 1.0), soundRate // 2)]
+    for first, last, count in grouped(numpy.flatnonzero(level.max(1) > 1.0), 3 * soundRate)]
   top = float(level.max(initial=0))
   if top > 0.05:
     for side in range(2):
@@ -209,7 +209,7 @@ def oversOf(samples):
       flat = (one > 0.98 * top) & (numpy.abs(numpy.diff(one, prepend=0)) < 0.001 * top) & (numpy.abs(numpy.diff(one, append=0)) < 0.001 * top)
       if flat.sum() >= 20:
         found += [Fault("flatTop", first / soundRate, (last + 1) / soundRate, 20 * float(numpy.log10(top)), count)
-          for first, last, count in grouped(numpy.flatnonzero(flat), soundRate // 2) if count >= 6]
+          for first, last, count in grouped(numpy.flatnonzero(flat), 3 * soundRate) if count >= 6]
         break
   return found
 

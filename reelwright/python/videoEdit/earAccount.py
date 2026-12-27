@@ -1,6 +1,7 @@
 """What happens to the ear over a stretch, told from coarse to fine: the answer of the tool listen, and what of the sound
 is worth pointing at as Findings, which the review and the comparison use as well."""
 import dataclasses
+import functools
 import math
 
 import numpy
@@ -32,15 +33,39 @@ partWords = {"voice": "the voice", "drums": "the drums", "bass": "the bass", "ot
 
 @dataclasses.dataclass
 class Hearing:
-  """What was heard of a whole sound, once a call; parts, words and names are None where the models are not there."""
+  """What was heard of a whole sound, once a call. The parts, words and names are looked for when they are first asked
+  for, and are None where the models are not there or the sound is as good as silent."""
   subject: object
   kept: object
   heard: object
   faults: list
-  parts: object | None
-  written: list | None
-  words: list | None
-  names: list | None
+  asksModels: bool
+  language: str | None
+  asked: tuple
+
+  @functools.cached_property
+  def parts(self):
+    return earParts.partsOf(self.subject, self.kept) if self.asksModels else None
+
+  @functools.cached_property
+  def written(self):
+    """The lines a recognizer wrote down from the voice part."""
+    if self.parts is None:
+      return None
+    if not earParts.whenThere(self.part("voice"), self.heard):
+      return []
+    return earWords.writtenDown(self.subject, self.kept, "voice", lambda: self.parts.samples["voice"], self.language)
+
+  @functools.cached_property
+  def words(self):
+    """Those lines' words with their times; none where they are in a language the aligner does not know."""
+    if self.written is None:
+      return None
+    return earWords.laid(self.subject, self.kept, "voice", lambda: self.parts.samples["voice"], [line["text"] for line in self.written]) if self.language in ("en", None) else []
+
+  @functools.cached_property
+  def names(self):
+    return namesOf(self.subject, self.kept, (*soundNames, *self.asked)) if self.asksModels else None
 
   def part(self, name):
     return self.parts.heard(name)
@@ -74,16 +99,7 @@ def hearing(subject, withModels, language="en", names=()):
   """The Hearing of a subject's whole sound."""
   kept, samples = Kept(subject.tools), subject.sound()
   heard = earMeasures.heardBy(subject, kept)
-  faults = earMeasures.faultsOf(samples, heard)
-  if not withModels or heard.loudness is None:
-    return Hearing(subject, kept, heard, faults, None, None, None, None)
-  parts = earParts.partsOf(subject, kept)
-  voice = lambda: parts.samples["voice"]
-  written = []
-  if earParts.whenThere(parts.heard("voice"), heard):
-    written = earWords.writtenDown(subject, kept, "voice", voice, language)
-  words = earWords.laid(subject, kept, "voice", voice, [line["text"] for line in written]) if language in ("en", None) else []
-  return Hearing(subject, kept, heard, faults, parts, written, words, namesOf(subject, kept, (*soundNames, *names)))
+  return Hearing(subject, kept, heard, earMeasures.faultsOf(samples, heard), withModels and heard.loudness is not None, language, tuple(names))
 
 
 def namesOf(subject, kept, asked):
@@ -95,7 +111,7 @@ def namesOf(subject, kept, asked):
   kernel = numpy.ones(13) / 13
   for name, one in zip(asked, likely):
     smooth = numpy.convolve(one, kernel, "same")
-    edges = numpy.flatnonzero(numpy.diff(numpy.concatenate([[False], smooth > 0.6, [False]]).astype(int)))
+    edges = numpy.flatnonzero(numpy.diff(numpy.concatenate([[False], smooth > 0.65, [False]]).astype(int)))
     runs = []
     for start, stop in zip(edges[::2] / 25, edges[1::2] / 25):
       if runs and start - runs[-1][1] < 1.0:
@@ -200,7 +216,7 @@ def entrancesOf(ear, start, stop):
     doubt = "" if sure >= earWords.sureFrom else f" (sure {sure:.2f})"
     events.append((begin, f"\"{text}\"{doubt}, to {clock(end)}", 3.0))
   if ear.names:
-    events += [(begin, f"sounds like {name}, to {clock(end)} ({likely:.2f})", 1.0 + likely) for name, begin, end, likely in ear.names[:14]]
+    events += [(begin, f"sounds like {name}, to {clock(end)} ({likely:.2f})", 1.0 + likely) for name, begin, end, likely in ear.names[:7]]
   events += [(fault.start, faultWords(fault), 4.0) for fault in ear.faults]
   events += [(begin, f"it {kind} by {abs(size):.0f} dB" + (f" to {clock(end)}" if kind == "builds up" else ""), 2.8) for kind, begin, end, size in ear.music().swells]
   return sorted(event for event in events if start <= event[0] < stop)
@@ -360,7 +376,7 @@ def listen(subject, start, end, detail, names=(), language="en", cursor=None):
     stretch={"start": f"{begin:.3f}", "endExclusive": f"{stop:.3f}"})
 
 
-earLimits = {"whole": 6500, "close": 11000, "moment": 8000}
+earLimits = {"whole": 9000, "close": 14000, "moment": 9000}
 mostEvents = 60
 
 

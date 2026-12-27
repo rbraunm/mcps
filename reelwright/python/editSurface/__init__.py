@@ -10,6 +10,7 @@ modules = (
   "textOperations",
   "soundMeasures",
   "soundOperations",
+  "musicOperations",
   "projectOperations",
   "views",
   "readings",

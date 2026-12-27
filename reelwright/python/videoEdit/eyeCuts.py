@@ -88,7 +88,7 @@ def cutsOf(subject, measures, shots, things=None, texts=None):
     lines = lambda frame: [run.box for run in texts or () if run.first <= frame < run.end]
     pulls = [pullOf(pictures[frame], movingOver(part, *span), (things or {}).get(frame, ()), lines(frame))
       for frame, part, span in ((last, out, ends[0]), (first, into, ends[1]))]
-    here, there = drawnTo(pulls[0]), drawnTo(pulls[1])
+    here, there = drawnTo(pulls[0])[:2], drawnTo(pulls[1])[:2]
     ways = movementOver(out, *ends[0]), movementOver(into, *ends[1])
     speeds = [math.hypot(*way) * rate for way in ways]
     colours = [numpy.array([part[name][place] for name in ("lightness", "green", "yellow")]) for part, place in ((out, -1), (into, 0))]

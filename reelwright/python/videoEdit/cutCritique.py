@@ -17,7 +17,7 @@ from videoEdit.perceivedMedia import SeenCut
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder, unfinished
 
 longestReviewed = 900
-answerLimit = 12000
+answerLimit = 15000
 unknowable = ("whether it moves anyone, is funny, frightens or bores", "whether the rhythm feels right: a cut off the beat can be the best one in the piece",
   "whether faces express what is meant and whether a performance is true", "whether the story is understood by someone who sees it once",
   "whether voice, music and effects sound pleasant, and whether a sung line is sung well", "whether what stands out was meant")
@@ -64,6 +64,26 @@ def titlesReadBack(seen):
         yield Finding(found="titleNotRead", text=f"the title \"{written[:60]}\" (shot {entry.shot}) is read back as \"{read[:60]}\"" if read else f"the title \"{written[:60]}\" (shot {entry.shot}) "
           "is not read by the recognizer at all", weight=58, method="read", sureness=f"{100 * share:.0f}% of its letters were read", isA=act, kind=likely, first=entry.start, end=entry.end,
           shownBy=((entry.start + entry.end) // 2,))
+
+
+def gathered(findings, shots):
+  """The findings with those that are only to be looked at gathered, one a kind and shot: the strongest, saying how many
+  more there are and on which frames."""
+  kept, groups = [], {}
+  for finding in findings:
+    shot = next((shot.name for shot in shots if finding.first is not None and shot.first <= finding.first < shot.end), None)
+    if finding.kind == toLookAt and shot is not None:
+      groups.setdefault((finding.found, shot), []).append(finding)
+    else:
+      kept.append(finding)
+  for (_, shot), ones in groups.items():
+    ones.sort(key=lambda one: -one.weight)
+    first = ones[0]
+    if len(ones) > 1:
+      more = ", ".join(str(one.first) for one in sorted(ones[1:7], key=lambda one: one.first))
+      first.text += f"; {len(ones) - 1} more of the kind in shot {shot}, from frame {more}"
+    kept.append(first)
+  return kept
 
 
 def plain(text):
@@ -129,6 +149,7 @@ def reviewCut(subject, start, end):
     findings += [finding for finding in timelineFindings(subject) if finding.first is None or finding.first < last and finding.end > first]
     used.append("timeline")
   findings += titlesReadBack(seen)
+  findings = gathered(findings, seen.shots)
   toAct = [finding for finding in findings if finding.isA == act]
   counts = {kind: sum(finding.kind == kind for finding in toAct) for kind in kindOrder}
   head = [Line(f"{clock(begin)} to {clock(stop)}, {eyeAccount.paceWords(seen)}", 9.6),
@@ -139,7 +160,7 @@ def reviewCut(subject, start, end):
   for finding in toAct:
     finding.weight += rank[finding.kind]
     listed.append(finding)
-  pictures += eyeAccount.watchPictures(seen, list(zip(range(1, len(seen.shots) + 1), seen.shots, seen.told)), "whole", f"{clock(begin)} to {clock(stop)}", tag)
+  pictures += eyeAccount.watchPictures(seen, list(zip(seen.shots, seen.told)), "whole", f"{clock(begin)} to {clock(stop)}", tag)
   ways = {**eyeAccount.ways, **earAccount.ways, **eyeAndEar.ways, "timeline": "checkTimeline"}
   return answered(subject, "whole", [*head, *lines], listed, pictures, eyeAccount.limitsOf(seen).split("; not judged")[0] + ("; no sound" if ear is None else "; every sample of the sound"),
     {name: ways[name] for name in used}, limit=answerLimit, cannotBeKnown=list(unknowable), counts=counts,

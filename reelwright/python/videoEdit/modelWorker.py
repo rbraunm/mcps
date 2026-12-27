@@ -202,7 +202,8 @@ def hear(model, samples, descriptions):
 
 
 def hearAlike(model, samples, descriptions):
-  """(an embedding a second of a sound at 48000 a second, an embedding of each description), each of length 1."""
+  """(an embedding a second of a sound at 48000 a second, an embedding of each description, the scale and the shift that
+  make the two's product a likelihood)."""
   import torch
   from transformers import PeAudioFrameLevelModel, PeAudioProcessor
   network, processor = pretrained("hear", model, PeAudioFrameLevelModel, PeAudioProcessor)
@@ -215,7 +216,7 @@ def hearAlike(model, samples, descriptions):
     frames = told.audio_embeds[0].float().cpu().numpy()[:max(1, -(-len(piece) // 1920))]
     seconds += [frames[place:place + 25].mean(0) for place in range(0, len(frames), 25)]
     texts = told.text_audio_embeds.float().cpu().numpy()
-  return numpy.array(seconds), texts
+  return numpy.array(seconds), texts, float(network.text_audio_logit_scale), float(network.text_audio_logit_bias)
 
 
 def detect(model, pictures, descriptions, least):

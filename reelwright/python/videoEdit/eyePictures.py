@@ -41,11 +41,11 @@ def chosenFrames(measures, shots, sudden, most):
   for change in sudden[:max(2, most // 5)]:
     take(change["frame"], f"sudden change, {placeOf(change['box']).removeprefix('the ')}")
   if len(shots) <= most - len(chosen):
-    for number, shot in enumerate(shots, 1):
-      take((shot.first + shot.end) // 2, f"middle of shot {number}")
+    for shot in shots:
+      take((shot.first + shot.end) // 2, f"middle of shot {shot.name}")
   else:
     for place in numpy.linspace(0, len(shots) - 1, max(1, most - len(chosen))).round().astype(int):
-      take((shots[place].first + shots[place].end) // 2, f"middle of shot {place + 1}")
+      take((shots[place].first + shots[place].end) // 2, f"middle of shot {shots[place].name}")
   starts = {shot.first for shot in shots}
   change = measures["change"].copy()
   for start in starts:

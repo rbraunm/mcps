@@ -127,7 +127,7 @@ def hitchMoment(subject, frame, _):
   measures = eyeMeasures.measured(subject, held, first, end)
   shot = next(one for one in eyeFindings.shotsOf(measures) if one.first <= frame < one.end)
   part = measures.over(shot.first, shot.end)
-  cadence = eyeFindings.cadenceOf(measures, shot)
+  cadence = eyeFindings.cadenceOf(measures, shot, [(frame, (0, 0, 100, 100)) for frame in subject.seams()])
   hitches = eyeFindings.hitchesOf(measures, shot, cadence)
   activity = eyeCuts.activityOf(part, [shot])
   places = range(1, len(part))
@@ -273,7 +273,7 @@ def cutMoment(subject, frame, _):
     tiles.append(captioned(pen, tile, [eyePictures.stamp(subject, one), "before" if one < cut["frame"] else "after"], [ink, quiet]))
   sheet = headed(pen, tiled(tiles, 3), f"the {cut['how']} at frame {cut['frame']}", ["yellow ring: where the eye is likely to be at the cut; orange arrow: the way things go there in half a second"])
   lines = [Line(f"the {cut['how']} at frame {cut['frame']} ({clock(subject.timeOf(cut['frame']))}): {eyeCuts.cutWords(cut)}", 8.0),
-    Line("before it: " + eyeAccount.shotLines(seen, number, before, seen.told[number - 1])[0].text, 5.0), Line("after it: " + eyeAccount.shotLines(seen, number + 1, after, seen.told[number])[0].text, 5.0)]
+    Line("before it: " + eyeAccount.shotLines(seen, before, seen.told[number - 1])[0].text, 5.0), Line("after it: " + eyeAccount.shotLines(seen, after, seen.told[number])[0].text, 5.0)]
   if cut["same"]:
     lines.append(Line(f"both sides show the same things: {cut['same'][0]} corners found in both, the size times {cut['same'][1]:.2f}, moved by {cut['same'][2]:.0f}% of the width", 6.0))
   lines.append(Line("the two people keep their sides" if cut["swapped"] and not cut["swapped"][0] else "whether the camera crosses the line between people cannot be told here" if not cut["swapped"]

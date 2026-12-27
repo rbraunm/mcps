@@ -24,7 +24,8 @@ project's own folder, never a pile of trimmed clips:
 | Package | Role |
 |---|---|
 | `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their edits and its marker (`projectFiles.py`, `strictModel.py`), each project's opened history (`projectHistories.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), what is measured of a whole clip frame by frame and its pulse (`clipMeasures.py`), the condition a clip is in (`clipCondition.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), what is done to a sound (`soundFilters.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), the colour formulas (`colourFormulas.py`), how the engine is given them, and the measures a match is made from (`shotColour.py`), named grades (`colourGrades.py`), drift inside a clip (`colourDrift.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the cleaning of a clip's own frames (`shotCleaning.py`), joins of clips pinned on one picture (`cutJoins.py`), the measured checks (`timelineChecks.py`), the renderer and the render cache (`cutRender.py`), the frames of a clip on their way into a render and their proof (`sourceStreams.py`), a piece of the cut as the passes of the engine (`compositor.py`), the engine as Python hands it work (`engine.py`), the weights a picture is scaled by (`imageWeights.py`), pictures of what no render holds by itself (`layerPictures.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
-| `python/editSurface` | What can be asked: the registry (`registry.py`), the operations by what they are about (`timingOperations.py`, `layerOperations.py`, `colourOperations.py`, `textOperations.py`, `soundOperations.py`, `projectOperations.py`), what operations on sound go by (`soundMeasures.py`), an edit run whole or not at all (`editing.py`), the views (`views.py`) and their budget (`looks.py`), the readings (`readings.py`), what helps with the work itself (`editorialReadings.py`), what was worked out from what (`links.py`), what was looked at (`seen.py`), a check sorted (`findings.py`), the project as it was (`past.py`), its brief (`briefs.py`), finding things (`discovery.py`), and the lists in this file (`documentation.py`) |
+| `python/videoEdit`, seeing and hearing | What is looked at or listened to and what is kept of it (`perceivedMedia.py`), the measures of every frame step and what they come to (`eyeMeasures.py`, `eyeFindings.py`, `eyeCuts.py`, `eyeRemakes.py`, `eyeThings.py`), the sound's (`earMeasures.py`, `earMusic.py`, `earParts.py`, `earWords.py`), both together (`eyeAndEar.py`), the form of findings and answers (`evidence.py`), the answers (`eyeAccount.py`, `earAccount.py`, `momentAccount.py`, `comparison.py`, `momentFinder.py`, `cutCritique.py`), their pictures (`drawing.py`, `eyePictures.py`, `earPictures.py`), the models and the process that runs them (`modelRunner.py`, `modelWorker.py`), work on sound, ElevenLabs and its ledger (`soundWork.py`, `elevenLabs.py`, `soundLedger.py`), the other AI (`secondOpinion.py`) |
+| `python/editSurface` | What can be asked: the registry (`registry.py`), the operations by what they are about (`timingOperations.py`, `layerOperations.py`, `colourOperations.py`, `textOperations.py`, `soundOperations.py`, `musicOperations.py`, `projectOperations.py`), what operations on sound go by (`soundMeasures.py`), an edit run whole or not at all (`editing.py`), the views (`views.py`) and their budget (`looks.py`), the readings (`readings.py`), what helps with the work itself (`editorialReadings.py`), what was worked out from what (`links.py`), what was looked at (`seen.py`), a check sorted (`findings.py`), the project as it was (`past.py`), its brief (`briefs.py`), finding things (`discovery.py`), and the lists in this file (`documentation.py`) |
 | `python/projectHistory` | The history of a project folder, shared with other servers of this repository |
 | `python/reelwrightMcp` | The `reelwright` MCP server: its tools |
 | `engine` | The compositing engine: its host for the graphics card and the reference on the processor (`host`, C++), its kernels (`shaders`, Slang), and the script that builds them (`build.ps1`) |
@@ -174,6 +175,10 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 **review** (what changed, what is left to look at)
 
 - `setBrief`: records what the project is for and what a session that takes it up must know
+
+**music** (going with the sound)
+
+- `followSound`: writes keyframes that make one of a shot's values go with a sound
 
 ### Views of `pictures`
 
@@ -1405,8 +1410,7 @@ the server: they are the extra `segmentation` of `pyproject.toml`, and without t
 that installs them. From this folder, for a machine with an NVIDIA card:
 
 ```powershell
-.venv\Scripts\python.exe -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cu135
---extra-index-url https://pypi.org/simple -e ".[segmentation]"
+.venv\Scripts\python.exe -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cu135 --extra-index-url https://pypi.org/simple -e ".[segmentation]"
 ```
 
 That is about 2.5 GB of wheels (PyTorch 2.16.0 with CUDA 13.5 and its libraries) and 3.8 GB installed. The model's
@@ -2673,6 +2677,151 @@ A sheet holds `columns` times `rows` tiles (a cut point sheet `rows` cuts), at m
 shown up to the last tile; the result counts the rest (`shotsFollowing`, `cutsFollowing`) and gives `nextFirstFrame`,
 the `firstFrame` that continues with the next sheet. So a cut of hundreds of shots is read sheet by sheet.
 
+## Seeing over time, and hearing
+
+The user of these tools sees still pictures and reads text and numbers. It sees no motion and hears nothing, and what it
+can hold at once is small. Six tools tell it what a viewer and a listener would know, in words with times, in numbers, and
+in pictures made to hold a stretch of time in one still. Four more do work on sound or ask another AI, and the operation
+`followSound` has a picture go with a sound.
+
+| Tool | Tells |
+|---|---|
+| `watch` | What happens to the eye: camera, cadence, what moves, people and text, light, what changes that no movement explains, how each cut meets a viewer |
+| `listen` | What happens to the ear: loudness, sections, the beat and its alternatives, voice, drums, bass and the rest, words with their times, faults |
+| `inspectMoment` | One moment, for a question: `what` is there, does a movement `hitch`, does a patch show its `seam`, does a title `jump`, how does the `cut` meet a viewer, what `sound` is there |
+| `compareVersions` | Two versions, two takes, before and after an effect, or a mix against a reference: what changed to the eye and to the ear |
+| `findMoments` | Moments of the library by a description, by a picture, or by what is said |
+| `reviewCut` | A whole cut: what is worth a look, by how sure and how serious; how picture and sound meet; the score; what no measure can know |
+
+**One shape.** Each names one thing (`source`, a logged clip; `timeline`, with `output` for one of its outputs, seen as a
+draft and heard as its mix; or the `song`), one stretch (`start` up to `end`), and one level of `detail`: `whole`, `close`
+or `moment`. An answer has `account` (lines), `findings`, `pictures` (files, each with why it was made; the first `showPictures` of
+them, one unless told, come in the answer itself), `limits` (what was
+looked at and what was not judged), `madeWith` (how each thing was measured, by which model at which version), and
+`cursor` where the rest is in the next answer. **Every answer has a stated number of characters and stays under it**; what
+gave way is counted under `leftOut`.
+
+**One form for a finding** (`evidence.py`): what was `found`; whether it `is` a `fact`, something `expected` (a drawing held
+on purpose) or something to `act` on, and then its `kind`: `certain fault`, `likely fault`, `to look at` (a measure found
+something odd that may well be meant) or `matter of taste`; its `frames` as a start and an exclusive end; its `region`
+(`[left, top, right, bottom]` in percent of the picture); `from`, for a cut, the shots and source frames it shows; `by`,
+how it was found; how `sure` that is; `shownBy`, the frames that show it; and its `state`, a hash of the pictures or the
+sound it was found on: an edit that touches them gives them another. `reviewCut` keeps what it found in
+`review/perception/<name>/findings.json` and says next time what is gone, what is new, and how much of it stood on
+pictures that have changed since.
+
+**Nothing is called good.** A measure that finds nothing has found nothing; `reviewCut` says so in its second line and ends
+with what cannot be known from any measurement.
+
+Everything measured is kept on this machine, in `%LOCALAPPDATA%\reelwright\perception`, by the content it was measured
+on, the measure's rule and the model's revision: 240 frames a file, so an edit of a cut measures anew only the stretches it
+touched. The folder can be deleted at any time; what was bought from a service is in it too, and would be bought again.
+
+### What is measured without a model
+
+- **Movement** (`eyeMeasures.py`, `eyeFindings.py`). Between every two frames each pixel is followed by OpenCV's DIS
+  optical flow, 480 pixels wide, there and back. The camera's move is the one shift, turn and scale that most of what
+  could be followed agrees on; what is left is what moves in the picture. On drawn pictures moved by known amounts a pan
+  is found within 0.02 pixels a frame, a push of 0.1 percent a frame within 0.006 percent.
+- **Cadence.** Whether there is a new drawing on every frame, on twos, on threes, on one and then another, or unevenly,
+  judged on what the camera's move leaves: a figure on threes over a background that pans on every frame is told as
+  that. Held drawings are `expected`; drawings held now one frame and now two (as when a clip on threes is retimed) are
+  a stutter. A frame shown twice or missing is told only in a motion that is even round it.
+- **Sudden changes**: places that are another from one frame to the next by no movement, each against its own usual change,
+  with what a moving thing uncovers taken off. They are candidates: a flash or a thing meant to pop up looks the same.
+- **Text that stands too short** for 17 characters a second, or with less than 4.5:1 between its letters and what is next to
+  them; **flashing** as the web's guideline counts it; **jump cuts**, by corners matched across the cut.
+- **Sound** (`earMeasures.py`): loudness by BS.1770 (within 0.1 LU of ffmpeg's meter), spectrum, stereo; samples over full
+  scale, tops cut flat, clicks, holes, ends cut short, mains hum, noise, sides that cancel, a level that ducks with the kick.
+  A click under a drum hit is not found.
+- **Music** (`earMusic.py`): hits by kind; the counts a piece can be beaten in, each with what speaks for it. The strongest
+  reason is the drummer's: where kick and snare take turns, a beat is from the one to the other. On made drums of six
+  kinds at seven tempos 41 of 42 were counted as made. Key and chords are a guess, and say so.
+- **Together** (`eyeAndEar.py`): cuts against onsets, beats, bars and lines of words, always beside what cuts set blindly
+  would have met; movement against loudness; mouths against the voice.
+
+### What needs the optional models
+
+| Job | Model | Licence | Fetched |
+|---|---|---|---|
+| People, faces, things named in words | `IDEA-Research/grounding-dino-tiny` | Apache-2.0 | 689 MB |
+| Text read back | PP-OCRv6 (medium finder, small reader) | Apache-2.0 | 110 MB |
+| A thing that turns into another; two people told apart | `facebook/dinov2-with-registers-base` | Apache-2.0 | 346 MB |
+| What is near and far | `Depth-Anything-V2-Small` | Apache-2.0 | 99 MB |
+| Finding by words or a picture | `google/siglip2-base-patch16-256` | Apache-2.0 | 1.5 GB |
+| Voice, drums, bass, the rest | Hybrid Demucs, as torchaudio carries it | MIT | 335 MB |
+| Words | `openai/whisper-large-v3-turbo` | MIT | 1.6 GB |
+| When known words are sung (English) | `facebook/wav2vec2-large-960h-lv60-self` | Apache-2.0 | 1.3 GB |
+| What sounds, by name; finding by sound | `facebook/pe-a-frame-small` | Apache-2.0 | 1.8 GB |
+| Speaking a line (English, one voice) | `gradium/phonon-31m-en` | Apache-2.0 | 104 MB |
+
+Each is there for what the measures above cannot do. From this folder, the packages and then the weights, which are
+fetched once, at pinned revisions, into this machine's models folder:
+
+```powershell
+.venv\Scripts\python.exe -m pip install --only-binary=:all: --index-url https://download.pytorch.org/whl/cu135 --extra-index-url https://pypi.org/simple -e ".[perception]"
+.venv\Scripts\python.exe -m videoEdit.modelRunner
+```
+
+Nothing is fetched unasked. Without them `watch`, `listen`, `inspectMoment`, `compareVersions` and `reviewCut` answer from the
+measures and say in `limits` that no model was asked; the others stop with the line that is missing. The models run in a
+process of their own (`modelWorker.py`), one at a time, which ends 90 seconds after its last job and leaves the graphics
+card empty; a card with too little memory free stops the call with both numbers.
+
+- **Something becomes something else** is the fault generated footage has most: a rope where a ribbon of light was, a face
+  that melts into another. Every quarter of a second each patch of the picture is described by what it is, carried along the movement,
+  and held against what it was. On generated drawn clips it found such changes that no difference between frames showed;
+  a burst into flame that is meant, and a thing uncovered by another, look the same to it, so each comes close up in a picture.
+- **Words** are written down from the voice part and laid on it letter by letter; `sure` is how plainly a word's own letters
+  sound where it was laid. On a sung sample it was over 0.9 where the words were right and under 0.4 where they were not.
+  What a listener can make out of the whole mix is asked by having that written down too.
+- **A separated part** holds traces of the others, and a model makes up what was covered.
+
+### Work on sound: this machine, or ElevenLabs
+
+`workOnSound` parts a sound, lifts a voice out, writes down words, or lays the lyrics on the song and records their times in
+the song map; `makeSound` makes a voice line, an effect or music. What they make is logged as a source, in the project's
+`sounds` folder. The operation `followSound` writes keyframes that go with a part's level or its hits; they are told as stale
+when the song, its place or the sound they follow changes.
+
+**Who does it is chosen by the call**: `provider` is `local`, the models above, or `elevenLabs`, which **is sent the sound
+or the text** and is paid. Left out, it is what the project states (`soundServices.json`, set by `soundSpending`), and
+without that `local`. One is never put in the place of the other. Everything but effects and music can be done here; no
+model that makes those passes the rule for packages and licences. No review, comparison or render calls a service.
+
+**Every paid call is in a ledger** (`%LOCALAPPDATA%\reelwright\soundLedger.sqlite3`), one entry a call. What it is thought
+to cost is set aside before it is made, so two calls cannot spend one allowance; what it did cost comes from the
+service's own answer, or, where that says nothing (music, separation), from its account of usage (`settle`). A call
+the service refused cost nothing; one whose connection broke is `unknown`, counts against the limits, and is not made again
+until it is settled. **Limits** a call (2000 credits), a project (20000) and a month (50000) stop a call before it is made;
+`soundSpending` sets them, and shows the totals beside what the account itself says is left. A result is kept by its
+content, provider, model and settings: the same work is never bought twice.
+
+**The key** is read from OpenBao (`services/elevenlabs/api`, field `apiKey`) through `facetClient`, a part of the `facet` server that is
+not needed for anything else here:
+
+```powershell
+.venv\Scripts\python.exe -m pip install pyyaml==6.0.3
+.venv\Scripts\python.exe -m pip install --no-deps -e ..\facet
+```
+
+Without it `provider` `elevenLabs` stops with that reason, and everything local works.
+
+### Asking another AI
+
+`askOpinion` sends the pictures of one to eight moments, 1024 pixels at most, with one question to the Codex command line of this
+machine, and nothing else. **The pictures leave the machine**, so no other tool calls it. Two versions come as A and B in an
+order drawn by chance, without their names; it says first what it notices unprompted, then answers the question, and only
+then is told what is `suspected`; it may answer that they are equal or that it cannot tell. What was sent and what
+came back is kept in the project's `opinions` folder. It is worth asking about composition, readability, colour and
+consistency, and weak on smoothness, rhythm, sound and faults of a frame or two.
+
+### What stays beyond these tools
+
+Whether a cut moves anyone; whether its rhythm feels right; what a face expresses; whether a sung line is sung well; whether
+what stands out was meant. Where the eye goes is a rule of thumb that was held against no recording of eyes. A stutter in a motion
+that is itself uneven, a click under a drum, and a small thing that changes slowly are missed.
+
 ## Settings
 
 Both are required environment variables on the registration line; the server stops at startup, naming the
@@ -2729,11 +2878,11 @@ $env:ffmpegFolder = 'C:\Program Files\WinGet\Links'
 which prints each file's time and result and exits with 1 when any failed; file names after it run those alone. A new
 feature is tried by using it, and gets no test of its own unless it can lose or falsify work.
 
-`testsyFeature` holds tests that help while one part is worked on (the engine against its rules in double precision, the
+`tests\byFeature` holds tests that help while one part is worked on (the engine against its rules in double precision, the
 song's beats, what ffmpeg reports of files of every kind, joins, tracks, steadying). The suite never runs them:
 
 ```powershell
-$env:PYTHONPATH = 'tests'; ..\.venv\Scripts\python.exe -m unittest discover -s testsyFeature -p testEngine.py
+$env:PYTHONPATH = 'tests'; ..\.venv\Scripts\python.exe -m unittest discover -s tests\byFeature -p testEngine.py
 ```
 
 Registered for Claude Code at user scope:

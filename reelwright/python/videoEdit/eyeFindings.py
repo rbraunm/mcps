@@ -45,7 +45,7 @@ uncoveredLevels = 40.0
 class Shot:
   """Frames first to end - 1 without a change of picture; enters is how it comes in: start, cut, dissolve, or a fade or
   dip through black or white; leaves is a fade it goes out by, or nothing. clearFirst to clearEnd - 1 are the frames on
-  which it stands alone, no dissolve mixing another picture into it."""
+  which it stands alone, no dissolve mixing another picture into it; name is the number answers call it by."""
   first: int
   end: int
   enters: str
@@ -53,6 +53,7 @@ class Shot:
   leaves: str = ""
   clearFirst: int = -1
   clearEnd: int = -1
+  name: str = ""
 
   @property
   def frames(self):
@@ -144,20 +145,17 @@ def shotsOf(measures):
 
 def withoutDips(shots, measures):
   """The shots with every one of a few frames of nearly white or black between two others made the change it is."""
-  level, kept = measures["lightness"], []
+  level, kept, dip = measures["lightness"], [], None
   for shot in shots:
     here = float(level[shot.first - measures.first:shot.end - measures.first].mean())
     if kept and shot.frames <= dipFrames and shot is not shots[-1] and (here > 85 or here < 6):
-      middle = (shot.first + shot.end) // 2
-      kept[-1].end = middle
-      waiting = (middle, f"dip through {'white' if here > 50 else 'black'}")
-      kept.append(waiting)
-    elif kept and isinstance(kept[-1], tuple):
-      middle, kind = kept.pop()
-      shot.first, shot.enters, shot.changeFrames = middle, kind, 2 * dipFrames
-      kept.append(shot)
-    else:
-      kept.append(shot)
+      dip = dip or (shot.first, f"dip through {'white' if here > 50 else 'black'}")
+      continue
+    if dip:
+      begun, kind = dip
+      kept[-1].end = (begun + shot.first) // 2
+      shot.first, shot.enters, shot.changeFrames, dip = kept[-1].end, kind, 2 * dipFrames, None
+    kept.append(shot)
   return kept
 
 
@@ -305,17 +303,24 @@ def otsu(values):
   return (ordered[at - 1] + ordered[at]) / 2, float(best / spread) if spread > 0 else 0.0
 
 
-def cadenceOf(measures, shot):
+def cadenceOf(measures, shot, laid=()):
   """On which frames of a shot there is a new picture. {"kind": "still" where nothing changes from first to last,
   "everyFrame", "steps" where new pictures and repeats of the one before are two kinds of frame, "changes" where a shot goes
   from one such cadence to another ("stretches"), or "uneven" where a picture stands now one number of frames and now another, "every": how many
   frames a picture usually stands, "share": of how many steps that is so, "drawings": the frames with a new picture}.
   What is judged is what the camera's move leaves (a figure on threes over a background that pans on every frame),
-  in the cells of the picture that change most; `whole` says the same of the whole picture, the camera's move and all."""
+  in the cells of the picture that change most; `whole` says the same of the whole picture, the camera's move and all.
+  laid are (frame, box in percent) of what changes there and is no new drawing: lettering that comes or goes, a draft's seams."""
   part = measures.over(shot.clearFirst, shot.clearEnd)
   if len(part) < 7:
     return {"kind": "tooShort", "whole": "tooShort"}
-  inside = part["changeGrid"][1:].reshape(len(part) - 1, -1)
+  grid = part["changeGrid"][1:].copy()
+  for frame, box in laid:
+    if shot.clearFirst < frame < shot.clearEnd:
+      rows, columns = grid.shape[1:]
+      grid[frame - shot.clearFirst - 1, max(0, int(box[1] * rows / 100) - 1):int(numpy.ceil(box[3] * rows / 100)) + 1,
+        max(0, int(box[0] * columns / 100) - 1):int(numpy.ceil(box[2] * columns / 100)) + 1] = 0
+  inside = grid.reshape(len(part) - 1, -1)
   busy = numpy.argsort(-inside.mean(0))[:max(12, inside.shape[1] // 12)]
   within = inside[:, busy].mean(1)
   whole = part["rawGrid"][1:].reshape(len(part) - 1, -1).mean(1)
@@ -442,7 +447,9 @@ def moversOf(measures, shot, rate, most=6):
     x, y = moveX[place] * volume, moveY[place] * volume
     area = volume.sum((1, 2))
     present = numpy.flatnonzero(area)
-    perFrame = lambda plane: numpy.array([plane[frame][volume[frame]].mean() if area[frame] else 0.0 for frame in range(len(area))])
+    # Weighed by how far each cell goes: the cells at its rim hold as much of the still ground as of the thing.
+    size = numpy.hypot(x, y)
+    perFrame = lambda plane: (plane * size).sum((1, 2)) / numpy.maximum(size.sum((1, 2)), 1e-9)
     wayX, wayY = perFrame(x), perFrame(y)
     first = place[0].start
     whole = lambda frame: numpy.pad(volume[frame], ((place[1].start, gridRows - place[1].stop), (place[2].start, gridColumns - place[2].stop)))

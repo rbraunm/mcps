@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import re
-import types
 
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -42,7 +41,9 @@ instructions = (
   "many operations in order as one step, all or nothing, with keep: false to try it, and require for what must stay. "
   "pictures shows, several views in one call, in the answer. checkTimeline finds faults. renderCut renders, as a draft or final.\n"
   "Claude sees stills and hears nothing: look at what an edit touched (pictures: changes), and say what was measured and what was "
-  "not looked at. Every edit is an entry of the project's history, which lists, compares and takes back.\n"
+  "not looked at. What a viewer and a listener would know is told in words with times: watch (motion, cadence, people, text, what "
+  "changes by itself), listen (beat, voice, words, faults), inspectMoment, compareVersions, findMoments (by a description, a picture, "
+  "or what is said), and reviewCut for a whole cut; go from the whole to the moment. Every edit is an entry of the project's history, which lists, compares and takes back.\n"
   "Numbers are exact: 0.5, \"1/3\". Frames named first and last both belong. A shot's keyframes count from its first frame, a "
   "track's are the timeline's. Places are pixels of the timeline's frame from its top left corner; a position is counted from "
   "where the shot lies by itself.")
@@ -224,7 +225,7 @@ def buildServer(environment):
       width if draft else None, output))
 
   libraryTools.register(tool, answered, inProject, context, tools, roots, projects.lately, withPictures)
-  perceptionTools.register(types.SimpleNamespace(tool=lambda: tool), inProject, context, optionalTime)
+  perceptionTools.register(tool, inProject, context, withPictures, optionalTime)
   return server
 
 

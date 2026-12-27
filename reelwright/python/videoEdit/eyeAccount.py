@@ -65,9 +65,11 @@ def sight(subject, first, end, withModels, names=()):
   kept = Kept(subject.tools)
   measures = eyeMeasures.measured(subject, kept, first, end)
   shots, rate = eyeFindings.shotsOf(measures), float(subject.frameRate)
-  told = []
+  told, seams = [], [(frame, (0, 0, 100, 100)) for frame in subject.seams()]
+  for place, shot in enumerate(shots):
+    shot.name = subject.numberOf(place, shot.first, shot.end)
   for shot in shots:
-    cadence = eyeFindings.cadenceOf(measures, shot)
+    cadence = eyeFindings.cadenceOf(measures, shot, seams)
     hitches = eyeFindings.hitchesOf(measures, shot, cadence)
     told.append({"hitches": hitches, "camera": eyeFindings.cameraOf(measures, shot, rate, sum(hitches.values(), [])),
       "cadence": cadence, "movers": eyeFindings.moversOf(measures, shot, rate),
@@ -81,8 +83,11 @@ def sight(subject, first, end, withModels, names=()):
     texts = eyeThings.textRuns(subject, kept, first, end)
     for one in told:
       one["sudden"] = [change for change in one["sudden"] if not isTextComingOrGoing(change, texts)]
+    laid = seams + [(frame, run.box) for run in texts for frame in (run.first, run.end)]
     for shot, one in zip(shots, told):
-      one["remakes"] = [remake for remake in eyeRemakes.remakesOf(subject, kept, shot) if not isTextComingOrGoing(remake, texts)]
+      if one["cadence"]["kind"] == "uneven":
+        one["cadence"] = eyeFindings.cadenceOf(measures, shot, laid)
+      one["remakes"] = [remake for remake in eyeRemakes.remakesOf(subject, kept, shot) if not isTextComingOrGoing(remake, texts) and not isLightOverAll(remake, measures)]
   return Sight(subject, kept, measures, shots, told, things, texts, eyeCuts.cutsOf(subject, measures, shots, things, texts))
 
 
@@ -91,6 +96,14 @@ def isTextComingOrGoing(change, texts):
   return any(eyeThings.overlap(change["box"], run.box) > 0.05 and min(
     max(change.get("before", change["frame"]) - run.first, run.first - change["frame"]), max(change.get("before", change["frame"]) - run.end, run.end - change["frame"])) <= 6
     for run in texts)
+
+
+def isLightOverAll(remake, measures):
+  """Whether a remake is the whole picture going to white, to black or to another light."""
+  left, top, right, bottom = remake["box"]
+  level = measures["lightness"]
+  change = abs(float(level[remake["until"] - measures.first] - level[remake["before"] - measures.first]))
+  return right - left > 60 and bottom - top > 60 and change > 8
 
 
 def moveWords(move):
@@ -106,13 +119,20 @@ def moveWords(move):
 def cameraWords(camera, rate):
   if camera["known"] is None:
     return "the camera cannot be told (too little to hold on to, or too short)"
-  moves = [f"{moveWords(move)} ({move['goes']}, {move['speed']:.1f}{' degrees' if move['kind'] == 'roll' else '%'}/s, frames {move['first']} to {move['last']})"
-    for move in camera["moves"]]
+  moves = []
+  for kind in ("pan", "zoom", "roll"):
+    ones = [move for move in camera["moves"] if move["kind"] == kind]
+    if len(ones) > 3:
+      sizes = [move["size"] for move in ones]
+      moves.append(f"{ {'pan': 'goes to and fro', 'zoom': 'goes in and out', 'roll': 'rocks'}[kind]} {len(ones)} times by {min(sizes):.1f} to {max(sizes):.1f}"
+        f"{' degrees' if kind == 'roll' else '%'} (frames {ones[0]['first']} to {ones[-1]['last']})")
+    else:
+      moves += [f"{moveWords(move)} ({move['goes']}, {move['speed']:.1f}{' degrees' if kind == 'roll' else '%'}/s, frames {move['first']} to {move['last']})" for move in ones]
   told = "the camera " + (" and ".join(moves) if moves else "stands still")
   if camera["shake"]:
     shake = camera["shake"]
     told += f"; it shakes by {shake['size']:.2f}% of the width" + (f" and {shake['turn']:.2f} degrees" if shake["turn"] > 0.05 else "") + f", some {shake['rate']:.0f} times a second"
-  if camera["reversals"]:
+  if 0 < len(camera["reversals"]) <= 3:
     told += f"; it turns round at frame {', '.join(map(str, camera['reversals']))}"
   if camera["known"] < 0.6:
     told += f" (doubtful: only {100 * camera['known']:.0f}% of what could be followed agrees)"
@@ -170,12 +190,12 @@ def lightWords(light):
   return "; ".join(parts)
 
 
-def shotLines(seen, number, shot, told):
+def shotLines(seen, shot, told):
   """The lines that tell one shot."""
   subject, rate = seen.subject, seen.rate
   entrance = "" if shot.enters in ("start", "cut") else f", comes in by a {shot.enters}"
   exit_ = f", goes out by a {shot.leaves}" if shot.leaves else ""
-  lines = [Line(f"shot {number}, {clock(subject.timeOf(shot.first))} to {clock(subject.endOf(shot.end - 1))} ({seen.length(shot.first, shot.end):.2f} s, frames "
+  lines = [Line(f"shot {shot.name}, {clock(subject.timeOf(shot.first))} to {clock(subject.endOf(shot.end - 1))} ({seen.length(shot.first, shot.end):.2f} s, frames "
     f"{shot.first} up to {shot.end}){entrance}{exit_}: {cameraWords(told['camera'], rate)}; {cadenceWords(told['cadence'], rate)}", 5.0)]
   things = {frame: found for frame, found in (seen.things or {}).items() if shot.first <= frame < shot.end}
   if things:
@@ -206,7 +226,7 @@ hitchTexts = {"late": "the frame before is shown again and the motion then leaps
   "missing": "the motion leaps twice as far as round it: a frame seems to be missing"}
 
 
-def shotFindings(seen, number, shot, told):
+def shotFindings(seen, shot, told):
   rate, whole = seen.rate, {"first": shot.first, "end": shot.end}
   point = lambda **more: Finding(**{"method": "flow", "sureness": "measured", **more})
   camera, cadence, light = told["camera"], told["cadence"], told["light"]
@@ -215,11 +235,11 @@ def shotFindings(seen, number, shot, told):
       yield point(found=f"{name}Frame", text=f"{hitchTexts[name]} (frame {', '.join(map(str, frames[:8]))})", weight=60 + len(frames), first=frames[0],
         end=frames[-1] + 1, isA=act, kind=likely, sureness="likely, in a motion that is even round it", shownBy=tuple(frames[:4]))
   if cadence["kind"] == "uneven":
-    yield point(found="unevenDrawings", text=f"in shot {number} {cadenceWords(cadence, rate)}: drawings held evenly go smoothly, these stutter",
+    yield point(found="unevenDrawings", text=f"in shot {shot.name} {cadenceWords(cadence, rate)}: drawings held evenly go smoothly, these stutter",
       weight=55 + 20 * (1 - cadence["share"]), isA=act, kind=likely, sureness="the cadence is measured; whether it disturbs is for a viewer",
       shownBy=tuple(cadence["drawings"][:4]), **whole)
   elif cadence["kind"] in ("steps", "changes"):
-    yield point(found="heldDrawings", text=f"shot {number} is {cadenceWords(cadence, rate)}: held drawings, not a stutter", weight=4, isA=expected, **whole)
+    yield point(found="heldDrawings", text=f"shot {shot.name} is {cadenceWords(cadence, rate)}: held drawings, not a stutter", weight=4, isA=expected, **whole)
   for change in told["sudden"]:
     if change["strength"] >= 2.5:
       yield point(found="suddenChange", text=f"something at {placeOf(change['box'])} is there, gone or another from one frame to the next, by no movement",
@@ -232,22 +252,24 @@ def shotFindings(seen, number, shot, told):
       method="remakes", sureness=f"a candidate of strength {remake['strength']:.1f}: a change that is meant, or a thing uncovered, looks the same",
       shownBy=(remake["before"], remake["frame"], remake["until"]))
   if camera["shake"]:
-    yield point(found="shake", text=f"in shot {number} the camera shakes by {camera['shake']['size']:.2f}% of the width", weight=20 + 30 * min(1, camera["shake"]["size"]), **whole)
+    yield point(found="shake", text=f"in shot {shot.name} the camera shakes by {camera['shake']['size']:.2f}% of the width", weight=20 + 30 * min(1, camera["shake"]["size"]), **whole)
   for move in camera["moves"]:
     if move["uneven"] > 0.25 and move["size"] > 2 and move["last"] - move["first"] > 10 and not camera["shake"]:
-      yield point(found="unevenMove", text=f"the camera's {move['kind']} in shot {number} goes unevenly: its steps stray by {100 * move['uneven']:.0f}% of their mean",
+      yield point(found="unevenMove", text=f"the camera's {move['kind']} in shot {shot.name} goes unevenly: its steps stray by {100 * move['uneven']:.0f}% of their mean",
         weight=30 + 20 * min(1, move["uneven"]), first=move["first"], end=move["last"] + 1, isA=act, kind=likely)
-  if light["pulse"]:
-    yield point(found="pulse", text=f"the light of shot {number} goes up and down {light['pulse']['rate']:.1f} times a second by {light['pulse']['size']:.1f} of 100",
+  if light["pulse"] and light["pulse"]["size"] >= leastPulse:
+    yield point(found="pulse", text=f"the light of shot {shot.name} goes up and down {light['pulse']['rate']:.1f} times a second by {light['pulse']['size']:.1f} of 100",
       weight=25 + min(30, 4 * light["pulse"]["size"]), isA=act, kind=likely, **whole)
   wobble = told["wobble"]
   if wobble and wobble["size"] > leastSwim:
-    yield point(found="swimming", text=f"what stands still in shot {number} swims by {wobble['size']:.2f}% of the width from frame to frame",
+    yield point(found="swimming", text=f"what stands still in shot {shot.name} swims by {wobble['size']:.2f}% of the width from frame to frame",
       weight=30 + 100 * min(0.3, wobble["size"]), region=wobble["worst"], isA=act, kind=likely, **whole)
 
 
 # What stands still lay within 0.04 percent of the width of its place on clean clips with grain.
 leastSwim = 0.08
+# Of 100: a glow that is drawn flickers by half a step and is meant to.
+leastPulse = 1.0
 
 
 def textFindings(seen, run):
@@ -273,7 +295,7 @@ def cutFindings(cut):
 
 def eyeFindingsOf(seen):
   """What of a stretch is worth pointing at, as Findings."""
-  found = [finding for number, (shot, told) in enumerate(zip(seen.shots, seen.told), 1) for finding in shotFindings(seen, number, shot, told)]
+  found = [finding for shot, told in zip(seen.shots, seen.told) for finding in shotFindings(seen, shot, told)]
   for first, last, flashes in eyeFindings.flashesOf(seen.measures, seen.shots, seen.rate):
     found.append(Finding(found="harmfulFlashing", text=f"the picture flashes {flashes:.0f} times within a second: more than 3 can harm people with photosensitive epilepsy",
       weight=95, first=first, end=last + 1, isA=act, kind=certain, method="light", sureness="measured"))
@@ -317,13 +339,13 @@ def watch(subject, start, end, detail, names=(), cursor=None):
   names = requireAsked(subject, first, stop, detail, names)
   seen = sight(subject, first, stop, whatIsMissing(subject.tools) is None, names)
   span = f"{clock(subject.timeOf(first))} to {clock(subject.endOf(stop - 1))}"
-  shots, following = list(zip(range(1, len(seen.shots) + 1), seen.shots, seen.told)), None
+  shots, following = list(zip(seen.shots, seen.told)), None
   if detail == "close" and len(shots) > shotsAtOnce:
-    following = seconds(subject.timeOf(shots[shotsAtOnce][1].first))
+    following = seconds(subject.timeOf(shots[shotsAtOnce][0].first))
     shots = shots[:shotsAtOnce]
   lines = [Line(f"{span}: {paceWords(seen)}", 9.0)]
-  for number, shot, told in shots:
-    whole = shotLines(seen, number, shot, told)
+  for shot, told in shots:
+    whole = shotLines(seen, shot, told)
     if detail == "whole":
       lines += [dataclasses.replace(whole[0], importance=4.0 + min(1.0, shot.frames / 200)),
         *(dataclasses.replace(line, importance=line.importance * 0.6) for line in whole[1:3])]
@@ -352,7 +374,7 @@ def watchPictures(seen, shots, detail, span, tag):
   pictures = [{**eyePictures.framesSheet(context, subject, chosen, f"watch-{detail}-{tag}", f"{subject.name}, {span}: the frames that matter, and random ones",
     marks=marksOf(seen)), "why": "each tile says why it was chosen; boxes: blue people and things, orange faces, yellow a sudden change"}]
   if detail != "whole" or len(seen.shots) == 1:
-    _, shot, told = max(shots, key=lambda one: (sum(mover["weight"] for mover in one[2]["movers"]), one[1].frames))
+    shot, told = max(shots, key=lambda one: (sum(mover["weight"] for mover in one[1]["movers"]), one[0].frames))
     if shot.frames >= 4:
       named = f"{shot.first:06d}-{shot.end:06d}"
       pictures += [{**eyePictures.onionSkin(context, subject, shot, told["movers"], f"onion-{named}"), "why": "the shot in which most moves"},

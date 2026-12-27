@@ -18,7 +18,7 @@ from videoEdit.perceivedMedia import digest
 certain, likely, toLookAt, taste = "certain fault", "likely fault", "to look at", "matter of taste"
 fact, expected, act = "fact", "expected", "act"
 # The characters an answer has, as it is handed back, by its level of detail.
-answerLimits = {"whole": 6000, "close": 11000, "moment": 8000}
+answerLimits = {"whole": 8000, "close": 14000, "moment": 9000}
 
 
 @dataclasses.dataclass
@@ -72,6 +72,7 @@ class Line:
 
 
 def sizeOf(told):
+  """The characters of an answer as the server writes it out."""
   return len(json.dumps(told, ensure_ascii=False))
 
 

@@ -113,7 +113,7 @@ def mouthsOf(seen, ear):
     return []
   voice, found, subject = ear.part("voice"), [], seen.subject
   size = subject.scaled(draftWidth)
-  for number, shot in enumerate(seen.shots, 1):
+  for shot in seen.shots:
     boxes = {}
     for frame, things in seen.things.items():
       if shot.clearFirst <= frame < shot.clearEnd:
@@ -146,7 +146,7 @@ def mouthsOf(seen, ear):
       if abs(delay) > 0.37:
         likeness, delay = min(likeness, 0.3), 0.0
     sounds = numpy.interp(times, numpy.arange(len(voice)) / stepsASecond, voice.momentary) > -42
-    found.append({"shot": number, "first": shot.clearFirst, "end": shot.clearEnd, "likeness": likeness, "delay": None if delay is None else round(float(delay), 2),
+    found.append({"shot": shot.name, "first": shot.clearFirst, "end": shot.clearEnd, "likeness": likeness, "delay": None if delay is None else round(float(delay), 2),
       "voice": float(sounds.mean()), "mouth": float((numpy.abs(numpy.diff(dark)) > 1.5).mean())})
   return found
 
@@ -222,7 +222,7 @@ def scorePicture(seen, ear, told, name):
       cut = (wide - room) // 2
       strip[:, left + 1:left + 1 + room] = turned(pictures[frame])[:, cut:cut + room]
   lanes = [axis.times(), axis.labelled(strip, "shots", "middle frame", "of each")]
-  lanes.append(axis.labelled(axis.spans([(at(shot.first), at(shot.end), str(number), series[(number - 1) % 2]) for number, shot in enumerate(seen.shots, 1)]), "shot"))
+  lanes.append(axis.labelled(axis.spans([(at(shot.first), at(shot.end), shot.name, series[place % 2]) for place, shot in enumerate(seen.shots)]), "shot"))
   rate = seen.rate
   activity = smooth(eyeCuts.activityOf(seen.measures, seen.shots) * rate, 2)
   shifted = lambda values: numpy.concatenate([numpy.full(int(round(start * rate)), values[0]), values])
