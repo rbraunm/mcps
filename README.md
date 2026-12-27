@@ -93,6 +93,9 @@ python -m venv .venv
 claude mcp add --scope user <server> -- <this folder>\.venv\Scripts\python.exe -m <serverModule>
 ```
 
+`inkwright` and `reelwright` are not registered: each comes with an agent, `artist` and `editor`, that starts its server and stops it
+again. Their READMEs say how the agent's file is put in place.
+
 The servers that read secrets also install `facetClient` from `..\facet`; the exact steps and registration line,
 including any `--env` setting a server needs, are in that server's README.
 

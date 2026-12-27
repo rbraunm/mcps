@@ -202,7 +202,17 @@ Python 3.14 and ffmpeg.
 ```powershell
 python -m venv inkwright\.venv
 inkwright\.venv\Scripts\python -m pip install -e reelwright -e inkwright
-claude mcp add inkwright --scope user --env ffmpegFolder=<folder holding ffmpeg.exe> -- <repo>\inkwright\.venv\Scripts\python.exe -m inkwrightMcp
 ```
+
+The server is registered for no session. It belongs to the agent `artist` ([`agents/artist.md`](agents/artist.md)): Claude Code starts
+it with that agent and stops it after the last one, and every other session knows of it only the agent's one line. The file is put
+in place for all sessions with this machine's paths, from the repository's folder:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.claudegents" | Out-Null
+(Get-Content -Raw inkwrightgentsrtist.md).Replace('<repo>', "$PWD").Replace('<ffmpegFolder>', '<folder holding ffmpeg.exe>') | Set-Content -Encoding ascii "$env:USERPROFILE\.claudegentsrtist.md"
+```
+
+A session that is to be the artist itself starts with `claude --agent artist`.
 
 Tests: `inkwright\.venv\Scripts\python -m unittest discover -s inkwright\python\tests`

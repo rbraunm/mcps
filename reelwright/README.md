@@ -2984,8 +2984,13 @@ $env:ffmpegFolder = 'C:\Program Files\WinGet\Links'
 which prints each file's time and result and exits with 1 when any failed; file names after it run those alone. A new
 feature is tried by using it, and gets no test of its own unless it can lose or falsify work.
 
-Registered for Claude Code at user scope:
+The server is registered for no session. It belongs to the agent `editor` ([`agents/editor.md`](agents/editor.md)): Claude Code
+starts it with that agent and stops it after the last one, and every other session knows of it only the agent's one line. The file
+is put in place for all sessions with this machine's paths, from the repository's folder:
 
 ```powershell
-claude mcp add --scope user reelwright --env "ffmpegFolder=C:\Program Files\WinGet\Links" --env "mediaRootsFile=$env:LOCALAPPDATA\reelwright\mediaRoots.json" -- <this folder>\.venv\Scripts\python.exe -m reelwrightMcp
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\agents" | Out-Null
+(Get-Content -Raw reelwright\agents\editor.md).Replace('<repo>', "$PWD").Replace('<ffmpegFolder>', '<folder holding ffmpeg.exe>').Replace('<mediaRootsFile>', "$env:LOCALAPPDATA\reelwright\mediaRoots.json") | Set-Content -Encoding ascii "$env:USERPROFILE\.claude\agents\editor.md"
 ```
+
+A session that is to be the editor itself starts with `claude --agent editor`.
