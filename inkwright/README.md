@@ -26,6 +26,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `read` | What there is, a line each; one thing by its names; one value; a reference's colour at a place (`references.face@120,40`) |
 | `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
 | `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
+| `closeUp` | A drawing beside the picture it was drawn from, 3 to 4 times enlarged, region by region, with hints where to look; `play` and `export` tell what never was |
 | `play` | A shot as a movie (with an alpha channel if `clear`), a sheet of its different drawings, and its exposure sheet in text |
 | `export` | One thing as a PNG, clear where nothing is drawn |
 | `history` | The edits, what differs between two states, edits taken back, points named |

@@ -10,6 +10,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from projectHistory import Depended, HistoryError
 from pydantic import Field
 
+from artwork import closeUp as closeUps
 from artwork import movies, pictures, reading, studio
 from artwork.curves import DrawingError
 from artwork.edits import Change
@@ -127,6 +128,21 @@ def buildServer(environment):
       return [Image(path=path), noted(opened, {"picture": path, "panels": shown})]
 
   @server.tool(structured_output=False)
+  def closeUp(projectFolder: str, of: str, names: list[str] = [], reference: str | None = None, times: float = 3.5,
+      window: tuple[float, float, float, float] | None = None, frame: int = 0, most: int = 4, skip: int = 0) -> list:
+    """Holds a drawing against the picture it was drawn from, side by side at times its size: the named things (parts, or
+    of a landscape its parts or <part>.marks.<mark>), a window in units, or the whole reference in pieces, those with most to
+    look at first, most of them at once after skip. With each region come hints where to look, numbered on the drawing:
+    outlines off, drawing missing or too much, soft edges, tones too many or too few. Hints, no judgement: the eye decides.
+    Things drawn from a reference and never held against it are told as unchecked by play and export."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      with opened.library() as library:
+        library.sealed([of, *(f"references.{name}" for name in library.names("references"))], [])
+      path, regions, rest = closeUps.closeUp(opened, library, of, names, reference, times, window, frame, most, skip)
+      return [Image(path=path), noted(opened, {"picture": path, "regions": regions, **({"notShown": rest} if rest else {})})]
+
+  @server.tool(structured_output=False)
   def play(projectFolder: str, shot: str, width: int = 960, sheetWidth: int = 300, columns: int = 6, movie: bool = True,
       clear: bool = False) -> list:
     """Works a shot out: a movie of it, a sheet of every different picture with its frame and how long it stays, and
@@ -141,7 +157,7 @@ def buildServer(environment):
       painted = movies.paintedFrames(library, stated, states, width if movie else sheetWidth, clear)
       path, count = movies.drawingSheet(opened.folder, shot, states, painted, columns, sheetWidth)
       result = {"sheet": path, "pictures": count, "frames": stated.length, "exposures": movies.chart(stated),
-        **({"slidings": found} if (found := movies.slidings(stated, states)) else {}), **({"notSeen": unseen} if unseen
+        **uncheckedOf(opened, library, f"shots.{shot}"), **({"slidings": found} if (found := movies.slidings(stated, states)) else {}), **({"notSeen": unseen} if unseen
         else {})}
       if movie:
         result = {"movie": movies.writeMovie(opened.folder, shot, ffmpeg, stated, states, painted, clear), **result}
@@ -153,7 +169,9 @@ def buildServer(environment):
     """The drawing alone as a PNG of a width in pixels, transparent where nothing is drawn if clear."""
     with told():
       opened = studio.openProject(projectFolder)
-      return noted(opened, {"picture": pictures.exportPicture(opened, of, poses, set, width, clear)})
+      with opened.library() as library:
+        library.sealed([of], poses)
+      return noted(opened, {"picture": pictures.exportPicture(opened, of, poses, set, width, clear), **uncheckedOf(opened, library, of)})
 
   @server.tool(structured_output=False)
   def history(projectFolder: str, do: Literal["list", "difference", "takeBack", "undo", "namePoint"] = "list",
@@ -167,6 +185,11 @@ def buildServer(environment):
       result = historyAnswer(opened, do, thing and studio.thingFile(thing), at, to, edits, name, reason, limit)
       return noted(opened, result)
   return server
+
+
+def uncheckedOf(opened, library, of):
+  unchecked = closeUps.uncheckedIn(opened.folder, library, of)
+  return {"unchecked": studio.shortList(unchecked)} if unchecked else {}
 
 
 def historyAnswer(opened, do, thing, at, to, edits, name, reason, limit):

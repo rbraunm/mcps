@@ -16,11 +16,13 @@ from artwork import models
 from artwork.curves import DrawingError, lineThrough, parseKnot, parsePlace
 from artwork.fitting import widthPairs
 from landscapes.outlines import curvedThrough, outwards
+from landscapes.recipes import Drawn
 
 enlarged = 4
 mostPixels = 24_000_000
 cornerTurn, cornerArm = 52, 1.6
-fringe = 1.3
+# Softer passages than this are between the tones of a thing; at its outline they would wear off its tips.
+sharpFringe = 1.3
 plainKnot, cornerKnot = parseKnot("0,0"), parseKnot("0,0!")
 
 
@@ -99,13 +101,13 @@ def nearestIn(mask):
   return row[labels], column[labels]
 
 
-def belonging(view, tones, leaveOut, tolerance, points, bridge, hidden=None):
+def belonging(view, tones, leaveOut, tolerance, points, bridge, fringe, hidden):
   """(which tone each pixel is of, -1 for none; the area of the thing), held to the pieces pointed at."""
   away = numpy.stack([*(view.awayFrom(colours) if colours else numpy.full(view.within.shape, numpy.inf, numpy.float32) for colours in
     tones), *(view.awayFrom([colour]) for colour in leaveOut)])
   # Where the thing and its surroundings are told apart by naming both, the nearer one has it and tolerance is wide.
   known = view.within & (away.min(axis=0) <= tolerance * (2.5 if len(leaveOut) else 1))
-  tone = withoutFringes(numpy.where(known, away.argmin(axis=0), -1), len(away))
+  tone = withoutFringes(numpy.where(known, away.argmin(axis=0), -1), len(away), min(fringe, sharpFringe))
   belongs = (tone >= 0) & (tone < len(tones))
   if any(not colours for colours in tones):
     # What is of the surroundings' colours but closed in by the thing is a tone of its own.
@@ -156,11 +158,11 @@ def pointedAt(belongs, points, bridge):
   return belongs & grownAlike(held, bridge / 2 + 1) if bridge else held
 
 
-def shapesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, hidden):
+def shapesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden):
   """([outlines of each tone], the thing's area)."""
-  tone, area = belonging(view, tones, leaveOut, tolerance, points, bridge, hidden)
+  tone, area = belonging(view, tones, leaveOut, tolerance, points, bridge, fringe, hidden)
   shares = numpy.stack([cv2.GaussianBlur((tone == index).astype(numpy.float32), (0, 0), 0.4 * enlarged) for index in range(len(tones))])
-  chosen = withoutFringes(numpy.where(area, shares.argmax(axis=0), -1), len(tones))
+  chosen = withoutFringes(numpy.where(area, shares.argmax(axis=0), -1), len(tones), fringe)
   made = []
   for index in range(len(tones)):
     # Each tone goes on under those laid on it.
@@ -169,7 +171,7 @@ def shapesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least,
   return made, area
 
 
-def withoutFringes(chosen, count):
+def withoutFringes(chosen, count, fringe):
   """Where two tones meet the picture passes through what lies between them, which may be the colour of a third: what is of
   a tone but no broader than such a passage goes to its neighbour."""
   thin = numpy.zeros(chosen.shape, bool)
@@ -314,10 +316,10 @@ def awayFromLine(points, line):
   return result
 
 
-def strokesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, hidden):
+def strokesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden):
   """The ink pointed at as strokes: the way through the middle of each piece, the longest there is, with its widths. Gaps
   in it no longer than bridge are drawn through."""
-  _, area = belonging(view, tones, leaveOut, tolerance, None, 0, hidden)
+  _, area = belonging(view, tones, leaveOut, tolerance, None, 0, fringe, hidden)
   inked = area
   if bridge:
     joined = grownAlike(area, bridge / 2)
@@ -451,7 +453,9 @@ class Take(models.Strict):
   leaveOut are colours of what lies next to it, tolerance how far a colour may be off (12 is a clear step), bridge the
   widest gap in the ink round it that is no way out, or the widest by which what it closes in is still closed in, or with ink
   the widest gap a line is drawn through. detail is how far
-  the curves may stray, least the smallest piece in square units. ink takes lines instead of areas. open names sides of
+  the curves may stray, least the smallest piece in square units. fringe is how many of
+  the picture's pixels it takes to pass from one colour to the next, more where its edges are soft: no tone is made of that. ink
+  takes lines instead of areas. open names sides of
   the window where the thing goes on beyond it; elsewhere it is refused when it runs out there. behind names
   things drawn already that stand before this one: under them it goes on as it is beside them."""
   do: Literal["take"]
@@ -466,6 +470,7 @@ class Take(models.Strict):
   bridge: models.NotNegative = 0
   detail: models.Size | None = None
   least: models.NotNegative | None = None
+  fringe: Annotated[float, Field(ge=0, le=12)] = 1.3
   ink: bool = False
   open: list[Literal["left", "right", "top", "bottom"]] = []
   behind: list[str] = []
@@ -505,7 +510,7 @@ def takenFrom(library, change):
   detail, least = (change.detail * scale if change.detail else 0.4), (change.least * scale ** 2 if change.least is not None else 5)
   take = strokesTaken if change.ink else shapesTaken
   tones, area = take(view, [coloursOf(tone.like) for tone in change.tones], coloursOf(change.leaveOut), change.tolerance, points,
-    change.bridge * scale * enlarged, detail, least, hiddenBy(library, change, reference, view))
+    change.bridge * scale * enlarged, detail, least, change.fringe, hiddenBy(library, change, reference, view))
   count = sum(map(len, tones))
   if not count:
     raise DrawingError(f"{change.at}: nothing in the window is of these colours")
@@ -607,6 +612,8 @@ def takenIntoMark(mark, change, made):
   """A landscape's mark drawn from what was taken; how it stands and sways stays."""
   if change.ink:
     raise DrawingError(f"{change.at}: a landscape's mark takes areas; ink is for the lines of a part")
+  for field in set(mark) - set(Drawn.model_fields):
+    del mark[field]
   mark["kind"] = "drawn"
   mark["layers"] = [{"colour": tone.style or tone.id, "outlines": [" ".join(knotTexts(shape)) for shape in shapes]} for tone, shapes, _ in
     made if shapes]
