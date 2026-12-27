@@ -1433,7 +1433,7 @@ class Track(StrictModel):
 
 
 @dataclasses.dataclass(frozen=True)
-class Change:
+class TimelineChange:
   """What edits made of a held timeline: the shots they added, changed, only moved along and removed, by their numbers;
   windows, the stretch (track, first place, end place) of every track's list in which it differs; former and latter, the
   shots of those stretches before and after, {shot: (track, entry)}."""
@@ -1468,7 +1468,7 @@ class Change:
       onBefore, was = former.get(shot, (None, None))
       if was is None:
         added.append(shot)
-      elif entry is not was or onBefore.name != track.name:
+      elif onBefore.name != track.name or (entry is not was and entry.line != was.line):
         # Whatever is changed of a shot but its place, its takes are then a copy of their own.
         (moved if onBefore.name == track.name and entry.takes is was.takes else changed).append(shot)
     return cls(before, after, added, changed, moved, sorted(former.keys() - latter.keys()), windows, former, latter)
@@ -1931,13 +1931,13 @@ def copyTimeline(projectFolder, name, copyName):
 
 
 def changeTimeline(projectFolder, name, change, accept=None):
-  """Applies change(opened timeline) -> timeline and returns the Change; accept(Change) may refuse it by raising. Of an
+  """Applies change(opened timeline) -> timeline and returns the TimelineChange; accept(it) may refuse it by raising. Of an
   edit of several steps (deferring) only what a step changed is checked with it, and the whole when all are done."""
   path, found, edit = requireTimeline(projectFolder, name), [], running.get()
 
   def changed(before):
     if edit is not None and edit.deferred is not None:
-      found[:] = [Change.between(before, stated(lambda: change(before.opened()).settle(before)))]
+      found[:] = [TimelineChange.between(before, stated(lambda: change(before.opened()).settle(before)))]
       edit.deferred.setdefault(name, (before, accept))
     else:
       found[:] = [tried(before, change)]
@@ -1949,10 +1949,10 @@ def changeTimeline(projectFolder, name, change, accept=None):
 
 
 def finishDeferred(projectFolder, edit):
-  """Checks every timeline the steps of an edit changed as a whole, and returns {name: Change} of them."""
+  """Checks every timeline the steps of an edit changed as a whole, and returns {name: TimelineChange} of them."""
   changes = {}
   for name, (before, accept) in edit.deferred.items():
-    change = Change.between(before, heldTimeline(projectFolder, name))
+    change = TimelineChange.between(before, heldTimeline(projectFolder, name))
     if not change.isNothing:
       stated(lambda: change.after.requireWhole(change))
       if accept is not None:
@@ -1962,9 +1962,9 @@ def finishDeferred(projectFolder, edit):
 
 
 def tried(before, change):
-  """The Change an operation makes of a held timeline, checked whole and written nowhere."""
+  """The TimelineChange an operation makes of a held timeline, checked whole and written nowhere."""
   def made():
-    found = Change.between(before, change(before.opened()).settle(before))
+    found = TimelineChange.between(before, change(before.opened()).settle(before))
     found.after.requireWhole(found)
     return found
   return stated(made)

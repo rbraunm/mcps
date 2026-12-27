@@ -2,7 +2,7 @@
 from editSurface import editing
 from videoEdit.projectFiles import ProjectError, notesOf
 from videoEdit.projectHistories import historyOf
-from videoEdit.timelineModel import Change, Timeline, loadTimeline, timelineNames
+from videoEdit.timelineModel import Timeline, TimelineChange, loadTimeline, timelineNames
 
 
 def timelineAt(folder, where, name):
@@ -21,7 +21,7 @@ def changeSince(folder, where, name):
   before = timelineAt(folder, where, name)
   if before is None:
     raise ProjectError(f"there was no timeline {name} at {where}")
-  return Change.between(before, loadTimeline(folder, name))
+  return TimelineChange.between(before, loadTimeline(folder, name))
 
 
 def netSince(folder, where, to=None):
@@ -40,7 +40,7 @@ def netSince(folder, where, to=None):
       if before is None or after is None:
         others[path] = "made" if before is None else "removed"
       else:
-        timelines[name] = Change.between(before, after)
+        timelines[name] = TimelineChange.between(before, after)
     else:
       others[path] = [place for place, _, _ in places][:12]
   told = editing.netChange(folder, timelines, [])["timelines"]

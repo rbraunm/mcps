@@ -257,7 +257,7 @@ class ProjectContext:
     return broken
 
   def editTimeline(self, name, operation):
-    """Applies an editing operation (opened timeline -> timeline) to a timeline and returns the Change."""
+    """Applies an editing operation (opened timeline -> timeline) to a timeline and returns the TimelineChange."""
     return changeTimeline(self.folder, name, operation, lambda change: self.accept(name, change))
 
   def accept(self, name, change):

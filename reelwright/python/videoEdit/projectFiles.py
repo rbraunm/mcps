@@ -23,6 +23,7 @@ from ctypes import wintypes
 from pydantic import ValidationError, field_validator
 
 from projectHistory import HistoryError
+from projectHistory.history import versionOf
 from videoEdit import projectHistories
 from videoEdit.strictModel import StrictModel, hold
 
@@ -333,7 +334,7 @@ def changeProject(projectFolder, work, reason=None, expected=None, isKept=lambda
 
   def keep(standing, edit):
     changes = {name: None if content is None else textOf(content).encode("utf-8") for name, content in edit.staged.items()}
-    changes = {name: content for name, content in changes.items() if content != standing.read(name)} if len(changes) > 1 else changes
+    changes = {name: content for name, content in changes.items() if standing.version(name) != (None if content is None else versionOf(content))}
     if changes:
       with projectHistories.proven():
         edit.number = standing.apply(changes, (reason(edit) if callable(reason) else reason) or because.get() or f"changed {', '.join(sorted(edit.staged))}")
