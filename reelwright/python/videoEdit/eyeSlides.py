@@ -13,7 +13,7 @@ from scipy import ndimage
 from videoEdit.eyeMeasures import Follower, cameraOf, eyeSide, gradientOf, similarity
 from videoEdit.perceivedMedia import grey
 
-slidesRule = 1
+slidesRule = 2
 slideStep = 1 / 6
 mostParts = 5
 # The least of a part, in percent of the picture that can be followed in it, and what a point may lie off its movement.
@@ -165,9 +165,12 @@ def slidesIn(subject, frames, rate):
   for track in done + tracks:
     rows, columns = numpy.nonzero(track["mask"])
     centre = numpy.array([columns.mean(), rows.mean()]) - middle
-    goes = (track["apart"][:, :2] @ centre + track["apart"][:, 2] - centre) * 100 / size[0]
+    goes, onFrame = ((way[:, :2] @ centre + way[:, 2] - centre) * 100 / size[0] for way in (track["apart"], track["way"]))
     scale, turn = 100 * (numpy.hypot(*track["apart"][:, 0]) - 1), numpy.degrees(numpy.arctan2(track["apart"][1, 0], track["apart"][0, 0]))
     if (track["moved"] - track["first"]) / rate < leastSeconds or track["positions"] < 4:
+      continue
+    # What stands still in the frame while the camera moves is laid over the picture, as a title is.
+    if numpy.hypot(*onFrame) < 0.3 and abs(numpy.hypot(*track["way"][:, 0]) - 1) < 0.005:
       continue
     if numpy.hypot(*goes) < leastSlide and abs(scale) < leastScale and abs(turn) < leastTurn:
       continue
