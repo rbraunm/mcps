@@ -137,6 +137,34 @@ stays. Places are three numbers or somebody's `head`, `eyes`, `chest`, `hips`, `
 heads away each pixel is, the eye (`eye.seen(places, width, height)` gives pixels and depth for anything else on the stage) and where
 hands, heads and shoulders are.
 
+### The whole of it: place, things and what changes
+
+`Shot(folder, places, name, sung).picture(frame, width)` of `stage.playing` is the shot complete, and the tools `playStages` (films) and
+`seeStage` (single frames) show it. `folder` holds `stages/<name>.json` and `people/`, `places` the rough places. Beside its people, things, eye and
+light a stage file says:
+
+| Field | What it says |
+|---|---|
+| `at` anywhere | a frame, or a moment of the song: `"take"`, `"take 2"`, `"take+4"`, `"beat 3"`, `"end"`; what is sung when is in `folder/cues.json`, which reelwright's `playFilm` writes |
+| `place`, `places` | `"hill"`; `[[60, "cave"]]`, another place from a frame on |
+| `states` | names of states of the place, or `[{"at": 20, "are": ["burning"]}]` |
+| `light` | one, or a list, each with `at` and `over` |
+| `goes` | `[{"what": "barn", "at": 14, "over": 16, "how": "dark from the edges"}]`: parts of the place, people, things or `"everything"`. `how`: `fades`, `to light`, `black`, `apart`, `apart from below`, or `dark`, `black`, `grey`, `back` with `from the edges`, `left`, `right`, `top`, `bottom`, `the hand` or `from smith.head` |
+| `floods` | `[{"at": 80, "over": 10, "much": 1, "colour": "#ffffff"}]`: the whole picture goes over to a colour; `much` 0 brings it back |
+| `line` | `["jones", "smith"]`, who is left and who right; where that is broken is told |
+| `things` | also `flame`, `sword`, `staff`, `statue`, `leaf`, `cord`, `beam`, `stream`, `ring`, `light`, `cloudsPass`, `box`, `column`, with `moves` `[[frame, [x, y, z]], ...]` and `grows` `[from, until]` |
+
+What nobody understands is told and left out; it never stops a playing. A place, `places/<name>.json`, is flat faces in plain colours:
+
+```json
+{"colours": {"wall": "#7a4a58"}, "marks": {"door": [4, 0, 9]}, "parts": {
+  "sky": {"far": true, "faces": {"wall": ["-900,0,900 900,0,900 900,900,900 -900,900,900"]}},
+  "tree": {"stands": [[3, 0, 8, 40, 1.2]], "without": ["burned"], "faces": {"wall": ["0,0,0 1,0,0 0.5,4,0"]}}}}
+```
+
+`far` goes with the eye behind everything, `veil` (0 to 1) is painted over what lies behind it, `stands` are places, turns and sizes, `only` and
+`without` name states.
+
 A low eye (`ground`, `knee`) stands so far off that it looks up at somebody and not under him. Where `waist` to `eyes` is asked for and the
 face is turned away or something stands before it, the eye goes to the nearest side from which the face is free, by the same way from one cut to the next; `Played.told` says
 where and how far. Who wants somebody's back says `his back`, or goes round him by more than 110 degrees. A light from below leaves a shape on

@@ -1,0 +1,272 @@
+"""The film played from its stages: inkwright plays every planned shot as a small film, played/<slot>.mp4 of the folder its stages lie in, with
+what its eye does beside it (<slot>.json); here they are joined to the song as the plan lays them, and the whole is looked at as
+nobody would choose to: a third of a second apart from the first frame to the last, how much of each slot stands still, how even it moves."""
+import json
+import os
+import re
+import subprocess
+
+import cv2
+import numpy
+
+from videoEdit import shotPlan, songMap
+from videoEdit.projectFiles import ProjectError
+
+playedFolder, cuesFile = "played", "cues.json"
+changesPerSecond = 12
+mostlyFlat = 0.93
+sheetColumns, tileSize, sheetTiles = 8, (240, 135), 96
+beside = (300, 169)
+text = lambda picture, said, spot, size=0.42, colour=(0, 255, 255): cv2.putText(picture, said, spot, 0, size, colour, 1, cv2.LINE_AA)
+
+
+def writeCues(projectFolder, timeline, folder):
+  """What is sung in each slot on which of its frames, and its beats, for the stages to name them by."""
+  song, rate = songMap.loadSong(projectFolder), timeline.frameRate
+  words = [(word, span[0]) for line in song.lyrics or () if line.words for word, span in zip(line.text.split(), line.words)]
+  beats, told = song.beatMap.beats if song.beatMap else [], {}
+  for _, entry in shotPlan.slots(timeline):
+    inside = lambda time: entry.start <= int(time * rate) < entry.start + entry.length
+    told[entry.plan.name] = {"length": entry.length, "words": [[word, int(time * rate) - entry.start] for word, time in words if inside(time)],
+      "beats": [int(time * rate) - entry.start for time in beats if inside(time)]}
+  with open(os.path.join(folder, cuesFile), "w", encoding="utf-8", newline="\n") as file:
+    json.dump({"shots": told}, file, ensure_ascii=False, indent=1)
+  return {"cues": os.path.join(folder, cuesFile), "slots": len(told)}
+
+
+def filesOf(played, slots):
+  """The played films of each slot in turn: its own, and after it those whose names no slot has, as 5.4 after 5.3; 5.3b is another staging of
+  5.3 and stays out."""
+  names = sorted((file[:-4] for file in os.listdir(played) if file.endswith(".mp4")), key=inOrder)
+  held, last, strays = {}, None, []
+  for name in names:
+    if name in slots:
+      held[name], last = [name], name
+    elif last is not None and not name[-1].isalpha():
+      held[last].append(name)
+      strays.append(name)
+  return held, strays
+
+
+def inOrder(name):
+  """2 before 10, and numbers after letters."""
+  return [(1, "", int(part)) if part.isdigit() else (0, part, 0) for part in re.findall(r"\d+|[^\d.]+", name)]
+
+
+def framesOf(path):
+  film = cv2.VideoCapture(path)
+  while (read := film.read())[0]:
+    yield read[1]
+  film.release()
+
+
+class Watched:
+  """What the film does at every twelfth of a second: is it cut, does nothing change, does it only slide, or is something moved in it."""
+
+  def __init__(self):
+    self.before, self.kinds, self.changed, self.flat = None, [], [], []
+
+  def look(self, picture):
+    grey = cv2.GaussianBlur(cv2.resize(cv2.cvtColor(picture, cv2.COLOR_BGR2GRAY), (320, 180), interpolation=cv2.INTER_AREA), (0, 0), 1).astype(numpy.float32)
+    # Eight levels of each colour: how much of the picture is of one of them, and what that is.
+    small = cv2.resize(picture, (160, 90), interpolation=cv2.INTER_NEAREST).reshape(-1, 3) // 32
+    names, counts = numpy.unique(small @ (64, 8, 1), return_counts=True)
+    most = int(names[counts.argmax()])
+    self.flat.append((float(counts.max()) / len(small), "black" if most == 0 else "white" if most == 511 else "one colour"))
+    kind, changed = "first", 0.0
+    if self.before is not None:
+      changed = float((numpy.abs(grey - self.before) > 7).mean())
+      spread = [cv2.calcHist([held.astype(numpy.uint8)], [0], None, [32], [0, 256]) for held in (self.before, grey)]
+      if changed > 0.45 and cv2.compareHist(*spread, cv2.HISTCMP_CORREL) < 0.75 or changed > 0.75:
+        kind = "cut"
+      elif changed < 0.004:
+        kind = "still"
+      else:
+        kind = "slides" if self.slides(grey) else "moves"
+    self.before = grey
+    self.kinds.append(kind)
+    self.changed.append(changed)
+
+  def slides(self, grey):
+    before, now = self.before.astype(numpy.uint8), grey.astype(numpy.uint8)
+    points = cv2.goodFeaturesToTrack(before, 200, 0.01, 6)
+    if points is None or len(points) <= 25:
+      return False
+    there, found, _ = cv2.calcOpticalFlowPyrLK(before, now, points, None)
+    found = found.ravel() == 1
+    if found.sum() <= 20:
+      return False
+    _, inside = cv2.estimateAffinePartial2D(points[found], there[found], ransacReprojThreshold=0.6)
+    return inside is not None and inside.mean() > 0.8 and numpy.abs(there[found] - points[found]).mean() > 0.12
+
+
+def joined(context, name, folder, into, concepts):
+  """Joins what is played to one film with the song, and tells and shows what it does."""
+  timeline, played = context.timeline(name), os.path.join(folder, playedFolder)
+  entries = {entry.plan.name: entry for _, entry in shotPlan.slots(timeline)}
+  if not entries:
+    raise ProjectError(f"timeline {name} has no plan")
+  if not os.path.isdir(played):
+    raise ProjectError(f"{played} is not there: inkwright's playStages makes it")
+  _, songFile = songMap.verifiedSong(context.tools, context.roots, context.folder)
+  held, strays = filesOf(played, entries)
+  size, length = sizeOf(played, held), max(entry.start + entry.length for entry in entries.values())
+  every = int(timeline.frameRate) // changesPerSecond
+  watched, tiles, middles, wrong = Watched(), [], {}, []
+  os.makedirs(os.path.dirname(into), exist_ok=True)
+  writer = subprocess.Popen([context.tools.ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{size[0]}x{size[1]}", "-r", str(timeline.frameRate), "-i", "-", "-i", songFile,
+    "-map", "0:v", "-map", "1:a", "-t", f"{float(length / timeline.frameRate):.3f}", "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+    "-movflags", "+faststart", into], stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
+  black, at = numpy.zeros((size[1], size[0], 3), numpy.uint8), 0
+  try:
+    for slot, entry in entries.items():
+      pictures = (picture for file in held.get(slot, []) for picture in framesOf(os.path.join(played, f"{file}.mp4")))
+      last, given = black, 0
+      for frame in range(entry.length):
+        picture = next(pictures, None)
+        given, last = given + (picture is not None), last if picture is None else fitted(picture, size)
+        writer.stdin.write(last.tobytes())
+        if at % every == 0:
+          watched.look(last)
+        if at % int(timeline.frameRate / 3) == 0:
+          tiles.append(tile(last, slot if frame < timeline.frameRate / 3 else "", at / float(timeline.frameRate)))
+        if frame == entry.length // 2:
+          middles[slot] = last
+        at += 1
+      more = sum(1 for _ in pictures)
+      if not held.get(slot):
+        wrong.append(f"{slot} is not played and stays black")
+      elif given < entry.length or more:
+        wrong.append(f"{slot} is played {given + more} frames long, its slot has {entry.length}: {'its last picture is held' if given < entry.length else 'the rest is cut off'}")
+  except OSError:
+    pass
+  _, errors = writer.communicate()
+  if writer.returncode:
+    raise ProjectError(f"ffmpeg could not write the film: {errors.decode(errors='replace').strip()[-400:]}")
+  stem = os.path.splitext(into)[0]
+  slots = numbersOf(entries, watched, played, every)
+  return {"film": into, "strips": sheets(tiles, f"{stem}, strips"), "movement": lineOf(watched, entries, slots, every, f"{stem}, movement.png"),
+    **({"besideConcepts": besideConcepts(middles, concepts, f"{stem}, beside the concepts")} if concepts else {}),
+    "whole": {kind: round(100 * watched.kinds.count(kind) / len(watched.kinds)) for kind in ("still", "slides", "moves", "cut")},
+    **({"nothingToSee": empty} if (empty := emptyIn(entries, watched, every)) else {}), "weakest": weakest(slots), "slots": slots, **({"wrong": wrong} if wrong else {}), **({"playedWithoutSlot": strays} if strays else {})}
+
+
+def sizeOf(played, held):
+  first = next((name for names in held.values() for name in names), None)
+  if first is None:
+    raise ProjectError(f"nothing is played in {played}")
+  picture = next(framesOf(os.path.join(played, f"{first}.mp4")))
+  return picture.shape[1], picture.shape[0]
+
+
+def fitted(picture, size):
+  return picture if picture.shape[1::-1] == size else cv2.resize(picture, size, interpolation=cv2.INTER_AREA)
+
+
+def tile(picture, slot, seconds):
+  small = cv2.resize(picture, tileSize, interpolation=cv2.INTER_AREA)
+  text(small, f"{int(seconds // 60)}:{seconds % 60:04.1f}", (4, 129))
+  if slot:
+    cv2.rectangle(small, (0, 0), (12 + 9 * len(slot), 18), (0, 0, 0), -1)
+    text(small, slot, (5, 14), 0.5, (255, 255, 255))
+  return small
+
+
+def sheets(tiles, stem):
+  paths = []
+  for start in range(0, len(tiles), sheetTiles):
+    part = tiles[start:start + sheetTiles]
+    part += [numpy.zeros_like(part[0])] * (-len(part) % sheetColumns)
+    paths.append(written(f"{stem} {start // sheetTiles + 1}.jpg", numpy.vstack([numpy.hstack(part[row:row + sheetColumns]) for row in range(0, len(part), sheetColumns)])))
+  return paths
+
+
+def written(path, picture):
+  done, content = cv2.imencode(os.path.splitext(path)[1], picture)
+  if not done:
+    raise ProjectError(f"{path} could not be written")
+  with open(path, "wb") as file:
+    file.write(content.tobytes())
+  return path
+
+
+def numbersOf(entries, watched, played, every):
+  """For each slot: what share of it stands still, how many seconds at the longest, and in what share of it the eye moves."""
+  told = {}
+  for slot, entry in entries.items():
+    first, end = -(-entry.start // every), -(-(entry.start + entry.length) // every)
+    kinds, longest, run = watched.kinds[first:end], 0, 0
+    # Its first look is held against the slot before, which is a cut and not a movement of its own.
+    for kind in kinds[1:]:
+      run = run + 1 if kind == "still" else 0
+      longest = max(longest, run)
+    told[slot] = {"still": round(100 * kinds[1:].count("still") / max(1, len(kinds) - 1)), "longestStill": round(longest / changesPerSecond, 1)}
+    eye = os.path.join(played, f"{slot}.json")
+    if os.path.isfile(eye):
+      with open(eye, encoding="utf-8") as file:
+        steps = json.load(file)["eyeMoves"]
+      told[slot]["eyeMoves"] = round(100 * sum(step > 0.002 for step in steps) / max(1, len(steps)))
+  return told
+
+
+def emptyIn(entries, watched, every):
+  """Where one flat colour fills the picture for half a second or more: the eye is in or behind something, or nothing is there."""
+  told = []
+  for slot, entry in entries.items():
+    first, end, run = -(-entry.start // every), -(-(entry.start + entry.length) // every), 0
+    for index in range(first, end + 1):
+      if index < min(end, len(watched.flat)) and watched.flat[index][0] > mostlyFlat:
+        run += 1
+        continue
+      if run >= changesPerSecond / 2:
+        since = index - run
+        told.append(f"{slot} from {(since * every - entry.start)} on, {run / changesPerSecond:.1f} s: {watched.flat[since][1]}")
+      run = 0
+  return told
+
+
+def weakest(slots):
+  """The two in which least happens: most of them stands still, and longest."""
+  return sorted(slots, key=lambda slot: (-slots[slot]["still"], -slots[slot]["longestStill"]))[:2]
+
+
+def lineOf(watched, entries, slots, every, path):
+  """The film from left to right in three rows: how much of the picture changes at each moment, still stretches red, cuts and slots marked."""
+  across, high, rows = 1500, 190, 3
+  changed = numpy.array([0 if kind == "cut" else much for kind, much in zip(watched.kinds, watched.changed)])
+  picture, part = numpy.full((rows * (high + 34), across, 3), 24, numpy.uint8), -(-len(changed) // rows)
+  for row in range(rows):
+    foot = row * (high + 34) + high
+    for index in range(row * part, min((row + 1) * part, len(changed))):
+      left, right = (int((place - row * part) * across / part) for place in (index, index + 1))
+      if watched.kinds[index] == "still":
+        cv2.rectangle(picture, (left, foot), (right, foot + 6), (60, 60, 230), -1)
+      cv2.rectangle(picture, (left, foot - int(min(1, changed[index] / 0.6) * (high - 24))), (right, foot), (210, 170, 90), -1)
+    for slot, entry in entries.items():
+      start = -(-entry.start // every)
+      if row * part <= start < (row + 1) * part:
+        left = int((start - row * part) * across / part)
+        cv2.line(picture, (left, foot - high + 4), (left, foot + 6), (110, 110, 110), 1)
+        text(picture, slot, (left + 2, foot + 22), 0.38, (230, 230, 230))
+  return written(path, picture)
+
+
+def besideConcepts(middles, concepts, stem):
+  """Each slot's middle frame with the concept pictures of its name under it, concepts/<slot>.png or <slot>a.png, <slot>b.png."""
+  files, cells = sorted(os.listdir(concepts)), []
+  for slot, picture in middles.items():
+    for file in files:
+      name = os.path.splitext(file)[0]
+      if name == slot or name[:-1] == slot and name[-1].isalpha():
+        concept = cv2.imdecode(numpy.fromfile(os.path.join(concepts, file), numpy.uint8), cv2.IMREAD_COLOR)
+        share = min(beside[0] / concept.shape[1], beside[1] / concept.shape[0])
+        small, under = cv2.resize(concept, None, fx=share, fy=share, interpolation=cv2.INTER_AREA), numpy.zeros((beside[1], beside[0], 3), numpy.uint8)
+        under[:small.shape[0], :small.shape[1]] = small
+        cell = numpy.vstack([cv2.resize(picture, beside, interpolation=cv2.INTER_AREA), under, numpy.zeros((8, beside[0], 3), numpy.uint8)])
+        cells.append(text(cell, name, (5, 16), 0.5))
+  paths, across, down = [], 6, 3
+  for start in range(0, len(cells), across * down):
+    part = cells[start:start + across * down]
+    part += [numpy.zeros_like(part[0])] * (-len(part) % across)
+    paths.append(written(f"{stem} {start // (across * down) + 1}.jpg", numpy.vstack([numpy.hstack(part[row:row + across]) for row in range(0, len(part), across)])))
+  return paths

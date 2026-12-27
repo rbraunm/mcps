@@ -1,0 +1,353 @@
+"""Stages played: the people in their place with the things round them, frame by frame, every shot a small film on twos."""
+import dataclasses
+import json
+import math
+import os
+
+import cv2
+import numpy
+
+from artwork.crew import crew
+from artwork.curves import DrawingError
+from artwork.movies import encoded
+from people.solving import unit
+from stage import things
+from stage.changing import coveredBy, flownApart, peopleStyled, requireSpot, stepsOf, styled
+from stage.scenery import Scene, View, rgbOf, triangles, viewed
+from stage.shots import Lit, marksOf, readCues, readPlace, readStage, stageNames
+from stage.staging import Played, eased
+
+rate, step = 24, 2
+# Putting a shot together costs more than a picture of it, so a process gets some at once.
+together = 16
+farthest, marksOnGround = 3000, 420
+refusals = DrawingError, KeyError, ValueError, numpy.linalg.LinAlgError
+shadowColour = "#0a0a12"
+plainSky = "#26335c", "#8fa3c4"
+
+
+class Shot:
+  def __init__(self, folder, places, name, sung):
+    self.name = name
+    stage, self.round, self.leftOut = readStage(os.path.join(folder, "stages", f"{name}.json"), sung)
+    self.places, self.missing = [], []
+    for at, place in ([(0, self.round.place)] if self.round.place else []) + self.round.places:
+      found = readPlace(places, place)
+      if found is None:
+        self.missing.append(place)
+      self.places.append((at, found))
+    if not self.places or self.places[0][0] > 0:
+      self.places.insert(0, (0, None))
+    self.length, self.grounds = stage.length, {}
+    marks = marksOf({name: spot for _, place in self.places if place for name, spot in place.marks.items()})
+    known = {thing.id or thing.what for thing in self.round.things} | {name.split(".")[0] for name in marks}
+    for key in stage.eye:
+      # One place looked at stands in the middle of the picture; who has a body hangs from his head.
+      if isinstance(key.on, str) and key.on in known and key.on not in {one.called for one in stage.people}:
+        key.on = f"{key.on}.chest"
+    self.played = Played(folder, stage, marks)
+    known = [part for _, place in self.places if place for part in place.parts] + list(self.played.somebodies) + [thing.id or thing.what for thing in [*self.round.things, *stage.things]]
+    self.steps, self.aparts, strange = stepsOf(self.round.goes, list(dict.fromkeys(known)), next(iter(self.played.somebodies), ""))
+    self.leftOut += strange
+    for each in self.steps:
+      requireSpot(each.comes)
+    self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark)]
+
+  def lightAt(self, frame):
+    """The direction, the colour and the darkness of the light."""
+    told = None
+    for light in self.lights:
+      now = numpy.array([*unit(numpy.array(light.from_, float)), *rgbOf(light.colour), light.dark])
+      if told is None:
+        told = now
+      elif frame >= light.at:
+        share = eased(min((frame - light.at + 1) / light.over, 1.0), "steady")
+        told = told * (1 - share) + now * share
+    return told[:3], told[3:6], float(told[6])
+
+  def seen(self, frame):
+    """The solids of the people, all places, and the eye."""
+    solids, spots = self.played.scene(frame)
+    for thing in self.round.things:
+      at = things.placeOf(thing, self.played, spots, frame)
+      middle = at if thing.to is None else (at + self.played.spot(thing.to, spots)) / 2
+      spots |= marksOf({thing.id or thing.what: middle})
+    return solids, spots, self.played.eyeAt(frame, 16 / 9, spots)
+
+  def picture(self, frame, width):
+    """The picture of a frame in eight bits, red first."""
+    height, style, waiting = round(width * 9 / 32) * 2, {}, []
+    for change in self.steps:
+      share = change.share(frame)
+      if share >= 1 and not waiting:
+        style |= {name: change.style for name in change.names}
+      elif share > 0:
+        waiting.append((change, share))
+    seen = self.seen(frame)
+    picture = self.staged(seen, frame, width, height, style)
+    for change, share in waiting:
+      # What is on its way is painted as it was and as it will be, and laid together as far as it has come.
+      style = style | {name: change.style for name in change.names}
+      spot = None
+      if "." in change.comes:
+        (x, y, _), = seen[2].seen(self.played.spot(change.comes, seen[1]), width, height)
+        spot = x / width, y / height
+      covered = coveredBy(change.comes, share, height, width, frame, spot)
+      picture = picture * (1 - covered) + self.staged(self.seen(frame), frame, width, height, style) * covered
+    for flood in self.round.floods:
+      if flood.at <= frame:
+        share = eased(min((frame - flood.at + step) / max(flood.over, step), 1.0), "steady")
+        plain = picture if flood is self.round.floods[0] else plain
+        over = picture if flood is self.round.floods[0] else over
+        over = over * (1 - share) + (rgbOf(flood.colour) * flood.much + plain * (1 - flood.much)) * share
+        picture = over
+    return (picture * 255 + 0.5).clip(0, 255).astype(numpy.uint8)
+
+  def staged(self, seen, frame, width, height, style):
+    (solids, spots, eye), (toward, colour, dark) = seen, self.lightAt(frame)
+    flying = [(names, fromBelow, (frame - at + step) / max(over, step)) for names, fromBelow, at, over in self.aparts if at <= frame < at + over]
+    people = {name: (share, fromBelow, spots[f"{name}.hips"]) for names, fromBelow, share in flying for name in names if name in self.played.somebodies}
+    if style or people:
+      peopleStyled(solids, self.played, style, people)
+    pictured, away = solids.picture(eye, width, height, toward, colour * 255, dark)
+    place = [held for at, held in self.places if at <= frame][-1]
+    states = tuple(([names for at, names in self.round.states if at <= frame] or [[]])[-1])
+    scene = self.ground(place, states, style, [(names, share) for names, _, share in flying])
+    shade = scene.colour(shadowColour, inked=False, flat=True)
+    for one in self.played.somebodies:
+      if style.get(one) != "gone" and one not in people:
+        shadow(scene, spots[f"{one}.hips"], float(spots[f"{one}.feet"][1]), toward, shade)
+    scene.eye = eye
+    for thing in self.round.things:
+      scene.style = style.get(thing.id or thing.what)
+      if scene.style != "gone":
+        things.lay(scene, thing, self.played, spots, frame)
+    view = View(eye.position, eye.matrix * numpy.array([[1], [-1], [1]]), eye.focal(1), (0.5 + eye.aside, 0.5))
+    return viewed(scene, view, width, height, (toward, colour, dark), [rgbOf(held) for held in plainSky], 160 if place is None else None, pictured, away)
+
+  def ground(self, place, states, style, flying):
+    """What of the place is there, in its colours or in those of its style."""
+    if place is None:
+      return plainGround()
+    if (id(place), states) not in self.grounds:
+      self.grounds[id(place), states] = facesOf(place, states)
+    held, looks = self.grounds[id(place), states], tuple(sorted((name, told or "") for name, told in style.items()))
+    if not flying and (id(place), states, looks) in self.grounds:
+      return self.grounds[id(place), states, looks].copied()
+    scene, numbers = Scene(), {}
+    for names, share in flying:
+      moved = [each for each in held if each[0] in names]
+      if moved:
+        whole = numpy.concatenate([each[4] for each in moved])
+        middle = whole.mean((0, 1))
+        reach = float(numpy.percentile(numpy.linalg.norm((whole.mean(1) - middle)[:, [0, 2]], axis=1), 90)) * 1.6
+        held = [(*each[:4], flownApart(each[4], middle, reach, share)) if each[0] in names else each for each in held]
+    for part, colour, far, veil, corners in held:
+      told = style.get(part)
+      if told == "gone":
+        continue
+      if veil is not None:
+        scene.veils.append((corners.reshape(-1, 9), styled(rgbOf(place.colours[colour])[None], told)[0], veil))
+        continue
+      if (colour, told) not in numbers:
+        plain = rgbOf(place.colours[colour])
+        numbers[colour, told] = scene.colour("#ffffff", True, False) if told == "light" else scene.colour(styled(plain[None], told)[0], inked=False, flat=True)
+      (scene.far if far else scene.corners).append(numpy.column_stack([corners.reshape(-1, 9), numpy.full(len(corners), numbers[colour, told])]))
+    if not flying:
+      self.grounds[id(place), states, looks] = scene
+    return scene.copied()
+
+  def eyeMoves(self):
+    """How far the eye goes from each drawing to the next: how far what it looked at and what lies round that shift, in picture heights."""
+    eyes, told = [self.seen(frame)[2] for frame in range(0, self.length, step)], []
+    for before, now in zip(eyes, eyes[1:]):
+      away = max(2.0, float(numpy.linalg.norm(before.position - before.target)))
+      spread = math.tan(math.radians(before.spread) / 2) * away * 0.6
+      spots = before.position + before.matrix[2] * away + numpy.array([before.matrix[0] * x * spread + before.matrix[1] * y * spread for x in (-1, 1) for y in (-1, 1)])
+      told.append(round(float(numpy.linalg.norm((now.seen(spots, 16, 9) - before.seen(spots, 16, 9))[:, :2], axis=1).mean()) / 9, 4))
+    return told
+
+  def facesSeen(self, frame):
+    """Where across the picture each face is, as a share of its width, and how far he looks to its right, from -1 to 1; only who is in it."""
+    solids, spots, eye = self.seen(frame)
+    bodies, found = self.played.bodies(frame), {}
+    for name in self.played.somebodies:
+      (x, y, away), = eye.seen(spots[f"{name}.eyes"], 16, 9)
+      if away > 0.4 and -1 < x < 17 and -1 < y < 10:
+        found[name] = x / 16, float(eye.matrix[0] @ (bodies[name][0].frames["chest"][0] * (1, -1, 1)))
+    return found
+
+
+def plainGround():
+  """Where there is no place yet, a ground with marks on it, by which one sees how the eye goes."""
+  scene, ground = Scene(), rgbOf("#4a5240")
+  scene.face([[-farthest, 0, -farthest], [farthest, 0, -farthest], [farthest, 0, farthest], [-farthest, 0, farthest]], scene.colour(ground, inked=False))
+  shades = [scene.colour(ground * share, inked=False) for share in (0.84, 1.12)]
+  chance = numpy.random.default_rng(7)
+  for number, (x, z, wide, deep) in enumerate(chance.normal(0, 1, (marksOnGround, 4)) * (26, 26, 0.5, 0.25)):
+    scene.face([[x - wide, 0.015, z], [x, 0.015, z - deep], [x + wide, 0.015, z], [x, 0.015, z + deep]], shades[number % 2])
+  return scene
+
+
+def facesOf(place, states):
+  """The faces of a place in a state: part, colour, whether they go with the eye, how much they cover as a veil, triangles."""
+  told = []
+  for name, part in place.parts.items():
+    if part.only and not set(part.only) & set(states) or set(part.without) & set(states):
+      continue
+    shapes = {colour: numpy.concatenate([triangles(numpy.array([word.split(",") for word in face.split()], float)) for face in faces]) for colour, faces in part.faces.items() if faces}
+    for x, y, z, turn, size in ((*stand, 0, 1)[:5] if len(stand) == 3 else (*stand, 1)[:5] for stand in part.stands or [[0, 0, 0]]):
+      angle = math.radians(turn)
+      matrix = numpy.array([[math.cos(angle), 0, math.sin(angle)], [0, 1, 0], [-math.sin(angle), 0, math.cos(angle)]]) * size
+      told += [(name, colour, part.far, part.veil, corners @ matrix.T + (x, y, z)) for colour, corners in shapes.items()]
+  return told
+
+
+def shadow(scene, hips, foot, toward, number):
+  """A dark patch under him, drawn out away from the light."""
+  way = -toward * (1, 0, 1) / max(0.35, float(toward[1])) * 1.6
+  way = way * min(1.0, 4.5 / max(numpy.linalg.norm(way), 1e-6)) + (1e-6, 0, 0)
+  long, cross, around = unit(way), unit(numpy.cross(way, (0, 1.0, 0))), 2 * math.pi * numpy.arange(14)[:, None] / 14
+  scene.face(numpy.array([hips[0], foot + 0.03, hips[2]]) + way * 0.5 + numpy.cos(around) * long * (0.9 + numpy.linalg.norm(way) * 0.5) + numpy.sin(around) * cross * 0.85, number)
+
+
+@dataclasses.dataclass(frozen=True)
+class Asked:
+  """Frames of a shot to be painted one after another, or without any what is to be told of the whole shot."""
+  name: str
+  frames: tuple = ()
+  width: int = 0
+
+
+class Shots:
+  """All stages of a folder, each put together when its first frame is asked for. One that cannot be is a card that says why."""
+
+  def __init__(self, folder, places, cues):
+    self.folder, self.places, self.cues, self.held = folder, places, cues, {}
+
+  def shot(self, name):
+    if name not in self.held:
+      self.held.clear()
+      self.held[name] = Shot(self.folder, self.places, name, self.cues.shots.get(name))
+    return self.held[name]
+
+  def picture(self, asked):
+    """What is asked for: a list of pictures, or the length of a shot, what is wrong with it and how its eye moves."""
+    if asked.frames:
+      return [self.painted(asked.name, frame, asked.width) for frame in asked.frames]
+    try:
+      shot = self.shot(asked.name)
+      moves = shot.eyeMoves()
+      return shot.length, remarks(shot), moves
+    except refusals as error:
+      return None, [f"cannot be played: {type(error).__name__} {error}"], []
+
+  def painted(self, name, frame, width):
+    try:
+      return self.shot(name).picture(frame, width)
+    except refusals as error:
+      return card(f"{name}, frame {frame}: {type(error).__name__} {error}", width)
+
+
+def card(text, width):
+  picture, line, row = numpy.zeros((round(width * 9 / 32) * 2, width, 3), numpy.uint8), "", 40
+  picture[..., 0] = 90
+  for word in [*text.split(), None]:
+    if word is None or len(line) + len(word) > width // 9:
+      cv2.putText(picture, line, (12, row), 0, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
+      line, row = "", row + 20
+    line = f"{line} {word}"
+  return picture
+
+
+def playedInto(folder, places, names, into, ffmpeg, width):
+  """Writes <name>.mp4 for each stage, and tells of each what is wrong with it."""
+  os.makedirs(into, exist_ok=True)
+  cues, known = readCues(folder), stageNames(folder)
+  names = names or known
+  strange = [name for name in names if name not in known]
+  if strange:
+    raise DrawingError(f"there is no stage {', '.join(strange)}; there are {', '.join(known)}")
+  shots, told, lengths = Shots(folder, places, cues), {}, {}
+  for name, (length, lines, moves) in zip(names, crew.done(shots, [Asked(name) for name in names])):
+    slot = cues.shots[name].length if name in cues.shots else None
+    lengths[name], told[name] = length or slot or rate, lines
+    if length and slot and length != slot:
+      lines.append(f"is {length} frames long and its place in the film {slot}")
+    with open(os.path.join(into, f"{name}.json"), "w", encoding="utf-8") as file:
+      json.dump({"eyeMoves": moves}, file)
+  pictures = crew.done(shots, [Asked(name, tuple(range(0, lengths[name], step)[first:first + together]), width) for name in names
+    for first in range(0, -(-lengths[name] // step), together)])
+  pictures = (picture for made in pictures for picture in made)
+  for name in names:
+    length = lengths[name]
+    path, partial = os.path.join(into, f"{name}.mp4"), os.path.join(into, f"{name}.partial.mp4")
+    if os.path.exists(partial):
+      os.remove(partial)
+    encoded(partial, ffmpeg, rate, (picture for start in range(0, length, step) for picture in [next(pictures)] for _ in range(min(step, length - start))), False)
+    os.replace(partial, path)
+  return {name: lines for name, lines in told.items() if lines}, names
+
+
+def picturesOf(path, every=1):
+  film, frame = cv2.VideoCapture(path), 0
+  while (read := film.read())[0]:
+    if frame % every == 0:
+      yield read[1][..., ::-1]
+    frame += 1
+  film.release()
+
+
+def seen(folder, places, name, frames, width):
+  """Frames of one shot as they will be in its film, below one another in pairs, and what is to be told of it."""
+  shot = Shot(folder, places, name, readCues(folder).shots.get(name))
+  beyond = [frame for frame in frames if not 0 <= frame < shot.length]
+  if beyond:
+    raise DrawingError(f"{name} has the frames 0 to {shot.length - 1}, not {beyond}")
+  pictures = [shot.picture(frame, width) for frame in frames]
+  for frame, picture in zip(frames, pictures):
+    cv2.putText(picture, f"{name}: {frame}", (6, 16), 0, 0.45, (255, 255, 0), 1, cv2.LINE_AA)
+  pictures += [numpy.zeros_like(pictures[0])] * (len(pictures) % 2 if len(pictures) > 1 else 0)
+  across = min(2, len(pictures))
+  path = os.path.join(folder, "played", f"{name}, seen.jpg")
+  os.makedirs(os.path.dirname(path), exist_ok=True)
+  cv2.imencode(".jpg", numpy.vstack([numpy.hstack(pictures[row:row + across]) for row in range(0, len(pictures), across)])[..., ::-1])[1].tofile(path)
+  return path, remarks(shot)
+
+
+def sheetOf(into, names, most=60):
+  """What was played, a third of a second apart, each shot from a new row on."""
+  cells, across = [], 8
+  for name in names:
+    taken = [cv2.resize(picture, (240, 135), interpolation=cv2.INTER_AREA) for picture in picturesOf(os.path.join(into, f"{name}.mp4"), rate // 3)]
+    for index, cell in enumerate(taken):
+      cv2.putText(cell, f"{name}: {index * rate // 3}", (5, 128), 0, 0.42, (255, 255, 0), 1, cv2.LINE_AA)
+    cells += taken + [numpy.zeros((135, 240, 3), numpy.uint8)] * (-len(taken) % across)
+  path, cells = os.path.join(into, "sheet.jpg"), cells[:most]
+  cv2.imencode(".jpg", numpy.vstack([numpy.hstack(cells[row:row + across]) for row in range(0, len(cells) - len(cells) % across, across)])[..., ::-1])[1].tofile(path)
+  return path
+
+
+def besideOneAnother(into, names, ffmpeg):
+  """One film of several, side by side, as long as the longest; one that is over holds its last picture."""
+  held = [list(picturesOf(os.path.join(into, f"{name}.mp4"))) for name in names]
+  path = os.path.join(into, f"{' and '.join(names)}.mp4")
+  if os.path.exists(path):
+    os.remove(path)
+  encoded(path, ffmpeg, rate, (numpy.hstack([pictures[min(frame, len(pictures) - 1)] for pictures in held]) for frame in range(max(map(len, held)))), False)
+  return path
+
+
+def remarks(shot):
+  """What nobody understood, which places are missing, and where the line is crossed."""
+  lines = [f"left out {line}" for line in shot.leftOut] + [f"the place {place} is not there yet" for place in dict.fromkeys(shot.missing)] + shot.played.told
+  if shot.round.line is None:
+    return lines
+  left, right = shot.round.line
+  for frame in range(0, shot.length, 6):
+    seen = shot.facesSeen(frame)
+    wrong = [f"{left} stands to the right of {right}"] if left in seen and right in seen and seen[left][0] > seen[right][0] else []
+    wrong += [f"{who} faces {'left' if way > 0 else 'right'}" for who, way in ((left, 1), (right, -1)) if who in seen and seen[who][1] * way < -0.25]
+    if wrong:
+      return [*lines, f"the line is crossed at frame {frame}: {', '.join(wrong)}"]
+  return lines

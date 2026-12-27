@@ -81,7 +81,9 @@ def eased(share, way):
 class Played:
   """A stage with everything that was left unsaid filled in from what was said before."""
 
-  def __init__(self, folder, stage):
+  def __init__(self, folder, stage, marks=()):
+    # marks are places of the shot with a name of their own.
+    self.marks = dict(marks)
     self.folder, self.stage = folder, stage if isinstance(stage, Stage) else Stage.model_validate(stage)
     self.somebodies = {one.called: one for one in self.stage.people}
     if len(self.somebodies) != len(self.stage.people):
@@ -190,7 +192,7 @@ class Played:
   def scene(self, frame):
     """The solids of the frame, and where hands, heads and shoulders are."""
     frame = frame - frame % 2
-    solids, spots, clothed, bodies = Solids(), {}, {}, self.bodies(frame)
+    solids, spots, clothed, bodies = Solids(), dict(self.marks), {}, self.bodies(frame)
     for name, (body, place, *_) in bodies.items():
       spots |= placesOf(name, body, place)
     for number, (name, (body, place, face, looks, hands)) in enumerate(bodies.items()):

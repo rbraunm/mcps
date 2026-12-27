@@ -1,0 +1,233 @@
+"""What is round the people of a stage, as balls and flat faces in its space, and the picture of it from an eye with the people in it."""
+import dataclasses
+import math
+
+import cv2
+import numba
+import numpy
+
+from stage.changing import styled
+
+nearest = 0.3
+sharper = 1.5
+beyond = 100
+ink = numpy.array([0.055, 0.05, 0.07], numpy.float32)
+
+
+def rgbOf(colour):
+  return numpy.array([int(colour[place:place + 2], 16) / 255 for place in (1, 3, 5)], numpy.float32)
+
+
+@dataclasses.dataclass
+class Scene:
+  """What is there on one frame. Each colour has an own number; flat ones are as they are in any light, shining ones spread it too, inked ones get an
+  outline. far faces go with the eye, veils are painted over what lies behind them: (triangles, colour, how much)."""
+  balls: list = dataclasses.field(default_factory=list)
+  corners: list = dataclasses.field(default_factory=list)
+  colours: list = dataclasses.field(default_factory=lambda: [numpy.zeros(3, numpy.float32)])
+  shining: list = dataclasses.field(default_factory=lambda: [False])
+  inked: list = dataclasses.field(default_factory=lambda: [False])
+  flat: list = dataclasses.field(default_factory=lambda: [False])
+  far: list = dataclasses.field(default_factory=list)
+  veils: list = dataclasses.field(default_factory=list)
+  # Soft lights: where, how far they reach, their colour and how strong.
+  lights: list = dataclasses.field(default_factory=list)
+  eye: object = None
+  # While it is set, what is laid in turns out black, light or grey.
+  style: str | None = None
+
+  def copied(self):
+    return Scene(*(list(getattr(self, field.name)) for field in dataclasses.fields(self) if field.name not in ("style", "eye")))
+
+  def colour(self, colour, shines=False, inked=True, flat=False):
+    colour = rgbOf(colour) if isinstance(colour, str) else numpy.asarray(colour, numpy.float32)
+    if self.style == "light":
+      colour, shines = colour * 0 + 1, True
+    elif self.style:
+      colour, shines = styled(colour[None], self.style)[0], shines and self.style != "black"
+    self.colours.append(colour)
+    self.shining.append(shines)
+    self.inked.append(inked)
+    self.flat.append(flat or shines)
+    return len(self.colours) - 1
+
+  def ball(self, places, radii, number):
+    places = numpy.atleast_2d(places)
+    self.balls.append(numpy.column_stack([places, numpy.broadcast_to(radii, len(places)), numpy.full(len(places), number)]))
+
+  def face(self, points, number):
+    points = numpy.asarray(points, float)
+    for index in range(1, len(points) - 1):
+      self.corners.append(numpy.array([[*points[0], *points[index], *points[index + 1], number]]))
+
+
+def triangles(points):
+  """A flat face, which may be hollow at places, in triangles."""
+  whole = sum(numpy.cross(points[index - 1], points[index]) for index in range(len(points)))
+  side = lambda one, two, three: numpy.cross(points[two] - points[one], points[three] - points[one]) @ whole
+  left, made = list(range(len(points))), []
+  while len(left) > 3:
+    around = [(left[index - 1], left[index], left[(index + 1) % len(left)]) for index in range(len(left))]
+    ears = (index for index, (one, two, three) in enumerate(around) if side(one, two, three) > 1e-9 and not any(
+      min(side(one, two, other), side(two, three, other), side(three, one, other)) >= 0 for other in left if other not in (one, two, three)))
+    index = next(ears, None)
+    index = min(range(len(left)), key=lambda index: abs(side(*around[index]))) if index is None else index
+    made.append(around[index])
+    left.pop(index)
+  return points[numpy.array([*made, tuple(left)])]
+
+
+@dataclasses.dataclass
+class View:
+  """The eye: where it is, its rows right, down and ahead, how many picture heights lie a head apart one head off, and where in the picture it looks."""
+  spot: numpy.ndarray
+  rows: numpy.ndarray
+  zoom: float
+  middle: tuple = (0.5, 0.5)
+
+
+def viewed(scene, view, width, height, light, sky, air, people, away):
+  """The picture, colours from 0 to 1. light is (direction toward it, colour, how dark it is without); people is their picture with its
+  alpha, away how far each pixel of it is: whoever is nearer covers the other."""
+  wide, high = round(width * sharper), round(height * sharper)
+  owners, depths = numpy.zeros((high, wide), numpy.int32), numpy.full((high, wide), 1e12, numpy.float32)
+  lit = numpy.zeros((high, wide), numpy.float32)
+  scale, middle = view.zoom * high, numpy.array([view.middle[0] * wide, view.middle[1] * high])
+  toward, colour, dark = light
+  direction = view.rows @ (numpy.asarray(toward, float) / numpy.linalg.norm(toward))
+  for corners, spot, out in ((scene.far, 0, beyond), (scene.corners, view.spot, 1)):
+    if corners:
+      corners = numpy.concatenate(corners)
+      places = (corners[:, :9].reshape(-1, 3) - spot) @ view.rows.T * out
+      fillFaces(places.reshape(-1, 3, 3), corners[:, 9].astype(numpy.int32), scale, middle, owners, depths, lit, direction, nearest)
+  if scene.balls:
+    balls = numpy.concatenate(scene.balls)
+    places = (balls[:, :3] - view.spot) @ view.rows.T
+    inFront = places[:, 2] > nearest + balls[:, 3] * 0.2
+    fillBalls(places[inFront], balls[inFront, 3], balls[inFront, 4].astype(numpy.int32), scale, middle, owners, depths, lit, direction)
+  picture, shining = numpy.empty((high, wide, 3), numpy.float32), numpy.array(scene.shining)
+  colour = numpy.asarray(colour, numpy.float32)
+  bright, dim = 0.45 + 0.55 * colour, 0.82 + 0.18 * colour
+  tones = numpy.array([bright, dim * (1 - dark * 0.75), dim * (1 - dark)], numpy.float32)
+  # The sky by how high above the horizon a row of the picture looks.
+  rise = (numpy.arange(high) - middle[1]) / scale
+  above = ((view.rows[1][1] * rise + view.rows[2][1]) * 2.2).clip(0, 1).astype(numpy.float32)
+  compose(picture, owners, depths, cv2.blur(lit, (5, 5)), numpy.stack(scene.colours), numpy.array(scene.flat), tones, sky[1], sky[0], above, air or 0.0)
+  for corners, colour, much in scene.veils:
+    where, before = numpy.zeros(owners.shape, numpy.int32), depths.copy()
+    fillFaces(((corners.reshape(-1, 3) - view.spot) @ view.rows.T).reshape(-1, 3, 3), numpy.ones(len(corners), numpy.int32), scale, middle, where, before, lit, direction, nearest)
+    picture += (colour - picture) * (where > 0)[..., None] * much
+  edges = numpy.zeros(owners.shape, numpy.uint8)
+  inked = numpy.array(scene.inked)[owners]
+  for there, here in (((slice(1, None), slice(None)), (slice(None, -1), slice(None))), ((slice(None), slice(1, None)), (slice(None), slice(None, -1)))):
+    apart = (owners[there] != owners[here]) | (numpy.abs(depths[there] - depths[here]) > 0.24 + 0.012 * numpy.minimum(depths[there], depths[here]))
+    edges[here] |= apart & (inked[there] | inked[here])
+  edges = cv2.dilate(edges, numpy.ones((2, 2), numpy.uint8))
+  picture[edges > 0] = ink
+  cover = people[..., 3:].astype(numpy.float32) / 255 * (away < cv2.resize(depths, (width, height), interpolation=cv2.INTER_NEAREST) + 0.02)[..., None]
+  small = lambda whole: cv2.resize(whole, (width, height), interpolation=cv2.INTER_AREA)
+  glow = small(picture * (shining[owners] & (edges == 0))[..., None]) * (1 - cover)
+  picture = small(picture.clip(0, 1)) * (1 - cover) + people[..., :3].astype(numpy.float32) / 255 * cover
+  foremost = numpy.minimum(cv2.resize(depths, (width, height), interpolation=cv2.INTER_NEAREST), numpy.where(people[..., 3] > 0, away, 1e12))
+  for spot, reach, held, much in scene.lights:
+    x, y, z = view.rows @ (spot - view.spot)
+    if z > nearest:
+      down, across = numpy.ogrid[:height, :width]
+      off = numpy.hypot(across - (view.middle[0] * width + x / z * view.zoom * height), down - (view.middle[1] * height + y / z * view.zoom * height)) / (reach / z * view.zoom * height)
+      # Full in its middle and soft at its edge; who stands before it stays dark against it, with a little of it over him.
+      light = (1 - (off - 0.25).clip(0, 0.75) / 0.75) ** 2 * much * numpy.where(foremost < z - 0.6, 0.18, 1)
+      picture = 1 - (1 - picture) * (1 - light[..., None] * held)
+  if glow.any():
+    # Light spreads softly, so a small picture of it is enough.
+    glow = cv2.resize(glow, (width // 4, height // 4), interpolation=cv2.INTER_AREA)
+    glow = cv2.GaussianBlur(glow, (0, 0), height * 0.018 / 4) * 0.7 + cv2.GaussianBlur(glow, (0, 0), height * 0.07 / 4) * 0.55
+    picture = 1 - (1 - picture) * (1 - cv2.resize(glow, (width, height)).clip(0, 1))
+  return picture
+
+
+@numba.njit(cache=True, nogil=True)
+def compose(picture, owners, depths, lit, colours, flat, tones, low, top, above, air):
+  """Each pixel in the light, the half shade or the shadow, fading into the horizon with its distance."""
+  rows, columns = owners.shape
+  for row in range(rows):
+    for column in range(columns):
+      owner = owners[row, column]
+      if owner == 0:
+        for band in range(3):
+          picture[row, column, band] = low[band] * (1 - above[row]) + top[band] * above[row]
+        continue
+      tone = 0 if lit[row, column] > 0.12 else 1 if lit[row, column] > -0.3 else 2
+      far = 1 - math.exp(-(depths[row, column] / air) ** 1.4) if air and not flat[owner] else 0.0
+      for band in range(3):
+        value = colours[owner, band] if flat[owner] else colours[owner, band] * tones[tone, band]
+        picture[row, column, band] = value + (low[band] - value) * far
+
+
+@numba.njit(cache=True, nogil=True)
+def fillBalls(places, radii, numbers, scale, middle, owners, depths, lit, direction):
+  rows, columns = owners.shape
+  for index in range(len(places)):
+    z = places[index, 2]
+    size = scale / z
+    x, y, radius = middle[0] + places[index, 0] * size, middle[1] + places[index, 1] * size, radii[index]
+    reach = radius * size
+    for row in range(max(0, int(y - reach)), min(rows, int(y + reach) + 2)):
+      down = (row + 0.5 - y) / size
+      for column in range(max(0, int(x - reach)), min(columns, int(x + reach) + 2)):
+        aside = (column + 0.5 - x) / size
+        rest = radius * radius - aside * aside - down * down
+        if rest > 0:
+          near = math.sqrt(rest)
+          if z - near < depths[row, column]:
+            depths[row, column] = z - near
+            owners[row, column] = numbers[index]
+            lit[row, column] = (aside * direction[0] + down * direction[1] - near * direction[2]) / radius
+
+
+@numba.njit(cache=True, nogil=True)
+def fillFaces(corners, numbers, scale, middle, owners, depths, lit, direction, near):
+  """Three-cornered faces seen from both sides, cut where they pass the eye."""
+  rows, columns = owners.shape
+  held, cut = numpy.empty((4, 3)), numpy.empty((4, 2))
+  for index in range(len(corners)):
+    count = 0
+    for corner in range(3):
+      one, two = corners[index, corner], corners[index, (corner + 1) % 3]
+      if one[2] >= near:
+        held[count] = one
+        count += 1
+      if (one[2] >= near) != (two[2] >= near):
+        held[count] = one + (two - one) * ((near - one[2]) / (two[2] - one[2]))
+        count += 1
+    if count < 3:
+      continue
+    first, second = corners[index, 1] - corners[index, 0], corners[index, 2] - corners[index, 0]
+    normal = numpy.array([first[1] * second[2] - first[2] * second[1], first[2] * second[0] - first[0] * second[2], first[0] * second[1] - first[1] * second[0]])
+    length = math.sqrt((normal ** 2).sum())
+    if length < 1e-9:
+      continue
+    normal /= length
+    distance = (normal * corners[index, 0]).sum()
+    # The side that is seen is the one turned to the eye.
+    side = 1.0 if distance < 0 else -1.0
+    shade = side * (normal * direction).sum()
+    for corner in range(count):
+      cut[corner, 0] = middle[0] + held[corner, 0] / held[corner, 2] * scale
+      cut[corner, 1] = middle[1] + held[corner, 1] / held[corner, 2] * scale
+    top, bottom = cut[:count, 1].min(), cut[:count, 1].max()
+    for row in range(max(0, int(math.ceil(top - 0.5))), min(rows, int(math.floor(bottom - 0.5)) + 1)):
+      y, left, right = row + 0.5, 1e18, -1e18
+      for corner in range(count):
+        x0, y0, x1, y1 = cut[corner, 0], cut[corner, 1], cut[(corner + 1) % count, 0], cut[(corner + 1) % count, 1]
+        if (y0 <= y) != (y1 <= y):
+          x = x0 + (x1 - x0) * (y - y0) / (y1 - y0)
+          left, right = min(left, x), max(right, x)
+      for column in range(max(0, int(math.ceil(left - 0.5))), min(columns, int(math.floor(right - 0.5)) + 1)):
+        ray = normal[0] * (column + 0.5 - middle[0]) / scale + normal[1] * (y - middle[1]) / scale + normal[2]
+        if abs(ray) < 1e-12:
+          continue
+        depth = distance / ray
+        if near * 0.5 < depth < depths[row, column]:
+          depths[row, column] = depth
+          owners[row, column] = numbers[index]
+          lit[row, column] = shade

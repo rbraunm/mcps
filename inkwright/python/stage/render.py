@@ -22,7 +22,7 @@ class Eye:
     turn = math.radians(roll)
     # Rows: to the picture's right, up, and away.
     self.matrix = numpy.array([level * math.cos(turn) + high * math.sin(turn), high * math.cos(turn) - level * math.sin(turn), ahead])
-    self.spread, self.aside = spread, aside
+    self.target, self.spread, self.aside = numpy.asarray(target, float), spread, aside
 
   def focal(self, height):
     return height / 2 / math.tan(math.radians(self.spread) / 2)

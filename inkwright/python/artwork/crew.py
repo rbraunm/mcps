@@ -30,6 +30,21 @@ header = struct.Struct("<Q")
 hidden = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if sys.platform == "win32" else 0
 
 
+class Shots:
+  """The shots of a sealed library, with the painters of the landscapes they lie in: what a landscape comes to takes long to work
+  out, and is worked out once for all processes."""
+
+  def __init__(self, library, places):
+    self.library, self.painters = library, [painterOf(library, place) for place in places]
+
+  def __setstate__(self, held):
+    self.__dict__.update(held)
+    painters[:] = self.painters
+
+  def picture(self, job):
+    return pictureOf(self.library, job)
+
+
 @dataclasses.dataclass(frozen=True)
 class Job:
   """A frame of a shot in a window: all of it, on paper or clear, or one of the layers it is handed over in."""
@@ -75,7 +90,7 @@ class Hand:
       raise RuntimeError(f"a painting process ended with {self.process.wait()}")
     if isinstance(answer, str):
       raise DrawingError(answer)
-    return whole(*answer)
+    return whole(*answer) if len(answer) > 1 else answer[0]
 
   def leave(self):
     self.process.stdin.close()
@@ -123,13 +138,16 @@ class Crew:
     self.free.put(hand)
 
   def painted(self, library, jobs):
-    """The pictures of the jobs in their order, in eight bits a channel, each as soon as it and those before it are done."""
+    """The pictures of the jobs in their order, in eight bits a channel."""
     jobs = list(jobs)
     if library.view is not None:
       library = copy.copy(library).sealed(sorted({f"shots.{job.shot}" for job in jobs}), [])
     places = {library.shot(job.shot).landscape.of for job in jobs if library.shot(job.shot).landscape}
-    # What a landscape comes to takes long to work out, and is worked out here once for all of them.
-    content = pickle.dumps((library, [painterOf(library, place) for place in sorted(places)]), pickle.HIGHEST_PROTOCOL)
+    return self.done(Shots(library, sorted(places)), jobs)
+
+  def done(self, holder, jobs):
+    """What the picture method of the holder, which every process gets, makes of each job, in their order, each as soon as it and those before it are done."""
+    content = pickle.dumps(holder, pickle.HIGHEST_PROTOCOL)
     key, waiting = hashlib.sha256(content).digest(), []
 
     def work(job):
@@ -199,16 +217,17 @@ def pictureOf(library, job):
 
 
 def attend(asked, answers):
-  """What each of the processes does until its caller is gone: take a library, or a job for the one it holds."""
+  """What each of the processes does until its caller is gone: take a holder, pickled, or a job for the one it holds."""
   send(answers, "here")
   raster.threads, paintRaster.pool = threadsEach, concurrent.futures.ThreadPoolExecutor(threadsEach)
-  library = None
+  holder = None
   while (given := receive(asked)) is not None:
-    if not isinstance(given, Job):
-      library, painters[:] = pickle.loads(given)
+    if isinstance(given, bytes):
+      holder = pickle.loads(given)
       continue
     try:
-      send(answers, cut(pictureOf(library, given)))
+      made = holder.picture(given)
+      send(answers, cut(made) if isinstance(made, numpy.ndarray) else (made,))
     except DrawingError as error:
       send(answers, str(error))
 

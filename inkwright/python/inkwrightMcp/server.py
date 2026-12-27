@@ -22,6 +22,7 @@ from artwork.pictures import Panel
 from inkwrightMcp.dailyLog import configureLogging
 from people import trying
 from people.model import BodyPose, Eye
+from stage import playing
 
 serverName = "inkwright"
 ffmpegVariable = "ffmpegFolder"
@@ -201,6 +202,37 @@ def buildServer(environment):
       elif movie:
         result = {"movie": movies.writeMovie(opened.folder, shot, ffmpeg, stated, states, painted, clear), **result}
       return [Image(path=path), noted(opened, result)]
+
+  @server.tool(structured_output=False)
+  def seeStage(folder: str, places: str, name: str, frames: list[int], width: int = 640) -> list:
+    """Frames of one staged shot, folder/stages/<name>.json, complete as its film will show them: people, place, things, light and all that changes by
+    then. For work on a stage: change its file and look again. places: the folder of the places. Tells what playStages tells of it."""
+    with told():
+      if not 1 <= len(frames) <= 12:
+        raise DrawingError("one to twelve frames are seen at once")
+      path, lines = playing.seen(folder, places, name, frames, width)
+      return [Image(path=path), json.dumps({"picture": path, "told": lines}, ensure_ascii=False)]
+
+  @server.tool(structured_output=False)
+  def playStages(folder: str, places: str, names: list[str] | None = None, sideBySide: bool = False, width: int = 640) -> list:
+    """Plays staged shots: folder/stages/<name>.json, with the people of folder/people and the places <place>.json in the folder places. Each
+    becomes a small film on twos, folder/played/<name>.mp4, with <name>.json beside it, how far the eye goes from drawing to drawing; without names all
+    are played. A stage that cannot be played is a red card that says why. Returns by name what was left out because nobody understands it, where the
+    line between two people is crossed, where the eye had to go elsewhere, and for up to six shots a sheet of them a third of a second
+    apart. sideBySide: also one film with the named ones beside each other, for unlike stagings of a shot (6.4 and 6.4b)."""
+    with told():
+      crew.gather()
+      into = os.path.join(folder, "played")
+      lines, played = playing.playedInto(folder, places, names, into, ffmpeg, width)
+      result = {"played": len(played), "into": into, "told": lines}
+      if sideBySide:
+        if len(played) not in (2, 3):
+          raise DrawingError("two or three shots are laid side by side: name them")
+        result["sideBySide"] = playing.besideOneAnother(into, played, ffmpeg)
+      if len(played) > 6:
+        return [json.dumps(result, ensure_ascii=False)]
+      path = playing.sheetOf(into, played)
+      return [Image(path=path), json.dumps({**result, "sheet": path}, ensure_ascii=False)]
 
   @server.tool(structured_output=False)
   def export(projectFolder: str, of: str, width: int, poses: list[str] = [], set: dict[str, float] = {},
