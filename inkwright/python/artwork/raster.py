@@ -8,7 +8,10 @@ import numpy
 
 samples = 16
 offsets = (numpy.arange(samples) * 7 % samples + 0.5) / samples
-bandRows = 64
+bandRows = 32
+# Each band of a picture is painted by one thread from beginning to end: on a busy machine threads that meet after
+# every mark wait for the slowest of them each time.
+threads = 8
 
 
 def edgesOf(rings, scale, origin):
@@ -33,13 +36,13 @@ def boxOf(edges, width, height):
     max(0, min(height, math.ceil(bottom))))
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, nogil=True)
 def firstRow(y):
   """The first row of samples at or below a height, a row lying in the middle of its sixteenth."""
   return int(math.ceil(y * samples - 0.5))
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True, nogil=True)
 def fillMask(edges, firstPixelRow, mask, firstColumn):
   """Marks the samples of mask, whose rows start at a pixel row and whose columns are pixels, that lie inside: where
   the edges to their left wind round them."""
@@ -64,7 +67,7 @@ def fillMask(edges, firstPixelRow, mask, firstColumn):
       crossings[filled[row]] = x0 + ((row + top + 0.5) / samples - y0) * slope
       windings[filled[row]] = winding
       filled[row] += 1
-  for row in numba.prange(rows):
+  for row in range(rows):
     begin, end = starts[row], starts[row + 1]
     if begin == end:
       continue
@@ -80,11 +83,11 @@ def fillMask(edges, firstPixelRow, mask, firstColumn):
           mask[row, column] = 1
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True, nogil=True)
 def coverageOf(mask):
   rows, columns = mask.shape[0] // samples, mask.shape[1]
   coverage = numpy.zeros((rows, columns), numpy.float32)
-  for row in numba.prange(rows):
+  for row in range(rows):
     for sample in range(samples):
       for column in range(columns):
         coverage[row, column] += mask[row * samples + sample, column]
@@ -92,13 +95,13 @@ def coverageOf(mask):
   return coverage
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True, nogil=True)
 def blurredAlong(picture, weights):
   """The picture spread along its rows; beyond its edge there is nothing."""
   rows, columns = picture.shape
   reach = len(weights) - 1
   result = numpy.zeros((rows, columns), numpy.float32)
-  for row in numba.prange(rows):
+  for row in range(rows):
     for column in range(columns):
       total = weights[0] * picture[row, column]
       for step in range(1, reach + 1):
@@ -119,7 +122,7 @@ def softened(coverage, deviation):
   return blurredAlong(blurredAlong(coverage, weights).T.copy(), weights).T.copy()
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, nogil=True)
 def latticeValue(column, row, seed):
   mixed = (column * 374761393 + row * 668265263 + seed * 2147483647) & 0xffffffff
   mixed = ((mixed ^ (mixed >> 13)) * 1274126177) & 0xffffffff
@@ -127,7 +130,7 @@ def latticeValue(column, row, seed):
   return ((mixed ^ (mixed >> 13)) & 0xffffff) / 0xffffff * 2 - 1
 
 
-@numba.njit(cache=True)
+@numba.njit(cache=True, nogil=True)
 def mottleAt(x, y, seed):
   """Uneven from -1 to 1: values on a lattice, smoothly joined, at three sizes each half the one before."""
   total, share = 0.0, 4 / 7
@@ -143,11 +146,11 @@ def mottleAt(x, y, seed):
   return total
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True, nogil=True)
 def mottleField(firstColumn, firstRowOfField, columns, rows, inverse, seed):
   """The mottle under each pixel's middle, by the matrix that takes a pixel to the lattice."""
   field = numpy.empty((rows, columns), numpy.float32)
-  for row in numba.prange(rows):
+  for row in range(rows):
     for column in range(columns):
       x, y = firstColumn + column + 0.5, firstRowOfField + row + 0.5
       field[row, column] = mottleAt(inverse[0, 0] * x + inverse[0, 1] * y + inverse[0, 2],
@@ -155,11 +158,11 @@ def mottleField(firstColumn, firstRowOfField, columns, rows, inverse, seed):
   return field
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True, nogil=True)
 def layColour(canvas, firstColumn, mask, colour, alpha, mottle, strength):
   """Lays a colour over the samples the mask holds; alpha and mottle are given for each pixel."""
   rows, columns = mask.shape
-  for row in numba.prange(rows):
+  for row in range(rows):
     for column in range(columns):
       if mask[row, column]:
         cover = alpha[row // samples, column]
@@ -173,12 +176,12 @@ def layColour(canvas, firstColumn, mask, colour, alpha, mottle, strength):
         place[3] = place[3] * rest + cover
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True, nogil=True)
 def layPicture(canvas, firstColumn, firstPixelRow, mask, picture, inverse, opacity):
   """Lays a picture, its colours multiplied by its alpha, over the samples the mask holds."""
   rows, columns = mask.shape
   height, width = picture.shape[:2]
-  for row in numba.prange(rows):
+  for row in range(rows):
     offset = offsets[row % samples]
     y = firstPixelRow + (row + 0.5) / samples
     for column in range(columns):
@@ -201,11 +204,11 @@ def layPicture(canvas, firstColumn, firstPixelRow, mask, picture, inverse, opaci
           place[channel] = place[channel] * rest + total[channel] * opacity
 
 
-@numba.njit(cache=True, parallel=True)
+@numba.njit(cache=True, nogil=True)
 def averaged(canvas):
   rows, columns = canvas.shape[0] // samples, canvas.shape[1]
   picture = numpy.zeros((rows, columns, 4), numpy.float32)
-  for row in numba.prange(rows):
+  for row in range(rows):
     for sample in range(samples):
       for column in range(columns):
         for channel in range(4):

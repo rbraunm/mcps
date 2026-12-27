@@ -89,6 +89,7 @@ class Blade(Strict):
   length: Size
   bend: Finite
   late: Share = 0
+  taperLate: Annotated[float, Field(ge=1, le=6)] = 1
   rootWidth: Size
   pointWidth: Size
   pointLength: Size
@@ -124,6 +125,7 @@ class Mark(Strict):
   clip: list[Name] = []
   soft: NotNegative = 0
   opacity: Share = 1
+  shift: tuple[Finite, Finite] = (0, 0)
   when: dict[Name, tuple[Finite, Finite]] = {}
 
 
@@ -132,6 +134,7 @@ class Stroke(Mark):
   along: Pieces
   widths: Profile
   weight: NotNegative = 1
+  closed: bool = False
 
 
 class Fill(Mark):

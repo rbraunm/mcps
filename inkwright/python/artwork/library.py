@@ -184,7 +184,7 @@ def checkDrawn(library, name):
       evaluated(library, name, [], {**settings, control: value}, checkTolerance).shapes()
 
 
-drivenFields = {"ellipse": ("at", "width", "height", "turn"), "blade": ("at", "turn", "length", "bend", "late",
+drivenFields = {"ellipse": ("at", "width", "height", "turn"), "blade": ("at", "turn", "length", "bend", "late", "taperLate",
   "rootWidth", "pointWidth", "pointLength", "pointRoundness", "tipSide"), "band": ("widths",), "beside": ("by",),
   "between": ("share",), "stroke": ("widths", "weight", "opacity", "soft"), "fill": ("opacity", "soft"),
   "paint": ("at", "opacity"), "part": ("at", "scale", "stretch", "turn")}

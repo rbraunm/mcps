@@ -51,14 +51,14 @@ def curvedCentre(root, turn, length, bend, late, count):
   return centre(math.copysign((low + high) / 2, bend))
 
 
-def blade(root, turn, length, bend, late, rootWidth, pointWidth, pointLength, pointRoundness, tipSide, tolerance):
+def blade(root, turn, length, bend, late, taperLate, rootWidth, pointWidth, pointLength, pointRoundness, tipSide, tolerance):
   if pointLength > length:
     raise DrawingError(f"the point of a blade ({pointLength:g}) is no longer than the blade ({length:g})")
   count = max(48, min(600, math.ceil(length / max(tolerance * 40, 1))))
   centre = Line(curvedCentre(numpy.asarray(root), turn, length, bend, late, count))
   distances = centre.shares * length
   begins = length - pointLength
-  half = numpy.interp(distances, [0, begins, length], [rootWidth / 2, pointWidth / 2, pointWidth / 2])
+  half = (rootWidth + (pointWidth - rootWidth) * numpy.clip(distances / max(begins, tolerance), 0, 1) ** taperLate) / 2
   into = numpy.clip((distances - begins) / pointLength, 0, 1) ** pointRoundness
   tip = tipSide * pointWidth / 2
   left, right = (centre.beside(side * half * (1 - into) + tip * into) for side in (-1, 1))

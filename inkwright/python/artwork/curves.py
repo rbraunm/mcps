@@ -163,8 +163,9 @@ class Line:
     return numpy.stack([numpy.interp(shares, self.shares, self.points[:, axis]) for axis in (0, 1)], axis=1)
 
 
-def joined(lines):
-  """Lines one after another; where one does not start where the last ended, a straight line closes the gap."""
+def joined(lines, closed=False):
+  """Lines one after another; where one does not start where the last ended, a straight line closes the gap. Closed, the
+  last goes back to the first, a little beyond its start, so that the corner there is a corner too."""
   points, corners = list(lines[0].points), list(lines[0].corners)
   for line in lines[1:]:
     touching = math.dist(points[-1], line.points[0]) < 1e-6
@@ -174,6 +175,12 @@ def joined(lines):
       corners.append(offset)
     corners.extend(offset + corner for corner in line.corners)
     points.extend(line.points[1:] if touching else line.points)
+  if closed:
+    if math.dist(points[-1], points[0]) > 1e-6:
+      corners.append(len(points) - 1)
+      points.append(points[0])
+    corners.append(len(points) - 1)
+    points.append(points[0] + (points[1] - points[0]) * 1e-3)
   return Line(points, {}, corners)
 
 

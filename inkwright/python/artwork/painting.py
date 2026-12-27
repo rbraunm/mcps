@@ -1,4 +1,5 @@
 """Shapes to pixels: a picture of a stated window of a drawing at a stated scale."""
+import concurrent.futures
 import dataclasses
 
 import numpy
@@ -88,7 +89,8 @@ def painted(shapes, library, window, ground=None):
   prepared = [Prepared(shape, library, window, width, height) for shape in shapes]
   prepared = [ready for ready in prepared if ready.box[0] < ready.box[1] and ready.box[2] < ready.box[3]]
   picture = numpy.empty((height, width, 4), numpy.float32)
-  for first in range(0, height, raster.bandRows):
+
+  def paintBand(first):
     last = min(first + raster.bandRows, height)
     canvas = numpy.zeros(((last - first) * raster.samples, width, 4), numpy.float32)
     if ground is not None:
@@ -99,6 +101,8 @@ def painted(shapes, library, window, ground=None):
       if top < bottom:
         layShape(ready, canvas[(top - first) * raster.samples:(bottom - first) * raster.samples], left, right, top, bottom)
     picture[first:last] = raster.averaged(canvas)
+  with concurrent.futures.ThreadPoolExecutor(raster.threads) as pool:
+    list(pool.map(paintBand, range(0, height, raster.bandRows)))
   return picture
 
 

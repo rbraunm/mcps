@@ -192,9 +192,9 @@ class Evaluation:
         raise DrawingError(f"{self.partName}'s {text}: {error}") from error
     return line.reversed() if piece.back else line
 
-  def pieces(self, texts):
+  def pieces(self, texts, closed=False):
     lines = [self.piece(text) for text in texts]
-    return lines[0] if len(lines) == 1 else joined(lines)
+    return joined(lines, closed) if len(lines) > 1 or closed else lines[0]
 
   def constructed(self, name):
     return self.once("construction", name, lambda: self.build(name, self.part.constructions[name]))
@@ -242,7 +242,7 @@ class Evaluation:
   def rings(self, mark):
     address = f"marks.{mark.id}"
     if mark.kind == "stroke":
-      line = self.pieces(mark.along)
+      line = self.pieces(mark.along, mark.closed)
       widths = self.profile(f"{address}.widths", mark.widths)
       weight = self.number(f"{address}.weight", mark.weight)
       return sweptOutline(line, steadyInterpolation(widths[:, 0], widths[:, 1], line.shares) * weight / 2, self.tolerance)
@@ -258,30 +258,31 @@ class Evaluation:
       if not self.shows(mark):
         continue
       address = f"marks.{mark.id}"
+      own = combined(matrix, placing(mark.shift, 1, 1, 0, False))
       held = list(inside)
       for other in mark.clip:
         if other not in marks:
           raise DrawingError(f"{self.partName}'s mark {mark.id} stays inside {other}, which is not there")
         held.append([moved(matrix, ring) for ring in self.rings(marks[other])])
       if mark.kind == "part":
-        child, own = self.child(mark)
-        shapes += child.shapes(combined(matrix, own), f"{prefix}{mark.id}/", held)
+        child, placed = self.child(mark)
+        shapes += child.shapes(combined(own, placed), f"{prefix}{mark.id}/", held)
         continue
       if mark.kind == "paint":
         placed = placing(self.place(f"{address}.at", mark.at), mark.unitsPerPixel, 1, mark.turn, False)
         width, height = self.library.mediaSize(mark.media)
         across, down = width / 2, height / 2
         corners = numpy.array([[-across, -down], [across, -down], [across, down], [-across, down]])
-        own = combined(matrix, placed)
+        own = combined(own, placed)
         shapes.append(Shape(prefix + mark.id, mark.kind, None, [moved(own, corners)], held, [], self.number(
           f"{address}.opacity", mark.opacity), 0, own, mark.media))
         continue
       if mark.style is None:
         continue
-      cuts = [[moved(matrix, self.pieces(hole).points)] for hole in mark.holes] if mark.kind == "fill" else []
-      shapes.append(Shape(prefix + mark.id, mark.kind, mark.style, [moved(matrix, ring) for ring in self.rings(mark)],
+      cuts = [[moved(own, self.pieces(hole).points)] for hole in mark.holes] if mark.kind == "fill" else []
+      shapes.append(Shape(prefix + mark.id, mark.kind, mark.style, [moved(own, ring) for ring in self.rings(mark)],
         held, cuts, self.number(f"{address}.opacity", mark.opacity), self.number(f"{address}.soft", mark.soft)
-        * scaleOf(matrix), matrix))
+        * scaleOf(matrix), own))
     return shapes
 
 
