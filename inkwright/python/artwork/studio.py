@@ -127,6 +127,8 @@ class Studio:
         library.sealed(things, look[1] if look else [])
       if not dryRun:
         report = {"edit": standing.apply(made, reason), **report}
+    if draft.told:
+      report["fits"] = draft.told
     if draft.carried:
       report["alsoInKeys"] = shortList(draft.carried)
     if draft.left:

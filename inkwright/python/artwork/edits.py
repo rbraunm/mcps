@@ -11,6 +11,7 @@ from pydantic import Field, ValidationError
 from artwork import models
 from artwork.curves import DrawingError, parseKnot, parsePlace
 from artwork.evaluation import evaluated
+from artwork.fitting import fitted, lightnessOf
 from artwork.library import Library, kinds, modelOf, problemsOf, stylesFile
 
 reserved = ("styles", *kinds, "parts")
@@ -60,7 +61,19 @@ class Move(models.Strict):
   keys: Literal["carry", "leave"] = "carry"
 
 
-Change = Annotated[Put | Set | Remove | Copy | Move, Field(discriminator="do")]
+class Fit(models.Strict):
+  """Draws a path that lies about right onto a reference: its knots move, by no more than reach, to where the picture
+  has its ink, or with what edge to where two colours meet. Knots on landmarks and other lines stay. widths names a
+  stroke of the part that is given the widths the ink has."""
+  do: Literal["fit"]
+  at: Address
+  to: str
+  reach: models.Size
+  what: Literal["ink", "edge"] = "ink"
+  widths: models.Name | None = None
+
+
+Change = Annotated[Put | Set | Remove | Copy | Move | Fit, Field(discriminator="do")]
 
 
 def splitAddress(address):
@@ -120,6 +133,7 @@ class Draft:
 
   def __init__(self, library):
     self.library, self.values, self.carried, self.left = library, {}, [], []
+    self.told = []
 
   def value(self, path):
     if path not in self.values:
@@ -227,6 +241,30 @@ class Draft:
     if isinstance(value, dict):
       value.pop("id", None)
     self.putThing(Put(do="put", at=change.to, value=value))
+
+  def fitThing(self, change):
+    path, steps = splitAddress(change.at)
+    if len(steps) != 2 or steps[0] != "paths" or not change.to.startswith("references."):
+      raise DrawingError(f"{change.at}: a fit takes a path, as in eye.paths.upper, to a reference, as in "
+        "references.front")
+    drafted, name = self.drafted(), path[6:-5]
+    reference = drafted.reference(change.to.removeprefix("references."))
+    evaluation = evaluated(drafted, name, [], {}, 0.05)
+    stated = reach(self.value(path), steps, change.at)
+    knots = [parseKnot(text) for text in stated["knots"]]
+    held = [knot.place.point is not None or knot.place.line is not None for knot in knots]
+    result = fitted(knots, [evaluation.resolve(knot.place) for knot in knots], held, stated["closed"],
+      lightnessOf(drafted.mediaPicture(reference.media)), reference, change.reach, change.what, 0.05)
+    for index, position in enumerate(result.positions):
+      if not held[index]:
+        stated["knots"][index] = withPlace(stated["knots"][index], f"{position[0]:.2f},{position[1]:.2f}")
+    if change.widths:
+      mark = reach(self.value(path), ["marks", change.widths], change.at)
+      if mark["kind"] != "stroke":
+        raise DrawingError(f"{change.widths} is a {mark['kind']}, and only a stroke has widths")
+      mark["widths"] = result.widths
+    self.told.append(f"{change.at}: strays {result.strayed:.2f} from the picture's {change.what}, clearness "
+      f"{result.clear:.2f} of 1" + (f", widths {result.widths}" if change.widths else ""))
 
   def moveThing(self, change):
     targets = {}
@@ -375,5 +413,10 @@ class Mover:
         if angle is not None and mark in text:
           direction = self.matrix @ [math.cos(math.radians(angle)), math.sin(math.radians(angle))]
           text = re.sub(rf"{mark}-?[\d.]+", f"{mark}{math.degrees(math.atan2(direction[1], direction[0])):.4g}", text)
-    name, given, rest = text.rpartition("=")
-    return name + given + stated + rest[len(re.split(r"[!<>~]", rest, maxsplit=1)[0]):]
+    return withPlace(text, stated)
+
+
+def withPlace(text, place):
+  """A place's or a knot's text with its place exchanged and the rest kept."""
+  name, given, rest = text.rpartition("=")
+  return name + given + place + rest[len(re.split(r"[!<>~]", rest, maxsplit=1)[0]):]
