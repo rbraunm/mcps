@@ -122,7 +122,7 @@ def cracked(picture, mask, share):
     for turn in turns[:round(reached * 9)]:
       spots.append(spots[-1] + numpy.array([math.cos(angle + turn), math.sin(angle + turn)]) * wide * 0.11)
     lines.append((numpy.array(spots) * 16).astype(numpy.int32))
-  thick, result = max(2, round(wide / 26)), picture.astype(numpy.float32).copy()
+  thick, result = max(1, round(wide / 45)), picture.astype(numpy.float32).copy()
   for colour, much in (((0.03, 0.02, 0.05), thick * 2 + 1), ((1, 1, 0.92), thick)):
     drawn = numpy.zeros(mask.shape, numpy.uint8)
     cv2.polylines(drawn, [line for line in lines if len(line) > 1], False, 255, much, cv2.LINE_AA, 4)

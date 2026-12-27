@@ -188,7 +188,7 @@ def light(scene, thing, frame, number, size, start, end, along, aside, high, gro
 
 def cloudsPass(scene, thing, frame, number, size, start, end, along, aside, high, grown):
   chance, spot, rows = numpy.random.default_rng(3), scene.eye.position, scene.eye.matrix
-  shades = [number, scene.colour(scene.colours[number] * 0.72, False, False), scene.colour(scene.colours[number] * 1.2, False, False)]
+  shades = [scene.colour(scene.colours[number], False, False), scene.colour(scene.colours[number] * 0.72, False, False), scene.colour(scene.colours[number] * 1.2, False, False)]
   for scrap in range(16):
     comes = (frame / chance.uniform(16, 30) + chance.uniform()) % 1
     away = 70 * (1 - comes) ** 1.6 + 0.5

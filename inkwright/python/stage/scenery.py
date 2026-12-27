@@ -153,30 +153,43 @@ def beamed(picture, view, foremost, start, end, first, last, colour, isPointed):
   """A round beam: a bright core with a soft edge, smaller the farther off it is."""
   height, width = picture.shape[:2]
   ends = numpy.array([view.rows @ (spot - view.spot) for spot in (start, end)])
-  far = numpy.linalg.norm(end - start)
+  far = float(numpy.linalg.norm(end - start))
   if ends[:, 2].max() <= nearest or not far:
     return picture
-  shares = numpy.array([0.0, 1.0])
-  for index in (0, 1):
-    if ends[index, 2] < nearest:
-      shares[index] = (nearest - ends[0, 2]) / (ends[1, 2] - ends[0, 2])
-  spots = ends[0] + (ends[1] - ends[0]) * shares[:, None]
-  scale = view.zoom * height
-  seen = numpy.array([view.middle[0] * width, view.middle[1] * height]) + spots[:, :2] / spots[:, 2:] * scale
-  way = seen[1] - seen[0]
-  down, across = numpy.mgrid[:height, :width].astype(float)
-  along = (((across - seen[0, 0]) * way[0] + (down - seen[0, 1]) * way[1]) / max(way @ way, 1e-6)).clip(0, 1)
-  off = numpy.hypot(across - seen[0, 0] - along * way[0], down - seen[0, 1] - along * way[1])
-  depth = 1 / ((1 - along) / spots[0, 2] + along / spots[1, 2])
-  share = shares[0] + (shares[1] - shares[0]) * along * depth / spots[1, 2]
-  thick = first + (last - first) * share
+  # What lies near is large, so the spots on it lie closer there.
+  shares = numpy.concatenate([[0], numpy.geomspace(min(0.05, 0.1 / far), 1, 400)])
+  thick = first + (last - first) * shares
   if isPointed:
-    thick = thick * ((share * far + 0.15) / (first * 4)).clip(0, 1) ** 0.8
-  off = off / numpy.maximum(thick * scale / depth, 0.7)
+    thick = thick * ((shares * far + 0.1) / (first * 6)).clip(0, 1) ** 0.8
+  spots = ends[0] + (ends[1] - ends[0]) * shares[:, None]
+  inFront = spots[:, 2] > nearest
+  spots, thick, scale = spots[inFront], thick[inFront], view.zoom * height
+  seen = numpy.column_stack([view.middle[0] * width + spots[:, 0] / spots[:, 2] * scale, view.middle[1] * height + spots[:, 1] / spots[:, 2] * scale, numpy.maximum(thick / spots[:, 2] * scale, 0.7)])
+  off, depth = numpy.full((height, width), 1e9, numpy.float32), numpy.full((height, width), 1e9, numpy.float32)
+  offBeam(seen, spots[:, 2], off, depth)
   light = (1 - ((off - 0.6) / 0.6).clip(0, 1)) ** 1.5 + 0.4 * (1 - (off / 2.6).clip(0, 1)) ** 2
   light = light.clip(0, 1) * numpy.where(foremost < depth - 0.6, 0.12, 1)
   core = (1 - (off / 0.8).clip(0, 1))[..., None]
   return picture + (colour + (1 - colour) * core - picture) * light[..., None].astype(numpy.float32)
+
+
+@numba.njit(cache=True, nogil=True)
+def offBeam(seen, away, off, depth):
+  """For each pixel how many of its half thicknesses it lies off a beam, and how far away the beam is there."""
+  rows, columns = off.shape
+  for index in range(len(seen) - 1):
+    x0, y0, r0 = seen[index]
+    x1, y1, r1 = seen[index + 1]
+    reach = 2.6 * max(r0, r1)
+    if (x1 - x0) ** 2 + (y1 - y0) ** 2 < 0.09 and index % 8 and index < len(seen) - 2:
+      continue
+    way = max((x1 - x0) ** 2 + (y1 - y0) ** 2, 1e-9)
+    for row in range(max(0, int(min(y0, y1) - reach)), min(rows, int(max(y0, y1) + reach) + 1)):
+      for column in range(max(0, int(min(x0, x1) - reach)), min(columns, int(max(x0, x1) + reach) + 1)):
+        along = min(max(((column - x0) * (x1 - x0) + (row - y0) * (y1 - y0)) / way, 0.0), 1.0)
+        aside = math.hypot(column - x0 - along * (x1 - x0), row - y0 - along * (y1 - y0)) / (r0 + (r1 - r0) * along)
+        if aside < off[row, column]:
+          off[row, column], depth[row, column] = aside, away[index]
 
 
 @numba.njit(cache=True, nogil=True)

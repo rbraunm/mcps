@@ -15,7 +15,7 @@ from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
 from stage.scenery import Scene, View, rgbOf, triangles, viewed
 from stage.shots import Lit, marksOf, readCues, readPlace, readStage, stageNames
-from stage.staging import Played, eased
+from stage.staging import Played, eased, strange
 
 rate, step = 24, 2
 # Putting a shot together costs more than a picture of it, so a process gets some at once.
@@ -47,8 +47,9 @@ class Shot:
         key.on = f"{key.on}.chest"
     self.played = Played(folder, stage, marks)
     known = [part for _, place in self.places if place for part in place.parts] + list(self.played.somebodies) + [thing.id or thing.what for thing in [*self.round.things, *stage.things]]
-    self.steps, self.aparts, self.cracks, strange = stepsOf(self.round.goes, list(dict.fromkeys(known)), next(iter(self.played.somebodies), ""))
-    self.leftOut += strange
+    self.steps, self.aparts, self.cracks, unknown = stepsOf(self.round.goes, list(dict.fromkeys(known)), next(iter(self.played.somebodies), ""))
+    people = {os.path.join(folder, "people", f"{one.who}.json") for one in stage.people}
+    self.leftOut += unknown + [f"{os.path.basename(path)[:-5]}: {line}" for path in sorted(people) for line in strange.get(path, ())]
     for each in self.steps:
       requireSpot(each.comes)
     self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark)]
