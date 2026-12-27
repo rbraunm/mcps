@@ -9,6 +9,7 @@ cleaning (shotCleaning.py) would help, and how strong a denoise has to be.
             constant rate factor of 36 without its own deblocking 4.9, an MPEG-4 at a quantiser of 14 96.
   banding   of how much a slow gradient rises, the share in percent that it rises by in steps of two levels or more
             with flat levels either side.
+  drift     how far, in levels, the clip strays from the colours of its own start at its worst (colourDrift.py).
   flicker   the root mean square of the clip's pulse, in percent (clipMeasures.py).
 """
 from fractions import Fraction
@@ -16,7 +17,7 @@ from fractions import Fraction
 import cv2
 import numpy
 
-from videoEdit import clipMeasures
+from videoEdit import clipMeasures, colourDrift
 from videoEdit.sourceFrames import clipOf, provenPixels, spreadFrames
 from videoEdit.sourceLibrary import Condition
 
@@ -29,7 +30,7 @@ gradientSlopes = (0.01, 0.6)
 diagonal = numpy.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], dtype=numpy.float32)
 # From where on a clip is said to need each cleaning, by the look that does it.
 helped = {"denoise": ("noise", Fraction(3, 2)), "deblock": ("blocks", Fraction(3)), "deband": ("banding", Fraction(25)),
-  "deflicker": ("flicker", Fraction(3, 5))}
+  "deflicker": ("flicker", Fraction(3, 5)), "correctDrift": ("drift", Fraction(4))}
 # A block's edge, a step and a slope say nothing of a clip where fewer pixels than this could be looked at.
 fewestPixels = 2000
 # How many pixels either side of a band's edge are flat.
@@ -98,11 +99,12 @@ def conditionOf(context, name):
     brightness = (pixels @ clipMeasures.brightnessShares).astype(numpy.float32)
     found.append((noiseOf(brightness), blocksOf(brightness), bandingOf(brightness)))
   noise, blocks, banding = numpy.median(numpy.array(found), axis=0)
-  flicker = clipMeasures.flickerOf(clipMeasures.tilesOf(context, name)) if clip.frameTimes.count > 2 else 0.0
+  tiles = clipMeasures.tilesOf(context, name)
   return Condition(**{what: Fraction(round(float(value) * 100), 100) for what, value in (("noise", noise),
-    ("blocks", blocks), ("banding", banding), ("flicker", flicker))})
+    ("blocks", blocks), ("banding", banding), ("flicker", clipMeasures.flickerOf(tiles)),
+    ("drift", colourDrift.driftAmount(tiles)))})
 
 
 def wouldHelp(condition):
-  """The cleanings a clip in a condition is helped by, as setLook names them."""
+  """What a clip in a condition is helped by: looks of setLook, and correctDrift."""
   return [look for look, (what, limit) in helped.items() if getattr(condition, what) >= limit]

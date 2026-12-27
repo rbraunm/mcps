@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import (cutJoins, cutOutputs, cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour,
+from videoEdit import (colourGrades, cutJoins, cutOutputs, cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour,
   sourceMotion)
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf, shownStretches
@@ -312,6 +312,12 @@ def mediaProblems(context, names, tables):
   return problems
 
 
+def gradesAnd(context, colours):
+  """Colour settings with the grades they name that the project has; a name it lacks stops the render of its shot."""
+  grades = colourGrades.loadGrades(context.folder)
+  return [*colours, *(grades[name] for name in dict.fromkeys(colour.grade for colour in colours) if name in grades)]
+
+
 def shownBy(context, timeline, entry, take):
   """(source time on the entry's first frame, the source frame on its first frame, the one on its last) of what a
   take shows."""
@@ -612,8 +618,8 @@ def checkTimeline(context, timeline, first=None, end=None):
     "nested": nested,
     "mediaProblems": mediaProblems(context, within | {take.source for _, entry in checked for take in entry.takes}
       | {entry.transition.pattern for _, entry in checked if entry.transition is not None and entry.transition.pattern},
-      [colour.lut for colour in [*(entry.colour for _, entry in checked), *(track.colour for track in timeline.tracks)]
-        if colour.lut is not None]),
+      [colour.lut for colour in gradesAnd(context, [*(entry.colour for _, entry in checked),
+        *(track.colour for track in timeline.tracks)]) if colour.lut is not None]),
     "flaggedFrames": flagged, "sourcesNotAnalysed": sorted(notAnalysed), "outsideUsableRanges": outsideUsable,
     "retimed": retimedOf(context, timeline, [entry for _, entry in checked]),
     "transitions": transitionsOf(context, layers, timeline, [entry for _, entry in checked]),

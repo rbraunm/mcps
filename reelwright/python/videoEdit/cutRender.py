@@ -718,9 +718,10 @@ class CutRenderer:
     stages = self.colourStages(entry, first, end, False)
     if stages:
       described.update(colour=[{"numbers": [[runEnd - runFirst, values] for runFirst, runEnd, values in runsOf(numbers, 0)],
-        "curves": None if colour.curves is None else colour.curves.model_dump(mode="json"),
+        "names": colour.valueNames, "curves": None if colour.curves is None else colour.curves.model_dump(mode="json"),
+        "ranges": [{name: value for name, value in own.model_dump(mode="json").items() if name != "change"} for own in colour.ranges],
         "lut": None if colour.lut is None else colour.lut.sha256} for colour, numbers, _ in stages],
-        lattice=shotColour.latticeSide)
+        rule=[shotColour.latticeSide, shotColour.colourRule])
     if facts.isAdjustment:
       described.update(adjustment=True)
     elif facts.fill is not None:
@@ -1259,8 +1260,8 @@ class CutRenderer:
 
   def colourStages(self, entry, first, end, readWhole, colours=None):
     """The colour settings that change a shot's picture on the timeline's frames first to end - 1, in the order
-    they apply: each (the settings, their four numbers on every frame, the table of their .cube file or None).
-    The shot's own and then its track's, unless others are given, each with the frame its keyframes count from."""
+    they apply: each (the settings, their numbers on every frame, the table of their .cube file or None).
+    The shot's own and then its track's, each after its grade, unless others are given, each with the frame its keyframes count from."""
     return [(colour, [shotColour.numbersOn(colour, frame - base) for frame in range(first, end)],
       None if colour.lut is None else self.cubeOf(colour.lut, readWhole))
       for colour, base in (self.layers.colours(entry) if colours is None else colours) if not shotColour.isNeutral(colour)]

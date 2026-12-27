@@ -95,12 +95,19 @@ wipeKinds = ("wipeRight", "wipeLeft", "wipeDown", "wipeUp", "lumaWipe")
 transitionKinds = ("crossfade", "dipToBlack", "dipToWhite", *wipeKinds)
 transitionPlaces = ("centred", "endsAtCut", "startsAtCut")
 handleKinds = ("source", "hold")
-colourValues = ("exposure", "contrast", "saturation", "warmth")
+colourValues = ("exposure", "contrast", "saturation", "warmth", "tint", "hue", "vibrance", "highlights", "shadows")
 # What each number of a colour's settings is when it changes nothing, and the range it is held to.
-colourRanges = {"exposure": (0, -8, 8), "contrast": (1, 0, 8), "saturation": (1, 0, 8), "warmth": (0, -4, 4)}
+colourRanges = {"exposure": (0, -8, 8), "contrast": (1, 0, 8), "saturation": (1, 0, 8), "warmth": (0, -4, 4),
+  "tint": (0, -4, 4), "hue": (0, -180, 180), "vibrance": (0, -1, 4), "highlights": (0, -1, 1), "shadows": (0, -1, 1)}
+# The wheels of a colour's settings, each a number for red, green and blue: what changes nothing, and the range.
+wheelRanges = {"lift": (0, -1, 1), "gamma": (1, Fraction(1, 10), 10), "gain": (1, 0, 8)}
+wheelChannels = ("red", "green", "blue")
+# What a range of colour is changed by, each keyframed: what changes nothing, and the range it is held to.
+changeRanges = {name: colourRanges[name] for name in ("exposure", "warmth", "tint", "hue", "saturation")}
+mostColourRanges = 16
+rangeValue = re.compile(r"\Arange([1-9][0-9]?)\.([a-z]+)\Z")
 curveNames = ("master", "red", "green", "blue")
 curvePoints = (2, 64)
-trackValues = ("opacity", *colourValues, "gain")
 # A gain in decibels: 96 down is under the last bit of 16-bit sound, 24 up is sixteen times the level.
 gainRange = (-96, 24)
 trackKinds = ("picture", "sound")
@@ -396,12 +403,13 @@ class Transform(StrictModel):
 
 class Curves(StrictModel):
   """Per channel and for all three (master), the points of a curve: each (in, out) in levels from 0 to 255, in
-  rising order of in; between two points the curve is the straight line, before the first and after the last it
-  is flat."""
+  rising order of in; between two points the curve is the straight line, or with smooth the monotone cubic through
+  the points (colourFormulas.py); before the first and after the last it is flat."""
   master: list[list[ExactRatio]]
   red: list[list[ExactRatio]]
   green: list[list[ExactRatio]]
   blue: list[list[ExactRatio]]
+  smooth: bool
 
   @model_validator(mode="after")
   def pointsRise(self) -> Self:
@@ -426,23 +434,118 @@ class ColourTable(StrictModel):
   size: int
 
 
+class Channels(StrictModel):
+  red: Animated
+  green: Animated
+  blue: Animated
+
+
+class Wheels(StrictModel):
+  """Lift, gamma and gain of red, green and blue: what is done to the dark, the middle and the bright of a picture,
+  each with a colour of its own where the three numbers differ."""
+  lift: Channels
+  gamma: Channels
+  gain: Channels
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    for wheel, (_, lowest, highest) in wheelRanges.items():
+      requireRanges(f"a colour's {wheel} of", getattr(self, wheel), {name: (lowest, highest) for name in wheelChannels})
+    return self
+
+
+def neutralWheels():
+  return Wheels(**{wheel: Channels(**{name: Fraction(neutral) for name in wheelChannels})
+    for wheel, (neutral, _, _) in wheelRanges.items()})
+
+
+class Change(StrictModel):
+  """What a range of colour is changed by."""
+  exposure: Animated
+  warmth: Animated
+  tint: Animated
+  hue: Animated
+  saturation: Animated
+
+
+class ColourRange(StrictModel):
+  """One range of colour that is changed alone: the colours whose hue lies within hueWidth degrees about hue (360 for
+  every hue), whose saturation lies between the two saturations and whose brightness between the two brightnesses, each
+  0 to 1, with edges that fall off over softness."""
+  hue: ExactRatio
+  hueWidth: ExactRatio
+  saturations: list[ExactRatio]
+  brightnesses: list[ExactRatio]
+  softness: ExactRatio
+  change: Change
+
+  @model_validator(mode="after")
+  def boundsAreInRange(self) -> Self:
+    if not 0 <= self.hue < 360 or not 0 < self.hueWidth <= 360 or not 0 <= self.softness <= 1:
+      raise ValueError("a range of colour has a hue from 0 up to 360 degrees, a hueWidth above 0 and up to 360 and a softness "
+        f"from 0 to 1, got {formatTime(self.hue)}, {formatTime(self.hueWidth)} and {formatTime(self.softness)}")
+    for what, bounds in (("saturations", self.saturations), ("brightnesses", self.brightnesses)):
+      if len(bounds) != 2 or not 0 <= bounds[0] <= bounds[1] <= 1:
+        raise ValueError(f"a range's {what} are the lowest and the highest, 0 to 1, got {[formatTime(level) for level in bounds]}")
+    for name, (_, lowest, highest) in changeRanges.items():
+      requireLevels(f"a range's {name}", getattr(self.change, name), lowest, highest, f"from {lowest} to {highest}")
+    return self
+
+
 class Colour(StrictModel):
+  """Colour settings (colourFormulas.py has the formulas and their order). grade names a grade of the project
+  (colourGrades.py), whose settings apply before these."""
+  grade: str | None
   exposure: Animated
   contrast: Animated
   saturation: Animated
   warmth: Animated
+  tint: Animated
+  hue: Animated
+  vibrance: Animated
+  highlights: Animated
+  shadows: Animated
   curves: Curves | None
+  wheels: Wheels | None
+  ranges: list[ColourRange]
   lut: ColourTable | None
+
+  @property
+  def valueNames(self):
+    """The names of the keyframed numbers: the plain ones, those of the wheels, as gain.red, and those of each range
+    of colour, as range1.hue."""
+    return (*colourValues, *(f"{wheel}.{name}" for wheel in (wheelRanges if self.wheels is not None else ())
+      for name in wheelChannels), *(f"range{place}.{name}" for place in range(1, len(self.ranges) + 1) for name in changeRanges))
+
+  def owned(self, name):
+    """(what holds one of the settings' keyframed numbers, its name there), or None for a name that is none of them."""
+    if name in colourValues:
+      return self, name
+    if not isinstance(name, str) or name not in self.valueNames:
+      return None
+    if found := rangeValue.match(name):
+      return self.ranges[int(found.group(1)) - 1].change, found.group(2)
+    wheel, channel = name.split(".")
+    return getattr(self.wheels, wheel), channel
+
+  def value(self, name):
+    holder, own = self.owned(name)
+    return getattr(holder, own)
 
   @model_validator(mode="after")
   def numbersAreInRange(self) -> Self:
     for name, (_, lowest, highest) in colourRanges.items():
       requireLevels(f"a colour's {name}", getattr(self, name), lowest, highest, f"from {lowest} to {highest}")
+    if len(self.ranges) > mostColourRanges:
+      raise ValueError(f"colour settings change at most {mostColourRanges} ranges of colour alone, got {len(self.ranges)}")
+    if self.grade is not None and not isPlainName(self.grade):
+      raise ValueError(f"a colour's grade is one of the project's by its name, which is {plainNameRule}, got {self.grade[:120]!r}")
     return self
 
 
 def neutralColour():
-  return Colour(**{name: Fraction(colourRanges[name][0]) for name in colourValues}, curves=None, lut=None)
+  return Colour(**{name: Fraction(colourRanges[name][0]) for name in colourValues}, grade=None, curves=None,
+    wheels=None, ranges=[], lut=None)
 
 
 def requireRanges(what, part, ranges):
@@ -934,7 +1037,7 @@ class Entry(StrictModel):
   @property
   def valueNames(self):
     """The names of the shot's keyframed values: its own, and those of its masks, as mask1.feather."""
-    return (*shotValues, *colourValues, *self.look.valueNames, *(f"mask{number}.{name}"
+    return (*shotValues, *self.colour.valueNames, *self.look.valueNames, *(f"mask{number}.{name}"
       for number, mask in enumerate(self.masks, 1) for name in mask.valueNames),
       *(f"title.{name}" for name in (self.title.ownValues if self.title is not None else ())),
       *(("gain",) if self.sound is not None else ()),
@@ -946,8 +1049,8 @@ class Entry(StrictModel):
 
   def owned(self, name):
     """(what holds one of the shot's keyframed values, the value's name there)."""
-    if name in colourValues:
-      return self.colour, name
+    if self.colour.owned(name) is not None:
+      return self.colour.owned(name)
     if name == "gain":
       if self.sound is None:
         raise ProjectError(f"shot {self.shot} has no sound on, so no gain; setSound turns its own sound on")
@@ -1059,13 +1162,13 @@ class Track(StrictModel):
 
   @property
   def valueNames(self):
-    return (*trackValues, *self.look.valueNames)
+    return ("opacity", *self.colour.valueNames, "gain", *self.look.valueNames)
 
   def owned(self, name):
     if name in ("opacity", "gain"):
       return self, name
-    if name in colourValues:
-      return self.colour, name
+    if self.colour.owned(name) is not None:
+      return self.colour.owned(name)
     if self.look.owned(name) is None:
       raise ProjectError(f"the keyframed values of track {self.name} are {list(self.valueNames)}, got {name!r}")
     return self.look.owned(name)

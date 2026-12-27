@@ -2,7 +2,7 @@
 clips and song it has read so far."""
 import os
 
-from videoEdit import cutSound, keyframes, shotStabilizing, shotTime, shotTitles, songMap, sourceLibrary, textStyles
+from videoEdit import colourGrades, cutSound, keyframes, shotStabilizing, shotTime, shotTitles, songMap, sourceLibrary, textStyles
 from videoEdit.cutLayers import fittedBox, largestPictureSide, rounded
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
@@ -27,6 +27,7 @@ class ProjectContext:
     self.verified = {}
     self.fonts = {}
     self.styles = None
+    self.grades = None
     self.songRead = False
 
   def timeline(self, name):
@@ -86,6 +87,15 @@ class ProjectContext:
       raise ProjectError(f"the title {title.text[:40]!r} names the text style {title.style}, which the project does "
         f"not have; it has {sorted(self.styles)}, and setTextStyle makes one")
     return textStyles.styled(title, self.styles[title.style])
+
+  def grade(self, name):
+    """A grade of the project by its name; the project's grades are read once a call."""
+    if self.grades is None:
+      self.grades = colourGrades.loadGrades(self.folder)
+    if name not in self.grades:
+      raise ProjectError(f"a shot or a track names the grade {name}, which the project does not have; it has "
+        f"{sorted(self.grades)} (setGrade makes one, setColour with grade none takes the name off)")
+    return self.grades[name]
 
   def laidOutTitle(self, timeline, title, output=None):
     """A title as it is drawn in the timeline's own frame, or in the frame of one of the timeline's outputs: with

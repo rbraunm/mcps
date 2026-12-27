@@ -20,11 +20,11 @@ from syntheticMedia import (layerSources, makeClickTrack, makeSoundVideo, noise,
   writeWave)
 from testServer import ServerTestCase
 from testSourceMattes import modelInstalled, squareMask
-from videoEdit import projectFiles, shotStabilizing, songMap, sourceLibrary, sourceMotion, sourceSync, textStyles
+from videoEdit import colourGrades, projectFiles, shotStabilizing, songMap, sourceLibrary, sourceMotion, sourceSync, textStyles
 from videoEdit import timelineEdits as edits
 from videoEdit.cutLayers import Layers
 from videoEdit.projectContext import ProjectContext
-from videoEdit.timelineModel import changeTimeline
+from videoEdit.timelineModel import changeTimeline, loadTimeline
 
 sampleRate = 48000
 answerSeconds = 300
@@ -102,6 +102,8 @@ def setUpModule():
   edit(project, lambda cut: edits.setReframe(cut, 3, "square", [Fraction(96), Fraction(54)], None))
   edit(project, lambda cut: edits.addTrack(edits.addTrack(cut, "T1"), "A1", "sound"))
   textStyles.setStyle(project, "spare", {"colour": "#FFFFFF"})
+  edit(project, lambda cut: edits.setColour(cut, 2, None, {"exposure": Fraction(1, 2)}, {}, None, False))
+  colourGrades.setGrade(project, "spare", loadTimeline(project, "main").located(2)[1].colour)
   edit(project, lambda cut: edits.placeTitle(cut, "T1", 70, 10, edits.titleWith(cut, "A title", None,
     {"size": Fraction(16)}), 2, 2))
   edit(project, lambda cut: edits.placeShot(cut, "A1", 0, 20, edits.newTake("a", "sung", Fraction(0), False), Fraction(1),
@@ -213,7 +215,9 @@ def calls(project, spare):
       {"track": "A1", "gain": "-6"}],
     "setMix": [{"songGain": "-3", "duckUnder": ["A1"], "duckBy": "9", "duckFall": 2, "duckRise": 3, "loudness": "-16",
       "truePeak": "-2", "timeline": "main"}],
-    "setColour": [{"shot": 3, "exposure": "0.5", "contrast": "1.1", "saturation": "0.9", "warmth": "0.2",
+    "setColour": [{"shot": 3, "exposure": "0.5", "contrast": "1.1", "saturation": "0.9", "warmth": "0.2", "tint": "0.1",
+      "hue": "5", "vibrance": "0.2", "highlights": "-0.2", "shadows": "0.2", "lift": ["0.01"], "gamma": ["1.1", "1", "1"],
+      "gain": ["1.05"], "smooth": True, "grade": "spare",
       "curves": {"master": [["0", "10"], ["255", "245"]], "red": None}, "lut": media("look.cube"), "reset": True,
       "timeline": "main"}, {"track": "V2", "exposure": "0.3"}, {"shot": 3, "lut": "none"}],
     "setLook": [{"shot": 3, "look": "glow", "amount": "0.8", "threshold": "0.5", "radius": "4", "blend": "add",
@@ -235,6 +239,13 @@ def calls(project, spare):
       "loudness": "-16", "truePeak": "-2", "timeline": "main"}, {"output": "small", "width": 128, "height": 72, "bitrate": 500},
       {"output": "square", "shot": 3, "centre": ["50", "54"], "zoom": "1.2", "centreAtEnd": ["90", "54"]},
       {"output": "square", "remove": True}],
+    "setColourRange": [{"shot": 3, "at": ["40", "40"], "hue": "200", "hueWidth": "50", "saturations": ["0.1", "1"],
+      "brightnesses": ["0", "0.9"], "softness": "0.1", "exposure": "0.5", "warmth": "0.1", "tint": "0.1", "turn": "10",
+      "saturation": "1.2", "timeline": "main"}, {"track": "V1", "hue": "10", "saturation": "0.5"}],
+    "setGrade": [{"grade": "spare", "cube": True, "timeline": "main"}, {"grade": "own", "fromShot": 2}, {}],
+    "correctDrift": [{"shot": 9, "still": "ramp", "region": ["0", "0", "192", "108"], "toRegion": ["0", "0", "40", "40"],
+      "method": "meanAndSpread", "measure": False, "tileWidth": 96, "timeline": "main"}, {"shot": 9, "measure": True,
+      "tileWidth": 96}],
     "matchColour": [{"shot": 2, "toShot": 1, "method": "quantiles", "frames": 2, "region": ["0", "0", "96", "54"],
       "toRegion": ["0", "0", "96", "54"], "timeline": "main"}, {"shot": 2, "toShot": 1, "frame": 25, "toFrame": 5}],
     "readValueCurve": [{**curve, "firstFrame": 0, "lastFrame": 9, "timeline": "main"},
@@ -281,7 +292,7 @@ def calls(project, spare):
     "cutLayerSheet": [{"frame": 8, "tileWidth": 96, "timeline": "main"}, {"time": "0.2", "tileWidth": 96}],
     "maskPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "grid": 64, "timeline": "main"},
       {"shot": 3, "time": "0.2", "tileWidth": 96}],
-    "colourPicture": [{"shot": 2, "frame": 25, "tileWidth": 96, "scopes": "waveform", "timeline": "main"},
+    "colourPicture": [{"shot": 2, "frame": 25, "tileWidth": 96, "scopes": ["waveform", "vectorscope"], "timeline": "main"},
       {"shot": 2, "time": "1", "tileWidth": 96}],
     "lookPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "region": ["10", "10", "60", "40"], "timeline": "main"},
       {"shot": 3, "time": "0.2", "tileWidth": 96}],
@@ -304,7 +315,7 @@ def calls(project, spare):
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "animateFraming", "setMask", "patchShot", "followMotion", "mendJoin", "stabilizeShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setLook", "shakeShot", "setOutput", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "setMask", "patchShot", "followMotion", "mendJoin", "stabilizeShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setColourRange", "correctDrift", "setLook", "shakeShot", "setOutput", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")
 
@@ -448,12 +459,15 @@ class ToolSurfaceTests(ServerTestCase):
     # of any length up to the title's 2000 characters; and a shift from a frame beyond every shot, which moves
     # nothing.
     smallest = shortened("0." + "0" * 400 + "1")
-    self.assertEqual((tried, sorted(written)), (19786, sorted([*[("addTake", "sourceIn", smallest)] * 2,
+    self.assertEqual((tried, sorted(written)), (21221, sorted([*[("addTake", "sourceIn", smallest)] * 2,
       *[("markTake", "note", shortened(text)) for text in wrongTexts if isExtreme(text)],
       ("moveShot", "atSongTime", smallest), *[("patchShot", name, smallest) for name in ("feather", "rotation")] * 3,
       *[("placeShot", "sourceIn", smallest)] * 3,
       ("placeShot", "sourceOut", smallest), ("placeShot", "speed", smallest),
-      *[("setColour", name, smallest) for name in ("contrast", "exposure", "saturation", "warmth")] * 3,
+      *[("setColour", name, smallest) for name in ("contrast", "exposure", "highlights", "hue", "saturation", "shadows",
+        "tint", "vibrance", "warmth")] * 3,
+      *[("setColourRange", name, smallest) for name in ("exposure", "hue", "hueWidth", "saturation", "softness", "tint", "turn",
+        "warmth")] * 2,
       *[("setKeyframe", "level", smallest)] * 7,
       *[("setLook", name, smallest) for name in ("amount", "amount", "amount", "despill", "radius", "radius", "softness",
         "softness", "threshold")], *[("setMask", "feather", smallest)] * 2, ("setMask", "rotation", smallest),

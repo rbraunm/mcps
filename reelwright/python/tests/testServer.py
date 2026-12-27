@@ -117,13 +117,13 @@ class ServerProcessTests(ServerTestCase):
         return names, found, everything, grabbed, refused
       names, found, everything, grabbed, refused = self.withServer(work)
       self.assertEqual(names, ["addTake", "addTrack", "analyseSource", "animateFraming", "annotateSource",
-        "checkTimeline", "colourPicture", "compareSourceFrames", "copyTimeline", "createProject", "createTimeline",
+        "checkTimeline", "colourPicture", "compareSourceFrames", "copyTimeline", "correctDrift", "createProject", "createTimeline",
         "cutContactSheet", "cutFrameStrip", "cutLayerSheet", "cutPointSheet", "cutPointStrip", "exportOTIO", "followMotion",
         "freezeFrame",
         "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource",
         "lookPicture", "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "mendJoin", "mixPicture", "moveShot", "moveTrack", "nestedStrip", "outputPicture", "patchShot", "placeLyrics", "placeShot",
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
-        "removeTrack", "renderCut", "reverseShot", "segmentSource", "setActiveTake", "setBlendMode", "setColour", "setInBetweens", "setKeyframe", "setLook", "setMask",
+        "removeTrack", "renderCut", "reverseShot", "segmentSource", "setActiveTake", "setBlendMode", "setColour", "setColourRange", "setGrade", "setInBetweens", "setKeyframe", "setLook", "setMask",
         "setMediaRoot", "setMix", "setOutput", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
         "setSourceSync", "setTextStyle", "setTitle", "setTransition", "shakeShot", "shiftShotsAfter", "shotMotionStrip", "shotTimeStrip", "slideShot", "slipShot",
         "songStrip", "sourceContactSheet", "sourceFrameStrip", "splitShot", "stabilizeShot", "titleStrip", "trackMotion",

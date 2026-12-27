@@ -388,10 +388,10 @@ class PictureTests(ColourTestCase):
 
   def testAScopeOfEachTileIsDrawnInASecondRow(self):
     name = self.built([("V1", 0, 4, "tones")])
-    result = colourReview.colourPicture(self.context(), name, 1, None, 2, 64, "histogram")
+    result = colourReview.colourPicture(self.context(), name, 1, None, 2, 64, ["histogram"])
     self.assertEqual((len(result["tiles"]), result["height"], result["width"]), (2, 2 * result["tileHeight"], 2 * 64))
     with self.assertRaisesRegex(ProjectError, "a scope is one of"):
-      colourReview.colourPicture(self.context(), name, 1, None, 2, 64, "parade")
+      colourReview.colourPicture(self.context(), name, 1, None, 2, 64, ["spectrum"])
 
 
 class TrapTests(unittest.TestCase):

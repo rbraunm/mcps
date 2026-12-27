@@ -12,7 +12,7 @@ import numpy
 
 from layerCut import build, composite, keyed, plain, timelineOf
 from syntheticMedia import layerSide, makeStill, readPicture, roots, tools
-from videoEdit import lookReview, projectFiles, shotLooks, sourceLibrary, timelineChecks
+from videoEdit import colourReview, lookReview, projectFiles, shotLooks, sourceLibrary, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.cutLayers import Layers
 from videoEdit.cutRender import Profile
@@ -225,9 +225,9 @@ class KeyTests(LookTestCase):
     name = self.built([("V1", 0, 3, "white"), ("V2", 0, 3, "screen")])
     # The mean of the sixteen by sixteen pixels about (10, 32): columns 2 to 17, rows 24 to 39.
     mean = [sum(screen(x, y)[channel] for x in range(2, 18) for y in range(24, 40)) / 256 for channel in range(3)]
-    picked = lookReview.pickedColour(self.context(), name, 2, [Fraction(10), Fraction(32)])
+    picked = colourReview.pickedColour(self.context(), name, 2, [Fraction(10), Fraction(32)])
     self.assertEqual(picked, "#" + "".join(f"{round(level):02X}" for level in mean))
-    self.assertEqual(lookReview.pickedColour(self.context(), name, 2, [Fraction(50), Fraction(32), Fraction(2)]), "#C832B4")
+    self.assertEqual(colourReview.pickedColour(self.context(), name, 2, [Fraction(50), Fraction(32), Fraction(2)]), "#C832B4")
     key = lambda: loadTimeline(self.project, name).tracks[1].entries[0].look.key.model_dump(mode="json")
     # Pure green lies 0.421 from grey in the colour plane, a dark blue 0.164: 0.36 and 0.24 of that.
     self.look(name, "chromaKey", shot=2)
@@ -338,7 +338,7 @@ class WhereTests(LookTestCase):
       "grain": {"amount": "3.7", "size": "1", "seed": 1}, "vignette": None, "key": None, "clean": None})
     self.look(name, "glow", off=True)
     self.assertEqual((held()["glow"], held()["grain"]["seed"]), (None, 1))
-    self.assertEqual(loadTimeline(self.project, name).tracks[0].entries[0].valueNames[16:], ("blur", "sharpen", "grain.amount"))
+    self.assertEqual(loadTimeline(self.project, name).tracks[0].entries[0].valueNames[21:], ("blur", "sharpen", "grain.amount"))
     self.look(name, "none")
     self.assertEqual(held(), {"blur": "0", "sharpen": "0", "glow": None, "grain": None, "vignette": None, "key": None, "clean": None})
     with self.assertRaisesRegex(ProjectError, r"the look blur takes \['amount'\], got \['radius'\]"):

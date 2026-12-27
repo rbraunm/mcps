@@ -52,11 +52,12 @@ class ShotChange(StrictModel):
 
 class Condition(StrictModel):
   """The state a clip is in (clipCondition.py): its noise in levels, its blocks as a ratio, its banding and its flicker in
-  percent."""
+  percent, its drift in levels."""
   noise: ExactRatio
   blocks: ExactRatio
   banding: ExactRatio
   flicker: ExactRatio
+  drift: ExactRatio
 
 
 class Analysis(StrictModel):

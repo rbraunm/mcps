@@ -530,8 +530,14 @@ class Layers:
 
   def colours(self, entry):
     """The colour settings that apply to a shot's picture, in their order, each with the frame its keyframes
-    count from: the shot's own, then its track's."""
-    return [(entry.colour, entry.start), (self.trackOf[entry.shot].colour, 0)]
+    count from: the shot's own, then its track's, each after the grade it names."""
+    return [*self.ownColours(entry), *self.withGrade(self.trackOf[entry.shot].colour, 0)]
+
+  def ownColours(self, entry):
+    return self.withGrade(entry.colour, entry.start)
+
+  def withGrade(self, colour, base):
+    return [*([] if colour.grade is None else [(self.context.grade(colour.grade), 0)]), (colour, base)]
 
   def coloursMove(self, entry, first, end):
     """Whether the numbers of a shot's colour settings change over the timeline's frames first to end - 1."""

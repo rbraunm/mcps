@@ -7,7 +7,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
-from videoEdit import (clipCondition, colourReview, cutJoins, cutOutputs, cutReview, lookReview, otioExport, shotColour, shotTitles, songMap, songPictures,
+from videoEdit import (clipCondition, colourDrift, colourGrades, colourReview, cutJoins, cutOutputs, cutReview, lookReview, otioExport, shotColour, shotTitles, songMap, songPictures,
   sourceAnalysis, sourceFrames, sourceLibrary, sourceMattes, sourceMotion, sourceSync, shotStabilizing, stabilizeReview,
   textStyles, timelineChecks, timelineEdits, timelineModel)
 from videoEdit import projectFiles
@@ -1420,40 +1420,165 @@ def buildServer(environment):
     sha256, size = tools.cache.contentOf(lut)
     return timelineModel.ColourTable(file=roots.referenceFor(folder, lut), sha256=sha256, size=size)
 
+  def wheel(levels):
+    """The three numbers of a wheel, given as one for all or as one for red, green and blue."""
+    if len(levels) not in (1, 3):
+      raise ProjectError(f"lift, gamma and gain are each one number, or three for red, green and blue, got {len(levels)}")
+    return [parseTime(level) for level in (levels if len(levels) == 3 else levels * 3)]
+
   @server.tool()
   def setColour(projectFolder: str, shot: int | None = None, track: str | None = None, exposure: str | None = None,
-      contrast: str | None = None, saturation: str | None = None, warmth: str | None = None,
-      curves: dict[str, list[list[str]] | None] | None = None, lut: str | None = None, reset: bool = False,
+      contrast: str | None = None, saturation: str | None = None, warmth: str | None = None, tint: str | None = None,
+      hue: str | None = None, vibrance: str | None = None, highlights: str | None = None, shadows: str | None = None,
+      lift: list[str] | None = None, gamma: list[str] | None = None, gain: list[str] | None = None,
+      curves: dict[str, list[list[str]] | None] | None = None, smooth: bool | None = None, lut: str | None = None,
+      grade: str | None = None, greyAt: list[str] | None = None, balance: bool = False, reset: bool = False,
       timeline: str = "main") -> dict:
     """Sets colour settings of a shot or of a whole track (give exactly one of shot and track); what is left out
     stays as it is, or with reset goes back to changing nothing. A shot's settings change its own picture; a
     track's change the picture of every shot on it, after the shot's own; the settings of an adjustment (a shot
     placed with adjustment: true) change the frame as the layers below it have built it, where its masks leave it
     and at its opacity. They work on R'G'B' at full range, 8 bits, each channel as x from 0 to 1, in this order,
-    nothing cut off in between: curves; warmth w (-4 to 4): red * 2^(w / 4) and blue * 2^(-w / 4); exposure e (-8
-    to 8): every channel * 2^(e / 2.2), e stops of light for a gamma of 2.2; contrast c (0 to 8): 1/2 + (x - 1/2)
-    * c; saturation s (0 to 8): y + (x - y) * s with y = 0.2126 red + 0.7152 green + 0.0722 blue; the result
-    brought into 0 to 1; then lut. The four numbers are keyframed values: setKeyframe with value exposure,
-    contrast, saturation or warmth and a shot or a track; here each is set to one number on every frame. curves:
+    nothing cut off in between, with y = 0.2126 red + 0.7152 green + 0.0722 blue: curves; warmth (-4 to 4): red up
+    and blue down, 19 percent at 1; tint (-4 to 4): towards magenta, below 0 towards green; exposure (-8 to 8), stops
+    of light; shadows (-1 to 1): the dark parts opened or closed, black and white staying; highlights (-1 to 1): below
+    0 brings back what lies at and beyond white, the lower half untouched; contrast (0 to 8) about the middle level;
+    lift, gamma, gain: each one number, or three for red, green and blue: lift (-1 to 1, 0) moves the dark end and
+    leaves white, gain (0 to 8, 1) the bright end and leaves black, gamma (0.1 to 10, 1) the middle, so a colour in
+    the shadows is a lift such as ["0", "0.02", "0.05"]; hue (-180 to 180): every colour turned by degrees at its
+    brightness; saturation (0 to 8); vibrance (-1 to 4): saturation for what is pale, least for what is colourful
+    already; the ranges of setColourRange; the result brought into 0 to 1; then lut. Each number is a keyframed value:
+    setKeyframe with its name, a wheel's as gain.red, and a shot or a track; here each is set to one number on every
+    frame. curves:
     {"master": points, "red": points, "green": points, "blue": points}, any of the four, each two to 64 points
-    [in, out] in levels from 0 to 255 in rising order of in, joined by straight lines and flat beyond the first
+    [in, out] in levels from 0 to 255 in rising order of in, joined by straight lines, or with smooth by a smooth
+    curve through them that makes no hump of its own, and flat beyond the first
     and the last; a channel goes through its own curve and then the master; null for a curve makes it the
-    straight line again. lut: the full path of a .cube file (a 1D table, or a 3D table of up to 129 a side), in
+    straight line again. grade: the name of a grade of the project (setGrade), whose settings then apply before these,
+    now and whenever it is changed; none takes it off. greyAt, for a shot: [x, y] or [x, y, frame], a place of the
+    frame that should be grey: the gain that makes it so, its brightness kept, is measured there (the mean of 16 by
+    16 pixels) and set. balance: the same by measurement alone, from the palest twentieth of the shot's pixels, refused
+    where the shot holds no grey to go by; both return balancedBy. lut: the full path of a .cube file (a 1D table, or a 3D table of up to 129 a side), in
     the project or under a media root; it is known by its content from then on, and a file that holds other
     content stops a render; none takes it off. The settings are worked out for 64 levels of each channel and
     ffmpeg's haldclut takes every pixel's colour from between them, so a result lies within a level or two of
-    the formulas. colourPicture shows a shot with and without its settings beside its neighbours."""
+    the formulas, which the README lists. colourPicture shows a shot with and without its settings beside its
+    neighbours, with scopes."""
+    def balancing(folder):
+      if greyAt is None and not balance:
+        return None
+      if shot is None or gain is not None or (greyAt is not None and balance):
+        raise ProjectError("greyAt and balance measure a shot's own picture and set its gain: one of the two goes with a "
+          "shot, and without gain")
+      return colourReview.balanceOf(context(folder), timeline, shot, numbers(greyAt))
+    balanced = inProject("setColour", projectFolder, balancing)
+
     def coloured(cut):
+      folder = checkedProjectFolder(projectFolder)
       given = {name: parseTime(number) for name, number in (("exposure", exposure), ("contrast", contrast),
-        ("saturation", saturation), ("warmth", warmth)) if number is not None}
-      if not given and not curves and lut is None and not reset:
-        raise ProjectError("give a number, curves or a lut to set, or reset")
+        ("saturation", saturation), ("warmth", warmth), ("tint", tint), ("hue", hue), ("vibrance", vibrance),
+        ("highlights", highlights), ("shadows", shadows)) if number is not None}
+      wheels = {name: wheel(levels) for name, levels in (("lift", lift), ("gamma", gamma), ("gain", gain)) if levels is not None}
+      if balanced is not None:
+        wheels["gain"] = balanced[0]
+      if not (given or wheels or curves or smooth is not None or lut is not None or grade is not None or reset):
+        raise ProjectError("give a number, a wheel, curves, a lut, a grade, greyAt or balance to set, or reset")
+      if grade is not None and grade != "none":
+        colourGrades.gradeNamed(folder, grade)
       return timelineEdits.setColour(cut, shot, track, given, {name: pointsOf(curve) for name, curve in
-        (curves or {}).items()}, tableOf(checkedProjectFolder(projectFolder), lut), reset)
-    return edited("setColour", projectFolder, timeline, coloured)
+        (curves or {}).items()}, tableOf(folder, lut), reset, wheels, smooth, False if grade == "none" else grade)
+    result = edited("setColour", projectFolder, timeline, coloured)
+    return {**result, **({} if balanced is None else {"balancedBy": {**balanced[1],
+      "gain": [formatTime(level) for level in balanced[0]]}})}
 
   @server.tool()
-  def matchColour(projectFolder: str, shot: int, toShot: int, method: str = "meanAndSpread", frames: int = 5,
+  def setColourRange(projectFolder: str, shot: int | None = None, track: str | None = None, range: int | None = None,
+      at: list[str] | None = None, hue: str | None = None, hueWidth: str | None = None,
+      saturations: list[str] | None = None, brightnesses: list[str] | None = None, softness: str | None = None,
+      exposure: str | None = None, warmth: str | None = None, tint: str | None = None, turn: str | None = None,
+      saturation: str | None = None, off: bool = False, timeline: str = "main") -> dict:
+    """Changes one range of colour of a shot's or a track's picture alone, as part of its colour settings: skin, a sky,
+    one costume. Without range a new one is made and its number returned as range; with it that one is changed, and
+    what is left out stays. Which colours lie in it: at, for a shot, [x, y] or [x, y, frame]: a place of the frame
+    whose colour the range is laid about, in the picture before its settings (its hue within 40 degrees in all, its
+    saturation and brightness within 0.3 either way), returned as pickedColour; or by numbers, which stand over what
+    at gives: hue, the middle in degrees (0 red, 60 yellow, 120 green, 240 blue), and hueWidth, how many degrees
+    across (360 for every hue); saturations and brightnesses, the lowest and the highest of each, 0 to 1 (saturation is
+    (max - min) / max of the three channels); softness, over how much beyond those bounds the change falls off, 0 to 1
+    (0.1; of 180 degrees for the hue). What is done to them, each a keyframed value (setKeyframe with range1.exposure,
+    range1.hue ...): exposure in stops, warmth, tint, turn (degrees by which their hue is turned) and saturation. A
+    range works on the colours as the settings before it leave them, and ranges follow one another. off takes the
+    range numbered off. For a shot the picture of what lies in the range is returned as picture (colourPicture with
+    range makes it again): the shot before and after, the matte, white for what is wholly changed, and the shot with
+    all else in grey. Look at the matte: a sky and a blue cloak of one hue are parted by a mask on an adjustment, not by
+    a range."""
+    made = []
+
+    def ranged(cut):
+      change = {name: parseTime(number) for name, number in (("exposure", exposure), ("warmth", warmth), ("tint", tint),
+        ("hue", turn), ("saturation", saturation)) if number is not None}
+      bounds = dict(found or {})
+      bounds.update({name: parseTime(number) for name, number in (("hue", hue), ("hueWidth", hueWidth), ("softness", softness))
+        if number is not None})
+      bounds.update({name: numbers(levels) for name, levels in (("saturations", saturations), ("brightnesses", brightnesses))
+        if levels is not None})
+      if not off and not bounds and not change:
+        raise ProjectError("say which colours lie in the range (at, hue, saturations, brightnesses) and what is done to them "
+          "(exposure, warmth, tint, turn, saturation)")
+      cut = timelineEdits.setColourRange(cut, shot, track, range, bounds, change, off)
+      held = timelineEdits.owner(cut, shot, track)[0].colour.ranges
+      made[:] = [None if off else range or len(held)]
+      return cut
+
+    def pick(folder):
+      if at is None:
+        return None, None
+      if shot is None or off:
+        raise ProjectError("at takes the range's colours from a shot's own picture: it goes with a shot, and not with off")
+      picked = colourReview.pickedColour(context(folder), timeline, shot, numbers(at))
+      return picked, colourReview.rangeAbout(picked)
+    picked, found = inProject("setColourRange", projectFolder, pick)
+    result = edited("setColourRange", projectFolder, timeline, ranged)
+    picture = None if shot is None or off else inProject("setColourRange", projectFolder, lambda folder:
+      colourReview.colourPicture(context(folder), timeline, shot, None, None,
+      min(480, timelineModel.loadTimeline(folder, timeline).width), None, made[0])["file"])
+    return {**result, "range": made[0], **({} if picked is None else {"pickedColour": picked}),
+      **({} if picture is None else {"picture": picture})}
+
+  @server.tool()
+  def setGrade(projectFolder: str, grade: str | None = None, fromShot: int | None = None, fromTrack: str | None = None,
+      cube: bool = False, remove: bool = False, timeline: str = "main") -> dict:
+    """Keeps a shot's or a track's colour settings as a grade of the project under a name (grades.json), which setColour
+    with grade then gives to any shot or track of any timeline: they name it, so grading once more and keeping it under
+    the same name regrades them all. fromShot, fromTrack: whose own settings become the grade, in place of what the
+    name held; they stay on the shot as they are (setColour with reset and grade has it follow the grade instead).
+    Settings with keyframes or that name a grade themselves are refused: a grade has no frames of its own and stands
+    alone. cube: also writes the grade as a .cube file, a 3D table of 33 entries a channel that other programs read
+    (grades/<name>.cube in the project), returned as cubeFile. remove: takes a grade off the project, refused while
+    something names it. With nothing but the folder, or with a grade alone, nothing is written but a cube. Returns the
+    grades by name with their settings, and usedBy."""
+    def kept(folder):
+      if grade is None:
+        if fromShot is not None or fromTrack is not None or cube or remove:
+          raise ProjectError("name the grade: grade")
+      elif remove:
+        if fromShot is not None or fromTrack is not None or cube:
+          raise ProjectError("remove takes a grade off and goes with its name alone")
+        colourGrades.removeGrade(folder, grade)
+      elif fromShot is not None or fromTrack is not None:
+        owned, _ = timelineEdits.owner(timelineModel.loadTimeline(folder, timeline), fromShot, fromTrack)
+        colourGrades.setGrade(folder, grade, owned.colour)
+      else:
+        colourGrades.gradeNamed(folder, grade)
+      grades = colourGrades.loadGrades(folder)
+      written = {} if not cube or remove else {"cubeFile": colourReview.writeCube(context(folder), grade)}
+      return {"grades": {name: timelineEdits.describedColour(colour) for name, colour in grades.items()}, **written,
+        **({} if grade is None or remove else {"usedBy": colourGrades.usedBy(folder, grade)})}
+    return inProject("setGrade", projectFolder, kept)
+
+  @server.tool()
+  def matchColour(projectFolder: str, toShot: int, shot: int | None = None, track: str | None = None,
+      method: str = "meanAndSpread", frames: int = 5,
       frame: int | None = None, toFrame: int | None = None, region: list[str] | None = None,
       toRegion: list[str] | None = None, timeline: str = "main") -> dict:
     """Matches a shot's colour to another shot's by measurement, and writes the result into the shot's colour
@@ -1480,13 +1605,62 @@ def buildServer(environment):
     levels at which equal shares of the two pictures' pixels lie below, per channel and their mean; after is
     measured from the shot as it then renders), the curves written, and measured: a picture of the first frame
     measured of each shot, cut to its region, side by side: Read it to see that the two measures were taken from
-    the same things. colourPicture shows the result."""
+    the same things. colourPicture shows the result. track, in place of shot: every shot of the track that shows a
+    picture is so matched to toShot, one after another, and the result gives each one's distance before and after;
+    look at them all with cutContactSheet: shots of different things are not made alike by one reference."""
     def matched(folder):
       project = context(folder)
+      if (shot is None) == (track is None):
+        raise ProjectError("give exactly one of shot and track: what is matched to toShot")
+      if track is not None:
+        cut = timelineModel.loadTimeline(folder, timeline)
+        held = cut.track(track)
+        others = [] if cut.isSoundTrack(held) else [entry.shot for entry in held.entries if entry.shot != toShot
+          and entry.activeTake.showsMedia]
+        if not others or frame is not None:
+          raise ProjectError(f"track {track} holds no other shot with a picture to match" if not others else
+            "frame names one frame of one shot; a whole track is measured over frames of each")
+        found = []
+        for other in others:
+          _, report = colourReview.matchColour(context(folder), timeline, other, toShot, method, frames, None, toFrame,
+            numbers(region), numbers(toRegion))
+          found.append({"shot": other, **({"before": report["before"]["distance"], "after": report["after"]["distance"]}
+            if method != "measure" else {"asItRenders": report["asItRenders"]["distance"]}), "measured": report["measured"]})
+        return {"timeline": timeline, "toShot": toShot, "method": method, "matched": found}
       (before, after), report = colourReview.matchColour(project, timeline, shot, toShot, method, frames, frame, toFrame,
         numbers(region), numbers(toRegion))
       return {"timeline": timeline, **report, **timelineEdits.changesBetween(before, after)}
     return inProject("matchColour", projectFolder, matched)
+
+  @server.tool()
+  def correctDrift(projectFolder: str, shot: int, still: str | None = None, toShot: int | None = None,
+      region: list[str] | None = None, toRegion: list[str] | None = None, method: str = "tone", measure: bool = False,
+      off: bool = False, tileWidth: int = 320, timeline: str = "main") -> dict:
+    """Corrects a clip whose colour, brightness or contrast slides away over its length, as generated clips do that
+    start on style and leave it: with shot alone, every frame is brought back to the clip's own start. Every frame is
+    measured as 16 by 9 tiles, each held against itself at the start, and the line per channel that most of them
+    agree on is taken, so a figure that enters or a light in one part of the picture is not taken for drift; along the
+    clip the correction is straight between a few knots a second apart, fitted to the frames that agree, so a flash
+    bends nothing and it cannot pulse. It is written as ordinary keyframes of the shot's lift and gain (lift.red to
+    gain.blue, in place of the wheels the shot held), which readValueCurve reads and setKeyframe changes. A clip whose
+    camera travels far shows other things than at its start, which is no drift: give a region, or judge the picture.
+    still, a logged still such as a style frame, or toShot: what the clip's start is brought to on top, by one line for
+    the whole shot: method tone (taken: lightness and contrast, the colour balance kept, for pictures of different
+    things) or meanAndSpread (each channel). region: [left, top, width, height] of the timeline's frame to measure in;
+    toRegion the same of the still's own pixels or of toShot's frame. measure: writes nothing. off: takes the
+    correction, the shot's wheels, off again. analyseSource gives a whole clip's drift in levels. Returns drift, how
+    far the shot strays from its start at its worst in levels before and after, by channel at the last frame, the
+    knots, and a picture: the clip's colour over time as it is and corrected, beside the still, over frames from along
+    the shot without and with the correction."""
+    def corrected(folder):
+      if off:
+        if still is not None or toShot is not None or region is not None or toRegion is not None or measure:
+          raise ProjectError("off takes the correction off and goes with the shot alone")
+        before, after = context(folder).editTimeline(timeline, lambda cut: colourDrift.setWheels(cut, shot, None))
+        return {"timeline": timeline, **timelineEdits.changesBetween(before, after)}
+      return shortened(colourDrift.correctDrift(context(folder), timeline, shot, still, toShot, numbers(region),
+        numbers(toRegion), method, measure, tileWidth))
+    return inProject("correctDrift", projectFolder, corrected)
 
   @server.tool()
   def setLook(projectFolder: str, look: str, shot: int | None = None, track: str | None = None, amount: str | None = None,
@@ -1538,7 +1712,7 @@ def buildServer(environment):
       if colour is not None or shot is None or look != "chromaKey":
         raise ProjectError("colourAt takes a chroma key's colour from a shot's own picture: it goes with a shot and "
           "the look chromaKey, in place of colour")
-      return lookReview.pickedColour(context(folder), timeline, shot, numbers(colourAt))
+      return colourReview.pickedColour(context(folder), timeline, shot, numbers(colourAt))
     picked = None if colourAt is None else inProject("setLook", projectFolder, pick)
 
     def measuredNoise(folder):
@@ -2091,18 +2265,22 @@ def buildServer(environment):
 
   @server.tool()
   def colourPicture(projectFolder: str, shot: int, time: str | None = None, frame: int | None = None,
-      tileWidth: int = 480, scopes: str | None = None, timeline: str = "main") -> dict:
+      tileWidth: int = 480, scopes: list[str] | None = None, range: int | None = None, timeline: str = "main") -> dict:
     """Writes a shot's colour on one frame beside its neighbours' as tiles in a row: the last frame of the shot
     before it on its track, the shot without its own colour settings, the shot with them, and the first frame of
     the shot after it; each as its transform places it, over a checkerboard, with its own colour settings and
     without its track's, labelled with the mean and the spread (standard deviation) of its red, green and blue
     in levels, which is what shows a mismatch between shots that follow each other. frame or time: a frame of
-    the timeline inside the shot; left out, its middle frame. scopes: histogram, waveform or vectorscope adds a
-    second row with ffmpeg's scope of each tile (the histogram and the waveform as red, green and blue side by
-    side). Returns each tile's mean and spread, and distanceToTheShotBefore and distanceToTheShotAfter: how far
+    the timeline inside the shot; left out, its middle frame. scopes: any of waveform (the brightness of every
+    pixel upwards over the picture's width), parade (the same of red, green and blue side by side), histogram (how
+    many pixels hold each level of the three) and vectorscope (every pixel's hue as its direction and its colourfulness
+    as its distance from the middle, the six full colours boxed at three quarters, with the line that skin of every
+    lightness lies about), each a further row with that scope of each tile. range: one of the shot's ranges of colour
+    by its number (setColourRange): a last row shows its matte, white for what is wholly changed, and the shot with all
+    else in grey. Returns each tile's mean and spread, and distanceToTheShotBefore and distanceToTheShotAfter: how far
     the shot's colours are from that neighbour's, without and with its settings, as matchColour measures it."""
     return inProject("colourPicture", projectFolder, lambda folder: colourReview.colourPicture(context(folder), timeline,
-      shot, optionalTime(time), frame, tileWidth, scopes))
+      shot, optionalTime(time), frame, tileWidth, scopes, range))
 
   @server.tool()
   def lookPicture(projectFolder: str, shot: int, time: str | None = None, frame: int | None = None,

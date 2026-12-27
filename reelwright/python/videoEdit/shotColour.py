@@ -1,24 +1,12 @@
 """Colour: what a shot's, a track's or an adjustment layer's colour settings do to a picture, and how one shot's
-colour is measured against another's.
+colour is measured against another's. The formulas are colourFormulas.py's; here they become the table a picture is
+sent through.
 
-The settings work on R'G'B' at full range, the levels as they are stored and composited, each channel taken as a
-number x from 0 to 1 (level / 255). They are applied in this order, and nothing is cut off between the steps:
-
-  curves      per channel, the channel's own curve and then the master curve: a curve is points (in, out) in levels
-              0 to 255, joined by straight lines, flat before the first point and after the last
-  warmth w    red * 2^(w / 4) and blue * 2^(-w / 4): at 1 red gains 19 percent and blue loses 16
-  exposure e  every channel * 2^(e / 2.2): e stops of light for levels with a gamma of 2.2
-  contrast c  1/2 + (x - 1/2) * c
-  saturation s  y + (x - y) * s with y = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-  (brought into 0 to 1)
-  lut         the table of a .cube file, between whose entries the colour is taken by straight lines (along each
-              channel for a 1D table, trilinear for a 3D one), over the range of input the file states
-
-A picture is not sent through these formulas pixel by pixel. They are worked out here for latticeSide levels of
-each channel, evenly spread from 0 to 255 (a Hald table of 64 * 64 * 64 colours), and ffmpeg's haldclut filter
-takes each pixel's colour from that table, between the eight entries around it, tetrahedrally. Settings that follow
-one another (a shot's, then its track's) are worked out through one another into one table, so there is one such
-step however many settings apply. A table that leaves every colour as it is, is not applied at all.
+A picture is not sent through the formulas pixel by pixel. They are worked out for latticeSide levels of each channel,
+evenly spread from 0 to 255 (a Hald table of 64 * 64 * 64 colours), and ffmpeg's haldclut filter takes each pixel's
+colour from that table, between the eight entries around it, tetrahedrally. Settings that follow one another (a grade,
+a shot's own, its track's) are worked out through one another into one table, so there is one such step however many
+settings apply. A table that leaves every colour as it is, is not applied at all.
 
 Matching measures two pictures and makes curves: per channel a straight line that gives the target the
 reference's mean, or its mean and spread, or the line through the levels at which matching shares of the two pictures' pixels
@@ -29,18 +17,18 @@ from fractions import Fraction
 import numpy
 
 from videoEdit import keyframes
+from videoEdit.colourFormulas import brightnessShares, channels, graded, throughTable
 from videoEdit.projectFiles import ProjectError
+from videoEdit.timelineModel import neutralColour
 
 haldLevel = 8
 latticeSide = haldLevel * haldLevel
 haldSide = haldLevel ** 3
-numbers = ("exposure", "contrast", "saturation", "warmth")
-neutral = {"exposure": 0, "contrast": 1, "saturation": 1, "warmth": 0}
-channels = ("red", "green", "blue")
-# Rec. 709's shares of red, green and blue in brightness.
-brightnessShares = numpy.array([0.2126, 0.7152, 0.0722])
-brightnessWeights = (0.2126, 0.7152, 0.0722)
+# Goes into the key of every piece with colour settings, and up with any change of a formula.
+colourRule = 2
 largestTable = 129
+# The entries a channel of a table written here: what every program reads.
+cubeSide = 33
 # The shares of a picture's pixels at which a quantile match compares the two pictures' levels.
 matchShares = (0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99)
 # How finely the distance between two pictures' colours is measured: at this many evenly spread shares.
@@ -48,22 +36,18 @@ distanceShares = 256
 
 
 def isNeutral(colour):
-  return (all(not keyframes.isKeyed(getattr(colour, name)) and getattr(colour, name) == neutral[name] for name in numbers)
-    and colour.curves is None and colour.lut is None)
+  """Whether a colour's own settings change nothing; the grade it may name is a step of its own."""
+  return colour.model_copy(update={"grade": None}) == neutralColour()
 
 
 def changes(colour, first, end):
   """Whether a colour's numbers differ among the frames first to end - 1 that its keyframes count."""
-  return any(len(set(keyframes.valuesOver(getattr(colour, name), first, end))) > 1 for name in numbers)
+  return any(len(set(keyframes.valuesOver(colour.value(name), first, end))) > 1 for name in colour.valueNames)
 
 
 def numbersOn(colour, frame):
-  return tuple(float(keyframes.valueAt(getattr(colour, name), frame)) for name in numbers)
-
-
-def curved(x, points):
-  """Levels 0 to 1 through a curve of points (in, out) in levels 0 to 255."""
-  return numpy.interp(x * 255, [float(point[0]) for point in points], [float(point[1]) for point in points]) / 255
+  """A colour's keyframed numbers on a frame they count, in the order of its valueNames."""
+  return tuple(float(keyframes.valueAt(colour.value(name), frame)) for name in colour.valueNames)
 
 
 def readCube(path):
@@ -116,52 +100,34 @@ def checkedCube(tools, roots, projectFolder, table):
   return path, readCube(path)
 
 
-def throughTable(colours, cube):
-  """Colours [count, 3] in 0 to 1 through the table of a .cube file."""
-  table, low, high = cube
-  size = table.shape[0]
-  place = numpy.clip((colours - low) / (numpy.array(high) - low), 0, 1) * (size - 1)
-  if table.ndim == 2:
-    return numpy.stack([numpy.interp(place[:, channel], numpy.arange(size), table[:, channel]) for channel in range(3)],
-      axis=1)
-  base = numpy.minimum(place.astype(numpy.int64), size - 2)
-  share = place - base
-  found = numpy.zeros_like(colours)
-  for corner in range(8):
-    offsets = [(corner >> channel) & 1 for channel in range(3)]
-    weight = numpy.prod([share[:, channel] if offsets[channel] else 1 - share[:, channel] for channel in range(3)], axis=0)
-    found += weight[:, None] * table[base[:, 0] + offsets[0], base[:, 1] + offsets[1], base[:, 2] + offsets[2]]
-  return found
+def through(colours, stages):
+  """Colours [count, 3] in 0 to 1 through colour settings applied one after another, each (colour, its numbers in the
+  order of its valueNames, the table of its .cube file or None)."""
+  for colour, values, cube in stages:
+    colours = graded(colours, colour, dict(zip(colour.valueNames, values)), cube)
+  return colours
 
 
-def graded(colours, colour, values, cube):
-  """Colours [count, 3] in 0 to 1 through a colour's settings, values being its four numbers there."""
-  exposure, contrast, saturation, warmth = values
-  found = colours
-  if colour.curves is not None:
-    found = numpy.stack([curved(curved(found[:, place], getattr(colour.curves, channel)), colour.curves.master)
-      for place, channel in enumerate(channels)], axis=1)
-  found = found * [2 ** (warmth / 4 + exposure / 2.2), 2 ** (exposure / 2.2), 2 ** (-warmth / 4 + exposure / 2.2)]
-  found = 0.5 + (found - 0.5) * contrast
-  brightness = found @ numpy.array(brightnessWeights)
-  found = numpy.clip(brightness[:, None] + (found - brightness[:, None]) * saturation, 0, 1)
-  return found if cube is None else numpy.clip(throughTable(found, cube), 0, 1)
-
-
-def lattice():
-  """Every colour of the lattice, [count, 3] in 0 to 1, in the order of a Hald table: red changing fastest."""
-  steps = numpy.arange(latticeSide) / (latticeSide - 1)
+def lattice(side=latticeSide):
+  """Every colour of a lattice, [count, 3] in 0 to 1, in the order of a Hald table and of a .cube file: red changing
+  fastest."""
+  steps = numpy.arange(side) / (side - 1)
   blue, green, red = numpy.meshgrid(steps, steps, steps, indexing="ij")
   return numpy.stack([red.ravel(), green.ravel(), blue.ravel()], axis=1)
 
 
+def writeCube(path, title, stages, side=cubeSide):
+  """Writes colour settings as a .cube file: a 3D table of side entries a channel over inputs from 0 to 1."""
+  rows = through(lattice(side), stages)
+  with open(path, "w", encoding="ascii", newline="\n") as cube:
+    cube.write(f"TITLE \"{title}\"\nLUT_3D_SIZE {side}\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 1 1 1\n")
+    cube.writelines(f"{red:.6f} {green:.6f} {blue:.6f}\n" for red, green, blue in rows)
+
+
 def haldOf(stages):
   """The Hald table of colour settings applied one after another, as a picture [row, column, 3] of 8-bit levels;
-  stages are (colour, its four numbers, the table of its .cube file or None)."""
-  found = lattice()
-  for colour, values, cube in stages:
-    found = graded(found, colour, values, cube)
-  return numpy.floor(found * 255 + 0.5).astype(numpy.uint8).reshape(haldSide, haldSide, 3)
+  stages are as through takes them."""
+  return numpy.floor(through(lattice(), stages) * 255 + 0.5).astype(numpy.uint8).reshape(haldSide, haldSide, 3)
 
 
 def throughHald(levels, hald):

@@ -19,11 +19,11 @@ from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
 from videoEdit.textStyles import styleFields
-from videoEdit.timelineModel import (Clean, Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Reframe, Sound,
-  Take, Title, TitleFont, TitleLayout, Track, Transition, Vignette, cleanRanges, colourValues, curveNames, framingValues, identityTransform,
+from videoEdit.timelineModel import (Change, Channels, Clean, ColourRange, Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Reframe, Sound,
+  Take, Title, TitleFont, TitleLayout, Track, Transition, Vignette, changeRanges, cleanRanges, colourRanges, colourValues, curveNames, framingValues, identityTransform,
   largestOffset, lookParts, maskShapes,
-  neutralColour, neutralLook, plainSound, shotValues, trackKinds, straightCurve, titleColours, titleValues,
-  transitionReach, wipeKinds)
+  neutralColour, neutralLook, neutralWheels, plainSound, shotValues, trackKinds, straightCurve, titleColours, titleValues,
+  transitionReach, wheelChannels, wheelRanges, wipeKinds)
 
 rippleScopes = ("track", "all")
 layoutValues = ("x", "y", "width", "scale")
@@ -670,27 +670,69 @@ def patchShot(timeline, shot, mask, takenFrom, heldFrame, trackName, firstFrame=
   return timeline
 
 
-def setColour(timeline, shot, trackName, numbers, curves, table, reset):
-  """Sets colour settings of a shot or of a track: numbers is {name: number} for those of exposure, contrast,
-  saturation and warmth that are to be that number on every frame; curves is {name: points} for those of the
+def setColour(timeline, shot, trackName, numbers, curves, table, reset, wheels=None, smooth=None, grade=None):
+  """Sets colour settings of a shot or of a track: numbers is {name: number} for those of colourValues that are to be
+  that number on every frame; wheels {lift, gamma or gain: its red, green and blue}; curves is {name: points} for those of the
   master, red, green and blue curves that are to be replaced (a curve of None becomes the straight line again);
-  table is the .cube file's ColourTable, or False to take the table off, or None to leave it. With reset,
+  smooth whether the curves go smoothly through their points; table is the .cube file's ColourTable, or False to take
+  the table off, or None to leave it; grade the name of a grade of the project, or False for none. With reset,
   everything not given goes back to what changes nothing."""
   owned, _ = owner(timeline, shot, trackName)
   colour = neutralColour() if reset else owned.colour
   for name, number in numbers.items():
     setattr(colour, name, number)
-  if curves:
-    held = {name: straightCurve for name in curveNames} if colour.curves is None else colour.curves.model_dump()
+  if wheels:
+    held = neutralWheels() if colour.wheels is None else colour.wheels.model_copy(deep=True)
+    for wheel, levels in wheels.items():
+      if wheel not in wheelRanges or len(levels) != len(wheelChannels):
+        raise ProjectError(f"the wheels are {list(wheelRanges)}, each a number or one for red, green and blue, got {wheel!r:.40} "
+          f"with {len(levels)} numbers")
+      setattr(held, wheel, Channels(**dict(zip(wheelChannels, levels))))
+    colour.wheels = None if held == neutralWheels() else held
+  if grade is not None:
+    colour.grade = grade or None
+  if curves or smooth is not None:
+    if colour.curves is None and not curves:
+      raise ProjectError("smooth says how curves go through their points, and there are no curves yet")
+    held = {name: straightCurve if colour.curves is None else getattr(colour.curves, name) for name in curveNames}
     for name, points in curves.items():
       if name not in curveNames:
         raise ProjectError(f"the curves are {list(curveNames)}, got {name!r}")
       held[name] = straightCurve if points is None else [list(point) for point in points]
-    colour.curves = None if all(points == straightCurve for points in held.values()) else Curves(**held)
+    colour.curves = None if all(points == straightCurve for points in held.values()) else Curves(**held,
+      smooth=smooth if smooth is not None else colour.curves is not None and colour.curves.smooth)
   if table is not None:
     colour.lut = table or None
   owned.colour = colour
   return timeline
+
+
+def setColourRange(timeline, shot, trackName, number, bounds, change, off):
+  """Sets, changes or takes off one range of colour of a shot's or a track's colour settings: number counts them from 1,
+  None for a new one; bounds is {hue, hueWidth, saturations, brightnesses, softness: value} of what is stated, change
+  {exposure, warmth, tint, hue, saturation: number}. A new range takes what is not stated from usualRange."""
+  owned, what = owner(timeline, shot, trackName)
+  ranges = [own.model_copy(deep=True) for own in owned.colour.ranges]
+  if number is not None and not 1 <= number <= len(ranges):
+    raise ProjectError(f"{what} has {len(ranges)} ranges of colour, numbered from 1, got {number}")
+  if off:
+    if number is None or bounds or change:
+      raise ProjectError("off takes the range numbered off, and goes with nothing else")
+    del ranges[number - 1]
+  else:
+    held = ranges[number - 1] if number is not None else None
+    fields = {**(usualRange if held is None else {name: getattr(held, name) for name in usualRange}), **bounds}
+    numbers = {name: Fraction(neutral) if held is None else getattr(held.change, name)
+      for name, (neutral, _, _) in changeRanges.items()}
+    made = ColourRange(**fields, change=Change(**{**numbers, **change}))
+    ranges = [*ranges, made] if held is None else [*ranges[:number - 1], made, *ranges[number:]]
+  owned.colour = owned.colour.model_copy(update={"ranges": ranges})
+  return timeline
+
+
+# A range of colour as it is before anything is stated: every hue, any but grey, any brightness, soft.
+usualRange = {"hue": Fraction(0), "hueWidth": Fraction(360), "saturations": [Fraction(0), Fraction(1)],
+  "brightnesses": [Fraction(0), Fraction(1)], "softness": Fraction(1, 10)}
 
 
 lookFields = {"blur": ("amount",), "sharpen": ("amount",), "glow": ("amount", "threshold", "radius", "blend"),
@@ -1128,13 +1170,30 @@ def describedMix(timeline):
     "loudness": None if timeline.loudness is None else timeline.loudness.model_dump(mode="json")}
 
 
+# The numbers a result always tells; the others are told where they change something.
+plainColourValues = ("exposure", "contrast", "saturation", "warmth")
+
+
 def describedColour(colour):
   """Colour settings for a result: each number or its keyframes, the curves that are not straight, and the table's
   file."""
-  curves = {} if colour.curves is None else {name: [[formatTime(level) for level in point] for point in points]
-    for name, points in colour.curves if points != straightCurve}
-  return {**{name: keyframes.described(getattr(colour, name)) for name in colourValues},
+  curves = {} if colour.curves is None else {**{name: [[formatTime(level) for level in point] for point in
+    getattr(colour.curves, name)] for name in curveNames if getattr(colour.curves, name) != straightCurve},
+    "smooth": colour.curves.smooth}
+  return {**({} if colour.grade is None else {"grade": colour.grade}),
+    **{name: keyframes.described(colour.value(name)) for name in colourValues if name in plainColourValues
+      or colour.value(name) != colourRanges[name][0]},
+    **({} if colour.wheels is None else {wheel: [keyframes.described(getattr(getattr(colour.wheels, wheel), name))
+      for name in wheelChannels] for wheel in wheelRanges}),
+    **({"ranges": [describedRange(own) for own in colour.ranges]} if colour.ranges else {}),
     **({"curves": curves} if curves else {}), **({} if colour.lut is None else {"lut": colour.lut.model_dump(mode="json")})}
+
+
+def describedRange(own):
+  return {**{name: formatTime(getattr(own, name)) for name in ("hue", "hueWidth", "softness")},
+    **{name: [formatTime(level) for level in getattr(own, name)] for name in ("saturations", "brightnesses")},
+    "change": {name: keyframes.described(getattr(own.change, name)) for name, (neutral, _, _) in changeRanges.items()
+      if getattr(own.change, name) != neutral}}
 
 
 def isNeutral(colour):

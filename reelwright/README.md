@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), what is measured of a whole clip frame by frame and its pulse (`clipMeasures.py`), the condition a clip is in (`clipCondition.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the cleaning of a clip's own frames (`shotCleaning.py`), joins of clips pinned on one picture (`cutJoins.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), what is measured of a whole clip frame by frame and its pulse (`clipMeasures.py`), the condition a clip is in (`clipCondition.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), the colour formulas (`colourFormulas.py`), the tables they become and the measures a match is made from (`shotColour.py`), named grades (`colourGrades.py`), drift inside a clip (`colourDrift.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the cleaning of a clip's own frames (`shotCleaning.py`), joins of clips pinned on one picture (`cutJoins.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -64,8 +64,11 @@ project's own folder, never a pile of trimmed clips:
 | `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed, with a layout of their own per output where wanted, and tells them in short; or takes the track's lyric lines away |
 | `setSound` | A shot's sound: turns a picture shot's own sound on or off, sets a gain in decibels and fades; or a track's gain |
 | `setMix` | What the mix does with the song and its own level: the song's gain, the song ducking under the shots of chosen tracks, a loudness target |
-| `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, warmth, curves and a `.cube` table |
-| `matchColour` | Measures a shot and the shot it is to look like, writes the curves that bring the one to the other (per channel, or one line from the brightness alone), or only measures, and returns how far apart they were before and after |
+| `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, vibrance, warmth, tint, hue, highlights and shadows, lift, gamma and gain, curves straight or smooth, a `.cube` table, a grade by its name; balances a shot by a point that should be grey or by measurement |
+| `setColourRange` | One range of colour of a shot or a track changed alone (skin, a sky, one costume), laid about a colour picked in the picture, with its matte as a picture |
+| `setGrade` | Keeps a shot's colour settings as a named grade of the project that shots and tracks then name; writes one as a `.cube` file; removes one |
+| `correctDrift` | Brings a clip whose colour slides away over its length back to its own start, or to a still or another shot, by keyframes that can be read and changed; or only measures it; with the colour over time and frames before and after |
+| `matchColour` | Measures a shot, or every shot of a track, and the shot it is to look like, writes the curves that bring the one to the other (per channel, or one line from the brightness alone), or only measures, and returns how far apart they were before and after |
 | `setLook` | Gives a shot, a track or an adjustment a look, by its name alone or with its numbers: blur, sharpen, glow, grain, vignette, or a chroma or luma key that takes a colour out of a shot's picture; or cleans the shot's clip: denoise, deband, deblock, lines (drawn lines sharpened), deflicker; takes one off |
 | `shakeShot` | Writes a seeded camera shake into a shot as ordinary keyframes of its position and rotation, on top of what they held |
 | `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both; the shape stays, drifts evenly or follows a motion track |
@@ -124,6 +127,7 @@ project's own folder, never a pile of trimmed clips:
 | `mattes/` | Matte clips made by `segmentSource`, each logged as a source; derived, so it keeps itself out of git |
 | `motion/<source>.json` | The motion tracks measured on one logged clip, with the content they were measured on |
 | `textStyles.json` | The project's text styles by name, once one was set: each a font, colours, and outline, shadow and box as shares of a text's size |
+| `grades.json` | The project's named grades, once one was kept: colour settings under a name; `grades/` their `.cube` files |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats`, `bars`, `note` and `confirmed`, or null while the beats are not mapped), `sections` and `lyrics` |
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks, what its mix does and its outputs |
 | `review/` | Pictures made for review |
@@ -445,6 +449,7 @@ its flicker, on all of them, and `wouldHelp` names the cleanings (see "Cleaning 
 | `blocks` | how many times the steps between neighbouring pixels elsewhere those across the edges of the blocks of 8 by 8 are, where the picture changes slowly | 3 | `deblock` |
 | `banding` | of how much slow gradients rise, the percent they rise by in steps of two levels or so with flat levels either side | 25 | `deband` |
 | `flicker` | the root mean square of the clip's pulse, in percent | 0.6 | `deflicker` |
+| `drift` | how far, in levels, the clip strays from the colours of its own start (see "Colour"); 0 for a clip whose picture turns into another | 4 | `correctDrift` |
 
 On one drawn clip spoiled in known ways: noise put in with a deviation of 4.9 levels read 4.9; the clean clips read
 0; gently compressed clips have `blocks` of 1.8 to 2.1, one compressed at a constant rate factor of 36 without its
@@ -534,7 +539,8 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
     "centreY": "540", "zoom": "1", "scaler": "bicubic", "quality": "16", "bitrate": null, "preset": "medium",
     "pixelFormat": "yuv420p", "soundBitrate": 256, "loudness": null}],
   "tracks": [{"name": "V1", "opacity": "1", "blend": "normal", "gain": "0",
-    "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": null, "lut": null},
+    "colour": {"grade": null, "exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "tint": "0", "hue": "0",
+      "vibrance": "0", "highlights": "0", "shadows": "0", "curves": null, "wheels": null, "ranges": [], "lut": null},
     "look": {"blur": "0", "sharpen": "0", "glow": null, "grain": null, "vignette": null, "key": null, "clean": null},
     "entries": [
     {"shot": 3, "start": 122, "length": 60, "speed": "1.6", "inBetweens": "none",
@@ -551,9 +557,10 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
       "masks": [{"shape": "ellipse", "combine": "add", "inverted": false, "space": "picture", "feather": "24",
         "centreX": "960", "centreY": "400", "width": "600", "height": "420", "rotation": "0", "points": null,
         "curved": null, "matteShot": null, "matteChannel": null}],
-      "colour": {"exposure": "0.3", "contrast": "1", "saturation": "1", "warmth": "0",
+      "colour": {"grade": "dusk", "exposure": "0.3", "contrast": "1", "saturation": "1", "warmth": "0", "tint": "0",
+        "hue": "0", "vibrance": "0", "highlights": "0", "shadows": "0", "wheels": null, "ranges": [],
         "curves": {"master": [["0", "0"], ["255", "255"]], "red": [["0", "12"], ["255", "240"]],
-          "green": [["0", "0"], ["255", "255"]], "blue": [["0", "0"], ["255", "255"]]},
+          "green": [["0", "0"], ["255", "255"]], "blue": [["0", "0"], ["255", "255"]], "smooth": false},
         "lut": {"file": {"root": "project", "path": "looks/tv86.cube"}, "sha256": "9f2c...", "size": 921744}},
       "look": {"blur": "0", "sharpen": "0", "glow": {"strength": "0.6", "threshold": "0.6", "radius": "30",
         "blend": "screen"}, "grain": null, "vignette": null, "key": null, "clean": null},
@@ -1597,22 +1604,52 @@ peak, and the mix's loudness and true peak.
 
 **Colour settings are data** on a shot, on a track, and on an adjustment layer; a render works them out from the
 numbers every time, and they go into the key of every piece they touch. All of it happens where the layers are
-laid on one another: in **R'G'B' at full range, 8 bits a channel**, on the levels as they are stored, not on
-light. With `x` a channel's level over 255, the settings apply **in this order, and nothing is cut off between the
-steps**:
+laid on one another: in **R'G'B' at full range**, on the levels as they are stored, not on
+light. **The formulas stand by themselves** in `colourFormulas.py`, in double precision and knowing nothing of what
+carries them out on a picture; `testColourFormulas.py` holds them to numbers worked out by hand. With `x` a channel's
+level over 255 and `y = 0.2126 * red + 0.7152 * green + 0.0722 * blue`, the settings apply **in this order, and nothing
+is cut off between the steps**:
 
 | Setting | Range, and what changes nothing | Does |
 |---|---|---|
-| `curves` | `master`, `red`, `green`, `blue`: each 2 to 64 points `[in, out]` in levels 0 to 255, in rising order of `in`; null for none | a channel goes through its own curve and then through `master`. **A curve is its points joined by straight lines**, flat before the first and after the last |
+| `curves` | `master`, `red`, `green`, `blue`: each 2 to 64 points `[in, out]` in levels 0 to 255, in rising order of `in`; null for none | a channel goes through its own curve and then through `master`: the points joined by straight lines, or with `smooth` by the monotone cubic through them (Fritsch and Carlson), which makes no hump the points have not; flat before the first and after the last |
 | `warmth` w | -4 to 4; 0 | red `* 2^(w / 4)` and blue `* 2^(-w / 4)`: at 1, red gains 19 percent and blue loses 16 |
+| `tint` t | -4 to 4; 0 | green `* 2^(-t / 4)`, red and blue `* 2^(t / 8)`: towards magenta, below 0 towards green |
 | `exposure` e | -8 to 8; 0 | every channel `* 2^(e / 2.2)`: e stops of light for levels with a gamma of 2.2 |
+| `shadows` s, `highlights` h | -1 to 1; 0 | the colour `* y' / y`, with `y' = y + 0.9 s y (1 - y)^2` below white, and above the middle, with `u = 2 (y - 1/2)`, for h below 0 `1/2 + u / (2 (1 - h u))`, which brings back what lies at and beyond white, for h above 0 `1/2 + u (1 + h u / 2) / 2` |
 | `contrast` c | 0 to 8; 1 | `1/2 + (x - 1/2) * c` |
-| `saturation` s | 0 to 8; 1 | `y + (x - y) * s` with `y = 0.2126 * red + 0.7152 * green + 0.0722 * blue` |
+| `lift`, `gamma`, `gain` | each for red, green and blue: -1 to 1 and 0; 0.1 to 10 and 1; 0 to 8 and 1 | `max(0, gain * (x + lift * (1 - x))) ^ (1 / gamma)`: lift moves the dark end and leaves white, gain the bright end and leaves black, gamma the middle; three unlike numbers are a colour in the shadows, the middle or the highlights |
+| `hue` d | -180 to 180; 0 | the colour difference (Cb, Cr by BT.709) turned by d degrees at the same `y` |
+| `saturation` s | 0 to 8; 1 | `y + (x - y) * s` |
+| `vibrance` v | -1 to 4; 0 | `y + (x - y) * (1 + v * (1 - S))` with `S = (max - min) / max` of the three channels: what is pale takes the most of it |
+| `ranges` | up to 16; none | one range of colour changed alone, see below |
 | | | the result is brought into 0 to 1 |
 | `lut` | a `.cube` file; null for none | the file's table: a 1D table (`LUT_1D_SIZE`) works on each channel alone, a 3D table (`LUT_3D_SIZE`, up to 129 a side) on the three together, the colour taken between the table's entries by straight lines (trilinear for 3D), over the input range the file states (`DOMAIN_MIN`, `DOMAIN_MAX`, or `LUT_3D_INPUT_RANGE`; 0 to 1 otherwise) |
 
-The four numbers are **keyframed values** (`setKeyframe` with the value `exposure`, `contrast`, `saturation` or
-`warmth`, on a shot or a track); curves and the table are not.
+Every number is a **keyframed value** (`setKeyframe` with its name on a shot or a track: `exposure`, `tint`, a wheel's
+channel as `gain.red` once the shot has wheels, a range's as `range1.exposure`); curves, a range's bounds and the table
+are not.
+
+**One range of colour alone** (`setColourRange`): skin, a sky, one costume. A range is the colours whose hue lies within
+`hueWidth` degrees about `hue`, whose saturation `S` and whose brightness `y` lie between two bounds each. Its weight is
+the product of three windows, each 1 inside its bounds and falling to 0 by `3 z^2 - 2 z^3` over `softness` beyond them
+(of 180 degrees for the hue). What lies in it is changed by an exposure, a warmth, a tint, a turn of its hue and a
+saturation of its own: `x + weight * (changed - x)`. `at` lays a new range about the colour picked at a point of the
+shot (40 degrees of hue, 0.3 either way of the other two). The call returns the picture of its **matte**, white for
+what is wholly changed, beside the shot with everything else in grey. A range knows colours and no places: a mask on an
+adjustment parts two things of one colour.
+
+**Named grades** (`setGrade`, in `grades.json`): a shot's settings kept under a name. A shot or a track takes one with
+`setColour` `grade`: it *names* the grade, whose settings apply before its own, so a grade kept anew under its name
+regrades everything that names it, in every timeline, and the pieces concerned are rendered again. A grade has no
+keyframes and names no other. `cube` writes it as a `.cube` file (a 3D table of 33 entries a channel) for other
+programs.
+
+**Balancing a shot** is one argument of `setColour`: `greyAt` names a place that should be grey, and `balance` finds
+grey by measurement, as the twentieth of the shot's pixels with the least colour, judged again after each of eight
+corrections. Either sets the gain that makes it grey at its own brightness. A place that would need a channel more
+than doubled is no grey with a cast, and a picture whose palest part holds more than 30 percent of colour has no grey to
+go by: both are refused.
 
 **Where settings apply.**
 
@@ -1686,10 +1723,29 @@ on something both shots hold, measure the scene and not the framing, and a wrong
 match: the `measured` picture shows what each region held. The curves are per channel, so they cannot turn one hue into another where the two differ by more than
 that (a daylight sky into a dusk one).
 
+**A whole track** is matched to one shot in one call (`track` in place of `shot`), each shot by itself, with every
+one's distance before and after.
+
+**Drift inside one clip** (`correctDrift`) is what no single match can mend: a generated clip starts on its style and
+slides away from it. The clip's 16 by 9 tiles of mean colour (the ones its pulse is measured from) are each held, on
+every frame, against themselves at the clip's start, and per channel the straight line that most tiles agree on is
+taken (Tukey's biweight), so a figure that enters or an arm that moves is left out. **Where fewer than half the tiles
+agree on a line to within 8 levels the picture itself has changed** (a light that floods it, a camera that has
+travelled on): such frames say nothing and are named, and a shot with more of them than not is refused. Along the clip
+the correction is straight between knots about 24 frames apart, 2 to 9 of them, fitted to the frames that agree, so a
+flash bends nothing and it cannot pulse. It is written as keyframes of `lift` and `gain`, a line `a x + b` on a channel
+being the gain `a + b` and the lift `b / (a + b)`. A `still` (a style frame) or `toShot` brings the clip's start to that
+picture by one more line, from the brightness alone (`tone`) or per channel. `analyseSource` gives a clip's `drift` in
+levels, from 4 on worth correcting. A drift put into a clip (the contrast down by 18 percent, 14 levels lifted, warmer)
+measured 11.4 levels and 0.4 after the correction; the seven Seize clips measure 1.1 to 3.3 but for one, which a light
+floods and which is refused.
+
 `colourPicture` is the picture to judge by: the shot without and with its own settings between the last frame of
 the shot before it on its track and the first frame of the one after, each labelled with the mean and the spread
-of its red, green and blue, and with `scopes` a second row of ffmpeg's `histogram`, `waveform` or `vectorscope` of
-each. Its result gives the distance to each neighbour without and with the settings.
+of its red, green and blue. With `scopes` a row for each scope named, drawn here from the tile's own pixels: `waveform`
+(every pixel's brightness upwards over the picture's width), `parade` (the same of red, green and blue side by side),
+`histogram`, and `vectorscope` (hue as direction, colourfulness as distance, the six full colours boxed at three
+quarters, and the line that skin of every lightness lies about). Its result gives the distance to each neighbour without and with the settings.
 
 ### Looks
 
@@ -2443,7 +2499,8 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   row: the last frame of the shot before it on its track, the shot **without its own colour settings**, the shot
   **with them**, and the first frame of the shot after it; each as its transform places it over a checkerboard,
   with its own settings and without its track's, and labelled with the mean and spread of its red, green and blue.
-  With `scopes` (`histogram`, `waveform`, `vectorscope`) a second row holds ffmpeg's scope of each tile.
+  With `scopes` (`waveform`, `parade`, `histogram`, `vectorscope`) a row for each holds that scope of each tile, and with
+  `range` a last row the matte of one of the shot's ranges of colour.
 - `shotMotionStrip`: a shot at frames spread evenly from its first to its last, in two rows, for following a
   keyframed transform as stills. On top the cut's frame as the render has it. Under it the shot's own picture
   before its transform, over a checkerboard, with **a yellow outline of what the frame shows of it** on that frame:
@@ -2518,7 +2575,8 @@ the cache, `testCutReview.py` for pictures of the cut, `testTimelineEdits.py`, `
 blend modes, opacity and transforms as pixels, `testCutTime.py` for speed, reverse, holds, ramps and generated
 in-betweens as frames, `testCutTransitions.py` for transitions as pixels, their handles, checks and pictures,
 `testCutNested.py` for a timeline shown in another, `testCutMasks.py` for masks, mattes and patches as pixels,
-`testCutColour.py` for colour settings, tables, adjustments and matches as levels, `testCutTitles.py` for titles
+`testColourFormulas.py` for the colour formulas by themselves, `testCutColour.py` for colour settings, tables,
+adjustments and matches as levels, `testCutGrading.py` for wheels, ranges, grades, balancing, scopes and drift, `testCutTitles.py` for titles
 and lyric lines as pixels (in Consolas, whose every character is as wide as every other, so a title's box is known
 to the pixel), their lines and layout in an output's frame and the project's text styles, `testOTIOExport.py` for
 the OpenTimelineIO file read back, `testCutSound.py` for the mix as samples (sources whose every sample is known, found on their exact
@@ -2536,7 +2594,7 @@ as a shot's mask and, where the optional segmentation part is installed, the mod
 `testSourceKinds.py` for pictures of every kind (turned and mirrored by EXIF and by a display matrix, grey, a
 palette's, with alpha, animated, of several pages, of printing inks), `testSongMap.py` and `testSourceSync.py` for
 the song, and `testToolSurface.py` for every tool with arguments that are wrong in every way: it calls each of the
-server's tools through the protocol some nineteen thousand times (eight servers side by side, each in a copy of one project), each time with one argument replaced by a number far
+server's tools through the protocol some twenty-one thousand times (eight servers side by side, each in a copy of one project), each time with one argument replaced by a number far
 too large or too small, a text that is no time, no name or four hundred digits long, a list of the wrong length or
 the wrong things, a value of another kind, or nothing, and holds that every refusal says why; what a tool accepts
 of such values and writes into a timeline is then checked and rendered. A tool the server gains fails that test
