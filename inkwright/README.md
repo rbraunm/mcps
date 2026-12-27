@@ -209,8 +209,8 @@ it with that agent and stops it after the last one, and every other session know
 in place for all sessions with this machine's paths, from the repository's folder:
 
 ```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\.claudegents" | Out-Null
-(Get-Content -Raw inkwrightgentsrtist.md).Replace('<repo>', "$PWD").Replace('<ffmpegFolder>', '<folder holding ffmpeg.exe>') | Set-Content -Encoding ascii "$env:USERPROFILE\.claudegentsrtist.md"
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\agents" | Out-Null
+(Get-Content -Raw inkwright\agents\artist.md).Replace('<repo>', "$PWD").Replace('<ffmpegFolder>', '<folder holding ffmpeg.exe>') | Set-Content -Encoding ascii "$env:USERPROFILE\.claude\agents\artist.md"
 ```
 
 A session that is to be the artist itself starts with `claude --agent artist`.
