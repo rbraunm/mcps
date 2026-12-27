@@ -148,11 +148,19 @@ class FrameState:
     if shot.landscape is not None:
       # The wind and the clouds of a landscape go on from frame to frame.
       self.key, self.standing = (*self.key, frame), standingAt(shot, frame)
-      self.magnification = standingAt(shot, 0).zoom
+      self.magnification, self.during = standingAt(shot, 0).zoom, shot.landscape.during
       self.lights = [shiningOf(light, frame, shot.rate) for light in shot.landscape.lights]
       landscape = library.landscape(shot.landscape.of)
+      self.waiting = {part.id for part in landscape.parts if part.waits}
       left, top, width, height = landscape.frame
       self.eye = numpy.array([left + width / 2, top + height / 2] if landscape.eye is None else landscape.eye.at)
+
+  def partsThere(self, parts):
+    """Those of some parts of the landscape that are there on this frame."""
+    def isThere(part):
+      first, last = self.during.get(part, (0, 0 if part in self.waiting else None))
+      return first <= self.number and (last is None or self.number < last)
+    return [part for part in parts if isThere(part)]
 
   def standsIn(self, column):
     """Where a camera that moves through the landscape finds what stands at the column's depth."""
@@ -219,7 +227,7 @@ def checkShot(library, name, shot):
       raise DrawingError(f"{name} has no landscape, which {', '.join(needing)} would be of")
   else:
     parts = [part.id for part in library.landscape(shot.landscape.of).parts]
-    absent = [part for part in (*shot.landscape.front, *(shot.landscape.soft or ())[:1], *(column.behind for column in shot.columns if
+    absent = [part for part in (*shot.landscape.front, *(shot.landscape.soft or ())[:1], *shot.landscape.during, *(column.behind for column in shot.columns if
       column.behind)) if part not in parts]
     if absent:
       raise DrawingError(f"{name}: the landscape {shot.landscape.of} has no part {', '.join(absent)}; it has {', '.join(parts)}")

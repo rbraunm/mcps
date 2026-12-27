@@ -381,11 +381,14 @@ class Light(Strict):
 
 class Backdrop(Strict):
   """The landscape of a shot: front names the parts that stand before the columns, soft the part up to which it is out of
-  focus and how softly. lights take the place of the light it was painted in: what none of them reaches is black."""
+  focus and how softly. lights take the place of the light it was painted in: what none of them reaches is black. during says
+  of parts that are not there all the while from which frame on they are, and before which they are gone, if they go: a thing
+  whole and then broken is two parts."""
   of: Name
   front: list[Name] = []
   soft: tuple[Name, Size] | None = None
   lights: list[Light] = []
+  during: dict[Name, tuple[Annotated[int, Field(ge=0)], int | None]] = {}
 
 
 class Shot(Strict):

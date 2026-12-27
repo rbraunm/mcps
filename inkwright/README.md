@@ -149,7 +149,8 @@ view stands in for the one of the wide view. A part's `grade` puts it in another
 A shot takes a place by `"landscape": {"of": "hill", "front": ["fence"], "soft": ["valley", 4]}`: the parts named in `front` stand
 before its columns, those up to the one in `soft` are out of focus; a column with `behind` stands next behind the part it names. `lights` take the place of the light it was painted in: each has a
 `colour`, keys of `amount` and, for one with a place, of `x`, `y` and `reach`, the parts it falls on (`of`), and falls off softly or in
-torn `steps`; what none reaches is black. Its camera then has `aside`, `rise` and `forward`, its own way
+torn `steps`; what none reaches is black. `during`, `{"wall": [0, 40], "rubble": [40, null]}`, says from
+which frame to which a part is there; a part that `waits` is in no picture until a shot says so. Its camera then has `aside`, `rise` and `forward`, its own way
 through the place, and a column with a `depth` moves as what stands there does. `picture` shows `landscapes.<name>`.
 
 ## Handing a shot over

@@ -29,7 +29,7 @@ def withLandscape(library, shot, state, window, drawn):
   """The columns between the parts of the landscape; drawn makes the picture of some of them."""
   backdrop, whole = shot.landscape, None
   for isColumn, names in orderOf(library.landscape(backdrop.of), shot):
-    picture = drawn(names) if isColumn else painterOf(library, backdrop.of).painted(window, state.number, state.standing, shot.rate, names,
+    picture = drawn(names) if isColumn else painterOf(library, backdrop.of).painted(window, state.number, state.standing, shot.rate, state.partsThere(names),
       None if names[0] in backdrop.front else backdrop.soft, state.magnification, state.lights)
     whole = picture if whole is None else whole * (1 - picture[..., 3:]) + picture
   return whole

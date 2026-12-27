@@ -68,8 +68,9 @@ class Painter:
     known = [part.id for part in self.landscape.parts]
     if parts is not None and set(parts) - set(known):
       raise DrawingError(f"the landscape has no part {', '.join(sorted(set(parts) - set(known)))}; it has {', '.join(known)}")
+    parts = [part.id for part in self.landscape.parts if not part.waits] if parts is None else parts
     groups = [(run, self.shapes.groupList[self.shapes.groups[run[0]]]) for run in self.runs]
-    return [(run, group) for run, group in groups if (parts is None or group.part in parts) and (halos or not group.light) and (group.magnified is None or
+    return [(run, group) for run, group in groups if group.part in parts and (halos or not group.light) and (group.magnified is None or
       group.magnified[0] <= magnification < group.magnified[1])]
 
   def frame(self, number, camera, scale, offset, rate, size):

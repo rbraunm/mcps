@@ -77,7 +77,7 @@ def pictureOf(library, shot, state, layer, window):
   """A layer alone on a frame, its colours multiplied by their alpha."""
   if layer.column is not None:
     return painted(state.shapes(0.05 / window.scale, [layer.column]), library, window)
-  picture = painterOf(library, shot.landscape.of).painted(window, state.number, state.standing, shot.rate, layer.parts, layer.soft,
+  picture = painterOf(library, shot.landscape.of).painted(window, state.number, state.standing, shot.rate, state.partsThere(layer.parts), layer.soft,
     state.magnification, state.lights, halos=not layer.isLight)
   if layer.isHaze:
     picture[..., 3] = 1

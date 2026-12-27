@@ -203,6 +203,18 @@ class DrawingTests(unittest.TestCase):
     self.assertAlmostEqual(float(covered[41]), 1 - 5 / 55, places=2)
     self.assertEqual([float(covered[40]), float(covered[42:].min())], [0, 1])
 
+  def testAThingOfAPlaceGivesWayToWhatWaitedForItsFrame(self):
+    part = lambda name, colour, **more: {"id": name, "depth": 2, "marks": [{"id": "all", "kind": "area", "colour": colour, "outlines":
+      ["-20,-20 60,-20 60,60 -20,60"]}], **more}
+    self.edit({"do": "put", "at": "landscapes.yard", "value": {"frame": [0, 0, 40, 40], "paper": 0, "palette": {"grey": "#808080", "red": "#c00000"},
+      "parts": [part("wall", "grey"), part("rubble", "red", waits=True)]}}, {"do": "put", "at": "shots.blow", "value": {"frame": [0, 0, 40, 40],
+      "length": 3, "landscape": {"of": "yard", "during": {"wall": [0, 2], "rubble": [2, None]}}}})
+    with self.project.library() as library:
+      shot, alone = library.shot("blow"), pictures.drawnPicture(pictures.Panel(of="landscapes.yard"), library, Window(0, 0, 40, 40, 1))
+      shown = [pictures.framePicture(library, shot, FrameState(library, shot, frame), Window(0, 0, 40, 40, 1), None) for frame in (1, 2)]
+    self.assertEqual([[round(float(value) * 255) for value in picture[20, 20, :3]] for picture in (alone, *shown)],
+      [[128, 128, 128], [128, 128, 128], [192, 0, 0]])
+
   def testAShotRefusesAnotherVersionOfItsCast(self):
     self.edit({"do": "put", "at": "characters.smith", "value": {"versions": {"young": {"never": ["scar"]}, "old": {}}}},
       {"do": "set", "at": "square.version", "to": "smith.old"})
