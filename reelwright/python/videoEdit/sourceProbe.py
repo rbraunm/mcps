@@ -359,8 +359,8 @@ def measureVideo(tools, path, stream, sha256, fieldOrder=None):
     raise MediaError(f"ffprobe could not tell the frame size and pixel format of the video of {path}: nothing of "
       "what it read of the stream could be decoded")
   bitDepth, holdsAlpha = tools.pixelFormat(stream["pix_fmt"]).bits, tools.pixelFormat(stream["pix_fmt"]).holdsAlpha
-  if bitDepth != 8:
-    raise MediaError(f"{path} has {bitDepth}-bit video (pixel format {stream['pix_fmt']}); only 8-bit video is handled")
+  if not 8 <= bitDepth <= 16 or "f32" in stream["pix_fmt"] or "f16" in stream["pix_fmt"]:
+    raise MediaError(f"{path} has {bitDepth}-bit video (pixel format {stream['pix_fmt']}); video of 8 to 16 bits a sample is handled")
   if stream["codec_name"] in jpegCodecs and holdsAlpha:
     raise MediaError(f"{path} is a CMYK JPEG: it holds four inks where a picture for the screen holds three colours "
       "(ffmpeg hands the fourth on as alpha), and turning inks into colours takes the colour profile of a printing "

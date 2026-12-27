@@ -3,7 +3,7 @@
 struct Params {
   int2 size;
   int2 spare;         // so that what follows lies on sixteen bytes in every build
-  int4 how;           // the bend; 1 to mean light, 2 for nothing beyond the edge; pins in the table
+  int4 how;           // the bend; 1 to mean light, 2 for nothing beyond the edge;  0; a seed
   float4 centre;      // a point; a radius; an amount
   float4 more;        // displace: across, down; size and evolution. wave: length, phase, direction
 };
@@ -38,29 +38,6 @@ float4 sampled(float2 place) {
   return lerp(lerp(pixelAt(t), pixelAt(t + int2(1, 0)), share.x), lerp(pixelAt(t + int2(0, 1)), pixelAt(t + int2(1, 1)), share.x), share.y);
 }
 
-// Where the pins, taken backwards, bring a point from: the rigid move that fits them best about it, near pins counting most
-// (Schaefer, McPhail and Warren's moving least squares).
-float2 unpinned(float2 v) {
-  float whole = 0; float2 from = 0, to = 0;
-  for (int pin = 0; pin < p.how.z; pin++) {
-    float2 rest = float2(table[4 * pin], table[4 * pin + 1]), held = float2(table[4 * pin + 2], table[4 * pin + 3]);
-    float w = pow(max(dot(v - held, v - held), 1e-3), -p.centre.w);
-    whole += w; from += w * held; to += w * rest;
-  }
-  from /= whole; to /= whole;
-  float2 turned = 0;
-  for (int pin = 0; pin < p.how.z; pin++) {
-    float2 rest = float2(table[4 * pin], table[4 * pin + 1]) - to, held = float2(table[4 * pin + 2], table[4 * pin + 3]) - from;
-    float w = pow(max(dot(v - held - from, v - held - from), 1e-3), -p.centre.w);
-    float2 away = v - from;
-    // held * conj(away) turned onto rest, summed as complex numbers.
-    turned += w * float2(rest.x * (held.x * away.x + held.y * away.y) - rest.y * (held.x * away.y - held.y * away.x),
-      rest.y * (held.x * away.x + held.y * away.y) + rest.x * (held.x * away.y - held.y * away.x));
-  }
-  float far = length(turned);
-  return far < 1e-9 ? v - from + to : turned / far * length(v - from) + to;
-}
-
 [shader("compute")] [numthreads(8, 8, 1)]
 void work(uint3 id : SV_DispatchThreadID) {
   int2 at = int2(id.xy);
@@ -80,9 +57,8 @@ void work(uint3 id : SV_DispatchThreadID) {
     case 4: if (far < radius) { float x = 1 - far * far / (radius * radius); from = p.centre.xy + away * (1 - amount * x * x); } break;  // bulge
     case 5: { float2 half = float2(p.size) / 2; float r = length((v - half) / length(half));                              // lens
       from = half + (v - half) * (1 + amount * r * r) / (1 + max(amount, 0)); break; }
-    case 6: from = unpinned(v); break;                                                                                 // pins
   }
-  if (p.how.x == 7) {                                                                                                  // aberration
+  if (p.how.x == 6) {                                                                                                  // aberration
     float2 half = float2(p.size) / 2, out = (v - half) / length(half);
     float4 red = sampled(v - out * amount), green = sampled(v), blue = sampled(v + out * amount);
     if ((p.how.y & 1) != 0) { red = shown(red); green = shown(green); blue = shown(blue); }

@@ -26,32 +26,21 @@ render of another size; every number may be keyframed, and takes hold on its own
   vignette   Each channel is multiplied by v. With d the distance of a pixel's centre from the frame's centre, across
              and down each as a share of half the frame, over sqrt(2) (so 0 at the centre and 1 in the corners), x =
              hold((d - radius) / softness + 1/2) and v = 1 - amount * x * x * (3 - 2 * x).
-  grain      Each channel becomes level + g / 255, held to 0 to 1, with g = floor(amount * (sum - 131070) / d + 1/2),
-             held to -128 to 127, sum being the grain sum of the pixel's cell on that frame of the timeline and d
-             = sqrt(4 * (65536^2 - 1) / 12), its deviation. The frame is divided into cells of size pixels of the
-             timeline's frame, ceil(width / size) across and ceil(height / size) down, and a render's pixel takes
-             the cell its centre lies in, so a draft shows a sample of the final's grain. A cell's sum is worked
-             out from the grain's seed and the timeline's frame number alone (grainNumbers), so a frame has the same
-             grain in every render, piece and picture.
+  grain      Soft clumps of light and dark, size pixels of the timeline's frame wide, alike in red, green and blue, added to
+             the levels: strongest in the middle tones, where their deviation is amount levels of 255, and weaker towards
+             black and white, as film has it. What decides them is the seed and the timeline's frame number alone (the
+             kernel `film`), so a frame has the same grain in every render and piece.
 
 Levels run from 0 to 1. hold brings a number into 0 to 1."""
 import math
 from fractions import Fraction
 
-import numpy
-
 from videoEdit import keyframes
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineModel import colourText, neutralLook
 
-# Goes into the key of every piece that has grain, and up with anything here that changes it.
-lookRule = 1
 # The standard deviation of the blur a sharpening measures against, as a share of the frame's height.
 sharpenRadius = Fraction(1, 720)
-# A grain is the sum of this many numbers of 16 bits, each evenly spread, brought to mean 0 and deviation 1.
-grainTerms = 4
-grainMean = grainTerms * 65535 / 2
-grainDeviation = math.sqrt(grainTerms * (65536 ** 2 - 1) / 12)
 # Y'CbCr from R'G'B' by BT.709 at full range.
 lumaWeights = (0.2126, 0.7152, 0.0722)
 # A chroma key's usual tolerance and softness, as shares of how far its colour lies from grey, and the least that
@@ -106,40 +95,6 @@ def changes(look, first, end):
 def over(part, name, first, end):
   """One number of a part of a look on each of the frames first to end - 1, as floats."""
   return [float(level) for level in keyframes.valuesOver(getattr(part, name), first, end)]
-
-
-def grainNumbers(seed, frame, columns, rows):
-  """What the grain of every cell on one frame of a timeline is worked out from, [row, column]: numpy's PCG64
-  generator, seeded with the two numbers (seed, frame), puts out one number of 64 bits a cell, row by row. A
-  cell's sum is that of its number's four parts of 16 bits, and its grain n is (sum - grainMean) /
-  grainDeviation: mean 0, deviation 1."""
-  return numpy.random.PCG64(numpy.random.SeedSequence([seed, frame])).random_raw(rows * columns).reshape(rows, columns)
-
-
-def grainPlanes(grain, amounts, frames, size, frameSize):
-  """The grain of a render of a size on frames of a timeline whose frame is frameSize, as levels about 128,
-  [frame, row, column]: 128 + floor((sum - grainMean) * amount / grainDeviation + 1/2), held to 0 to 255; amounts
-  are the grain's amount on each of those frames. Only the cells a render's pixels take are worked out, and the
-  level of every sum there can be is worked out once an amount."""
-  cell = float(grain.size)
-  columns, rows = (math.ceil(side / cell) for side in frameSize)
-  across = numpy.minimum(((numpy.arange(size[0]) + 0.5) * frameSize[0] / size[0] / cell).astype(numpy.int64), columns - 1)
-  down = numpy.minimum(((numpy.arange(size[1]) + 0.5) * frameSize[1] / size[1] / cell).astype(numpy.int64), rows - 1)
-  everyCell = (size[0], size[1]) == (columns, rows)
-  everySum = numpy.arange(grainTerms * 65535 + 1)
-  levelOf, planes = {}, numpy.empty((len(frames), size[1], size[0]), dtype=numpy.uint8)
-  for place, (frame, amount) in enumerate(zip(frames, amounts)):
-    numbers = grainNumbers(grain.seed, frame, columns, rows)
-    parts = numpy.ascontiguousarray(numbers if everyCell else numbers[down[:, None], across[None, :]]).view(
-      numpy.uint16).reshape(size[1], size[0], grainTerms)
-    sums = parts[..., 0].astype(numpy.uint32)
-    for term in range(1, grainTerms):
-      sums += parts[..., term]
-    if amount not in levelOf:
-      levelOf[amount] = numpy.clip(numpy.floor((everySum - grainMean) * amount / grainDeviation + 128.5), 0, 255).astype(
-        numpy.uint8)
-    planes[place] = levelOf[amount][sums]
-  return planes
 
 
 def keyColour(colour):

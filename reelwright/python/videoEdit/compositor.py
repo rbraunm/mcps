@@ -13,10 +13,9 @@ Which space an operation runs in belongs to the operation:
              shown, as everything did before there was a choice. A level x is the light x ^ 2.2.
 
 A scene is also what a piece is known by. Its key in the cache is the hash of the passes, of every number in them and of
-what each stream and each picture drawn here was made from, together with what the engine is and the card it runs on.
-Nothing is listed apart by hand: what is not in the scene cannot change a pixel. What is costly to make (a stream's
-arguments, a title's letters, a grain) stands in the scene by a description that decides it, and is made only when the
-scene is run."""
+what each stream was made from, together with what the engine is and the card it runs on.
+Nothing is listed apart by hand: what is not in the scene cannot change a pixel. A stream stands in it
+by a description that decides its frames, and its arguments are made only when the scene is run."""
 import math
 
 import numpy
@@ -25,7 +24,6 @@ from videoEdit import cutOutputs, drawings, effectPasses, imageWeights, keyframe
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import Change, rounded
 from videoEdit.effectPasses import ofFrames
-from videoEdit.engine import Lazy
 from videoEdit.projectFiles import ProjectError
 
 dipLevels = {"dipToBlack": 0.0, "dipToWhite": 1.0}
@@ -33,12 +31,15 @@ wipeWays = {"wipeRight": 3, "wipeLeft": 4, "wipeDown": 5, "wipeUp": 6, "lumaWipe
 # A blur is worked out on every step-th place, the step being at most this share of its deviation.
 stepShare = 3
 # The formats of stored pixels the engine takes as they are: (kind, how many times the chroma is smaller across and
-# down, whether alpha follows). Any other is brought to the nearest of them that holds its levels.
-planar = {f"yuv{alpha}{sub}p": (0, across, down, bool(alpha)) for alpha in ("", "a", "j") for sub, across, down in
-  (("420", 2, 2), ("422", 2, 1), ("444", 1, 1)) if (alpha, sub) != ("j", "")}
-takenAsStored = {**{name: (kind, across, down, name.startswith("yuva")) for name, (kind, across, down, _) in planar.items()},
-  "gbrp": (1, 1, 1, False), "gbrap": (1, 1, 1, True), "gray": (2, 1, 1, False), "rgb24": (3, 1, 1, False), "rgba": (3, 1, 1, True)}
-repackedAs = {"nv12": "yuv420p", "nv21": "yuv420p", "yuyv422": "yuv422p", "uyvy422": "yuv422p", "yvyu422": "yuv422p"}
+# down, whether alpha follows, how many bits a sample has). Any other is brought to the nearest of them that holds its levels.
+planar = {f"yuv{alpha}{sub}p": (0, across, down, alpha == "a") for alpha in ("", "a", "j") for sub, across, down in
+  (("420", 2, 2), ("422", 2, 1), ("444", 1, 1))}
+packed = {"gbrp": (1, 1, 1, False), "gbrap": (1, 1, 1, True), "gray": (2, 1, 1, False), "rgb24": (3, 1, 1, False), "rgba": (3, 1, 1, True)}
+takenAsStored = {**{name: (*held, 8) for name, held in {**planar, **packed}.items()},
+  **{f"{name}{bits}le": (*held, bits) for bits in (9, 10, 12, 14, 16) for name, held in {**planar, **packed}.items() if name[:4] != "yuvj" and held[0] != 3},
+  "rgb48le": (3, 1, 1, False, 16), "rgba64le": (3, 1, 1, True, 16)}
+repackedAs = {"nv12": "yuv420p", "nv21": "yuv420p", "yuyv422": "yuv422p", "uyvy422": "yuv422p", "yvyu422": "yuv422p", "p010le": "yuv420p10le", "p210le": "yuv422p10le",
+  "p012le": "yuv420p12le", "p016le": "yuv420p16le"}
 # The shares of red and blue in the brightness of each matrix.
 matrixShares = {"bt709": (0.2126, 0.0722), "smpte170m": (0.299, 0.114), "bt470bg": (0.299, 0.114), "fcc": (0.30, 0.11),
   "smpte240m": (0.212, 0.087), "bt2020nc": (0.2627, 0.0593)}
@@ -58,24 +59,28 @@ def handedAs(tools, pixelFormat):
   if pixelFormat in repackedAs:
     return repackedAs[pixelFormat]
   held = tools.pixelFormat(pixelFormat)
+  if held.bits > 8:
+    if held.isRGB or held.isGrey:
+      return "rgba64le" if held.holdsAlpha else "rgb48le" if held.isRGB else "gray16le"
+    return "yuva444p16le" if held.holdsAlpha else "yuv444p16le"
   if held.isRGB or held.isGrey:
     return "rgba" if held.holdsAlpha else "rgb24" if held.isRGB else "gray"
   return "yuva444p" if held.holdsAlpha else "yuv444p"
 
 
 def bytesOf(pixelFormat, size):
-  """How many bytes a frame of a format has, and how its planes lie: (all, [where each starts], the chroma's size)."""
-  kind, across, down, hasAlpha = takenAsStored[pixelFormat]
-  whole, chroma = size[0] * size[1], (-(-size[0] // across), -(-size[1] // down))
+  """How many bytes a frame of a format has, and how its planes lie: (all, [the sample where each starts], the chroma's size)."""
+  kind, across, down, hasAlpha, bits = takenAsStored[pixelFormat]
+  whole, chroma, wide = size[0] * size[1], (-(-size[0] // across), -(-size[1] // down)), 1 if bits == 8 else 2
   if kind == 3:
-    return whole * (4 if hasAlpha else 3), [0, 0, 0, -1], chroma
+    return wide * whole * (4 if hasAlpha else 3), [0, 0, 0, -1], chroma
   if kind == 2:
-    return whole, [0, 0, 0, -1], chroma
+    return wide * whole, [0, 0, 0, -1], chroma
   if kind == 1:
     # Planar R'G'B' is stored green, blue, red.
-    return whole * (4 if hasAlpha else 3), [2 * whole, 0, whole, 3 * whole if hasAlpha else -1], chroma
+    return wide * whole * (4 if hasAlpha else 3), [2 * whole, 0, whole, 3 * whole if hasAlpha else -1], chroma
   part = chroma[0] * chroma[1]
-  return whole + 2 * part + (whole if hasAlpha else 0), [0, whole, whole + part, whole + 2 * part if hasAlpha else -1], chroma
+  return wide * (whole + 2 * part + (whole if hasAlpha else 0)), [0, whole, whole + part, whole + 2 * part if hasAlpha else -1], chroma
 
 
 class Compositor:
@@ -95,18 +100,19 @@ class Compositor:
 
   def unpacked(self, scene, stored, pixelFormat, size, colour, rotation=0, mirrored=False):
     """Adds the pass that turns raw frames of a size into an upright image."""
-    kind, across, down, hasAlpha = takenAsStored[pixelFormat]
+    kind, across, down, hasAlpha, bits = takenAsStored[pixelFormat]
     _, planes, chroma = bytesOf(pixelFormat, size)
     matrix, pixelRange = colour
-    levels, terms = [0, 255, 224 if pixelRange == "tv" else 255, 255], [0, 0, 0, 0]
+    finer, most = 2 ** (bits - 8), 2 ** bits - 1
+    levels, terms = [0, most, 224 * finer if pixelRange == "tv" else most, most], [0, 0, 0, 0]
     if kind == 0:
       red, blue = matrixShares[matrix]
       green = 1 - red - blue
-      levels[:2] = [16, 235] if pixelRange == "tv" else [0, 255]
+      levels[:2] = [16 * finer, 235 * finer] if pixelRange == "tv" else [0, most]
       terms = [2 * (1 - red), 2 * (1 - blue) * blue / green, 2 * (1 - red) * red / green, 2 * (1 - blue)]
     upright = size[::-1] if rotation in (90, 270) else size
     return scene.run("unpack", upright, {"bytesIn": stored}, stored=size, size=upright, planes=planes, chroma=[*chroma, across, down],
-      kind=[kind, 8, 4 if hasAlpha else 3, mirrored], turn=[rotation // 90], levels=levels, matrix=terms)
+      kind=[kind, bits, 4 if hasAlpha else 3, mirrored], turn=[rotation // 90], levels=levels, matrix=terms)
 
   def weighed(self, scene, image, tables, size, down, linear=False):
     first, weights = tables
@@ -191,6 +197,13 @@ class Compositor:
       over(lambda first, end: self.layers.framesShown(entry, first, end), at), shotCleaning.cleansOf(self.layers.looks(entry)))
     return image if gains is None else self.combined(scene, image, image, 10, ofFrames([[gain] for gain in gains]))
 
+  def laidFlat(self, scene, entry, at, perPixel, canvas, linear=False):
+    """A shot's picture fitted into the frame as it lies there untransformed, the frame being drawn at a size."""
+    width, height, left, top = self.layers.shown(entry).box
+    size, corner = (max(1, round(width * perPixel)), max(1, round(height * perPixel))), (round(left * perPixel), round(top * perPixel))
+    image = self.picturePart(scene, entry, at, size, (0, 0, *size), linear)
+    return image if (*size, *corner) == (*canvas, 0, 0) else self.set(scene, image, canvas, *corner)
+
   def stood(self, scene, entry, at, size, linear):
     """A shot's picture bent in its own space and placed by its transform, what it is linked to, its depth and the camera
     (sceneSpace.py): drawn once at the largest it is shown, over a shutter's moments, and out of focus by its distance."""
@@ -209,9 +222,7 @@ class Compositor:
     kept = [[corner[0] + cut[0], corner[0] + picture[0] - 1 - cut[2], corner[1] + cut[1], corner[1] + picture[1] - 1 - cut[3]]
       if cut[0] + cut[2] < picture[0] and cut[1] + cut[3] < picture[1] else [1e6, -1e6, 1e6, -1e6] for cut in left]
     if bends:
-      image = self.picturePart(scene, entry, at, picture, (0, 0, *picture))
-      if (*picture, *corner) != (*canvas, 0, 0):
-        image = self.set(scene, image, canvas, *corner)
+      image = self.laidFlat(scene, entry, at, grown, canvas, linear)
       image = self.effects.applied(scene, image, entry, at, grown, "picture", (0, 0), linear)
       part = (0, 0, *canvas)
       # What a bend carries beyond the picture's own edge still shows, unless it was cropped.
@@ -282,7 +293,7 @@ class Compositor:
   # Planes and small steps
 
   def colour(self, scene, levels, size):
-    return scene.run("plane", size, {}, size=size, how=[10], numbers=levels)
+    return scene.run("plane", size, {}, size=size, how=[9], numbers=levels)
 
   def black(self, scene, size, alpha=1):
     if not alpha:
@@ -375,21 +386,12 @@ class Compositor:
         plane = scene.run("plane", image.size, {}, size=image.size, how=[2], numbers=rows(look.vignette, "amount", "radius", "softness"))
         image = self.combined(scene, image, plane, 9)
       if look.grain is not None and isOn(look.grain, "amount"):
-        image = self.combined(scene, image, self.grain(scene, look.grain, numbers(look.grain, "amount"), at, image.size), 8)
+        image = self.effects.grained(scene, image, at, numbers(look.grain, "amount"), look.grain.size, look.grain.seed)
     return image
 
   def effected(self, scene, image, entry, at):
     """A layer's picture through the effects that work on it as it lies in the frame."""
     return self.effects.applied(scene, image, entry, at, image.size[0] / self.timeline.width, "frame", (0, 0), self.isLinear(entry))
-
-  def grain(self, scene, grain, amounts, at, size):
-    """The grain of the timeline's frames at, about the level 128."""
-    frame, wide = (self.timeline.width, self.timeline.height), (size[0] + 3) // 4 * 4
-    drawn = lambda place, amount: numpy.pad(shotLooks.grainPlanes(grain, [amount], [place], size, frame)[0], ((0, 0), (0, wide - size[0])))
-    planes = scene.changing([Lazy({"grain": grain.model_dump(mode="json", exclude={"amount"}), "rule": shotLooks.lookRule, "of": frame,
-      "size": size, "frame": place, "amount": amount}, wide * size[1], lambda place=place, amount=amount: drawn(place, amount))
-      for place, amount in zip(at, amounts)])
-    return scene.run("plane", size, {"bytesIn": planes}, size=size, how=[9, wide], numbers=[0])
 
   def masked(self, scene, image, entry, at):
     """A layer's picture where its masks leave it; those that go with a picture that stands in space were applied to it
@@ -509,13 +511,13 @@ class Compositor:
   def stored(self, scene, image, pixelFormat):
     """Adds the passes that turn a finished frame into the bytes of the planar format an encoder takes, in the matrix of its
     size at limited range, dithered: the colour brought to the size it is stored at by the scaler's weights."""
-    (width, height), (_, across, down, _) = image.size, takenAsStored[pixelFormat]
+    (width, height), (_, across, down, _, bits) = image.size, takenAsStored[pixelFormat]
     chroma = width // across, height // down
     red, blue = matrixShares[sourceColour.outputColour(width, height)[0]]
     small = self.scaled(scene, image, chroma, (0, 0, *chroma))
-    count = width * height + 2 * chroma[0] * chroma[1]
+    count = bytesOf(pixelFormat, image.size)[0]
     return scene.bytesOf("store", count, (2048, -(-count // 8192)), {"a": image, "b": small}, size=image.size, chroma=chroma,
-      shares=[red, blue, 0.5 / (1 - blue), 0.5 / (1 - red)])
+      shares=[red, blue, 0.5 / (1 - blue), 0.5 / (1 - red)], how=[bits])
 
   def picture(self, scene, piece, size, output=None):
     """The composite of a piece at a size: the timeline's own frame, or that of one of its outputs."""

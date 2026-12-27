@@ -33,7 +33,8 @@ from videoEdit.timelineModel import cleanRanges
 cleanRule = 1
 denoiseReach = 4
 debandReach = 32
-cleanedAsStored = ("yuv420p", "yuv422p", "yuv444p", "yuvj420p", "yuvj422p", "yuvj444p")
+cleanedAsStored = ("yuv420p", "yuv422p", "yuv444p", "yuvj420p", "yuvj422p", "yuvj444p", "yuv420p10le", "yuv422p10le",
+  "yuv444p10le")
 # A 4:4:4 picture made of R'G'B' pixels for cleaning: the matrix and range it is then in.
 unpackedColour = ("bt709", "pc")
 patches = "p=3:r=5"
@@ -60,7 +61,12 @@ def handedOn(tools, video):
   colour, held = sourceColour.colourOf(tools, video), tools.pixelFormat(video.pixelFormat)
   if video.pixelFormat in cleanedAsStored:
     return video.pixelFormat, colour
-  return "yuva444p" if held.holdsAlpha else "yuv444p", unpackedColour if held.isRGB or held.isGrey else colour
+  return "yuva444p" if held.holdsAlpha else unpackedAs(held), unpackedColour if held.isRGB or held.isGrey else colour
+
+
+def unpackedAs(held):
+  """The format frames that are not cleaned as they are stored are brought to: of more than 8 bits to 10, those with alpha to 8."""
+  return "yuv444p10le" if held.bits > 8 and not held.holdsAlpha else "yuv444p"
 
 
 def cleaning(tools, video, cleans, label):
@@ -73,8 +79,8 @@ def cleaning(tools, video, cleans, label):
       into, colour = f"scale={sourceColour.converting(unpackedColour)}:flags=accurate_rnd+full_chroma_int", unpackedColour
     else:
       into = "scale=flags=accurate_rnd+full_chroma_int"
-    before = [sourceColour.stated(sourceColour.colourOf(tools, video)), into, "format=yuv444p"]
-    pixelFormat = "yuv444p"
+    before = [sourceColour.stated(sourceColour.colourOf(tools, video)), into, f"format={unpackedAs(held)}"]
+    pixelFormat = unpackedAs(held)
     if held.holdsAlpha:
       own = "format=rgba," if held.isPalette else ""
       before.insert(0, f"split[{label}own][{label}alpha];[{label}alpha]{own}alphaextract[{label}level];[{label}own]null")
@@ -93,7 +99,7 @@ def cleaning(tools, video, cleans, label):
         f"scale=sws_dither=bayer,format={pixelFormat}"]
     if clean.lines:
       name = f"{label}line{place}"
-      filters.append(f"split=3[{name}a][{name}b][{name}c];[{name}c]gblur=1,sobel=scale=1,lutyuv=y='clip((val-24)*8,0,255)',"
+      filters.append(f"split=3[{name}a][{name}b][{name}c];[{name}c]gblur=1,sobel=scale=1,lutyuv=y='clip((val-24*maxval/255)*8,0,maxval)',"
         f"dilation[{name}m];[{name}b]unsharp=5:5:{float(clean.lines):.4f}:5:5:0[{name}s];"
         f"[{name}a][{name}s][{name}m]maskedmerge=planes=1")
   return [*filters, *after], colour

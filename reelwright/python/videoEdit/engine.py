@@ -224,13 +224,6 @@ class Data:
     self.count, self.bytes, self.kept = count, -(-count // 4) * 4, True
 
 
-class Lazy:
-  """Bytes of a scene that are costly to make: key says what decides them, make gives them as an array, only when the
-  scene is run."""
-  def __init__(self, key, count, make):
-    self.key, self.nbytes, self.make = key, count, make
-
-
 class Scene:
   """The passes of one stretch of frames while they are put together, and their run. decoders are the ffmpeg runs whose
   frames it reads, each a stream's description (sourceStreams.py): what decides its frames (key) and what gives its
@@ -243,7 +236,7 @@ class Scene:
 
   def put(self, array):
     """Where an array's bytes lie in the scene's data."""
-    content = array if isinstance(array, Lazy) else numpy.ascontiguousarray(array)
+    content = numpy.ascontiguousarray(array)
     place = self.at
     self.parts.append(content)
     self.at += -(-content.nbytes // 16) * 16
@@ -257,8 +250,7 @@ class Scene:
 
   def changing(self, arrays):
     """A buffer that holds arrays[frame] on each frame; one array for all of them is held."""
-    isLazy = isinstance(arrays[0], Lazy)
-    if len(arrays) == 1 or (isLazy and all(array.key == arrays[0].key for array in arrays)):
+    if len(arrays) == 1:
       return self.held(arrays[0])
     if len(arrays) != self.frames:
       raise ValueError(f"{len(arrays)} arrays for a scene of {self.frames} frames")
@@ -328,9 +320,8 @@ class Scene:
       for place, image in enumerate(images)]
 
   def key(self, output):
-    """What decides every byte the scene puts out: its passes and their numbers, what is made here (by its bytes, or by
-    what a costly part says decides it), what each stream reads and does, the engine and the card."""
-    said = [part.key if isinstance(part, Lazy) else hashlib.sha256(part.data).hexdigest() for part in self.parts]
+    """What decides every byte the scene puts out: its passes and their numbers, what is made here (by its bytes), what each stream reads and does, the engine and the card."""
+    said = [hashlib.sha256(part.data).hexdigest() for part in self.parts]
     return {"engine": self.engine.identity, "scene": self.written(output, "", [str(place) for place in range(len(self.streams))]),
       "data": said, "streams": [stream.key for stream in self.decoders]}
 
@@ -377,10 +368,7 @@ class Scene:
       dataPath, scenePath = os.path.join(folder, "scene.bin"), os.path.join(folder, "scene.txt")
       with open(dataPath, "wb") as data:
         for part in self.parts:
-          content = numpy.ascontiguousarray(part.make()) if isinstance(part, Lazy) else part
-          if content.nbytes != part.nbytes:
-            raise ValueError(f"a part of a scene has {content.nbytes} bytes where {part.nbytes} were stated: {part.key}")
-          data.write(content.data)
+          data.write(part.data)
           data.write(bytes(-part.nbytes % 16))
       return Together(tools).work(self, output, folder, dataPath, scenePath, self.engine.reference if onProcessor else
         self.engine.working, encoder)

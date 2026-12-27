@@ -39,7 +39,6 @@ void work(uint3 id : SV_DispatchThreadID) {
       made.rgb = (p.how.y != 0 ? toLevel(own) : own) * one.a;
       break;
     }
-    case 8: made.rgb = clamp(one.rgb + (two.rgb - 128.0 / 255) * one.a, 0, one.a); break;      // a grain about 128
   }
   dst[place] = made;
 }

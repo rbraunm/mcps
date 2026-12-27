@@ -2,7 +2,7 @@
 function in one of these modules that registry.py knows by its name."""
 import importlib
 
-modules = ("timingOperations", "layerOperations", "colourOperations", "textOperations", "soundOperations", "projectOperations", "views", "readings",
+modules = ("timingOperations", "layerOperations", "effectOperations", "colourOperations", "textOperations", "soundOperations", "projectOperations", "views", "readings",
   "editorialReadings")
 
 

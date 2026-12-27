@@ -171,7 +171,7 @@ framingValues = ("centreX", "centreY", "zoom")
 outputScalers = ("bicubic", "lanczos", "spline", "bilinear")
 # The presets of x264 that reorder at most two frames, as the join of a render's pieces counts on.
 outputPresets = ("veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow")
-outputPixelFormats = ("yuv420p", "yuv422p", "yuv444p")
+outputPixelFormats = ("yuv420p", "yuv422p", "yuv444p", "yuv420p10le", "yuv422p10le", "yuv444p10le")
 qualityRange = (0, 51)
 # Kilobits a second: of the picture, and of the sound in AAC.
 bitrateRange = (100, 400000)

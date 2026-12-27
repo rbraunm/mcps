@@ -110,7 +110,7 @@ named = {
   "typewriter": ("letter", {"frames": 1, "between": 2, "easing": "linear"}, {}),
   "words": ("word", {"frames": 12, "between": 5, "easing": "easeOut"}, {"y": third, "scale": Fraction(9, 10)}),
   "spin": ("letter", {"frames": 18, "between": 2, "easing": "easeOut"}, {"rotation": Fraction(-90), "scale": half}),
-  "assemble": ("letter", {"frames": 24, "between": 0, "easing": "easeOut", "order": "random"}, {"scatter": Fraction(4), "rotation": Fraction(60)}),
+  "assemble": ("letter", {"frames": 20, "between": 0, "easing": "easeInOut", "order": "random"}, {"scatter": Fraction(4), "rotation": Fraction(60)}),
   "write": ("letter", {"frames": 24, "between": 3, "easing": "easeInOut"}, {"drawn": True, "opacity": Fraction(1)}),
 }
 
@@ -127,9 +127,9 @@ def motion(name, by=None, leave=None, sung=None, starts=None, wander=None, **giv
     times = {"order": "forwards", "easing": "linear", **times, **{key: value for key, value in changed.items() if key in Passage.model_fields}}
     away = {**away, **{key: value for key, value in changed.items() if key in Away.model_fields}}
     return Passage(**{**times, "between": Fraction(times["between"])}, away=Away(**away))
-  return TextMotion(by=by or (named[name or leave][0] if name or leave else "letter"), arrive=None if name is None else passage(name, given),
+  return TextMotion(by=by or (named[name or leave][0] if name or leave else "word" if wander is not None and sung is None else "letter"), arrive=None if name is None else passage(name, given),
     leave=None if leave is None else passage(leave, {}), sung=None if sung is None else Sung(colour=sung, starts=starts),
-    wander=None if wander is None else Wander(amount=Fraction(wander), turning=Fraction(2), seconds=Fraction(4)))
+    wander=None if wander is None else Wander(amount=Fraction(wander), turning=Fraction(1, 2), seconds=Fraction(7)))
 
 
 def ranks(order, count):

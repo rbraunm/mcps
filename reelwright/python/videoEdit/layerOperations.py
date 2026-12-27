@@ -167,16 +167,3 @@ def stylize(timeline, look, shot=None, track=None, strength=1):
     raise ProjectError(f"a look of several parts is one of {list(animeLook.looks)}, got {look!r:.40}")
   animeLook.looks[look](timeline, owner, number(strength))
   return timeline
-
-
-def described(timeline):
-  """What of the timeline these operations hold, by shot, for a result."""
-  return {entry.shot: found for entry in timeline.entries if (found := {
-    **({"effects": [effect.model_dump(mode="json") for effect in entry.effects]} if entry.effects else {}),
-    **({"parent": entry.parent} if entry.parent is not None else {}),
-    **({"depth": entry.depth.model_dump(mode="json")} if entry.depth is not None else {}),
-    **({"step": entry.step} if entry.step != 1 else {})})}
-
-
-operations = {operation.__name__: operation for operation in (setEffect, setExpression, linkShot, setDepth, setCamera, setShutter,
-  holdPictures, drawing, setShape, animateText, stylize)}

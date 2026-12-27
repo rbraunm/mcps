@@ -6,7 +6,7 @@ import pydantic
 from pydantic import ConfigDict
 
 from editSurface.registry import Exact, Point, operation
-from videoEdit import cutOutputs, keyframes, shotStabilizing, sourceFrames, sourceMattes, sourceMotion, timelineEdits as edits
+from videoEdit import cutOutputs, keyframes, shotStabilizing, sourceFrames, sourceMattes, sourceMotion, timelineEdits as edits, timelineModel
 from videoEdit.cutLayers import Layers
 from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
@@ -238,14 +238,15 @@ def patchShot(edit, shot: int, centre: Point, size: Point, takenFrom: Point | No
 def setOutput(edit, output: str, shape: str | None = None, size: int | None = None, width: int | None = None, height: int | None = None,
     framing: Literal["fit", "fill"] | None = None, centre: Point | None = None, zoom: Exact | None = None,
     scaler: Literal["bicubic", "lanczos", "spline", "bilinear"] | None = None, quality: Exact | None = None, bitrate: int | None = None,
-    preset: str | None = None, pixelFormat: Literal["yuv420p", "yuv422p", "yuv444p"] | None = None, soundBitrate: int | None = None,
+    preset: str | None = None, pixelFormat: Literal[timelineModel.outputPixelFormats] | None = None, soundBitrate: int | None = None,
     loudness: Exact | Literal["none"] | None = None, truePeak: Exact | None = None):
   """Makes a named output of the timeline, or changes one: a frame of another size or shape that shows a window of the
   timeline's, with its own encoding and loudness; renderCut takes its name. setOutput(output: "vertical") alone is 1080 by
   1920, filled from the middle. shape: wide, vertical, square or across:down such as 4:5, with size, its shorter side; or width
   and height. framing fit shows all with bars, fill crops. centre: the point of the timeline's frame in the middle of the
   output's; zoom about it (keyframed values output.<name>.centreX ...). quality: x264's rate factor, 0 to 51, 16 when left out;
-  or bitrate in kilobits a second. preset: veryfast to veryslow. loudness: a target in LUFS, or none for the timeline's own.
+  or bitrate in kilobits a second. preset: veryfast to veryslow. pixelFormat yuv420p10le is 10 bits, without bands in soft gradients, which not
+  every player shows. loudness: a target in LUFS, or none for the timeline's own.
   Titles are laid out again in every output's frame. reframeShot follows a subject shot by shot."""
   given = {name: said for name, said in (("framing", framing), ("zoom", zoom), ("scaler", scaler), ("quality", quality), ("bitrate", bitrate),
     ("preset", preset), ("pixelFormat", pixelFormat), ("soundBitrate", soundBitrate)) if said is not None}

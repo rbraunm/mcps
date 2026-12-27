@@ -1,10 +1,13 @@
 """The effects of layerEffects.py as passes of the engine. An effect is given the layer's image, how many of the image's
 pixels one of the timeline's frame's is, and its own numbers on each frame; what it gives back is the image so changed."""
 import math
+from fractions import Fraction
 
 import numpy
 
-from videoEdit import keyframes
+from videoEdit import keyframes, pinnedMesh
+from videoEdit.layerPictures import taken
+
 
 def ofFrames(rows):
   """Numbers a frame as the engine takes them: one row where all are alike."""
@@ -12,13 +15,15 @@ def ofFrames(rows):
   return rows[0] if (rows == rows[0]).all() else rows
 
 
-bends = {"displace": 0, "turbulence": 1, "wave": 2, "twirl": 3, "bulge": 4, "lens": 5, "pins": 6, "aberration": 7}
+bends = {"displace": 0, "turbulence": 1, "wave": 2, "twirl": 3, "bulge": 4, "lens": 5, "aberration": 6}
+# How far, in levels of 255, the kernel `film` sends the middle tones at the amount 1.
+filmDeviation = 0.055 * 255
 mostSmeared, raySteps, longRaySteps = 512, 96, 64
 
 
 class EffectPasses:
   def __init__(self, compositor):
-    self.compositor = compositor
+    self.compositor, self.meshes = compositor, {}
 
   def applied(self, scene, image, entry, at, perPixel, space, corner=(0, 0), linear=False):
     """An image through the effects of a shot and of its track that work in a space, in their order."""
@@ -42,9 +47,9 @@ class EffectPasses:
     """The light a picture's bright parts give off."""
     return self.compositor.combined(scene, image, image, 3, ofFrames(list(zip(strengths, thresholds))), 1)
 
-  def warped(self, scene, image, kind, linear, centre=(0, 0, 0, 0), more=(0, 0, 0, 0), map=None, table=None, pins=0, seed=0, edges="mirror"):
-    bound = {"a": image, **({} if map is None else {"b": map}), **({} if table is None else {"table": table})}
-    return scene.run("warp", image.size, bound, size=image.size, how=[bends[kind], linear + 2 * (edges == "empty"), pins, seed], centre=centre, more=more)
+  def warped(self, scene, image, kind, linear, centre=(0, 0, 0, 0), more=(0, 0, 0, 0), map=None, seed=0, edges="mirror"):
+    bound = {"a": image, **({} if map is None else {"b": map})}
+    return scene.run("warp", image.size, bound, size=image.size, how=[bends[kind], linear + 2 * (edges == "empty"), 0, seed], centre=centre, more=more)
 
   def through(self, scene, light, how, numbers, steps=0, sums=None):
     """Light through the kernel of lenses."""
@@ -70,6 +75,12 @@ class EffectPasses:
   def filmGrain(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
     return scene.run("film", image.size, {"a": image}, size=image.size, frame=ofFrames([[frame, effect.options["seed"]] for frame in at]),
       numbers=ofFrames([[amount, size * perPixel, colour] for amount, size, colour in zip(numbers["amount"], numbers["size"], numbers["colour"])]))
+
+  def grained(self, scene, image, at, deviations, size, seed):
+    """An image with the grain of a look: its deviation in levels of 255, clumps of a size in pixels of the timeline's frame."""
+    perPixel = image.size[0] / self.compositor.timeline.width
+    return scene.run("film", image.size, {"a": image}, size=image.size, frame=ofFrames([[frame, seed] for frame in at]),
+      numbers=ofFrames([[deviation / filmDeviation, 2 * float(size) * perPixel, 0] for deviation in deviations]))
 
   def trails(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
     made = image
@@ -139,11 +150,24 @@ class EffectPasses:
     return self.warped(scene, image, "lens", linear, ofFrames([[0, 0, 0, amount] for amount in numbers["amount"]]), edges=effect.options["edges"])
 
   def pins(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
-    names = effect.pins
-    rows = numpy.array([[[numbers[f"pin{pin}.{axis}"][place] * perPixel - corner["xy".index(axis[-1].lower())] for axis in ("x", "y", "toX", "toY")]
-      for pin in names] for place in range(len(at))], dtype=numpy.float32)
-    table = scene.changing(rows if (rows != rows[0]).any() else rows[:1])
-    return self.warped(scene, image, "pins", linear, (0, 0, 0, float(effect.options["stiffness"])), table=table, pins=len(names), edges=effect.options["edges"])
+    mesh, names = self.meshOf(entry), effect.pins
+    rows = [tuple(tuple(numbers[f"pin{pin}.{axis}"][place] for axis in ("x", "y", "toX", "toY")) for pin in names) for place in range(len(at))]
+    drawn = {row: mesh.drawn(row, float(Fraction(effect.options["stiffness"])), perPixel) for row in dict.fromkeys(rows)}
+    lists = {row: pinnedMesh.tiled(triangles, image.size) for row, triangles in drawn.items()}
+    evened = lambda parts: [numpy.concatenate([part, numpy.zeros(max(other.size for other in parts) - part.size, part.dtype)]) for part in parts]
+    rows = rows if len(drawn) > 1 else rows[:1]
+    return scene.run("mesh", image.size, {"a": image, "table": scene.changing(evened([drawn[row].ravel() for row in rows])),
+      "lists": scene.changing(evened([lists[row][0] for row in rows]))}, size=image.size, tiles=[lists[rows[0]][1], pinnedMesh.tilePixels], how=[linear])
+
+  def meshOf(self, entry):
+    """The mesh of a shot's own picture, a clip's as its first frame has it."""
+    if entry.shot not in self.meshes:
+      timeline = self.compositor.timeline
+      down = pinnedMesh.squaresDown * pinnedMesh.squarePixels
+      size = (round(timeline.width * down / timeline.height), down)
+      picture = taken(self.compositor.tools, [lambda scene: self.compositor.laidFlat(scene, entry, [entry.start], down / timeline.height, size)])[0]
+      self.meshes[entry.shot] = pinnedMesh.Mesh(picture, (timeline.width, timeline.height))
+    return self.meshes[entry.shot]
 
   def corners(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
     width, height = image.size

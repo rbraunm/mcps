@@ -72,8 +72,8 @@ kinds = {
   "corners": Kind("the picture's four corners, as it lies in the frame, pinned to four points: a screen, a page, a wall", "picture",
     {f"{side}{axis}": ((lambda w, h, right=right, bottom=bottom, axis=axis: Fraction(w * right if axis == "X" else h * bottom)), -far, far)
       for side, right, bottom in (("topLeft", 0, 0), ("topRight", 1, 0), ("bottomRight", 1, 1), ("bottomLeft", 0, 1)) for axis in "XY"}),
-  "pins": Kind("a still bent like a cut-out puppet: each pin holds a point of the picture (x, y) and carries it to another (toX, "
-    "toY), and the picture between bends as stiffly as it can", "picture", {}, {"stiffness": ("1", str), "edges": ("empty", beyond[1])}),
+  "pins": Kind("a still bent a little, for hair, cloth, breathing or a tilt of the head: each pin holds a point of the picture (x, y) and carries it to another (toX, "
+    "toY), and the picture between them turns and moves with as little stretching as it can; stiffness below 1 lets parts grow and shrink as well", "picture", {}, {"stiffness": ("1", str)}),
 }
 
 
@@ -112,6 +112,8 @@ class Effect(StrictModel):
       numbers = self.pins if all(pinValue.match(name) for name in self.values) else []
       if not 1 <= len(numbers) <= mostPins or len(self.values) != 4 * len(numbers):
         raise ValueError(f"pins are 1 to {mostPins}, each with x, y, toX and toY, as pin1.x; got {list(self.values)[:12]}")
+      if self.space != "picture" or not re.match(r"\A(0|1|0?\.[0-9]+|0\.[0-9]+)\Z", self.options.get("stiffness") or ""):
+        raise ValueError("pins bend a shot's own picture (space picture), with a stiffness from 0 to 1")
       bounds = {name: (-far, far) for name in self.values}
     else:
       if set(self.values) != set(known.values):
