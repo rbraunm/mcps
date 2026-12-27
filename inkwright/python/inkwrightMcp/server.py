@@ -10,13 +10,14 @@ from mcp.server.mcpserver.exceptions import ToolError
 from projectHistory import Depended, HistoryError
 from pydantic import Field
 
-from artwork import pictures, reading, studio
+from artwork import movies, pictures, reading, studio
 from artwork.curves import DrawingError
 from artwork.edits import Change
 from artwork.pictures import Panel
 from inkwrightMcp.dailyLog import configureLogging
 
 serverName = "inkwright"
+ffmpegVariable = "ffmpegFolder"
 log = logging.getLogger("inkwrightMcp")
 instructions = (
   "Drawing for Claude. A project is a folder of small JSON files; every tool takes it as projectFolder. A part is a "
@@ -29,7 +30,7 @@ instructions = (
   "picture. clip keeps a mark inside other marks, soft fades its edge, when shows it only for a range of a control. "
   "Constructions are shapes made from numbers: ellipse, blade, band, beside, between. A control's keys hold what "
   "values are when it stands there: {\"0\": {\"paths.upper.knots\": [...], \"marks.iris.opacity\": 0}}. Colours are "
-  "named styles; poses are named settings of a part; sheets place parts in a frame. Addresses: eye, "
+  "named styles; poses are named settings of a part; sheets place parts in a frame. A shot is an exposure sheet: columns, each with drawings (a part at a setting) from a frame on and moves (x, y, scale, turn, opacity, set.<control>) by keys, looked up on ones, twos or threes, under a camera. play makes it a movie and a sheet of its pictures. Addresses: eye, "
   "eye.marks.upperLine.weight, eye.paths.upper.knots.peak, eye.constructions.iris.width, styles.skin, poses.shout, "
   "sheets.heads, references.front. edit makes several changes as one entry of the history and reports what each "
   "touched, what stayed, and where a part is placed; read before it only what the change needs; picture shows "
@@ -49,6 +50,9 @@ def buildServer(environment):
   machine = environment.get("LOCALAPPDATA", "")
   if not os.path.isabs(machine):
     raise SystemExit("LOCALAPPDATA is not set, so the folder for this machine's log cannot be found")
+  ffmpeg = os.path.join(environment.get(ffmpegVariable, ""), "ffmpeg.exe")
+  if not os.path.isabs(ffmpeg) or not os.path.isfile(ffmpeg):
+    raise SystemExit(f"the {ffmpegVariable} environment variable must name the folder holding ffmpeg.exe")
   configureLogging(os.path.join(machine, serverName, "logs"), serverName)
   server = MCPServer(serverName, instructions=instructions)
 
@@ -115,6 +119,24 @@ def buildServer(environment):
       opened = studio.openProject(projectFolder)
       path, shown = pictures.makePicture(opened, panels, columns, width, window)
       return [Image(path=path), noted(opened, {"picture": path, "panels": shown})]
+
+  @server.tool(structured_output=False)
+  def play(projectFolder: str, shot: str, width: int = 960, sheetWidth: int = 300, columns: int = 6, movie: bool = True,
+      clear: bool = False) -> list:
+    """Works a shot out: a movie of it, a sheet of every different picture with its frame and how long it stays, and
+    its exposure sheet as text. clear makes the movie a .mov with an alpha channel, to lay over something else."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      with opened.library() as library:
+        library.sealed([f"shots.{shot}"], [])
+      stated = library.shot(shot)
+      states = movies.framesOf(library, stated)
+      painted = movies.paintedFrames(library, stated, states, width if movie else sheetWidth, clear)
+      path, count = movies.drawingSheet(opened.folder, shot, states, painted, columns, sheetWidth)
+      result = {"sheet": path, "pictures": count, "frames": stated.length, "exposures": movies.chart(stated)}
+      if movie:
+        result = {"movie": movies.writeMovie(opened.folder, shot, ffmpeg, stated, states, painted, clear), **result}
+      return [Image(path=path), noted(opened, result)]
 
   @server.tool(structured_output=False)
   def export(projectFolder: str, of: str, width: int, poses: list[str] = [], set: dict[str, float] = {},

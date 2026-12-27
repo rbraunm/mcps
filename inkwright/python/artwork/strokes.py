@@ -1,8 +1,10 @@
 """A stroke as an area: everything a round nib covers as it runs along a line and presses harder or lighter."""
+import functools
 import math
 
 import numpy
 
+from artwork.curves import linesRemembered, steadyInterpolation
 from artwork.raster import mottleAt
 
 sharpestCorner = 4
@@ -12,13 +14,22 @@ def arcPoints(largest, tolerance):
   return max(4, min(48, math.ceil(math.pi / math.acos(max(0.0, 1 - tolerance / largest))) + 1)) if largest > tolerance else 4
 
 
+@functools.lru_cache(maxsize=linesRemembered)
+def drawnStroke(line, profile, weight, pen, seed, turned, tolerance):
+  """The rings of a stroke with its widths, as a pen draws it where the part is turned as given."""
+  widths = steadyInterpolation([share for share, _ in profile], [width for _, width in profile], line.shares) * weight
+  if pen:
+    widths = penned(line, widths, pen, seed, numpy.reshape(turned, (2, 2)))
+  return sweptOutline(line, widths / 2, tolerance)
+
+
 def penned(line, widths, pen, seed, matrix):
   """The widths as a pen draws them; the light stays where it is when the part is turned or flipped."""
   factor = numpy.full(len(widths), pen.weight, float)
   along = line.shares * line.length
   if pen.lean:
-    directions = line.directions() @ matrix[:, :2].T
-    if numpy.linalg.det(matrix[:, :2]) < 0:
+    directions = line.directions() @ matrix.T
+    if numpy.linalg.det(matrix) < 0:
       directions = -directions
     directions /= numpy.hypot(*directions.T)[:, None]
     light = math.radians(pen.light)

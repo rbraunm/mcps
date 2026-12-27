@@ -200,6 +200,8 @@ class Pen(Strict):
   where its right side faces the light, which is where an outline drawn clockwise lies in the shadow, and lighter on
   the other side. At corners and at its ends a line comes down to a share of its width, over a reach, and uneven lets
   it swell and thin by itself, over spots of a size."""
+  model_config = ConfigDict(extra="forbid", frozen=True)
+
   weight: NotNegative = 1
   light: Finite = -120
   lean: Share = 0
@@ -216,6 +218,60 @@ class Sheet(Strict):
   frame: tuple[Finite, Finite, Size, Size]
   ground: Name | None = None
   marks: list[AnyMark] = []
+
+
+class Drawing(Strict):
+  """What a column shows from a frame on, until its next one: a part at a setting, or nothing."""
+  frame: Annotated[int, Field(ge=0)]
+  part: Name | None
+  poses: list[Name] = []
+  set: dict[Name, Finite] = {}
+
+
+def spaced(value):
+  if isinstance(value, str) and value not in ("hold", "even", "ease", "in", "out"):
+    raise ValueError(f"the way to the next key is hold, even, ease, in, out or four numbers of a curve, got {value!r}")
+  if not isinstance(value, str) and not (0 <= value[0] <= 1 and 0 <= value[2] <= 1):
+    raise ValueError(f"a curve [x1, y1, x2, y2] has its x from 0 to 1, got {value}")
+  return value
+
+
+Way = Annotated[str | tuple[Finite, Finite, Finite, Finite], AfterValidator(spaced)]
+
+
+class Key(Strict):
+  """A value at a frame and how it goes on to the next: held, evenly, easing out of this and into that one, only into
+  it (out), only out of this one (in), or by a curve that may overshoot."""
+  frame: Annotated[int, Field(ge=0)]
+  value: Finite
+  way: Way = "ease"
+
+
+Keys = Annotated[list[Key], Field(min_length=1)]
+
+
+class Column(Strict):
+  """One layer of a shot: its drawings with the frames they are exposed from, and what moves meanwhile. Moves are keys
+  of x, y, scale, stretch, turn, opacity or set.<control>, looked up anew every on frames, so that a layer moves on ones, twos
+  or threes. It is turned and scaled about its pivot, a place of the part's own units, which then lies at x, y."""
+  id: Name
+  drawings: Annotated[list[Drawing], Field(min_length=1)]
+  moves: dict[str, Keys] = {}
+  on: Annotated[int, Field(ge=1, le=24)] = 2
+  pivot: tuple[Finite, Finite] = (0, 0)
+  flip: bool = False
+
+
+class Shot(Strict):
+  """An exposure sheet: columns painted from the first to the last over a number of frames, seen through a camera whose
+  moves are keys of x and y, the middle of what it sees, zoom and turn."""
+  about: str = ""
+  frame: tuple[Finite, Finite, Size, Size]
+  ground: Name | None = None
+  rate: Annotated[int, Field(ge=1, le=120)] = 24
+  length: Annotated[int, Field(ge=1)]
+  camera: dict[Literal["x", "y", "zoom", "turn"], Keys] = {}
+  columns: list[Column] = []
 
 
 class Pose(Strict):

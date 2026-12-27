@@ -13,7 +13,7 @@ from artwork.curves import DrawingError
 from artwork.evaluation import evaluated
 
 markerFile, stylesFile = "inkwright.json", "styles.json"
-kinds = {"poses": models.Pose, "sheets": models.Sheet, "references": models.Reference}
+kinds = {"poses": models.Pose, "sheets": models.Sheet, "shots": models.Shot, "references": models.Reference}
 filePatterns = (markerFile, stylesFile, "parts/*.json", *(f"{folder}/*.json" for folder in kinds))
 projectFormat = 1
 mediaFolder = "media"
@@ -85,7 +85,7 @@ class Library:
       self.held[path] = Library.models[path, version]
     return self.held[path]
 
-  def sealed(self, names, poses):
+  def sealed(self, names, poses, closes=True):
     """The library with these parts and sheets and all they need read, which goes on without the project."""
     self.model(stylesFile)
     for pose in poses:
@@ -96,11 +96,17 @@ class Library:
         continue
       if name.startswith("sheets."):
         self.sheet(name.removeprefix("sheets."))
+      if name.startswith("shots."):
+        drawings = [drawing for column in self.shot(name.removeprefix("shots.")).columns for drawing in column.drawings]
+        self.sealed({drawing.part for drawing in drawings if drawing.part}, {pose for drawing in drawings for pose in
+          drawing.poses}, False)
+        continue
       for placed in [name, *self.placedIn(name)]:
         for mark in self.part(placed).marks:
           for pose in mark.poses if mark.kind == "part" else ():
             self.pose(pose)
-    self.view = None
+    if closes:
+      self.view = None
     return self
 
   def part(self, name):
@@ -114,6 +120,9 @@ class Library:
 
   def pose(self, name):
     return self.model(f"poses/{name}.json", f"pose {name}")
+
+  def shot(self, name):
+    return self.model(f"shots/{name}.json", f"shot {name}")
 
   def reference(self, name):
     return self.model(f"references/{name}.json", f"reference {name}")

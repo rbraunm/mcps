@@ -1,6 +1,7 @@
 """Curves through knots. An artist says which places a line runs through, which of them are corners and, where it
 matters, in which direction the line passes; the curve between them is Hobby's (the one Metafont draws)."""
 import dataclasses
+import functools
 import math
 import re
 
@@ -16,6 +17,9 @@ knotPattern = re.compile(rf"\A(?:(?P<name>{name})=)?{placeForm}(?P<corner>!)?(?:
 piecePattern = re.compile(rf"\A(?P<back>-)?(?P<line>{name}(?:\.{name})?)"
   rf"(?:\[(?P<first>{number}|{name})\.\.(?P<last>{number}|{name})\])?\Z")
 nothing = 1e-9
+# Between two states of a drawing, or two frames, most lines are the same: what was worked out from the same knots is
+# the same line, and what was made of the same line the same again.
+linesRemembered = 20000
 
 
 class DrawingError(Exception):
@@ -65,6 +69,7 @@ def placeOf(text, match):
   return Place(text, match["point"], match["line"], along(match["along"]), (base[0] + dx, base[1] + dy))
 
 
+@functools.lru_cache(maxsize=linesRemembered)
 def parsePlace(text):
   match = placePattern.match(text)
   if not match:
@@ -78,6 +83,7 @@ def standsOn(place):
   return place.point if place.point and "." not in place.point and place.offset == (0, 0) else None
 
 
+@functools.lru_cache(maxsize=linesRemembered)
 def parseKnot(text):
   match = knotPattern.match(text)
   if not match:
@@ -96,6 +102,7 @@ def parseKnot(text):
   return Knot(match["name"] or standsOn(place), place, corner, into, out, tension)
 
 
+@functools.lru_cache(maxsize=linesRemembered)
 def parsePiece(text):
   match = piecePattern.match(text)
   if not match:
@@ -139,6 +146,7 @@ class Line:
     across, down = self.points[after] - self.points[after - 1]
     return math.degrees(math.atan2(down, across))
 
+  @functools.lru_cache(maxsize=linesRemembered)
   def cut(self, first, last):
     first, last = self.shareOf(first), self.shareOf(last)
     if first >= last:
@@ -149,6 +157,7 @@ class Line:
     spots = {name: (share - first) / (last - first) for name, share in self.spots.items() if first <= share <= last}
     return Line(points, spots, [inside.index(corner) + 1 for corner in self.corners if corner in inside])
 
+  @functools.lru_cache(maxsize=linesRemembered)
   def reversed(self):
     last = len(self.points) - 1
     return Line(self.points[::-1], {name: 1 - share for name, share in self.spots.items()},
@@ -176,6 +185,7 @@ class Line:
     return numpy.stack([numpy.interp(shares, self.shares, self.points[:, axis]) for axis in (0, 1)], axis=1)
 
 
+@functools.lru_cache(maxsize=linesRemembered)
 def joined(lines, closed=False):
   """Lines one after another; where one does not start where the last ended, a straight line closes the gap. Closed, the
   last goes back to the first, a little beyond its start, so that the corner there is a corner too."""
@@ -275,6 +285,11 @@ def cubicPieces(knots, positions, closed):
 
 
 def lineThrough(knots, positions, closed, tolerance):
+  return lineOf(tuple(knots), tuple((float(across), float(down)) for across, down in positions), closed, tolerance)
+
+
+@functools.lru_cache(maxsize=linesRemembered)
+def lineOf(knots, positions, closed, tolerance):
   """The line through knots at their positions, in points close enough together that it strays from the true curve by no
   more than the tolerance."""
   pieces = cubicPieces(knots, positions, closed)

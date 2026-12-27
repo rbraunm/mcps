@@ -11,6 +11,7 @@ from pydantic import Field
 from artwork import models
 from artwork.curves import DrawingError, parseKnot
 from artwork.evaluation import evaluated
+from artwork.exposure import FrameState
 from artwork.library import Library
 from artwork.painting import Window, asBytes, painted
 
@@ -22,7 +23,7 @@ lineInk, knotInk, landmarkInk = (220, 30, 30), (0, 90, 220), (0, 140, 60)
 
 
 class Panel(models.Strict):
-  """One picture: a part, sheets.<name> or references.<name>, at a setting, in a window of units."""
+  """One picture: a part, sheets.<name>, references.<name> or a frame of shots.<name>, in a window of units."""
   of: str
   set: dict[models.Name, models.Finite] = {}
   poses: list[models.Name] = []
@@ -30,6 +31,7 @@ class Panel(models.Strict):
   window: tuple[models.Finite, models.Finite, models.Size, models.Size] | None = None
   width: Annotated[int, Field(ge=16, le=4000)] | None = None
   view: Literal["plain", "lines", "silhouette", "grey", "mirror"] = "plain"
+  frame: int | None = None
   over: str | None = None
   how: Literal["mix", "difference", "under"] = "mix"
   grid: models.Size | None = None
@@ -55,6 +57,8 @@ def windowOf(panel, library):
       *(length / reference.pixelsPerUnit for length in reference.size))
   if panel.of.startswith("sheets."):
     return library.sheet(panel.of.removeprefix("sheets.")).frame
+  if panel.of.startswith("shots."):
+    return library.shot(panel.of.removeprefix("shots.")).frame
   return boundsOf(library.shapes(panel.of, panel.poses, panel.set, 0.5))
 
 
@@ -80,13 +84,25 @@ def onPaper(picture):
   return picture[..., :3] + (1 - picture[..., 3:]) * numpy.array(paper, numpy.float32)
 
 
+def shapesOf(panel, library, tolerance):
+  if panel.of.startswith("shots."):
+    return FrameState(library, library.shot(panel.of.removeprefix("shots.")), panel.frame or 0).shapes(tolerance)
+  if panel.frame is not None:
+    raise DrawingError(f"{panel.of} is no shot and has no frames")
+  return library.shapes(panel.of, panel.poses, panel.set, tolerance)
+
+
+def groundOf(of, library):
+  kind, _, name = of.partition(".")
+  return library.sheet(name).ground if kind == "sheets" else library.shot(name).ground if kind == "shots" else None
+
+
 def drawnPicture(panel, library, window):
   if panel.of.startswith("references."):
     return referencePicture(library.reference(panel.of.removeprefix("references.")), library, window)
   if panel.view == "lines":
     return linesPicture(panel, library, window, numpy.ones((*window.pixels()[::-1], 3), numpy.float32))
-  ground = library.sheet(panel.of.removeprefix("sheets.")).ground if panel.of.startswith("sheets.") else None
-  picture = painted(library.shapes(panel.of, panel.poses, panel.set, 0.05 / window.scale), library, window, ground)
+  picture = painted(shapesOf(panel, library, 0.05 / window.scale), library, window, groundOf(panel.of, library))
   if panel.view == "silhouette":
     return 1 - numpy.repeat(picture[..., 3:], 3, axis=2)
   return onPaper(picture)
@@ -149,7 +165,7 @@ def panelPicture(panel, library, shared, width):
     elif panel.how == "difference":
       picture = 1 - numpy.abs(picture - under)
     else:
-      drawn = painted(library.shapes(panel.of, panel.poses, panel.set, 0.05 / window.scale), library, window)
+      drawn = painted(shapesOf(panel, library, 0.05 / window.scale), library, window)
       picture = drawn[..., :3] + (1 - drawn[..., 3:]) * under
   if panel.view == "grey":
     picture = numpy.repeat((picture @ numpy.array([0.299, 0.587, 0.114], numpy.float32))[..., None], 3, axis=2)
@@ -161,7 +177,7 @@ def panelPicture(panel, library, shared, width):
 
 
 def labelOf(panel):
-  setting = " ".join([*panel.poses, *(f"{name}={value:g}" for name, value in panel.set.items())])
+  setting = " ".join([*([f"frame {panel.frame}"] if panel.frame is not None else []), *panel.poses, *(f"{name}={value:g}" for name, value in panel.set.items())])
   return panel.label or " ".join(filter(None, [panel.of, setting, f"at {panel.edit}" if panel.edit is not None else "",
     panel.view if panel.view != "plain" else "", f"over {panel.over}" if panel.over else ""]))
 
@@ -235,7 +251,7 @@ def exportPicture(studio, of, poses, settings, width, clear):
     library.sealed([of], poses)
   left, top, across, down = windowOf(Panel(of=of, poses=poses, set=settings), library)
   window = Window(left, top, across, down, width / across)
-  ground = library.sheet(of.removeprefix("sheets.")).ground if of.startswith("sheets.") and not clear else None
+  ground = None if clear else groundOf(of, library)
   return writePNG(studio.folder, asBytes(painted(library.shapes(of, poses, settings, 0.05 / window.scale), library, window,
     ground)), of.replace(".", "-"))
 

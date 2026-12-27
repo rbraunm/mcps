@@ -5,6 +5,7 @@ from projectHistory import Depended
 from artwork import models
 from artwork.curves import DrawingError
 from artwork.evaluation import settingsOf
+from artwork.exposure import checkShot
 from artwork.library import Library, checkDrawn, projectFormat, stylesFile
 
 
@@ -12,6 +13,10 @@ def namedBy(model):
   """What a thing names: the styles, parts and poses that have to be there for it."""
   if isinstance(model, models.Pose):
     return {f"parts/{model.part}.json"}
+  if isinstance(model, models.Shot):
+    drawings = [drawing for column in model.columns for drawing in column.drawings]
+    return {*(f"parts/{drawing.part}.json" for drawing in drawings if drawing.part), *(f"poses/{pose}.json" for drawing in
+      drawings for pose in drawing.poses), *([f"styles.{model.ground}"] if model.ground else [])}
   if not isinstance(model, (models.Part, models.Sheet)):
     return set()
   named = {f"styles.{mark.style}" for mark in model.marks if mark.style}
@@ -96,6 +101,8 @@ class Dependencies:
         if model.ground:
           library.style(model.ground)
         checkDrawn(library, f"sheets.{path[7:-5]}")
+      elif isinstance(model, models.Shot):
+        checkShot(library, path[6:-5], model)
       elif isinstance(model, models.Pose):
         settingsOf(library, model.part, [path[6:-5]], {})
       elif isinstance(model, models.Reference):

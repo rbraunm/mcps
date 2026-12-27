@@ -12,6 +12,7 @@ from artwork import models
 from artwork.curves import DrawingError, parseKnot, parsePlace
 from artwork.evaluation import evaluated
 from artwork.fitting import fitted, lightnessOf
+from artwork.inBetweens import partBetween
 from artwork.library import Library, kinds, modelOf, problemsOf, stylesFile
 
 Address = Annotated[str, Field(min_length=1)]
@@ -72,7 +73,17 @@ class Fit(models.Strict):
   widths: models.Name | None = None
 
 
-Change = Annotated[Put | Set | Remove | Copy | Move | Fit, Field(discriminator="do")]
+class InBetween(models.Strict):
+  """Makes a part between two others that are drawn alike, at a share of the way: a breakdown to draw on from. Lines are
+  matched by the names of their paths, and along them by the knots that have a name in both."""
+  do: Literal["between"]
+  first: models.Name
+  second: models.Name
+  share: Annotated[float, Field(gt=0, lt=1)]
+  to: models.Name
+
+
+Change = Annotated[Put | Set | Remove | Copy | Move | Fit | InBetween, Field(discriminator="do")]
 
 
 def splitAddress(address):
@@ -260,6 +271,11 @@ class Draft:
       mark["widths"] = result.widths
     self.told.append(f"{change.at}: strays {result.strayed:.2f} from the picture's {change.what}, clearness "
       f"{result.clear:.2f} of 1" + (f", widths {result.widths}" if change.widths else ""))
+
+  def betweenThing(self, change):
+    drafted = self.drafted()
+    self.putThing(Put(do="put", at=change.to, value=partBetween(*(evaluated(drafted, name, [], {}, 0.05) for name in
+      (change.first, change.second)), change.share)))
 
   def moveThing(self, change):
     targets = {}

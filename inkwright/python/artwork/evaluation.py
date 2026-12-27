@@ -5,8 +5,8 @@ import math
 import numpy
 
 from artwork import constructions
-from artwork.curves import DrawingError, Line, joined, lineThrough, parseKnot, parsePiece, parsePlace, steadyInterpolation
-from artwork.strokes import penned, sweptOutline
+from artwork.curves import DrawingError, joined, lineThrough, parseKnot, parsePiece, parsePlace
+from artwork.strokes import drawnStroke
 
 
 @dataclasses.dataclass(frozen=True)
@@ -22,6 +22,9 @@ class Shape:
   soft: float
   matrix: numpy.ndarray
   media: str = None
+
+  def faded(self, opacity):
+    return dataclasses.replace(self, opacity=self.opacity * opacity)
 
 
 def placing(at, scale, stretch, turn, flip):
@@ -193,7 +196,7 @@ class Evaluation:
     return line.reversed() if piece.back else line
 
   def pieces(self, texts, closed=False):
-    lines = [self.piece(text) for text in texts]
+    lines = tuple(self.piece(text) for text in texts)
     return joined(lines, closed) if len(lines) > 1 or closed else lines[0]
 
   def constructed(self, name):
@@ -282,10 +285,9 @@ class Evaluation:
     if mark.kind == "stroke":
       line = self.pieces(mark.along, mark.closed)
       widths = self.profile(f"{address}.widths", mark.widths)
-      widths = steadyInterpolation(widths[:, 0], widths[:, 1], line.shares) * self.number(f"{address}.weight", mark.weight)
-      if mark.pen:
-        widths = penned(line, widths, self.library.pen(mark.pen), sum(map(ord, mark.id)), matrix)
-      return sweptOutline(line, widths / 2, self.tolerance)
+      return drawnStroke(line, tuple(map(tuple, widths.tolist())), self.number(f"{address}.weight", mark.weight),
+        self.library.pen(mark.pen) if mark.pen else None, sum(map(ord, mark.id)), tuple(matrix[:, :2].ravel().tolist())
+        if mark.pen else None, self.tolerance)
     if mark.kind == "fill":
       return [self.pieces(mark.within).points]
     raise DrawingError(f"{self.partName}'s mark {mark.id} is a {mark.kind}, and only strokes and fills hold others "

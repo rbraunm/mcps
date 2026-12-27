@@ -1,0 +1,132 @@
+"""An exposure sheet worked out: what every column shows on a frame, and where."""
+import bisect
+
+import numpy
+
+from artwork.curves import DrawingError
+from artwork.evaluation import combined, evaluated, placing, settingsOf
+
+curves = {"even": (0, 0, 1, 1), "ease": (0.42, 0, 0.58, 1), "in": (0.42, 0, 1, 1), "out": (0, 0, 0.58, 1)}
+placeMoves = ("x", "y", "scale", "stretch", "turn", "opacity")
+
+
+def curved(curve, way):
+  """The height of a Bezier curve from 0,0 to 1,1 where its breadth is the way gone."""
+  x1, y1, x2, y2 = curve
+
+  def at(first, second, share):
+    rest = 1 - share
+    return 3 * rest * rest * share * first + 3 * rest * share * share * second + share ** 3
+  low, high = 0.0, 1.0
+  for _ in range(40):
+    middle = (low + high) / 2
+    low, high = (middle, high) if at(x1, x2, middle) < way else (low, middle)
+  return at(y1, y2, (low + high) / 2)
+
+
+def valueAt(keys, frame):
+  """A move's value on a frame: before its first key the first, after its last the last."""
+  after = bisect.bisect_right([key.frame for key in keys], frame)
+  if after == 0 or after == len(keys):
+    return keys[0 if after == 0 else -1].value
+  first, second = keys[after - 1], keys[after]
+  if first.way == "hold":
+    return first.value
+  way = (frame - first.frame) / (second.frame - first.frame)
+  return first.value + (second.value - first.value) * curved(curves.get(first.way, first.way) if isinstance(first.way, str)
+    else first.way, way)
+
+
+def drawingAt(column, frame):
+  after = bisect.bisect_right([drawing.frame for drawing in column.drawings], frame)
+  return column.drawings[after - 1] if after else None
+
+
+class ColumnState:
+  """A column on one frame: what it shows, at which setting, by which matrix. Two frames of equal states look alike."""
+
+  def __init__(self, library, column, frame):
+    self.drawing = drawingAt(column, frame)
+    self.key = None
+    if self.drawing is None or self.drawing.part is None:
+      return
+    looked = frame - (frame - self.drawing.frame) % column.on
+    moves = {name: valueAt(keys, looked) for name, keys in column.moves.items()}
+    controls = library.part(self.drawing.part).controls
+    settings = settingsOf(library, self.drawing.part, self.drawing.poses, self.drawing.set)
+    for name, value in moves.items():
+      control = name.removeprefix("set.")
+      if name.startswith("set.") and control in controls:
+        settings[control] = min(max(value, controls[control].least), controls[control].most)
+    self.settings, self.opacity = settings, moves.get("opacity", 1.0)
+    place = [moves.get("x", 0.0), moves.get("y", 0.0)]
+    self.matrix = combined(placing(place, moves.get("scale", 1.0), moves.get("stretch", 1.0), moves.get("turn", 0.0),
+      column.flip), numpy.array([[1.0, 0, -column.pivot[0]], [0, 1.0, -column.pivot[1]]]))
+    self.key = (column.id, self.drawing.part, tuple(sorted(settings.items())), self.opacity,
+      tuple(self.matrix.ravel().round(6)))
+
+  def shapes(self, library, columnID, tolerance):
+    if self.key is None:
+      return []
+    evaluation = evaluated(library, self.drawing.part, [], self.settings, tolerance)
+    return evaluation.shapes(self.matrix, f"{columnID}/")
+
+
+def cameraAt(shot, frame):
+  """The matrix that brings what the camera sees into the shot's frame."""
+  left, top, width, height = shot.frame
+  middle = numpy.array([left + width / 2, top + height / 2])
+  seen = {name: valueAt(shot.camera[name], frame) if name in shot.camera else standing for name, standing in
+    (("x", middle[0]), ("y", middle[1]), ("zoom", 1.0), ("turn", 0.0))}
+  if seen["zoom"] <= 0:
+    raise DrawingError(f"the camera's zoom is over 0, got {seen['zoom']:g} at frame {frame}")
+  return combined(placing(middle, seen["zoom"], 1, -seen["turn"], False), numpy.array([[1.0, 0, -seen["x"]], [0, 1.0,
+    -seen["y"]]]))
+
+
+class FrameState:
+  """All of a shot on one frame."""
+
+  def __init__(self, library, shot, frame):
+    if not 0 <= frame < shot.length:
+      raise DrawingError(f"the shot has the frames 0 to {shot.length - 1}, not {frame}")
+    self.library, self.camera = library, cameraAt(shot, frame)
+    self.columns = [(column, ColumnState(library, column, frame)) for column in shot.columns]
+    self.key = tuple(state.key for _, state in self.columns), tuple(self.camera.ravel().round(6))
+
+  def shapes(self, tolerance):
+    shapes = []
+    for column, state in self.columns:
+      if state.key is not None:
+        state.matrix = combined(self.camera, state.matrix)
+        shapes += [shape if state.opacity == 1 else shape.faded(state.opacity) for shape in state.shapes(self.library,
+          column.id, tolerance)]
+    return shapes
+
+
+def checkShot(library, name, shot):
+  if len({column.id for column in shot.columns}) != len(shot.columns):
+    raise DrawingError(f"the shot {name} has two columns of one id")
+  if shot.ground:
+    library.style(shot.ground)
+  moves = [("the camera", way, keys) for way, keys in shot.camera.items()]
+  for column in shot.columns:
+    frames = [drawing.frame for drawing in column.drawings]
+    if frames != sorted(set(frames)) or frames[-1] >= shot.length:
+      raise DrawingError(f"the column {column.id} of {name}: its drawings follow one another within the shot's "
+        f"{shot.length} frames, got {frames}")
+    parts = [drawing.part for drawing in column.drawings if drawing.part]
+    for drawing in column.drawings:
+      if drawing.part:
+        settingsOf(library, drawing.part, drawing.poses, drawing.set)
+    for move, keys in column.moves.items():
+      control = move.removeprefix("set.")
+      if move not in placeMoves and not (move.startswith("set.") and any(control in library.part(part).controls for part
+          in parts)):
+        raise DrawingError(f"the column {column.id} of {name} moves {move}, which is neither {', '.join(placeMoves)} nor "
+          "set.<control> of one of its parts")
+      moves.append((f"the column {column.id}", move, keys))
+  for owner, move, keys in moves:
+    frames = [key.frame for key in keys]
+    if frames != sorted(set(frames)):
+      raise DrawingError(f"{owner} of {name}: the keys of {move} follow one another, got frames {frames}")
