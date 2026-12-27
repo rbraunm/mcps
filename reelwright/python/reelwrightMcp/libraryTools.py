@@ -1,10 +1,14 @@
 """The tools beside the six: the project, its library, its song and its history, and what leaves it."""
+from concurrent.futures import ThreadPoolExecutor
+
 from editSurface import looks, past
 from videoEdit import clipCondition, cutReview, otioExport, projectFiles, songMap, sourceAnalysis, sourceLibrary, sourceMattes, sourceMotion, sourceSync
 from videoEdit.exactTime import formatTime, parseTime
+from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import AnalysisSettings
 
+filesAtOnce = 4
 usualLimits = {"blackLevel": 32, "blackShare": "98", "frozenDifference": "0.1", "minimumFrozenFrames": 3, "spikeRatio": "4", "spikeFloor": "2", "shotChangeScore": "10"}
 
 
@@ -63,15 +67,17 @@ def register(tool, answered, inProject, context, tools, roots, withPictures):
     return answered("mediaRoots", "this machine", rooted)
 
   @tool
-  def logSource(projectFolder: str, file: str, name: str, description: str | None = None, tags: list[str] | None = None, analyse: bool = False,
-      replace: bool = False, videoStream: int | None = None, audioStream: int | None = None, fieldOrder: str | None = None) -> dict:
-    """Measures a media file into the project's library under a name: a clip, a still or a sound; the file is only read. file: its full path,
-    inside the project or under a media root. Every frame is decoded once. description and tags: what is in it, in words a later
-    search would use. analyse: also look for black, frozen and flickering frames, cuts inside, noise and drift (analyseSource). A
-    file of several video or audio streams needs videoStream or audioStream, its number in the file; one wrongly taken for
-    interlaced, fieldOrder "progressive". replace: measures a name again, keeping its notes. Refused with the reason: interlaced,
-    high dynamic range and more than 8 bit video, damaged files."""
-    def logged(folder):
+  def logSource(projectFolder: str, file: str | None = None, name: str | None = None, files: dict[str, str] | None = None, description: str | None = None,
+      tags: list[str] | None = None, analyse: bool = False, replace: bool = False, videoStream: int | None = None, audioStream: int | None = None,
+      fieldOrder: str | None = None) -> dict:
+    """Measures media files into the project's library: clips, stills or sounds; the files are only read. file, its full path inside the
+    project or under a media root, with name; or files, {name: path}, several at once side by side. Every frame is decoded once.
+    description and tags: what is in it, in words a later search would use (edit: annotateSource writes them later). analyse: also
+    look for black, frozen and flickering frames, cuts inside, noise and drift (analyseSource). A file of several video or audio
+    streams needs videoStream or audioStream, its number in the file; one wrongly taken for interlaced, fieldOrder "progressive".
+    replace: measures a name again, keeping its notes. Refused with the reason: interlaced and high dynamic range video, damaged
+    files; of several files the others are logged all the same."""
+    def logged(folder, name, file):
       sourceLibrary.logSource(tools, roots, folder, file, name, replace, videoStream, audioStream, fieldOrder)
       noted = {field: value for field, value in (("description", description), ("tags", tags)) if value is not None}
       if noted:
@@ -80,9 +86,26 @@ def register(tool, answered, inProject, context, tools, roots, withPictures):
       found = {"analysis": findingsOf(*sourceAnalysis.analyseSource(tools, roots, folder, name, limitsOf()))} if analyse and entry.kind == "video" else {}
       video, audio = entry.measured.video, entry.measured.audio
       return {"source": name, "kind": entry.kind, "seconds": entry.duration, **({} if video is None else {"frame": [video.width, video.height],
-        "frameRate": video.frameRate, "frames": video.frameCount, "constantFrameRate": video.constantFrameRate, "opaque": video.opaque}),
-        **({} if audio is None else {"sound": {"sampleRate": audio.sampleRate, "channels": audio.channels, "seconds": audio.duration}}), **found}
-    return inProject("logSource", projectFolder, lambda folder: projectFiles.changeProject(folder, lambda edit: logged(folder), f"log {name}")[0])
+        "frameRate": video.frameRate, "frames": video.frameCount, **({} if video.constantFrameRate else {"constantFrameRate": False}),
+        **({} if video.opaque else {"opaque": False})}), **({} if audio is None else {"sound": {"sampleRate": audio.sampleRate, "channels": audio.channels}}), **found}
+
+    def asOneEdit(folder, name, file):
+      return projectFiles.changeProject(folder, lambda edit: logged(folder, name, file), f"log {name}")[0]
+
+    def tried(folder, name, file):
+      try:
+        return asOneEdit(folder, name, file)
+      except (ProjectError, MediaError) as error:
+        return {"source": name, "refused": str(error)}
+
+    def every(folder):
+      if (files is None) == (file is None) or (file is None) != (name is None):
+        raise ProjectError("give file and name, or files, {name: path}")
+      if files is None:
+        return asOneEdit(folder, name, file)
+      with ThreadPoolExecutor(max_workers=filesAtOnce) as pool:
+        return {"logged": list(pool.map(lambda pair: tried(folder, *pair), files.items()))}
+    return inProject("logSource", projectFolder, every)
 
   @tool
   def analyseSource(projectFolder: str, source: str, blackLevel: int | None = None, blackShare: str | None = None, frozenDifference: str | None = None,

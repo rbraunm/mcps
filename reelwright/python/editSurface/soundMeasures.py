@@ -120,14 +120,16 @@ def voiceFacts(project, cut, shot):
   peaks that were cut off."""
   (samples, _), rate = ownSound(project, cut, shot, worked=False)
   level = levelsIn(samples, rate, 0.1)
-  heard = level[level > quietest + 1]
-  if not len(heard):
+  if level.max() <= quietest + 1:
     raise ProjectError(f"shot {shot} is silent: there is no voice to clean")
-  voice, noise = float(numpy.quantile(heard, 0.9)), float(numpy.quantile(heard, 0.05))
+  voice = float(numpy.quantile(level[level > quietest + 1], 0.9))
+  # A steady noise is as loud in one pause as in the next; what lies under a voice without one falls away in every pause.
+  low, high = (float(numpy.quantile(level, share)) for share in (0.02, 0.12))
+  noise = high if high - low < 5 and low > -75 else None
   bands, levels = soundFilters.spectrumOf(samples, rate)
   power = lambda low, high: 10 * math.log10(max(1e-14, float((10 ** (levels[(bands >= low) & (bands < high)] / 10)).sum())))
   hum = soundFilters.humIn(samples, rate)
-  return {"voice": round(voice, 1), "noiseUnderTheVoice": round(voice - noise, 1), "hum": None if hum is None else hum[0],
+  return {"voice": round(voice, 1), "noiseUnderTheVoice": None if noise is None else round(voice - noise, 1), "hum": None if hum is None else hum[0],
     "hiss": round(power(5000, 10000) - power(300, 3000), 1), "clicks": int(numpy.count_nonzero(numpy.diff(soundFilters.clicksIn(samples, 0.5).any(axis=1).astype(int)) == 1)),
     "cutOffPeaks": int(numpy.count_nonzero(numpy.diff(soundFilters.clippedIn(samples, None).any(axis=1).astype(int)) == 1))}
 

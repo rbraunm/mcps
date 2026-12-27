@@ -2,10 +2,14 @@
 from fractions import Fraction
 from typing import Literal
 
+import pydantic
+from pydantic import ConfigDict
+
 from editSurface.registry import Exact, Ripple, operation
 from videoEdit import cutJoins, keyframes, timelineEdits as edits
 from videoEdit.exactTime import formatTime
 from videoEdit.projectFiles import ProjectError
+from videoEdit.timelineModel import tried
 from videoEdit.timelineModel import entriesOf
 
 
@@ -86,6 +90,87 @@ def placeShot(edit, track: str, source: str | None = None, start: int | None = N
   edits.placeShot(edit.cut, track, first, length, takeFrom(take, source, sourceIn, synced, nestedTimeline, adjustment, colour),
     Fraction(1) if speed is None else speed, mode, ripple)
   return {"shot": shot}
+
+
+class Clip(pydantic.BaseModel):
+  """One of placeShots' shots: what it shows, and how long, in frames, beats or bars of the song, or up to a time of the song."""
+  model_config = ConfigDict(extra="forbid", strict=True)
+  source: str
+  sourceIn: Exact = Fraction(0)
+  length: int | None = None
+  beats: int | None = None
+  bars: int | None = None
+  untilSongTime: Exact | None = None
+  speed: Exact = Fraction(1)
+
+
+def framesOnTheBeat(edit, cut, first, clip):
+  """The frame a number of beats or bars after a shot's first frame, counted from the beat or bar nearest that."""
+  song = edit.project.song()
+  if song is None or song.beatMap is None:
+    raise ProjectError("beats and bars are the song's: it has no beat map yet (song with beatsPerBar tracks one)")
+  marks = [frameNear(cut, time) for time in (song.beatMap.beats if clip.beats is not None else song.beatMap.downbeats)]
+  nearest = min(range(len(marks)), key=lambda place: abs(marks[place] - first))
+  count = clip.beats if clip.beats is not None else clip.bars
+  if count < 1 or nearest + count >= len(marks):
+    raise ProjectError(f"the song has {len(marks) - 1 - nearest} more {'beats' if clip.beats is not None else 'bars'} after frame {first}, and {count} are asked for")
+  return marks[nearest + count]
+
+
+@operation("timing", "assemble sequence rough cut string out montage several clips in a row on the beat")
+def placeShots(edit, track: str, shots: list[Clip], start: int | None = None, atSongTime: Exact | None = None):
+  """Lays several clips in a row on a track, each starting where the one before ends: from the frame start, from the frame nearest
+  atSongTime, or, with neither, after the last shot of the track. Each is {source, sourceIn, speed} and how long: length in
+  frames; beats or bars, so many of the song's from where it starts, so that every cut falls on one; or untilSongTime. A clip given
+  none runs to its end. The frames must be free. Returns the shots' numbers as shots, and the frame after the last as end."""
+  held = edit.cut.track(track)
+  place = startFrame(edit.cut, start, atSongTime) if start is not None or atSongTime is not None else held.entries[-1].end if held.entries else 0
+  made = []
+  for clip in shots:
+    given = [name for name in ("length", "beats", "bars", "untilSongTime") if getattr(clip, name) is not None]
+    if len(given) > 1:
+      raise ProjectError(f"how long the shot of {clip.source} is, is said once, got {given}")
+    if clip.beats is not None or clip.bars is not None:
+      length = framesOnTheBeat(edit, edit.held, place, clip) - place
+    elif clip.untilSongTime is not None:
+      length = frameNear(edit.held, clip.untilSongTime) - place
+    else:
+      length = clip.length if clip.length is not None else wholeLength(edit, track, clip.source, clip.sourceIn, clip.speed)
+    made.append(edit.cut.nextShot)
+    edits.placeShot(edit.cut, track, place, length, edits.newTake("a", clip.source, clip.sourceIn, False), clip.speed, "place", "track")
+    place += length
+  return {"shots": made, "end": place}
+
+
+@operation("timing", "sync cuts to music beat snap downbeat rhythm")
+def cutOnBeats(edit, track: str, to: Literal["beat", "bar"] = "beat", within: int = 6, firstFrame: int | None = None, lastFrame: int | None = None, keep: list[int] | None = None):
+  """Moves the cuts of a track onto the song's beats, or bars: every cut between two shots that touch, up to within frames away from
+  one, is rolled there, so that nothing else moves. keep: shots whose first frame stays. A cut that cannot move (a clip has no more
+  frames there, a transition has no room) is left and told. The beats are as sure as the song's beat map."""
+  song = edit.project.song()
+  if song is None or song.beatMap is None:
+    raise ProjectError("the song has no beat map yet (song with beatsPerBar tracks one)")
+  cut = edit.held
+  marks = [frameNear(cut, time) for time in (song.beatMap.beats if to == "beat" else song.beatMap.downbeats)]
+  moved, left = [], []
+  for earlier, later in zip(cut.track(track).entries, cut.track(track).entries[1:]):
+    if earlier.end != later.start or later.shot in (keep or []) or (firstFrame is not None and later.start < firstFrame) or (lastFrame is not None and later.start > lastFrame):
+      continue
+    by = min(marks, key=lambda mark: abs(mark - later.start)) - later.start
+    if by == 0 or abs(by) > within:
+      left += [] if by == 0 else [{"shot": later.shot, "frame": later.start, "why": f"the nearest {to} is {by:+d} frames away"}]
+      continue
+    try:
+      edit.settle()
+      change = tried(edit.held, lambda opened: edits.trimShot(opened, later.shot, "start", by, "roll", "track"))
+      broken = edit.project.brokenTakes(change.after, [change.latter[shot][1] for shot in change.changed])
+      if broken:
+        raise ProjectError(next(iter(broken.values())))
+      edits.trimShot(edit.cut, later.shot, "start", by, "roll", "track")
+      moved.append([later.shot, by])
+    except ProjectError as error:
+      left.append({"shot": later.shot, "frame": later.start, "why": str(error)})
+  return {"moved": moved, **({"left": left} if left else {}), "beatMapConfirmed": song.beatMap.confirmed}
 
 
 @operation("timing", "cut shorten lengthen extend roll ripple edge")

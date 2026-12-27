@@ -69,7 +69,7 @@ def setValue(edit, value: str, to: Exact, shot: int | list[int] | None = None, t
     owned.setValue(value, to)
 
 
-@operation("layers", "animate fade in out move ramp automation push in")
+@operation("layers", "animate fade in out move speed ramp up down automation push in change over time")
 def setKeyframes(edit, value: str, keys: list[Key], shot: int | None = None, track: str | None = None, replace: bool = False):
   """Sets keyframes of a value (setValue names them), beside those it has: each {frame, value, interpolation, bezier}. Frames
   count from a shot's first; a track's, the song's and an output's are the timeline's; those of a sound may lie anywhere, as 12.5.

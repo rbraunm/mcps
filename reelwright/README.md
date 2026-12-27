@@ -74,6 +74,8 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 **timing** (placing, trimming, moving, speed)
 
 - `placeShot`: puts a new shot on a track
+- `placeShots`: lays several clips in a row on a track, each starting where the one before ends
+- `cutOnBeats`: moves the cuts of a track onto the song's beats, or bars
 - `trimShot`: moves one edge of a shot by frames, later when positive
 - `slipShot`: shows another stretch of the source on the same frames
 - `slideShot`: moves a shot between its neighbours without changing what it shows
@@ -213,6 +215,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 
 - `sourceFrame`: one frame of a logged clip, by its number or its time in the clip
 - `sourceSheet`: a logged clip as a contact sheet
+- `library`: several logged clips under one another, a row each, frames spread evenly over the clip
 - `sourceStrip`: consecutive frames of a logged clip about one of them
 - `compareSources`: the same moment of several logged clips side by side, by frame number or time
 - `motionTrack`: a motion track of a logged clip (trackMotion)

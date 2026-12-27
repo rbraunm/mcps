@@ -147,9 +147,10 @@ def called(kind, name, subject, given, timeline=None):
 
 
 def plain(value):
-  """A result as JSON has it: exact numbers as text."""
+  """A result as JSON has it: exact numbers as text, those no one would write by hand, as an eased value is, to six digits."""
   if isinstance(value, Fraction):
-    return formatTime(value)
+    isWritten = value.denominator <= 10000 or 120000 % value.denominator == 0
+    return formatTime(value) if isWritten else f"{float(value):.6g}"
   if isinstance(value, pydantic.BaseModel):
     return value.model_dump(mode="json")
   if isinstance(value, dict):

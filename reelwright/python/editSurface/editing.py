@@ -164,7 +164,7 @@ def requireHeld(change, require):
 def shortened(value):
   """A value for an answer: a long list of keyframes told as its count, its first and its last."""
   if isinstance(value, dict):
-    return {name: shortened(member) for name, member in value.items()}
+    return {name: shortened(member) for name, member in value.items() if member is not None}
   if isinstance(value, list):
     if len(value) > longestList and all(isinstance(member, dict) and {"frame", "value"} <= set(member) for member in value):
       return {"keyframes": len(value), "first": value[0], "last": value[-1]}

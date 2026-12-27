@@ -1,10 +1,11 @@
 """The views of pictures: of the cut, of its shots, of its sources and of its sound."""
 import hashlib
+import os
 from typing import Literal
 
 from editSurface.registry import Exact, Rectangle, view
-from videoEdit import colourReview, cutJoins, cutReview, lookReview, songPictures, sourceFrames, sourceMattes, sourceMotion, stabilizeReview
-from videoEdit.projectFiles import ProjectError
+from videoEdit import colourReview, cutJoins, cutReview, lookReview, songPictures, sourceFrames, sourceLibrary, sourceMattes, sourceMotion, stabilizeReview
+from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder
 from videoEdit.timelineModel import loadTimeline, tried
 
 
@@ -185,6 +186,28 @@ def sourceFrame(project, source: str, at: int | None = None, time: Exact | None 
 def sourceSheet(project, source: str, start: Exact | None = None, end: Exact | None = None, columns: int = 5, rows: int = 4, tileWidth: int = 240):
   """A logged clip as a contact sheet: frames spread evenly over it, or from start to end in seconds."""
   return sourceFrames.sourceContactSheet(project.tools, project.roots, project.folder, source, columns, rows, start, end, tileWidth)
+
+
+@view("sources", "footage library all clips overview compare what is there")
+def library(project, sources: list[str] | None = None, search: str = "", frames: int = 6, most: int = 10, tileWidth: int = 230):
+  """Several logged clips under one another, a row each, frames spread evenly over the clip: those named, or those whose name,
+  description or tags hold search, at most most of them. How footage is looked through in one picture."""
+  named = sources if sources is not None else [name for name in sourceLibrary.loggedNames(project.folder) if project.source(name).kind != "audio" and any(
+    search.lower() in text.lower() for text in (name, project.source(name).description, *project.source(name).tags))]
+  if not named:
+    raise ProjectError("no logged clip with a picture fits")
+  sourceFrames.requireTileCount(frames * min(len(named), most), f"{frames} frames of {min(len(named), most)} clips")
+  tiles, cells = [], []
+  for row, name in enumerate(named[:most]):
+    clip = sourceFrames.clipOf(project.tools, project.roots, project.folder, name)
+    count = clip.frameTimes.count
+    for column, frame in enumerate(dict.fromkeys((2 * place + 1) * count // (2 * frames) for place in range(frames))):
+      tiles.append(sourceFrames.labelledTile(clip, frame, tileWidth, True))
+      cells.append((column, row))
+  picture = os.path.join(reviewFolder(project.folder, "sources"), f"library{hashlib.sha256(repr((named[:most], frames, tileWidth)).encode()).hexdigest()[:12]}.png")
+  with makingDerived(project.folder):
+    sourceFrames.writePicture(project.tools, tiles, cells, picture)
+  return {"file": picture, "rows": named[:most], **({"notShown": named[most:]} if len(named) > most else {})}
 
 
 @view("sources", "clip consecutive frames")

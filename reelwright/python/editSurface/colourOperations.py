@@ -128,6 +128,9 @@ def matchColour(edit, shot: int | list[int], toShot: int, method: Literal["mean"
       edit.losing(replace, f"the colour settings of shot {one}")
     _, report = colourReview.matchColour(edit.project, edit.timeline, one, toShot, method, frames, frame, toFrame, region, toRegion)
     found.append({"shot": one, "before": report["before"]["distance"], "after": report["after"]["distance"], "measured": report["measured"]})
+    if report["after"]["distance"] >= report["before"]["distance"]:
+      edit.warn(f"shot {one} is no nearer to shot {toShot} for this match ({report['before']['distance']} levels before, {report['after']['distance']} after): "
+        "they show different things, so match inside a region both hold, or by another method, or leave it")
     edit.link("matchColour", one, ["colour"], {"shot": toShot, "fields": ["takes", "active", "colour"]}, {"shot": one, "fields": ["takes", "active"]})
   return {"distance": found}
 

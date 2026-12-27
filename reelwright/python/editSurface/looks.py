@@ -23,13 +23,21 @@ class Budget:
 
 def inShort(told):
   """What a view says beside its picture: its tiles by their frames alone, whose labels the picture carries."""
-  short = {name: value for name, value in told.items() if name not in ("tiles", "tileWidth", "tileHeight", "width", "height")}
+  short = {name: value for name, value in told.items() if name not in ("tiles", "tileWidth", "tileHeight", "width", "height") and value not in ([], None)}
   tiles = told.get("tiles")
   if tiles and all("frame" in tile for tile in tiles):
     short["frames"] = [tile["frame"] for tile in tiles]
   elif tiles:
     short["tiles"] = tiles
-  return short
+  return {name: apart(value) for name, value in short.items()}
+
+
+def apart(members):
+  """A list of like things as what is the same of all of them, told once, and what differs of each."""
+  if not isinstance(members, list) or len(members) < 3 or not all(isinstance(member, dict) for member in members):
+    return members
+  same = {name: value for name, value in members[0].items() if all(name in member and member[name] == value for member in members)}
+  return members if len(same) < 2 else {"allAlike": same, "each": [{name: value for name, value in member.items() if name not in same} for member in members]}
 
 
 def pictures(project, timeline, requests, budget):

@@ -248,7 +248,7 @@ def cleanVoice(edit, shot: int | list[int], to: Exact = Fraction(-18), replace: 
     chain.append(made("highPass", {"frequency": 80}))
     if found["hum"]:
       chain.append(made("notch", {"frequency": found["hum"]}, {"harmonics": 6}))
-    if found["noiseUnderTheVoice"] < 50:
+    if found["noiseUnderTheVoice"] is not None and found["noiseUnderTheVoice"] < 50:
       chain.append(made("denoise", {"amount": min(20, max(6, 56 - round(found["noiseUnderTheVoice"])))}))
     if found["hiss"] > -14:
       chain.append(made("deEsser", {"threshold": round(found["voice"] - 18)}))

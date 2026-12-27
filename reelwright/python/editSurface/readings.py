@@ -276,7 +276,7 @@ def map(project, timeline: str, at: Place, shot: int | None = None, source: str 
   before its transform (picture: what a mask of the space picture is drawn on) and the source's own pixels, and into output's
   frame; with whether crop and frame leave it to be seen."""
   cut = project.timeline(timeline)
-  given = at.model_dump(exclude_none=True)
+  given = {name: held for name in type(at).model_fields if (held := getattr(at, name)) is not None}
   if len(given) != 1:
     raise ProjectError("at names one place by one clock: frame, seconds, songTime, shotFrame, sourceTime or sourceFrame")
   (clock, value), = given.items()

@@ -9,7 +9,7 @@ class Overlap(Exception):
   """The places where a change and later work both changed the file."""
 
   def __init__(self, places):
-    super().__init__(", ".join(places))
+    super().__init__(", ".join(place or "the whole of it" for place in places))
     self.places = places
 
 
