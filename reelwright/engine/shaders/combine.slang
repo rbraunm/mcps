@@ -1,0 +1,33 @@
+// Two images made one, pixel by pixel, for the looks and the transitions.
+struct Params {
+  int2 size;
+  int2 spare;         // so that what follows lies on sixteen bytes in every build
+  int4 how;           // what is done, 1 for light
+  float4 numbers;
+};
+#include "common.slang"
+
+[shader("compute")] [numthreads(8, 8, 1)]
+void work(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= uint(p.size.x) || id.y >= uint(p.size.y)) return;
+  int place = int(id.y) * p.size.x + int(id.x);
+  float4 one = a[place], two = b[place], made = one;
+  switch (p.how.x) {
+    case 0: made = lerp(one, two, p.numbers.x); break;                                       // two for one by a share
+    case 1: made = lerp(one, two, c[place].a); break;                                        // two for one by a plane
+    case 2: made.rgb = one.rgb + p.numbers.x * (one.rgb - two.rgb); break;                   // sharpened against a blur
+    case 3: {                                                                                // the bright part of one
+      float3 level = straight(one);
+      float3 bright = p.how.y != 0 ? toLight(clamp(level, 0, 4)) * smoothstep(p.numbers.y, 1, max(level.r, max(level.g, level.b))) * p.numbers.x
+        : clamp(p.numbers.x * (level - p.numbers.y) / (1 - p.numbers.y), 0, 1);
+      made = float4(bright * one.a, one.a);
+      break;
+    }
+    case 4: made.rgb = one.rgb + two.rgb - one.rgb * two.rgb; break;                         // screened with a glow
+    case 5: made.rgb = min(one.rgb + two.rgb, one.a); break;                                 // a glow added
+    case 6: made.rgb = toLevel(toLight(straight(one)) + two.rgb) * one.a; break;             // light added to it
+    case 7: made = one * two.a; break;                                                       // kept where a plane leaves it
+    case 8: made.rgb = clamp(one.rgb + (two.rgb - 128.0 / 255) * one.a, 0, one.a); break;      // a grain about 128
+  }
+  dst[place] = made;
+}
