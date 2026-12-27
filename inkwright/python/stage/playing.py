@@ -12,7 +12,7 @@ from artwork.curves import DrawingError
 from artwork.movies import encoded
 from people.solving import unit
 from stage import things
-from stage.changing import coveredBy, flownApart, peopleStyled, requireSpot, stepsOf, styled
+from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
 from stage.scenery import Scene, View, rgbOf, triangles, viewed
 from stage.shots import Lit, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased
@@ -47,7 +47,7 @@ class Shot:
         key.on = f"{key.on}.chest"
     self.played = Played(folder, stage, marks)
     known = [part for _, place in self.places if place for part in place.parts] + list(self.played.somebodies) + [thing.id or thing.what for thing in [*self.round.things, *stage.things]]
-    self.steps, self.aparts, strange = stepsOf(self.round.goes, list(dict.fromkeys(known)), next(iter(self.played.somebodies), ""))
+    self.steps, self.aparts, self.cracks, strange = stepsOf(self.round.goes, list(dict.fromkeys(known)), next(iter(self.played.somebodies), ""))
     self.leftOut += strange
     for each in self.steps:
       requireSpot(each.comes)
@@ -118,12 +118,22 @@ class Shot:
       if style.get(one) != "gone" and one not in people:
         shadow(scene, spots[f"{one}.hips"], float(spots[f"{one}.feet"][1]), toward, shade)
     scene.eye = eye
+    numbers = {}
     for thing in self.round.things:
-      scene.style = style.get(thing.id or thing.what)
+      name = thing.id or thing.what
+      scene.style = style.get(name)
       if scene.style != "gone":
+        before, counts = len(scene.colours), (len(scene.balls), len(scene.corners))
         things.lay(scene, thing, self.played, spots, frame)
+        numbers[name] = range(before, len(scene.colours))
+        for share in (share for names, _, share in flying if name in names and counts != (len(scene.balls), len(scene.corners))):
+          sceneApart(scene, counts, share, (thing.length or thing.size or 1) * 5)
     view = View(eye.position, eye.matrix * numpy.array([[1], [-1], [1]]), eye.focal(1), (0.5 + eye.aside, 0.5))
-    return viewed(scene, view, width, height, (toward, colour, dark), [rgbOf(held) for held in plainSky], 160 if place is None else None, pictured, away)
+    picture, owners = viewed(scene, view, width, height, (toward, colour, dark), [rgbOf(held) for held in plainSky], 160 if place is None else None, pictured, away)
+    for names, at, over in self.cracks:
+      if at <= frame:
+        picture = cracked(picture, numpy.isin(owners, [number for name in names for number in numbers.get(name, ())]), min((frame - at + step) / max(over, step), 1.0))
+    return picture
 
   def ground(self, place, states, style, flying):
     """What of the place is there, in its colours or in those of its style."""

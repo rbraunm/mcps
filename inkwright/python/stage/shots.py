@@ -84,7 +84,7 @@ class Flood(Strict):
 
 class Go(Strict):
   """Parts of the place, people, things or everything change from a frame on. how: fades; to light, glows white and is gone; black, only its outline
-  stays; apart, in pieces outward, also apart from below; or dark, black, grey or back from the edges, left, right, top, bottom, the hand or
+  stays; cracks run over it, over a thing alone; apart, in pieces outward, also apart from below; or dark, black, grey or back from the edges, left, right, top, bottom, the hand or
   a place of somebody."""
   what: str | list[str]
   at: Frame = 0

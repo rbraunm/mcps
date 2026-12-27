@@ -1,7 +1,9 @@
 """What changes in a shot beside its people and its eye: parts of the place, people and things go, turn black, light or grey, or fly apart,
 all at once or from somewhere."""
 import dataclasses
+import math
 
+import cv2
 import numpy
 
 from artwork.curves import DrawingError
@@ -28,7 +30,7 @@ class Step:
 
 def stepsOf(goes, known, first):
   """The goes of a shot as steps in the order of their frames, those in which something flies apart, and what is not understood of them."""
-  steps, aparts, strange = [], [], []
+  steps, aparts, cracks, strange = [], [], [], []
   for go in sorted(goes, key=lambda go: go.at):
     asked = [go.what] if isinstance(go.what, str) else go.what
     names = tuple(known) if "everything" in asked else tuple(name for name in asked if name in known)
@@ -40,6 +42,8 @@ def stepsOf(goes, known, first):
     if word == "apart" and where in ("", "below"):
       aparts.append((names, where == "below", go.at, go.over))
       steps.append(Step(names, "gone", "whole", go.at + go.over, 0))
+    elif go.how == "cracks":
+      cracks.append((names, go.at, go.over))
     elif go.how == "to light":
       steps += [Step(names, "light", "whole", go.at, go.over / 2), Step(names, "gone", "whole", go.at + go.over / 2, go.over / 2)]
     elif word in styles:
@@ -48,7 +52,7 @@ def stepsOf(goes, known, first):
       if go.how != "fades":
         strange.append(f"goes: {go.how!r} is not known and fades instead")
       steps.append(Step(names, "gone", "whole", go.at, go.over))
-  return sorted(steps, key=lambda step: step.at), aparts, strange
+  return sorted(steps, key=lambda step: step.at), aparts, cracks, strange
 
 
 def coveredBy(comes, share, height, width, frame, spot):
@@ -88,6 +92,42 @@ def flownApart(corners, middle, reach, share, fromBelow=False):
   away = away / numpy.maximum(numpy.linalg.norm(away, axis=1), 1e-6)[:, None] + chance.normal(0, 0.25, centres.shape) + (0, 0.25 if fromBelow else 0.05, 0)
   gone = centres + away * share ** 1.4 * reach * chance.uniform(0.6, 1.4, len(centres))[:, None]
   return (corners - centres[:, None]) * (1 - share[..., None] ** 2) + gone[:, None]
+
+
+def sceneApart(scene, since, share, reach):
+  """Sends what was laid into a scene after some counts of balls and faces outward in pieces."""
+  balls, faces = scene.balls[since[0]:], scene.corners[since[1]:]
+  middle = numpy.concatenate([held[:, :3] for held in balls] + [held[:, :9].reshape(-1, 3) for held in faces]).mean(0)
+  for index, held in enumerate(balls, since[0]):
+    centres = held[:, :3]
+    # Each ball is a triangle to the rule of the pieces, which turns it small and carries it off.
+    moved = flownApart(centres[:, None] + numpy.array([[1.0, 0, 0], [-0.5, 0, 0], [-0.5, 0, 0]]), middle, reach, share)
+    scene.balls[index] = numpy.column_stack([moved.mean(1), held[:, 3] * (1 - share ** 2) * 0.7, held[:, 4]])
+  for index, held in enumerate(faces, since[1]):
+    scene.corners[index] = numpy.column_stack([flownApart(held[:, :9].reshape(-1, 3, 3), middle, reach, share).reshape(-1, 9), held[:, 9]])
+
+
+def cracked(picture, mask, share):
+  """Dark jagged lines that run over what the mask covers, with light in them, more and longer as they go on."""
+  rows, columns = numpy.nonzero(mask)
+  if not len(rows):
+    return picture
+  chance, lines = numpy.random.default_rng(23), []
+  wide = max(float(numpy.ptp(rows)), float(numpy.ptp(columns)), 1.0)
+  for line in range(9):
+    reached = min(max(share * 1.8 - line * 0.09, 0), 1)
+    index, angle = chance.integers(len(rows)), chance.uniform(0, 2 * math.pi)
+    turns, spot = chance.normal(0, 0.7, 9), numpy.array([columns[index], rows[index]], float)
+    spots = [spot]
+    for turn in turns[:round(reached * 9)]:
+      spots.append(spots[-1] + numpy.array([math.cos(angle + turn), math.sin(angle + turn)]) * wide * 0.11)
+    lines.append((numpy.array(spots) * 16).astype(numpy.int32))
+  thick, result = max(2, round(wide / 26)), picture.astype(numpy.float32).copy()
+  for colour, much in (((0.03, 0.02, 0.05), thick * 2 + 1), ((1, 1, 0.92), thick)):
+    drawn = numpy.zeros(mask.shape, numpy.uint8)
+    cv2.polylines(drawn, [line for line in lines if len(line) > 1], False, 255, much, cv2.LINE_AA, 4)
+    result += (numpy.array(colour, numpy.float32) - result) * (drawn / 255 * mask)[..., None].astype(numpy.float32)
+  return result
 
 
 def peopleStyled(solids, played, style, aparts):

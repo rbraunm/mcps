@@ -94,21 +94,10 @@ def streak(scene, thing, frame, number, size, start, end, along, aside, high, gr
 
 
 def beam(scene, thing, frame, number, size, start, end, along, aside, high, grown):
-  """Straight, and as thick as it is said where it begins and where it arrives; it beats a little. Out of a hand it comes as a point, so that it
-  hides nobody."""
-  end = start + (start + along * size * 10 if end is None else end) * grown - start * grown
+  """As thick as it is said where it arrives and where it begins; out of a hand it comes as a point, so that it hides nobody."""
+  end = start + ((start + along * size * 10 if end is None else end) - start) * grown
   thick = (thing.thick or plain["beam"][2]) * (1 + 0.06 * math.sin(frame * 1.7))
-  arrives = thick + ((thing.ends or thick) - thick) * grown
-  around = 2 * math.pi * numpy.arange(13)[:, None] / 12
-  ring = aside * numpy.cos(around) + high * numpy.sin(around)
-  if isinstance(thing.at, str):
-    point, start = start + along * 0.3, start + along * (0.3 + thick * 3)
-    for index in range(12):
-      scene.face([point, start + ring[index] * thick, start + ring[index + 1] * thick], number)
-  for index in range(12):
-    scene.face([start + ring[index] * thick, start + ring[index + 1] * thick, end + ring[index + 1] * arrives, end + ring[index] * arrives], number)
-  scene.face(end + ring[:-1] * arrives, number)
-  scene.face(start + ring[:-1] * thick, number)
+  scene.beams.append((start, end, thick, thick + ((thing.ends or thick) - thick) * grown, scene.colours[number], isinstance(thing.at, str)))
 
 
 def stream(scene, thing, frame, number, size, start, end, along, aside, high, grown):

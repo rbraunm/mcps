@@ -32,6 +32,8 @@ class Scene:
   veils: list = dataclasses.field(default_factory=list)
   # Soft lights: where, how far they reach, their colour and how strong.
   lights: list = dataclasses.field(default_factory=list)
+  # Beams: from where to where, how thick at both, their colour, whether they begin as a point.
+  beams: list = dataclasses.field(default_factory=list)
   eye: object = None
   # While it is set, what is laid in turns out black, light or grey.
   style: str | None = None
@@ -142,7 +144,39 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
     glow = cv2.resize(glow, (width // 4, height // 4), interpolation=cv2.INTER_AREA)
     glow = cv2.GaussianBlur(glow, (0, 0), height * 0.018 / 4) * 0.7 + cv2.GaussianBlur(glow, (0, 0), height * 0.07 / 4) * 0.55
     picture = 1 - (1 - picture) * (1 - cv2.resize(glow, (width, height)).clip(0, 1))
-  return picture
+  for told in scene.beams:
+    picture = beamed(picture, view, foremost, *told)
+  return picture, cv2.resize(owners, (width, height), interpolation=cv2.INTER_NEAREST) * (cover[..., 0] < 0.5)
+
+
+def beamed(picture, view, foremost, start, end, first, last, colour, isPointed):
+  """A round beam: a bright core with a soft edge, smaller the farther off it is."""
+  height, width = picture.shape[:2]
+  ends = numpy.array([view.rows @ (spot - view.spot) for spot in (start, end)])
+  far = numpy.linalg.norm(end - start)
+  if ends[:, 2].max() <= nearest or not far:
+    return picture
+  shares = numpy.array([0.0, 1.0])
+  for index in (0, 1):
+    if ends[index, 2] < nearest:
+      shares[index] = (nearest - ends[0, 2]) / (ends[1, 2] - ends[0, 2])
+  spots = ends[0] + (ends[1] - ends[0]) * shares[:, None]
+  scale = view.zoom * height
+  seen = numpy.array([view.middle[0] * width, view.middle[1] * height]) + spots[:, :2] / spots[:, 2:] * scale
+  way = seen[1] - seen[0]
+  down, across = numpy.mgrid[:height, :width].astype(float)
+  along = (((across - seen[0, 0]) * way[0] + (down - seen[0, 1]) * way[1]) / max(way @ way, 1e-6)).clip(0, 1)
+  off = numpy.hypot(across - seen[0, 0] - along * way[0], down - seen[0, 1] - along * way[1])
+  depth = 1 / ((1 - along) / spots[0, 2] + along / spots[1, 2])
+  share = shares[0] + (shares[1] - shares[0]) * along * depth / spots[1, 2]
+  thick = first + (last - first) * share
+  if isPointed:
+    thick = thick * ((share * far + 0.15) / (first * 4)).clip(0, 1) ** 0.8
+  off = off / numpy.maximum(thick * scale / depth, 0.7)
+  light = (1 - ((off - 0.6) / 0.6).clip(0, 1)) ** 1.5 + 0.4 * (1 - (off / 2.6).clip(0, 1)) ** 2
+  light = light.clip(0, 1) * numpy.where(foremost < depth - 0.6, 0.12, 1)
+  core = (1 - (off / 0.8).clip(0, 1))[..., None]
+  return picture + (colour + (1 - colour) * core - picture) * light[..., None].astype(numpy.float32)
 
 
 @numba.njit(cache=True, nogil=True)
