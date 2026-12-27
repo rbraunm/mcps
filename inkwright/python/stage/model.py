@@ -30,13 +30,14 @@ class Does(Strict):
 
 class Somebody(Strict):
   """who is a person of people/, id his name in this shot when he is in it twice; tips lays him down: 90 on his back, -90 on his face,
-  tipped about his feet."""
+  tipped about his feet; still: not even breath moves him; threads: black threads in the whites of his eyes."""
   who: Name
   id: Name | None = None
   stands: Spot = (0, 0)
   faces: str | Finite = "left"
   does: Annotated[list[Does], Field(min_length=1)] = [Does()]
   still: bool = False
+  threads: bool = False
 
   @property
   def called(self):
@@ -63,7 +64,8 @@ class Thing(Strict):
 class EyeKey(Strict):
   """From where it is seen by the frame at. on: whom, one or several, or a place; shows: how much of him fills the height of the picture, or
   a number of heads; side: from where, "front" of the stage, "left 25", "right 40", "behind", or of the person: "his front", "his left 30", "his back";
-  height: at which height the eye is, a word or heads; lens: how wide it sees; holds: where across the picture they are; roll tilts the
+  height: at which height the eye is, a word or heads; aside, so many degrees further to the right, and lifts, higher;
+  lens: how wide it sees; holds: where across the picture they are; roll tilts the
   picture. What is not said stays."""
   at: Frame = 0
   on: str | list[str] | tuple[Finite, Finite, Finite] | None = None
@@ -73,6 +75,8 @@ class EyeKey(Strict):
   lens: Literal["wide", "normal", "long"] | Annotated[float, Field(ge=5, le=100)] | None = None
   holds: Literal["left", "center", "right"] | Annotated[float, Field(ge=-0.5, le=0.5)] | None = None
   roll: Finite | None = None
+  aside: Finite = 0
+  lifts: Finite = 0
   shakes: NotNegative = 0
   way: Way = "slow"
 
@@ -85,8 +89,11 @@ class Light(Strict):
 
 
 class Stage(Strict):
+  """place names the rough form of the place and states what it is like now; line says who stands left and who right of one another."""
   about: str = ""
   place: str | None = None
+  states: list[str] = []
+  line: list[Name] = []
   length: Annotated[int, Field(ge=1)]
   people: list[Somebody] = []
   things: list[Thing] = []

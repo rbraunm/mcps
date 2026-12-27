@@ -52,6 +52,21 @@ class Staged(unittest.TestCase):
         eyes, head = (eye.seen(spots[f"smith.{name}"], 160, 90)[0, 2] for name in ("eyes", "head"))
         self.assertEqual(eyes < head, before, (faces, side))
 
+  def testTheEyeGoesToWhereTheFaceIsFreeAndSaysSo(self):
+    before = {"who": "jones", "stands": [0, -1.6], "faces": "viewer"}
+    played = self.played(people=[{"who": "smith", "faces": "viewer"}, before], eye=[{"on": "smith", "shows": "face", "side": "front", "height": "eye"}])
+    picture, depths, eye, spots = played.picture(0, 160, 90)
+    column, row, away = eye.seen(spots["smith.eyes"], 160, 90)[0]
+    self.assertAlmostEqual(depths[int(row), int(column)], away, delta=0.25)
+    self.assertRegex(played.told[0], "smith would not show the face")
+    behind = self.played(people=[{"who": "smith", "faces": "viewer"}], eye=[{"on": "smith", "shows": "bust", "side": "right 170", "height": "eye"}])
+    behind.picture(0, 160, 90)
+    self.assertEqual(behind.told, [])
+
+  def testALowEyeNeverStandsUnderHim(self):
+    played = self.played(people=[{"who": "smith"}], eye=[{"on": "smith", "shows": "bust", "side": "front", "height": "ground"}])
+    self.assertLess(numpy.degrees(numpy.arcsin(played.picture(0, 160, 90)[2].matrix[2][1])), 29)
+
   def testWhoStandsNearerLiesBeforeTheOther(self):
     played = self.played(people=[{"who": "smith", "stands": [0, 0]}, {"who": "jones", "stands": [0, 3]}], eye=[{"on": "smith", "shows": "whole", "side": "front"}])
     picture, depths, eye, spots = played.picture(0, 160, 90)

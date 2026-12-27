@@ -137,6 +137,11 @@ stays. Places are three numbers or somebody's `head`, `eyes`, `chest`, `hips`, `
 heads away each pixel is, the eye (`eye.seen(places, width, height)` gives pixels and depth for anything else on the stage) and where
 hands, heads and shoulders are.
 
+A low eye (`ground`, `knee`) stands so far off that it looks up at somebody and not under him. Where `waist` to `eyes` is asked for and the
+face is turned away or something stands before it, the eye goes to the nearest spot from which the face is free; `Played.told` says
+where and how far. Who wants somebody's back says `his back`, or puts the eye behind his head. A light from below leaves a shape on
+every face. `"threads": true` at one of the people puts black threads into the whites of his eyes.
+
 ## Drawing from a picture
 
 1. `importReference` the concept picture, saying where the drawing's 0,0 lies in it and how many of its pixels make a unit.

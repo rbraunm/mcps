@@ -4,7 +4,7 @@ import math
 import numpy
 
 from people.solving import sides, unit
-from stage.render import gridFaces, loft, tube
+from stage.render import gridFaces, loft, shaped, tube
 
 flip = numpy.array([1.0, -1.0, 1.0])
 parts = ("trunk", "head", "hair", "leftArm", "rightArm", "leftHand", "rightHand", "leftLeg", "rightLeg", "skirt", "cloak", "neck", "beard", "sword")
@@ -140,8 +140,8 @@ class Clothed:
     level = ways - down * (ways @ down)[:, None]
     level /= numpy.maximum(numpy.linalg.norm(level, axis=1), 1e-6)[:, None]
     bones = [(self.joints[f"{side}{start}"], self.joints[f"{side}{end}"], thick) for side in sides for start, end, thick in (("Hip", "Knee", 0.48), ("Knee", "Ankle", 0.36))]
-    natural = math.degrees(math.atan(coat.flare * 0.6)) + 3
-    swings = numpy.append(numpy.arange(84, natural, -5.0), natural)
+    natural = (math.degrees(math.atan(coat.flare * 0.6)) + 3) * (1 - 0.8 * lying)
+    swings = numpy.append(numpy.arange(84 - 50 * lying, natural, -5.0), natural)
     turned = numpy.radians(swings)
     lines = down * numpy.cos(turned)[:, None, None] + level[None] * numpy.sin(turned)[:, None, None]
     spots = begin[None, :, None] + lines[:, :, None] * (shares * coat.skirt)[None, None, :, None]
@@ -153,9 +153,13 @@ class Clothed:
     # The cloth comes down from outside until a leg stops it.
     first = numpy.where(pushed.any(axis=0), numpy.maximum(pushed.argmax(axis=0) - 1, 0), len(swings) - 1)
     hang = lines[first, numpy.arange(count)]
-    hang += self.wind * 0.35
+    hang += self.wind * 0.35 * (1 - lying)
     rough = numpy.random.default_rng(3).uniform(1 - coat.ragged, 1, count)
     rows = numpy.stack([begin + hang * (share * coat.skirt * (rough if share == 1 else 1) * numpy.ones(count))[:, None] for share in (0, 0.5, 1)], 0)
+    if lying:
+      # What lies above the legs sinks onto them.
+      legs = max(self.joints[f"{side}{name}"][1] for side in sides for name in ("Hip", "Knee", "Ankle")) + 0.42
+      rows[..., 1] = numpy.where(lying > 0.5, numpy.minimum(rows[..., 1], legs), rows[..., 1])
     rows[..., 1] = numpy.maximum(rows[..., 1], 0.04)
     out = numpy.cross(numpy.roll(rows[-1], -1, axis=0) - numpy.roll(rows[-1], 1, axis=0), hang)
     out = out * numpy.sign((out * level).sum(1))[:, None]
@@ -215,7 +219,9 @@ class Clothed:
     rows[2:6, 1] -= look.gaunt * numpy.array([0.02, 0.05, 0.05, 0.02])
     frame = self.frames["head"]
     centres = self.joints["skull"] + rows[:, 0:1] * frame[1] + rows[:, 2:3] * frame[0]
-    self.add("head", look.skin, loft(centres, frame[0] * rows[:, 3:4], frame[2] * rows[:, 1:2], 24))
+    begun = self.solids.count
+    places, mesh, outward = loft(centres, frame[0] * rows[:, 3:4], frame[2] * rows[:, 1:2], 24)
+    self.add("head", look.skin, (places, mesh, shaped(places, mesh, outward)))
     nose = self.onHead([(0.475, 0.46, 0), (0.6, 0.255, 0), (0.47, 0.2, 0), (0.44, 0.24, 0.062), (0.44, 0.24, -0.062), (0.45, 0.44, 0.03), (0.45, 0.44, -0.03)])
     wedge = numpy.array([(0, 1, 5), (5, 1, 3), (3, 1, 2), (0, 6, 1), (6, 4, 1), (4, 2, 1)])
     self.add("head", look.skin, (nose, wedge, numpy.array([frame[0], frame[0], -frame[1], frame[2], -frame[2], frame[2], -frame[2]])))
@@ -228,14 +234,14 @@ class Clothed:
       lids = [(at + half * math.cos(angle), height + (tall * 1.1 if math.sin(angle) > 0 else tall * 0.75) * math.sin(angle)) for angle in numpy.linspace(0, 2 * math.pi, 14, endpoint=False)]
       self.patch("#120d10", [(at + (x - at) * 1.18, height + (y - height) * 1.25 + 0.008) for x, y in lids], 0.012)
       if opened > 0.1:
-        self.patch(look.burns or "#efe9e2", lids, 0.018, bool(look.burns))
+        self.patch(look.burns or "#efe9e2", lids, 0.018, 1 if look.burns else 0.55)
         if not look.burns:
           way = frame @ (gaze if gaze is not None else frame[0])
           shift = float(numpy.clip(math.atan2(way[2], max(0.2, way[0])) * 0.1, -0.045, 0.045)), float(numpy.clip(way[1] * 0.06, -0.02, 0.02))
           size = 0.036
           inside = lambda x, y: (x, min(max(y, height - tall * 0.8), height + tall * 1.08))
           ring = lambda scale: [inside(at + shift[0] + size * scale * math.cos(angle), height + shift[1] + size * scale * math.sin(angle)) for angle in numpy.linspace(0, 2 * math.pi, 12, endpoint=False)]
-          self.patch(look.eyes, ring(1), 0.022)
+          self.patch(look.eyes, ring(1), 0.022, 0.5)
           self.patch("#0c0a0e", ring(0.5), 0.026)
           if look.threads:
             for lean, start in ((0.5, -0.9), (-0.4, 0.95), (0.2, 0.75)):
@@ -253,6 +259,7 @@ class Clothed:
       self.patch("#e8e0d4", [(x * breadth * 0.8, level + corners * abs(x) * 0.5 + 0.28 * mouth * (1 - x * x) - 0.004) for x in (-1, -0.5, 0, 0.5, 1)] + [(x * breadth * 0.75, level + 0.05 * mouth - 0.008) for x in (1, 0, -1)], 0.026)
     if look.scar:
       self.patch(look.scar, [(0.2, 0.36), (0.19, 0.36), (0.1, 0.16), (0.115, 0.16)], 0.02)
+    self.solids.heads.append((begun, self.solids.count, frame[0]))
     if look.hair:
       self.hair(look.hair)
     if look.beard:

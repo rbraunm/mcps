@@ -12,7 +12,7 @@ from people.model import BodyPose, Person, merged
 from people.solving import Body, facings, turned, unit
 from stage.figure import Clothed, coloured, flip, parts
 from stage.model import Does, EyeKey, Stage
-from stage.render import Eye, Solids, tube
+from stage.render import Eye, Solids, awayAt, tube
 
 taken = {"sudden": 4, "steady": 12, "cut": 0}
 extents = {"far": 30, "wide": 16, "whole": 10, "knee": 6.6, "waist": 4.7, "bust": 2.9, "face": 1.55, "eyes": 0.62}
@@ -72,7 +72,7 @@ class Played:
     self.people = {one.called: personIn(folder, one.who) for one in self.stage.people}
     self.stamp = tuple(os.stat(os.path.join(folder, "people", f"{name}.json")).st_mtime_ns for name in (everyone, *sorted({one.who for one in self.stage.people})))
     self.keys = {name: self.filled(one) for name, one in self.somebodies.items()}
-    self.eyes = []
+    self.eyes, self.freed, self.told = [], False, []
     before = EyeKey(on=[one.called for one in self.stage.people] or [0, 4, 0], shows="whole", side="front", height="chest", lens="normal", holds="center", roll=0)
     for key in sorted(self.stage.eye, key=lambda key: key.at):
       before = before.model_copy(update=key.model_dump(exclude_none=True, exclude_unset=True))
@@ -169,7 +169,8 @@ class Played:
         gaze = unit(target - (body.joints["head"] * flip + place)) if target is not None else unit(numpy.array(looks, float))
         body = lookingTo(body, gaze * flip)
       spots |= placesOf(name, body, place)
-      clothed[name] = Clothed(solids, body, self.people[name].look, (place[0], place[2], place[1]), number, face, gaze, self.stage.wind)
+      look = self.people[name].look
+      clothed[name] = Clothed(solids, body, look.model_copy(update={"threads": True}) if one.threads else look, (place[0], place[2], place[1]), number, face, gaze, self.stage.wind)
     count = len(bodies) * len(parts)
     for index, thing in enumerate(self.stage.things):
       if thing.since <= frame and (thing.until is None or frame < thing.until):
@@ -194,6 +195,8 @@ class Played:
       return
     if thing.what == "ribbon":
       end = self.spot(thing.to, spots)
+      # At somebody's breast or head it ends where it meets him, on its own side.
+      start, end = (self.skinOf(at, spot, other) for at, spot, other in ((thing.at, start, end), (thing.to, end, start)))
       shares = numpy.linspace(0, 1, 14)
       line = start + (end - start) * shares[:, None] - numpy.outer(4 * shares * (1 - shares) * thing.slack, (0, 1, 0))
       for first, second in zip(line, line[1:]):
@@ -227,6 +230,12 @@ class Played:
     ahead, left = numpy.array([math.sin(turn), 0, -math.cos(turn)]), numpy.array([math.cos(turn), 0, math.sin(turn)])
     return {"ahead": ahead, "back": -ahead, "up": numpy.array([0.0, 1, 0]), "down": numpy.array([0.0, -1, 0]), "left": left, "right": -left}[thing.along]
 
+  def skinOf(self, at, spot, other):
+    place = at.partition("+")[0] if isinstance(at, str) else ""
+    room = 0.62 if place in self.somebodies or place.endswith((".chest", ".hips")) else 0.5 if place.endswith((".head", ".eyes", ".mouth")) else 0
+    way = (other - spot) * (1, 0.3, 1)
+    return spot + way / max(1e-6, numpy.linalg.norm(way)) * room
+
   def handsWay(self, at, spots):
     name, _, hand = at.partition(".")
     way = spots.get(f"{name}.{hand}Way", numpy.array([0.0, 1.0, 0.0]))
@@ -238,6 +247,8 @@ class Played:
   def eyeAt(self, frame, wide=16 / 9, spots=None):
     if spots is None:
       spots = self.scene(frame)[1]
+    if not self.freed:
+      self.freeFaces(wide)
     here, there, share = self.moment(self.eyes, frame)
     first = self.lookOf(here, spots, wide)
     if share > 0:
@@ -253,7 +264,60 @@ class Played:
     position[1] = max(position[1], 0.12)
     return Eye(position, target, float(spread), float(roll), float(aside))
 
-  def lookOf(self, key, spots, wide):
+  def freeFaces(self, wide):
+    """Where a face is asked for and is turned away, or something stands before it, the eye goes to the nearest spot from which it is free."""
+    self.freed = True
+    for index, key in enumerate(self.eyes):
+      names = [key.on] if isinstance(key.on, str) else [name for name in key.on if isinstance(name, str)]
+      near = key.shows in ("bust", "face", "eyes")
+      if not names or not set(names) <= set(self.somebodies) or not (near or len(names) == 1 and key.shows in ("waist", "knee", "whole")) or "back" in key.side or key.side == "behind":
+        continue
+      following = self.eyes[index + 1].at if index + 1 < len(self.eyes) else self.stage.length - 1
+      scenes = [self.scene(frame) for frame in sorted({int(key.at), int(key.at + (following - key.at) * 0.5)})]
+      meshes = [(numpy.concatenate(solids.places), numpy.concatenate(solids.faces), spots) for solids, spots in scenes]
+      asked, spots = self.lookOf(key, scenes[0][1], wide), scenes[0][1]
+      if all(spots[f"{name}.ahead"] @ unit(asked[0] - spots[f"{name}.eyes"]) < -0.5 for name in names):
+        # Who puts the eye behind somebody's head means his back.
+        continue
+      best = None
+      for aside, lifts in sorted(((aside, lifts) for aside in range(-120, 121, 15) for lifts in ((0, 28, -28, 50) if near else (0,))), key=lambda way: abs(way[0]) + 1.3 * abs(way[1])):
+        looks = [self.lookOf(key, spots, wide, aside, lifts) for _, _, spots in meshes]
+        worth = min(sum(self.freeness(places, faces, spots, name, look, wide, near) for name in names) / len(names) for (places, faces, spots), look in zip(meshes, looks))
+        if best is None or worth > best[0] + 0.1:
+          best = worth, aside, lifts
+        if worth > 0.9:
+          break
+      if best[1] or best[2]:
+        self.eyes[index] = key.model_copy(update={"aside": best[1], "lifts": best[2]})
+        self.told.append(f"eye at {key.at:g}: from {key.side} {' and '.join(names)} would not show the face; it goes " + ", ".join(filter(None, [
+          f"{abs(best[1])} degrees further {'right' if best[1] > 0 else 'left'}" if best[1] else "", f"{abs(best[2])} degrees {'higher' if best[2] > 0 else 'lower'}" if best[2] else ""])))
+
+  def freeness(self, places, faces, spots, name, look, wide, isAsked):
+    """How much of the face turned to the eye is to be seen, less what stands large before it; 1 when the back of his head is meant."""
+    position, target, spread, roll, aside = look
+    eye, height = Eye(position, target, spread, roll, aside), 54
+    width = round(height * wide)
+    spot, ahead = spots[f"{name}.eyes"], spots[f"{name}.ahead"]
+    toEye = unit(position - spot)
+    turnedToUs = float(ahead @ toEye)
+    if turnedToUs < 0.12 and not isAsked:
+      return 1.0
+    left = numpy.cross(numpy.array([0.0, 1, 0]), ahead)
+    down = numpy.cross(ahead, left)
+    points = numpy.array([spot + left * x + down * y + ahead * 0.12 for x, y in ((0, 0.12), (0.14, 0), (-0.14, 0), (0, -0.28), (0.12, -0.12), (-0.12, -0.12), (0, -0.1))])
+    side = (points - spot) @ left
+    points = points[side * float(left @ toEye) > -0.08] if abs(left @ toEye) > 0.35 else points
+    seen = eye.seen(points, width, height)
+    depths = awayAt(places, faces, eye, width, height)
+    column, row = seen[:, 0].astype(int), seen[:, 1].astype(int)
+    inside = (column >= 0) & (column < width) & (row >= 0) & (row < height)
+    if not inside.any():
+      return 0.0
+    free = (depths[row[inside], column[inside]] > seen[inside, 2] - 0.16).mean()
+    before = (depths < seen[:, 2].min() - 0.55).mean()
+    return float(free) * min(1, max(0, turnedToUs + 0.1) / 0.3) - max(0, before - 0.22) * 1.2
+
+  def lookOf(self, key, spots, wide, aside=0, lifts=0):
     names = [key.on] if isinstance(key.on, str) else list(key.on) if all(isinstance(name, str) for name in key.on) else None
     shows = extents[key.shows] if isinstance(key.shows, str) else key.shows
     single = names is not None and len(names) == 1
@@ -283,14 +347,25 @@ class Played:
     lens = lenses[key.lens] if isinstance(key.lens, str) else key.lens
     distance = shows / 2 / math.tan(math.radians(lens) / 2)
     turn, ofHim = sideOf(key.side)
+    turn += key.aside + aside
     if ofHim:
       turn = turn + facing
     height = heights[key.height] if isinstance(key.height, str) else key.height
     if isinstance(key.height, str) and key.height == "eye" and names is not None:
       height = heads[0][1]
-    ahead = numpy.array([-math.sin(math.radians(turn)), 0, math.cos(math.radians(turn))])
     rise = height - middle[1]
+    if rise < 0 and names is not None and not isinstance(key.height, (int, float)):
+      # A low eye stands so far off that it looks up at him, not under him, and sees with a longer lens.
+      steepest = math.radians(24 if shows < 3.5 else 28 if shows < 5 else 34)
+      if -rise > distance * math.sin(steepest):
+        distance = -rise / math.sin(steepest)
+        lens = 2 * math.degrees(math.atan(shows / 2 / distance))
+    ahead = numpy.array([-math.sin(math.radians(turn)), 0, math.cos(math.radians(turn))])
     level = math.sqrt(max((0.35 * distance) ** 2, distance ** 2 - rise ** 2))
+    lifts += key.lifts
+    if lifts:
+      high = math.radians(max(-34, min(80, math.degrees(math.atan2(rise, level)) + lifts)))
+      level, rise = distance * math.cos(high), distance * math.sin(high)
     position = middle - ahead * level + (0, rise, 0)
     return [position, middle, lens, key.roll, held[key.holds] if isinstance(key.holds, str) else key.holds]
 
@@ -318,7 +393,7 @@ def placesOf(name, body, place):
   at = lambda joint: body.joints[joint] * flip + place
   head = body.frames["head"] * flip
   result = {f"{name}.head": at("head"), f"{name}.eyes": at("skull") + head[1] * 0.4 + head[0] * 0.4, f"{name}.chest": at("neck") - body.frames["chest"][1] * flip * 0.8,
-    f"{name}.hips": at("pelvis"), f"{name}.feet": place + (0, 0, 0), f"{name}.facing": numpy.array([body.facing, 0, 0], float), f"{name}.mouth": at("skull") + head[1] * 0.1 + head[0] * 0.45}
+    f"{name}.hips": at("pelvis"), f"{name}.feet": place + (0, 0, 0), f"{name}.ahead": head[0], f"{name}.facing": numpy.array([body.facing, 0, 0], float), f"{name}.mouth": at("skull") + head[1] * 0.1 + head[0] * 0.45}
   for side in ("left", "right"):
     hand = body.frames[f"{side}Hand"] * flip
     result |= {f"{name}.{side}Hand": at(f"{side}Wrist") + hand[0] * body.person.bones.hand * 0.55, f"{name}.{side}Shoulder": at(f"{side}Shoulder"),
