@@ -11,10 +11,10 @@ eachShape = {"colours": (4, 1.0), "sheens": (3, 0.0), "sheenShare": (0, 0.0), "w
   "paperTone": (0, 0.0), "brushTone": (0, 0.0), "brushTurns": (0, 0.0), "brushSizes": (0, 1.0), "clips": (0, -1),
   "groups": (0, 0), "planesOfDepth": (3, 0.0), "roots": (2, 0.0), "swings": (0, 0.0), "lags": (0, 0.0), "leafRoots": (2, 0.0),
   "leafSwings": (0, 0.0), "phases": (0, 0.0), "steps": (0, 1), "drifts": (2, 0.0),
-  "blinks": (0, 0.0), "flickers": (0, 0.0), "stirs": (0, 0.0)}
+  "blinks": (0, 0.0), "flickers": (0, 0.0), "stirs": (0, 0.0), "marks": (0, 0)}
 # How far away one depth is, in the units of the nearest ground.
 groundUnits = 1900
-wholeNumbers = ("washes", "clips", "groups", "steps")
+wholeNumbers = ("washes", "clips", "groups", "steps", "marks")
 
 
 @dataclasses.dataclass
@@ -32,7 +32,7 @@ class ShapeList:
   def __init__(self):
     self.points, self.lifts, self.leafLifts, self.counts = [], [], [], []
     self.fields = {name: [] for name in eachShape}
-    self.groups = [Group()]
+    self.groups, self.markNames = [Group()], []
     self.standing, self.grade = {}, None
 
   def setting(self, **values):
@@ -80,7 +80,7 @@ class Shapes:
     for name in eachShape:
       field = numpy.concatenate(made.fields[name])
       setattr(self, name, field.astype(numpy.int32) if name in wholeNumbers else field.astype(numpy.float64))
-    self.groupList = made.groups
+    self.groupList, self.markNames = made.groups, made.markNames
 
   def __len__(self):
     return len(self.starts) - 1
@@ -97,6 +97,19 @@ class Camera:
   y: float | None = None
   zoom: float = 1.0
   turn: float = 0.0
+
+
+@dataclasses.dataclass(frozen=True)
+class Shining:
+  """A light as it stands on one frame."""
+  of: tuple
+  colour: numpy.ndarray
+  at: tuple | None = None
+  reach: float = 0.0
+  soft: float = 0.6
+  flat: float = 1.0
+  depth: float | None = None
+  steps: int = 0
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
@@ -116,15 +129,15 @@ def windAt(field, x, away, time, speed, gustLength):
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
-def seenFrom(x, y, near, middle, aside, rise, forward, lookX, lookY, zoom):
+def seenFrom(x, y, near, eye, aside, rise, forward, lookX, lookY, zoom):
   size = 1 / (1 - forward * near)
-  return ((x - middle[0] - aside * near) * size + middle[0] - lookX) * zoom, ((y - middle[1] - rise * near) * size + middle[1]
+  return ((x - eye[0] - aside * near) * size + eye[0] - lookX) * zoom, ((y - eye[1] - rise * near) * size + eye[1]
     - lookY) * zoom
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
 def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, blinks, flickers, stirs, planes, colours, sheens,
-    sheenShare, middle, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale, offset):
+    sheenShare, middle, eye, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale, offset):
   """The shapes from first to last as the wind and the camera leave them on a frame, in pixels. offset is where the middle
   of what the camera sees lies."""
   aside, rise, forward, lookX, lookY, zoom, turn = camera
@@ -176,7 +189,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
         x = roots[shape, 0] + across * math.cos(angle) - down * math.sin(angle)
         y = roots[shape, 1] + across * math.sin(angle) + down * math.cos(angle)
       near = a + b * x + c * y
-      x, y = seenFrom(x + slidX, y + slidY, near, middle, aside, rise, forward, lookX, lookY, zoom)
+      x, y = seenFrom(x + slidX, y + slidY, near, eye, aside, rise, forward, lookX, lookY, zoom)
       x, y = (cosine * x - sine * y) * scale + offset[0], (sine * x + cosine * y) * scale + offset[1]
       made[corner, 0], made[corner, 1] = x, y
       left, top, right, bottom = min(left, x), min(top, y), max(right, x), max(bottom, y)
@@ -187,7 +200,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
     for place in range(3):
       x, y = middleX + (50.0 if place == 1 else 0.0), middleY + (50.0 if place == 2 else 0.0)
       near = a + b * x + c * y
-      x, y = seenFrom(x + slidX, y + slidY, near, middle, aside, rise, forward, lookX, lookY, zoom)
+      x, y = seenFrom(x + slidX, y + slidY, near, eye, aside, rise, forward, lookX, lookY, zoom)
       seen[place, 0], seen[place, 1] = (cosine * x - sine * y) * scale + offset[0], (sine * x + cosine * y) * scale + offset[1]
     m00, m10 = (seen[1, 0] - seen[0, 0]) / 50, (seen[1, 1] - seen[0, 1]) / 50
     m01, m11 = (seen[2, 0] - seen[0, 0]) / 50, (seen[2, 1] - seen[0, 1]) / 50

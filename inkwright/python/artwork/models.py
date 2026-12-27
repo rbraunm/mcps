@@ -5,7 +5,7 @@ import re
 from typing import Annotated, Literal
 
 import numpy
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from artwork.curves import DrawingError, parseKnot, parsePiece, parsePlace
 
@@ -304,12 +304,38 @@ class Column(Strict):
   depth: Size | None = None
 
 
+class Light(Strict):
+  """A light on a shot's landscape. Without a place it lies on everything alike; with x and y, in the landscape's units, it
+  is brightest there and gone at its reach, over the share of it that soft names. of are the parts, or <part>.<mark>, it falls
+  on, all when left out; amount 1 shows their colours as they are, more floods them towards the light's own colour. depth is
+  how far away it stands, flat makes it lower than broad, flicker lets it breathe as fire does. steps lets it
+  fall off in so many flat steps with torn edges instead of softly."""
+  of: list[str] = []
+  colour: Colour = "#ffffff"
+  amount: Keys
+  x: Keys | None = None
+  y: Keys | None = None
+  reach: Keys | None = None
+  soft: Annotated[float, Field(gt=0, le=1)] = 0.6
+  flat: Annotated[float, Field(gt=0, le=1)] = 1
+  depth: Size | None = None
+  flicker: Share = 0
+  steps: Annotated[int, Field(ge=0, le=12)] = 0
+
+  @model_validator(mode="after")
+  def standsSomewhere(self):
+    if len({self.x is None, self.y is None, self.reach is None}) != 1:
+      raise ValueError("a light has x, y and reach, or none of them")
+    return self
+
+
 class Backdrop(Strict):
   """The landscape of a shot: front names the parts that stand before the columns, soft the part up to which it is out of
-  focus and how softly."""
+  focus and how softly. lights take the place of the light it was painted in: what none of them reaches is black."""
   of: Name
   front: list[Name] = []
   soft: tuple[Name, Size] | None = None
+  lights: list[Light] = []
 
 
 class Shot(Strict):

@@ -8,6 +8,7 @@ from artwork.curves import DrawingError
 from landscapes import trees
 from landscapes.fittedStrokes import strokeShapes
 from landscapes.outlines import broken, brushed, curvedThrough, evenly, outwards, torn, wander
+from landscapes.recipes import spaced
 from landscapes.shapes import Group, ShapeList
 
 towardsLight = numpy.array([0.75, -0.66])
@@ -27,6 +28,7 @@ class Builder:
     self.clipOutlines = []
     left, top, width, height = landscape.frame
     self.middle = numpy.array([left + width / 2, top + height / 2])
+    self.eye = self.middle if landscape.eye is None else numpy.array(landscape.eye.at)
     for part in landscape.parts:
       if not part.hidden:
         self.buildPart(part)
@@ -37,7 +39,7 @@ class Builder:
     self.shift, self.scale, self.pivot = numpy.array(part.shift), part.scale, numpy.array(part.pivot)
     self.shapes.grade = part.grade
     for mark in part.marks:
-      if mark.hidden and mark.kind not in ("area", "fitted"):
+      if mark.hidden and mark.kind not in ("area", "fitted", "built"):
         continue
       self.random = numpy.random.default_rng([zlib.crc32(f"{part.id}.{mark.id}".encode()), mark.seed])
       self.mark = mark
@@ -45,7 +47,8 @@ class Builder:
       group = Group(mark.soft * part.scale, mark.light, mark.opacity, clip if mark.soft else -1, part.id, mark.magnified)
       if group != self.shapes.groups[-1]:
         self.shapes.groups.append(group)
-      self.shapes.setting(steps=part.on, drifts=part.drift, paperTone=self.landscape.paper, clips=-1 if mark.soft else clip,
+      self.shapes.markNames.append((part.id, mark.id))
+      self.shapes.setting(marks=len(self.shapes.markNames) - 1, steps=part.on, drifts=part.drift, paperTone=self.landscape.paper, clips=-1 if mark.soft else clip,
         **self.brushOf(mark.brush))
       try:
         rules[mark.kind](self, mark)
@@ -128,6 +131,25 @@ def planeOf(depth):
     slope = way * (near[1] - near[0]) / (way @ way)
     return numpy.array([near[0] - slope @ places[0], *slope])
   return numpy.linalg.solve(numpy.column_stack([numpy.ones(3), places]), near)
+
+
+def drawBuilt(builder, mark):
+  eye = builder.landscape.eye
+  colour, paint = builder.colour(mark.colour)
+  builder.areas[mark.id], builder.areaColours[mark.id] = [], mark.colour
+  for face in mark.faces:
+    corners = numpy.array(spaced(face))
+    near = 1 / corners[:, 2]
+    points = numpy.array(eye.at) + numpy.stack([corners[:, 0], eye.height - corners[:, 1]], axis=1) * near[:, None]
+    # Over the picture of a flat face nearness is a + b x + c y exactly; one seen edge on has no room for more than a.
+    flat = numpy.column_stack([numpy.ones(len(points)), points - points[0]])
+    plane = numpy.linalg.lstsq(flat, near, rcond=1e-9)[0]
+    plane[0] -= plane[1:] @ points[0]
+    if mark.edge is not None:
+      points = edged(evenly(points, stepFor(mark.edge, 4), True), mark.edge, builder.random)
+    builder.areas[mark.id].append(points)
+    if not mark.hidden:
+      builder.shapes.add(points[None], colour, planesOfDepth=plane, **paint)
 
 
 def stepFor(edge, plain):
@@ -814,6 +836,6 @@ def drawFitted(builder, mark):
   builder.shapes.add(builder.moved(strokes), colours, planesOfDepth=builder.plane)
 
 
-rules = {"area": drawArea, "drawn": drawDrawn, "strokes": drawStrokes, "grass": drawGrass, "bush": drawBush, "stone": drawStone, "crowns": drawCrowns,
+rules = {"area": drawArea, "built": drawBuilt, "drawn": drawDrawn, "strokes": drawStrokes, "grass": drawGrass, "bush": drawBush, "stone": drawStone, "crowns": drawCrowns,
   "line": drawLine, "tree": drawTree, "trees": drawTrees, "fir": drawFir, "masonry": drawMasonry, "litter": drawLitter, "glow": drawGlow,
   "crystals": drawCrystals, "ripples": drawRipples, "fitted": drawFitted}

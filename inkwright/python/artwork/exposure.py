@@ -1,12 +1,14 @@
 """An exposure sheet worked out: what every column shows on a frame, and where."""
 import bisect
+import math
 
 import numpy
 
 from artwork.curves import DrawingError
 from artwork.evaluation import checkSwaps, combined, evaluated, placing, settingsOf, swapsOf
 from artwork.library import stylesFile
-from landscapes.shapes import Camera
+from landscapes.rules import rgbOf
+from landscapes.shapes import Camera, Shining
 
 curves = {"even": (0, 0, 1, 1), "ease": (0.42, 0, 0.58, 1), "in": (0.42, 0, 1, 1), "out": (0, 0, 0.58, 1)}
 tracings = 3
@@ -101,6 +103,14 @@ def standingAt(shot, frame):
   return Camera(**{name: valueAt(keys, frame) for name, keys in shot.camera.items()})
 
 
+def shiningOf(light, frame, rate):
+  held = frame // 2 * 2 / rate
+  breath = 1 + light.flicker * 0.5 * (math.sin(held * 21) * 0.5 + math.sin(held * 34 + 1.7) * 0.5 - 0.4)
+  placed = {} if light.x is None else {"at": (valueAt(light.x, frame), valueAt(light.y, frame)), "reach": valueAt(light.reach, frame)}
+  return Shining(tuple(light.of), rgbOf(light.colour) * max(valueAt(light.amount, frame), 0) * breath, soft=light.soft, flat=light.flat,
+    depth=light.depth, steps=light.steps, **placed)
+
+
 class FrameState:
   """All of a shot on one frame."""
 
@@ -114,8 +124,10 @@ class FrameState:
       # The wind and the clouds of a landscape go on from frame to frame.
       self.key, self.standing = (*self.key, frame), standingAt(shot, frame)
       self.magnification = standingAt(shot, 0).zoom
-      left, top, width, height = library.landscape(shot.landscape.of).frame
-      self.middle = numpy.array([left + width / 2, top + height / 2])
+      self.lights = [shiningOf(light, frame, shot.rate) for light in shot.landscape.lights]
+      landscape = library.landscape(shot.landscape.of)
+      left, top, width, height = landscape.frame
+      self.eye = numpy.array([left + width / 2, top + height / 2] if landscape.eye is None else landscape.eye.at)
 
   def standsIn(self, column):
     """Where a camera that moves through the landscape finds what stands at the column's depth."""
@@ -123,7 +135,7 @@ class FrameState:
       return numpy.eye(2, 3)
     near = 1 / column.depth
     size = 1 / (1 - self.standing.forward * near)
-    shift = self.middle - (self.middle + numpy.array([self.standing.aside, self.standing.rise]) * near) * size
+    shift = self.eye - (self.eye + numpy.array([self.standing.aside, self.standing.rise]) * near) * size
     return numpy.array([[size, 0, shift[0]], [0, size, shift[1]]])
 
   def shapes(self, tolerance):
@@ -181,6 +193,8 @@ def checkShot(library, name, shot):
     if absent:
       raise DrawingError(f"{name}: the landscape {shot.landscape.of} has no part {', '.join(absent)}; it has {', '.join(parts)}")
   moves = [("the camera", way, keys) for way, keys in shot.camera.items()]
+  for index, light in enumerate(shot.landscape.lights if shot.landscape else []):
+    moves += [(f"the light {index + 1}", way, keys) for way in ("amount", "x", "y", "reach") if (keys := getattr(light, way)) is not None]
   for column in shot.columns:
     if column.palette:
       library.style(next(iter(library.model(stylesFile).styles)), column.palette)

@@ -12,7 +12,7 @@ from landscapes.fits import fittedTo
 from landscapes.rules import Builder, rgbOf
 from landscapes.shapes import Camera, graded, placed
 
-washSide = 33
+washSide, lightCell = 33, 4
 
 
 @dataclasses.dataclass
@@ -33,15 +33,18 @@ class Frame:
   brushTurns: numpy.ndarray
   brushSizes: numpy.ndarray
   clips: numpy.ndarray
+  lit: numpy.ndarray
   paperSize: float = 1.0
+  lights: numpy.ndarray = dataclasses.field(default_factory=lambda: numpy.zeros((1, 2, 2, 3), numpy.float32))
+  lightStep: float = 1.0
 
   def smaller(self, run, times):
     """A run of consecutive shapes alone, as they are in a picture so many times smaller."""
     first, last = run[0], run[-1] + 1
     begin, end = self.starts[first], self.starts[last]
     own = {name: getattr(self, name)[first:last] for name in ("colours", "washes", "washMix", "paperTone", "brushTone",
-      "brushTurns", "brushSizes", "clips")}
-    return dataclasses.replace(self, points=self.points[begin:end] / times, starts=self.starts[first:last + 1] - begin,
+      "brushTurns", "brushSizes", "clips", "lit")}
+    return dataclasses.replace(self, lightStep=self.lightStep / times, points=self.points[begin:end] / times, starts=self.starts[first:last + 1] - begin,
       boxes=self.boxes[first:last] / times, backs=self.backs[first:last] * [times, times, 1, times, times, 1], **own)
 
 
@@ -49,7 +52,7 @@ class Painter:
   def __init__(self, landscape, library=None):
     self.landscape = landscape
     built = Builder(landscape, lambda mark, outline: fittedTo(library, mark, outline))
-    self.shapes, self.middle, self.clipOutlines = built.shapes.finished(), built.middle, built.clipOutlines
+    self.shapes, self.middle, self.eye, self.clipOutlines = built.shapes.finished(), built.middle, built.eye, built.clipOutlines
     washes = [landscape.palette[name] for name, _ in built.washes]
     self.washBoxes = numpy.array([wash.box for wash in washes], float).reshape(-1, 4)
     self.fields = numpy.array([field if grade is None else graded(field, grade) for field, (_, grade) in
@@ -78,11 +81,11 @@ class Painter:
     def place(first):
       placed(shapes.points, shapes.starts, shapes.lifts, shapes.leafLifts, shapes.roots, shapes.swings, shapes.lags,
         shapes.leafRoots, shapes.leafSwings, shapes.phases, shapes.steps, shapes.drifts, shapes.blinks, shapes.flickers, shapes.stirs, shapes.planesOfDepth, shapes.colours,
-        shapes.sheens, shapes.sheenShare, self.middle, stated, number, float(rate), (wind.strength, float(wind.speed),
+        shapes.sheens, shapes.sheenShare, self.middle, self.eye, stated, number, float(rate), (wind.strength, float(wind.speed),
         float(wind.gustLength)), paper, first, min(first + 4000, count), points, colours, boxes, backs, scale, offset)
     list(paintRaster.pool.map(place, range(0, count, 4000)))
     return Frame(points, shapes.starts, boxes, colours, backs, self.clipPlanes(number, stated, scale, offset, rate, size), shapes.washes, shapes.washMix,
-      self.washBoxes, self.fields, shapes.paperTone, shapes.brushTone, shapes.brushTurns, shapes.brushSizes, shapes.clips)
+      self.washBoxes, self.fields, shapes.paperTone, shapes.brushTone, shapes.brushTurns, shapes.brushSizes, shapes.clips, numpy.full(count, -1, numpy.int32))
 
   def clipPlanes(self, number, camera, scale, offset, rate, size):
     planes = numpy.zeros((max(1, len(self.clipOutlines)), size[1], size[0]), numpy.float32)
@@ -93,20 +96,23 @@ class Painter:
       outlines, depth, drift = self.clipOutlines[clip]
       for outline in outlines:
         near = (depth[0] + outline @ depth[1:])[:, None]
-        points = (outline + numpy.array(drift) * number / rate - self.middle - near * [aside, rise]) / (1 - forward * near)
-        points = (points + self.middle - [lookX, lookY]) * zoom
+        points = (outline + numpy.array(drift) * number / rate - self.eye - near * [aside, rise]) / (1 - forward * near)
+        points = (points + self.eye - [lookX, lookY]) * zoom
         paintRaster.fillCover(points @ turning * scale + offset, planes[clip])
     list(paintRaster.pool.map(fill, range(len(self.clipOutlines))))
     return planes
 
-  def painted(self, window, number=0, camera=Camera(), rate=24, parts=None, soft=None, magnification=1.0):
+  def painted(self, window, number=0, camera=Camera(), rate=24, parts=None, soft=None, magnification=1.0, lights=()):
     """What a window of the frame shows, as colours multiplied by their alpha: all parts or some. soft (a part, how
     softly) puts the parts up to that one out of focus; magnification is how many times larger the picture is taken than
-    it was painted: its paper is not, and things drawn for that size stand in for others."""
+    it was painted: its paper is not, and things drawn for that size stand in for others. lights, each a
+    Shining, take the place of the light it was painted in."""
     size, scale = window.pixels(), window.scale
     offset = (self.middle - window.origin) * scale
     shapes = self.frame(number, camera, scale, offset, rate, size)
     shapes.paperSize = 1 / magnification
+    if lights:
+      self.lighten(shapes, lights, camera, scale, offset, size)
     canvas = numpy.zeros((size[1], size[0], 4), numpy.float32)
     order = [part.id for part in self.landscape.parts]
     if soft and soft[0] not in order:
@@ -121,6 +127,41 @@ class Painter:
       else:
         self.layGroup(canvas, shapes, run, group, softness)
     return canvas if blurred else softly(canvas, soft[1] * scale)
+
+  def lighten(self, shapes, lights, camera, scale, offset, size):
+    """Works out the light over the picture, on a coarser grid, for each set of lights some mark is under."""
+    known = {name for name in self.shapes.markNames} | {(part.id, None) for part in self.landscape.parts}
+    for light in lights:
+      for name in light.of:
+        if (name.partition(".")[0], name.partition(".")[2] or None) not in known:
+          raise DrawingError(f"a light falls on {name}, which the landscape does not have")
+    under = [tuple(index for index, light in enumerate(lights) if not light.of or part in light.of or f"{part}.{mark}" in light.of) for
+      part, mark in self.shapes.markNames]
+    sets = sorted(set(under))
+    shapes.lit = numpy.array([sets.index(own) for own in under], numpy.int32)[self.shapes.marks]
+    across, down = numpy.meshgrid(numpy.arange(size[0] // lightCell + 2) * lightCell, numpy.arange(size[1] // lightCell + 2) * lightCell)
+    fields = [self.fieldOf(light, across, down, camera, scale, offset) for light in lights]
+    shapes.lights = numpy.stack([sum((fields[index] for index in own), numpy.zeros((*across.shape, 3))) for own in sets]).astype(numpy.float32)
+    shapes.lightStep = float(lightCell)
+
+  def fieldOf(self, light, across, down, camera, scale, offset):
+    if light.at is None:
+      return numpy.broadcast_to(light.colour, (*across.shape, 3))
+    if light.reach <= 0:
+      return numpy.zeros((*across.shape, 3))
+    near = 0 if light.depth is None else 1 / light.depth
+    grown = 1 / (1 - camera.forward * near)
+    look = numpy.array([self.middle[0] if camera.x is None else camera.x, self.middle[1] if camera.y is None else camera.y])
+    x, y = (((numpy.array(light.at) - self.eye - near * numpy.array([camera.aside, camera.rise])) * grown + self.eye - look)
+      * camera.zoom * scale + offset)
+    away = numpy.hypot(across - x, (down - y) / light.flat) / (light.reach * grown * camera.zoom * scale)
+    if light.steps:
+      torn = paintRaster.brushTexture()
+      away = away + 0.07 * torn[(down * 1.6 / scale).astype(int) % len(torn), (across * 0.8 / scale).astype(int) % len(torn)]
+    share = ((1 - away) / light.soft).clip(0, 1)
+    if light.steps:
+      share = numpy.ceil(share * light.steps - 1e-6) / light.steps
+    return (share * share * (3 - 2 * share))[..., None] * light.colour
 
   @staticmethod
   def layGroup(canvas, shapes, run, group, soft):

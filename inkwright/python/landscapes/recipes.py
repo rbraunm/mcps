@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, Field, model_validator
 
+from artwork.curves import DrawingError
 from artwork.models import Colour, Finite, Name, NotNegative, Share, Size, Source, Strict, checked
 from landscapes.outlines import parsedOutline
 
@@ -93,6 +94,38 @@ class Drawn(Mark):
   root: Place | None = None
   sway: NotNegative = 0
   stir: NotNegative = 0
+
+
+def spaced(text):
+  """The corners of a face in space, "x,y,z x,y,z": aside, up from the ground, and how far away."""
+  places = []
+  for word in text.split():
+    try:
+      x, y, z = (float(value) for value in word.split(","))
+    except ValueError:
+      raise DrawingError(f"a corner in space is x,y,z, got {word!r}") from None
+    if z <= 0:
+      raise DrawingError(f"a corner in space lies before the eye, at a depth over 0, got {word!r}")
+    places.append((x, y, z))
+  if len(places) < 3:
+    raise DrawingError(f"a face has at least three corners, got {text!r}")
+  return places
+
+
+class Built(Mark):
+  """Flat faces of what is built, each given by its corners in space, seen from the landscape's eye: x aside from it, y up
+  from the ground, z the depth. Every camera sees them right. Below the ground they are what a polished floor mirrors."""
+  kind: Literal["built"]
+  faces: Annotated[list[Annotated[str, checked(spaced)]], Field(min_length=1)]
+  colour: Name
+  edge: Edge | None = None
+
+
+class Eye(Strict):
+  """From where a place is seen: at, the spot of the picture that everything far away runs to, on the horizon, and how high
+  above the ground it is, in the units of the nearest ground."""
+  at: Place
+  height: Size
 
 
 class Strokes(Mark):
@@ -304,7 +337,7 @@ class Fitted(Mark):
   dry: Share = 0.3
 
 
-AnyMark = Annotated[Area | Drawn | Strokes | Grass | Bush | Stone | Crowns | Line | Tree | Trees | Fir | Masonry | Litter | Glow | Crystals
+AnyMark = Annotated[Area | Built | Drawn | Strokes | Grass | Bush | Stone | Crowns | Line | Tree | Trees | Fir | Masonry | Litter | Glow | Crystals
   | Ripples | Fitted, Field(discriminator="kind")]
 
 
@@ -344,6 +377,7 @@ class Landscape(Strict):
   frame: tuple[Finite, Finite, Size, Size]
   paper: Share = 0.03
   wind: Wind = Wind()
+  eye: Eye | None = None
   palette: dict[Name, Colour | Wash] = {}
   parts: list[LandscapePart] = []
 
@@ -369,6 +403,8 @@ class Landscape(Strict):
         spoken = {getattr(mark, field, None) for field in ("within", "around", "over")} - {None}
         if spoken - known:
           raise ValueError(f"{where}: {part.id} has no area {', '.join(sorted(spoken - known))} before it")
-        if mark.kind in ("area", "stone", "fitted", "drawn"):
+        if mark.kind == "built" and self.eye is None:
+          raise ValueError(f"{where} is built in space, which needs the landscape's eye")
+        if mark.kind in ("area", "stone", "fitted", "drawn", "built"):
           known.add(mark.id)
     return self
