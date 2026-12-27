@@ -187,6 +187,44 @@ def annotateSource(projectFolder, name, description, tags, usableRanges):
   return changeSource(projectFolder, name, description=description, tags=tags, usableRanges=usableRanges)
 
 
+def usersOf(projectFolder, name):
+  """[(timeline, shot)] of the shots of a project that name a source, in a take or as the pattern of a wipe."""
+  from videoEdit.timelineModel import loadTimeline, timelineNames
+  return [(timeline, entry.shot) for timeline in timelineNames(projectFolder) for entry in loadTimeline(projectFolder, timeline).allEntries
+    if any(take.source == name for take in entry.takes) or (entry.transition is not None and entry.transition.pattern == name)]
+
+
+def removeSource(projectFolder, name):
+  loadSource(projectFolder, name)
+  users = usersOf(projectFolder, name)
+  if users:
+    raise ProjectError(f"{name} is still shown by {len(users)} shots, the first of them shot {users[0][1]} of the timeline {users[0][0]}")
+  changeModel(projectFolder, entryPath(projectFolder, name), SourceEntry, lambda held: None)
+
+
+def renameSource(projectFolder, name, to):
+  from videoEdit.timelineModel import changeTimeline
+  entry, users = loadSource(projectFolder, name), usersOf(projectFolder, name)
+  requireOneSpelling(projectFolder, to)
+  if to in loggedNames(projectFolder):
+    raise ProjectError(f"a source named {to} is already logged")
+  changeModel(projectFolder, entryPath(projectFolder, to), SourceEntry, lambda held: entry)
+
+  def renamed(shots):
+    def change(cut):
+      for shot in shots:
+        held = cut.located(shot)[1]
+        for take in held.takes:
+          take.source = to if take.source == name else take.source
+        if held.transition is not None and held.transition.pattern == name:
+          held.transition.pattern = to
+      return cut
+    return change
+  for timeline in dict.fromkeys(timeline for timeline, _ in users):
+    changeTimeline(projectFolder, timeline, renamed([shot for other, shot in users if other == timeline]))
+  changeModel(projectFolder, entryPath(projectFolder, name), SourceEntry, lambda held: None)
+
+
 def requireAsLogged(tools, path, identity, what, remedy):
   """Stops unless the file holds the content that was logged. A file this machine has already read whole at its
   present size and modified time is not read again; any other is hashed here, so a copy, a move or a touch of the

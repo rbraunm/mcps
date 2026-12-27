@@ -536,10 +536,10 @@ def outputsOf(context, layers, timeline, first, end, pieces):
 extent = ("frames", "firstFrame", "lastFrame", "cutsFollowing", "nextFirstFrame")
 
 
-def checkTimeline(context, timeline, first=None, end=None):
+def checkTimeline(context, timeline, first=None, end=None, mostCuts=cutsPerCheck):
   """What the checks find in a stretch of the cut, from frame first up to, not including, frame end; the whole cut
-  where neither is given. A stretch that holds more than cutsPerCheck cuts is checked up to the cut after those,
-  and the result says where the next check goes on."""
+  where neither is given. A stretch that holds more than mostCuts cuts, where a number is given, is checked up to the cut
+  after those, and the result says where the next check goes on."""
   layers = Layers(context, timeline)
   if timeline.length == 0 and first is None and end is None:
     pieces, changes, following = [], [], []
@@ -547,7 +547,7 @@ def checkTimeline(context, timeline, first=None, end=None):
     first, end = timeline.stretch(first, end)
     pieces = layers.pieces(0, timeline.length)
     changes = [cut for cut in cutsAmong(pieces) if first <= cut.frame < end]
-    changes, following = changes[:cutsPerCheck], changes[cutsPerCheck:]
+    changes, following = (changes, []) if mostCuts is None else (changes[:mostCuts], changes[mostCuts:])
     if following:
       end = following[0].frame
   checked = [(track, entry) for track in timeline.tracks for entry in track.entries
@@ -632,5 +632,5 @@ def checkTimeline(context, timeline, first=None, end=None):
     "shotLengths": {"shortest": ofLength(lengths[0][0]), "longest": ofLength(lengths[-1][0]),
       "median": formatTime(Fraction(statistics.median(length for length, _ in lengths)))} if lengths else None,
     "conform": [{"source": source, "differences": differences} for source, differences in conform if differences],
-    "mostCutsChecked": cutsPerCheck, "cutsFollowing": len(following),
+    "cutsFollowing": len(following),
     "nextFirstFrame": following[0].frame if following else None}

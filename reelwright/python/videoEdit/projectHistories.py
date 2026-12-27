@@ -11,7 +11,7 @@ import threading
 from projectHistory import Depended, History, Project
 
 patterns = ("reelwright.json", "song.json", "grades.json", "textStyles.json", "timelines/*.json", "sources/*.json", "motion/*.json",
-  "decisions.json", "reviews.json")
+  "links.json", "brief.json")
 # The fields by which the members of a list are known, whichever a list's members all have.
 identityFields = ("shot", "name", "output", "frame", "id")
 log = logging.getLogger("reelwright")
@@ -100,3 +100,9 @@ def needs(timeline):
         if take.get("title"):
           found["text style"].add(take["title"].get("style", "project"))
   return {what: names - {None} for what, names in found.items()}
+
+
+def editOf(folder):
+  """The number of the last edit of a project."""
+  with historyOf(folder).held() as standing:
+    return standing.edit

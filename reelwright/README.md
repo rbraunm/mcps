@@ -9,8 +9,9 @@ project's own folder, never a pile of trimmed clips:
   Tracks are layers: a shot has an opacity, a blend mode and a transform, and what changes over time is keyframed.
   ffmpeg decodes, encodes and joins, and an engine of its own composites on the graphics card; every render and every
   picture of the cut is made from the original clips again, and only what an edit touched is made anew.
-- **The project is a folder**, usually a git repository. Its files are plain JSON, so git is the undo history and
-  any session can pick the edit up. The server keeps no state; every tool takes the folder as `projectFolder`.
+- **The project is a folder**, usually a git repository. Its files are plain JSON, and every edit is an entry of the
+  project's own history, so any edit can be taken back and any session can pick the work up. Every tool takes the folder as
+  `projectFolder`.
 - **A project holds nothing of any one machine.** It names each media file by a root and a path under it, and knows
   a file by its content; each machine maps root names to its own folders and remembers which of its files it has
   already read, outside git.
@@ -22,103 +23,231 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), what is measured of a whole clip frame by frame and its pulse (`clipMeasures.py`), the condition a clip is in (`clipCondition.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), the colour formulas (`colourFormulas.py`), how the engine is given them, and the measures a match is made from (`shotColour.py`), named grades (`colourGrades.py`), drift inside a clip (`colourDrift.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the cleaning of a clip's own frames (`shotCleaning.py`), joins of clips pinned on one picture (`cutJoins.py`), the measured checks (`timelineChecks.py`), the renderer and the render cache (`cutRender.py`), the frames of a clip on their way into a render and their proof (`sourceStreams.py`), a piece of the cut as the passes of the engine (`compositor.py`), the engine as Python hands it work (`engine.py`), the weights a picture is scaled by (`imageWeights.py`), pictures of what no render holds by itself (`layerPictures.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
-| `python/reelwrightMcp` | The `reelwright` MCP server |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their edits and its marker (`projectFiles.py`, `strictModel.py`), each project's opened history (`projectHistories.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), what is measured of a whole clip frame by frame and its pulse (`clipMeasures.py`), the condition a clip is in (`clipCondition.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), the colour formulas (`colourFormulas.py`), how the engine is given them, and the measures a match is made from (`shotColour.py`), named grades (`colourGrades.py`), drift inside a clip (`colourDrift.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the cleaning of a clip's own frames (`shotCleaning.py`), joins of clips pinned on one picture (`cutJoins.py`), the measured checks (`timelineChecks.py`), the renderer and the render cache (`cutRender.py`), the frames of a clip on their way into a render and their proof (`sourceStreams.py`), a piece of the cut as the passes of the engine (`compositor.py`), the engine as Python hands it work (`engine.py`), the weights a picture is scaled by (`imageWeights.py`), pictures of what no render holds by itself (`layerPictures.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
+| `python/editSurface` | What can be asked: the registry (`registry.py`), the operations by what they are about (`timingOperations.py`, `layerOperations.py`, `colourOperations.py`, `textOperations.py`, `soundOperations.py`, `projectOperations.py`), an edit run whole or not at all (`editing.py`), the views (`views.py`) and their budget (`looks.py`), the readings (`readings.py`), what helps with the work itself (`editorialReadings.py`), what was worked out from what (`links.py`), what was looked at (`seen.py`), a check sorted (`findings.py`), the project as it was (`past.py`), its brief (`briefs.py`), finding things (`discovery.py`), and the lists in this file (`documentation.py`) |
+| `python/projectHistory` | The history of a project folder, shared with other servers of this repository |
+| `python/reelwrightMcp` | The `reelwright` MCP server: its tools |
 | `engine` | The compositing engine: its host for the graphics card and the reference on the processor (`host`, C++), its kernels (`shaders`, Slang), and the script that builds them (`build.ps1`) |
 
 ## Tools
 
+Six tools do most of the work, and a session has them before it from the start; Claude Code fetches the others when they
+are looked for.
+
 | Tool | Does |
 |---|---|
-| `createProject` | Makes a folder a project by writing its marker file |
-| `listMediaRoots` | This machine's media roots: each name and its folder |
-| `setMediaRoot` | Maps a root name to a folder on this machine |
-| `logSource` | Measures a media file into the source library: SHA-256 and size, container, and per stream its number in the file, the codec, frame size, bit depth, colour tags, pixel shape, how the picture is turned and mirrored for display, whether every pixel is opaque, field order, frame rate and whether it is constant, frame count, start and duration |
-| `annotateSource` | Records what Claude judged about a logged clip: a description, tags, and the usable ranges |
-| `listSources` | The library, optionally only the clips whose name, description or tags contain a text |
-| `analyseSource` | Measures every frame of a clip and records its black runs, frozen runs, frame-difference spikes and shot changes, and the condition it is in: noise, blocks, banding and flicker, with the cleanings that would help |
-| `trackMotion` | Follows a point or a plane through a logged clip with OpenCV and keeps where it lies on each frame as a motion track of the source, with each frame's error and confidence, ending where it is lost; draws the track over a strip of the clip's frames |
-| `segmentSource` | Cuts a thing out of a logged clip with a segmentation model (optional part): named by points or a box on one frame, followed through the clip, written as a matte clip into the project and logged; draws the matte's line over a strip of the clip's frames; or draws any logged matte over its clip |
-| `grabSourceFrame` | One frame of a logged clip, by time or frame number, as a PNG in the review folder; with `grid`, under labelled lines every so many of the source's pixels |
-| `sourceContactSheet` | Frames spread evenly over a clip or a range of it, tiled into one labelled PNG |
-| `sourceFrameStrip` | A frame with the frames before and after it, in one labelled row |
-| `compareSourceFrames` | The same moment of several clips side by side, each labelled with its name, for comparing takes |
-| `setSong` | Makes a file the project's song: all that the sound of a cut needs |
-| `mapSong` | Tracks the song's beats into its beat map: the beats, the tempo they were tracked at, and where bars run, with the evidence for both, and with a note of whose count the tempo is and whether it is confirmed |
-| `trackSongRange` | Tracks one stretch of the beat map again at its own tempo and bar length |
-| `setSongBars` | Records a listener's judgement of the beat map: where bars of which length run, whose count the tempo and bars are, and whether the song's owner confirmed them |
-| `setSongSections` | Records the song's named sections |
-| `setSongLyrics` | Records the song's lyric lines with their times |
-| `songStrip` | The song's waveform over a stretch of time, with beats, bars, sections and time labels |
-| `measureSourceSync` | Measures from a clip's own sound where it sits against the song, to the sample, and records the offset |
-| `setSourceSync` | Records a stated offset for a clip whose place a measurement cannot tell |
-| `createTimeline` | Creates an empty timeline with its frame rate, frame size and the frame the song starts on |
-| `copyTimeline` | Writes a timeline again under another name, for trying another cut beside it |
-| `listTimelines` | The project's timelines with their settings, tracks, shot counts and lengths |
-| `addTrack`, `removeTrack` | Adds an empty picture track above the others, or an empty sound track; removes an empty one |
-| `moveTrack` | Puts a track at another place among the layers, or a sound track among the sound tracks |
-| `setLight` | What blur, glow and resampling mix, light or levels as shown: for the project, a track or a shot |
-| `setBlendMode` | Sets the blend mode a track's shots, or one shot, are laid on the layers below with |
-| `setKeyframe`, `removeKeyframe` | A keyframed value of a shot (opacity, its transform, its speed, its colour numbers, the numbers of its look, of its masks and of its title, its sound's gain, its reframes), of a track (opacity, colour numbers, the numbers of its look, gain) or of the timeline (the song's gain, each output's framing): set a keyframe, or without a frame the number the value has on every frame; remove a keyframe |
-| `setMask` | Sets, replaces or takes off one of a shot's masks: a rectangle, an ellipse, an outline through points, another shot's picture as a matte, or a logged matte clip laid as that shot in the same edit |
-| `setTextStyle` | Sets a text style of the project, the look its titles and lyric lines share: font, colours, outline, shadow and box, the lengths as shares of the text's size; `project` is the one every text takes unless it names another |
-| `setTitle` | Places a title, a shot whose picture is text, or changes one: text, its text style, size, place, alignment, the width its lines break at, fades, and whatever of the look it states itself over its style; or gives it a layout of its own in one output |
-| `placeLyrics` | Places every lyric line of the song as a title over its line's time, in one style, in place of those an earlier call placed, with a layout of their own per output where wanted, and tells them in short; or takes the track's lyric lines away |
-| `setSound` | A shot's sound: turns a picture shot's own sound on or off, sets a gain in decibels and fades; or a track's gain |
-| `setMix` | What the mix does with the song and its own level: the song's gain, the song ducking under the shots of chosen tracks, a loudness target |
-| `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, vibrance, warmth, tint, hue, highlights and shadows, lift, gamma and gain, curves straight or smooth, a `.cube` table, a grade by its name; balances a shot by a point that should be grey or by measurement |
-| `setColourRange` | One range of colour of a shot or a track changed alone (skin, a sky, one costume), laid about a colour picked in the picture, with its matte as a picture |
-| `setGrade` | Keeps a shot's colour settings as a named grade of the project that shots and tracks then name; writes one as a `.cube` file; removes one |
-| `correctDrift` | Brings a clip whose colour slides away over its length back to its own start, or to a still or another shot, by keyframes that can be read and changed; or only measures it; with the colour over time and frames before and after |
-| `matchColour` | Measures a shot, or every shot of a track, and the shot it is to look like, writes the curves that bring the one to the other (per channel, or one line from the brightness alone), or only measures, and returns how far apart they were before and after |
-| `setLook` | Gives a shot, a track or an adjustment a look, by its name alone or with its numbers: blur, sharpen, glow, grain, vignette, or a chroma or luma key that takes a colour out of a shot's picture; or cleans the shot's clip: denoise, deband, deblock, lines (drawn lines sharpened), deflicker; takes one off |
-| `shakeShot` | Writes a seeded camera shake into a shot as ordinary keyframes of its position and rotation, on top of what they held |
-| `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both; the shape stays, drifts evenly or follows a motion track |
-| `stabilizeShot` | Steadies a shot's camera with ffmpeg's vidstab as data on the shot (a run of the clip's frames and settings), measures its motion before and after, or only measures it, and draws the camera's path and frames under a fixed grid; takes it off |
-| `mendJoin` | Mends a cut between two clips pinned on one picture: finds the doubled frame and drops it, the cut's length held or shortened, and on request eases the speed so that the motion runs on; shows the frames either side before and after with the motion into each |
-| `followMotion` | Writes a motion track into a shot as keyframes, one a frame: the shot's position (and for a plane its scale and rotation), a mask's place, or a reframe's centre, mapped through the shot that shows the tracked clip |
-| `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
-| `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
-| `setSongStart` | Sets the timeline frame on which the song's first sample plays |
-| `placeShot` | Puts a new shot on a track: on free frames, over what is there, or inserted with everything after it moved; its end by a length in frames or by a time of the song. The shot shows a logged source, another timeline of the project or one colour that fills the frame, or is an adjustment over the layers below it |
-| `trimShot` | Moves one edge of a shot: alone, rippling what follows, or rolling the cut against its neighbour |
-| `slipShot` | Shows another stretch of the source in the same frames |
-| `slideShot` | Moves a shot between its neighbours, which give and take the frames |
-| `moveShot` | Moves a shot to another first frame or another track |
-| `splitShot` | Cuts a shot in two at a frame; the later half is a new shot |
-| `removeShot` | Removes a shot, leaving its frames empty or closing the gap |
-| `shiftShotsAfter` | Moves every shot from a frame on, on one track or on all |
-| `setShotSpeed` | Plays a shot's source at one speed in the same frames (faster, slower, held at 0, backwards below 0), by a speed or by the source time to end on |
-| `reverseShot` | Plays a shot's frames in the opposite order |
-| `freezeFrame` | Holds the picture of one frame of a shot for a number of frames, as a new shot of speed 0 between the two halves of the split shot |
-| `setInBetweens` | Has the frames that fall between two source frames repeated, blended or generated by motion |
-| `readShotTime` | The speed, source time and source frame on every frame of a shot |
-| `setTransition` | Makes a shot come in from the shot before it by a crossfade, a dip or a wipe, or by a cut again |
-| `addTake`, `setActiveTake`, `markTake`, `removeTake` | A shot's alternates: add one, choose which shows, record a verdict, take one off |
-| `listShots` | The timeline as it stands, or the shots starting in a stretch of it, with what each shot's active take shows |
-| `checkTimeline` | Measures the cut or a stretch of it: its sound (clipping, silent shots, sound shots past their source), titles that reach the frame's edge, shots with looks and keyed shots, outputs whose window leaves the frame or does not hold a motion track that the frame holds, gaps, hidden and layered shots, shots that reach no pixel (faded out, cropped away, outside the frame, or too small to reach a pixel's centre), source and media problems, flagged frames, shots that run backwards, hold or generate pictures, transitions and what is doubtful about them, cuts against beats and bars, reuse, shot lengths, conform |
-| `grabCutFrame` | One frame of the cut, by time or frame number, as a PNG; with `grid`, under labelled lines every so many pixels of the timeline's frame, to read a place off as numbers; with `region`, that part of the frame alone, close |
-| `cutFrameStrip` | A frame of the cut with the frames before and after it, or one shot from its first frame to its last, consecutive or every so many frames, in one labelled row or several, optionally under coordinate lines and cut to a region of the frame; or for one of the timeline's outputs each frame as a pair: the timeline's frame with what the output's window keeps bright, beside the output's frame, with the motion tracks of the shots on screen marked |
-| `cutPointStrip` | The cut at one shot's first frame: the frames either side of it in a row |
-| `cutPointSheet` | Every cut of a stretch as a row of frames, the cuts running down the middle |
-| `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number; or one per shot of one track; of the timeline's frame, optionally under coordinate lines; or for one of its outputs each frame as a pair: the timeline's frame with what the output's window keeps bright and the rest dimmed, beside the output's frame |
-| `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
-| `colourPicture` | A shot without and with its colour settings between the shots before and after it, each with the mean and spread of its colours; optionally a scope of each |
-| `lookPicture` | A shot's looks on one frame: the frame without them beside the frame with them, labelled with their numbers; for a keyed shot also the key as black and white and the shot over a checkerboard; under them the part of the frame they change most, close up, without, with and as the difference |
-| `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered; with `grid`, each under the coordinate lines |
-| `mixPicture` | The cut's sound as waveforms: a row for each sound track, for picture tracks' own sound, for the song and for the mix, with shots, gains, fades and ducking as shapes and the mix's loudness |
-| `titleStrip` | A title across its life: the frame before it, frames over it where it comes in, stands and goes out, and the frame after, with the title alone over a checkerboard under each; in the timeline's frame or in an output's |
-| `shotMotionStrip` | A shot at frames spread over its length, with the frame's outline drawn on its untransformed picture |
-| `shotTimeStrip` | A shot's own source picture at frames spread over its length, each with the source frame, source time and speed there |
-| `nestedStrip` | A shot that shows another timeline, at frames spread over it: the cut's frame over that timeline's own frame |
-| `transitionStrip` | Every frame of a transition, with the frame before and after it, each with what the transition mixes by |
-| `matchCutPicture` | The last frame before a cut and the first after it: side by side, half and half, and their difference |
-| `setOutput` | Makes or changes a named output of a timeline: a frame of another size or shape (vertical, square, smaller, larger) with its window on the timeline's frame, fit or filled, a keyframed centre and zoom, a shot's reframe, its encoding and its loudness; removes one |
-| `outputPicture` | One frame of the timeline with every output's window drawn on it, beside that frame of each output, its titles laid out in each output's own frame |
-| `previewCut` | A small draft of the cut, or of one of its outputs, with its sound, the shot number and timecode burned into every frame |
-| `renderCut` | The cut with its sound at final quality: as the timeline itself, or as one of its outputs at that output's size, framing, encoding and loudness |
-| `exportOTIO` | Writes a timeline as an OpenTimelineIO file for another editor: tracks, cuts with source ranges, takes as media references, dissolves, constant speed, the song and its map as markers; lists what the format cannot carry and checks the file by reading it back |
-| `pruneCache` | Removes from the render cache what no timeline is joined from any more, and what a stopped process left half made |
+| `discover` | Finds operations, views, readings and tools by the words of a task, and tells one exactly: its arguments with their types and defaults, and how it is used |
+| `inspect` | Reads the project, several things in one call: what is on screen, a shot, a value, the song, any time or point in every other clock and space, what changed, what was not looked at |
+| `edit` | Changes the project by one or many operations in order as one step, all of it kept or nothing; tries it with `keep: false`; holds it to what must stay (`require`) |
+| `pictures` | Shows, several views in one call, the pictures in the answer, within a budget |
+| `checkTimeline` | Measures the cut and sorts what it finds into faults, what is worth a look, and what follows from the edit; or the full facts of the parts named |
+| `renderCut` | The cut with its sound, as a draft with shot numbers and time burned in, or final, as itself or as one of its outputs |
+| `createProject`, `mediaRoots` | A folder made a project; the names that stand for this machine's folders |
+| `logSource`, `analyseSource` | A clip, still or sound measured into the library; every frame of a clip looked through for faults |
+| `trackMotion`, `segmentSource` | A thing followed through a clip; a thing cut out of a clip as a matte |
+| `song`, `measureSourceSync` | The song and its beat map; where a clip lies against the song |
+| `history` | The edits with their reasons; what differs between two states; edits taken back; points named |
+| `exportOTIO`, `pruneCache` | The cut for another editor; the render cache rid of what nothing uses |
+| `watch`, `listen`, `inspectMoment`, `compareVersions`, `findMoments`, `reviewCut` | What happens to the eye and the ear over a stretch, told in words |
+| `workOnSound`, `makeSound`, `soundSpending`, `askOpinion` | Sound parted, made and paid for; another opinion on a few pictures |
+
+**One registry** (`editSurface/registry.py`) knows every operation, view and reading: each is a function, and its name, its
+arguments and its docstring are what a call is checked against, what `discover` finds and what the lists below say. A new
+one is a function with a decorator in a module that `editSurface/__init__.py` names.
+
+**An operation** is `{"op": name, ...its arguments}`. It works on the project as the ones before it left it. One with an
+`id` can be named by a later one, `{"ref": "id.output"}`, for what it made. A number is written as JSON has it or as text
+(`0.5`, `"1/3"`), and is taken exactly as written. An operation that would wipe earlier work (keyframes, colour settings,
+titles changed by hand) is refused with what would be lost until it states `replace: true`.
+
+**What an edit answers** is the net change: each shot changed with `[before, after]` of what differs, shots moved along as one
+line, the frames that may look or sound another way, the outputs and other timelines touched, and what has gone stale:
+keyframes that follow a track, patches, matched colours and lyric lines whose origin has changed since (`links.json`).
+
+**What was looked at** is noted (`review/seen.json`): the frames of each shot a picture showed, and how the shot was then.
+`inspect: unlooked` tells what no picture has shown as it is now. That a picture was shown is all it knows.
+
+<!-- from the registry -->
+
+### Operations of `edit`
+
+**timing** (placing, trimming, moving, speed)
+
+- `placeShot`: puts a new shot on a track
+- `trimShot`: moves one edge of a shot by frames, later when positive
+- `slipShot`: shows another stretch of the source on the same frames
+- `slideShot`: moves a shot between its neighbours without changing what it shows
+- `moveShot`: moves a shot to another first frame (start, or the frame nearest atSongTime) and, where given, to another track
+- `splitShot`: cuts a shot in two at a frame of the timeline
+- `removeShot`: removes a shot, or several
+- `shiftShotsAfter`: moves every shot that starts at or after a frame by frames, later when positive, on one track or on all
+- `makeRoom`: opens frames free frames at a cut (at, a frame a shot starts on) without moving anything from the frame until on
+- `setShotSpeed`: plays a shot's source at one speed on the same frames, from what it shows on its first
+- `reverseShot`: plays a shot's frames in the opposite order on the same frames of the timeline
+- `freezeFrame`: holds what a shot shows on a frame of the timeline for frames frames before it goes on
+- `setInBetweens`: what a shot shows where a frame's time falls between two source frames
+- `setTransition`: sets how a shot comes in from the shot that ends where it starts, in place of what it had
+- `mendJoin`: mends the cut at a shot's start where one clip was made to begin on the picture the other ends on, so that it plays twice and the motion hitches
+- `addTake`: adds an alternate to a shot without showing it
+- `setActiveTake`: makes another of a shot's takes the one that shows
+- `markTake`: records a verdict on a take, with the reason
+- `removeTake`: takes an alternate off a shot
+- `setSongStart`: sets the frame of the timeline on which the song's time 0 plays, below 0 for a cut that starts inside the song
+
+**layers** (tracks, transforms, opacity, masks, outputs)
+
+- `addTrack`: adds an empty track
+- `removeTrack`: removes a track
+- `moveTrack`: puts a track at another place among those of its kind
+- `setValue`: gives a value one number on every frame, for a shot, several shots or a track
+- `setKeyframes`: sets keyframes of a value (setValue names them), beside those it has
+- `removeKeyframes`: takes the keyframes on these frames off a value
+- `setBlendMode`: sets how a shot, or a track's shots, are laid on the layers below
+- `setLight`: sets whether blur, glow and resampling mix amounts of light (linear, as a lens does) or the levels as shown (display, darker and flatter)
+- `animateFraming`: moves the frame over a shot's picture
+- `shakeShot`: adds a camera shake to what a shot's position and rotation hold
+- `stabilizeShot`: steadies a shot's camera at every render from the clip itself
+- `followMotion`: has something of a shot move as a tracked thing does (trackMotion), a keyframe a frame
+- `setMask`: says where a shot's picture shows
+- `patchShot`: paints something out of a shot by laying a copy of the shot over the place, inside a soft shape at centre of size
+- `setOutput`: makes a named output of the timeline, or changes one
+- `removeOutput`: takes an output off, and with it every shot's reframe and every title's layout for it
+- `reframeShot`: says where an output's window lies on one shot, in place of the output's own framing
+
+**colour** (colour, looks, cleaning, keys)
+
+- `setColour`: sets colour settings of a shot, of several shots or of a track
+- `setColourRange`: changes one range of colour alone
+- `matchColour`: brings a shot's colours to another shot's by measurement, as curves in place of its settings
+- `correctDrift`: corrects a clip whose colour or brightness slides away over its length, as generated clips do
+- `setLook`: gives a shot, several shots, a track or an adjustment a look, or changes one
+
+**text** (titles and lyric lines)
+
+- `placeTitle`: places a title
+- `changeTitle`: changes a title
+- `layoutTitle`: gives a title a place of its own in one output
+- `placeLyrics`: places the song's lyric lines (setSongLyrics) as titles on a track, each over its time in the song, in place of those an earlier call put there
+
+**sound** (gains, filters, mix)
+
+- `setSound`: sets the sound of a shot, of several shots, or the gain of a track
+- `setMix`: sets what the mix does with the song and with its own level
+
+**project** (timelines, the library's notes, grades, styles)
+
+- `setGrade`: keeps the colour settings of a shot or a track as a grade of the project under a name
+- `setTextStyle`: sets how the project's text looks, once
+- `createTimeline`: creates a timeline
+- `copyTimeline`: writes a timeline again under another name, shots and their numbers alike, to try another cut beside it
+- `removeTimeline`: removes a timeline from the project
+- `annotateSource`: records what was judged of a logged clip
+- `renameSource`: gives a logged source another name, in the library and wherever a timeline names it
+- `removeSource`: takes a source out of the library
+- `setSourceSync`: states where a clip lies against the song
+- `setSongBars`: records a listener's judgement of the song's beat map
+- `setSongSections`: records the song's sections in place of those it had
+- `setSongLyrics`: records the song's lyric lines in place of those it had
+
+**review** (what changed, what is left to look at)
+
+- `setBrief`: records what the project is for and what a session that takes it up must know
+
+### Views of `pictures`
+
+**timing** (placing, trimming, moving, speed)
+
+- `shotTime`: what a shot shows of its source over its length, each picture with the source frame, its time and the speed there
+- `transition`: the transition a shot comes in by, every frame of it, with one before and one after, each with how far it has gone
+- `matchCut`: the last frame before a cut and the first after it, laid over each other half and half, and their difference
+- `join`: the cut at a shot's start as it is, and as mendJoin with these arguments would make it, with how far the picture moves into each frame
+- `nested`: a shot that shows another timeline
+
+**layers** (tracks, transforms, opacity, masks, outputs)
+
+- `layers`: one frame taken apart
+- `mask`: a shot's masks on one frame, its middle one when left out
+- `motion`: a shot's keyframed transform over its length
+- `stabilized`: a shot's camera as the clip has it and as it is steadied
+- `outputs`: one frame as every output shows it
+
+**colour** (colour, looks, cleaning, keys)
+
+- `colour`: a shot without and with its own colour settings between the shots before and after it, with the mean and spread of each channel
+- `look`: a frame without and with a shot's looks and its track's, a key as a matte, and close up, at the frame's own pixels, the part they change most, or region
+
+**text** (titles and lyric lines)
+
+- `title`: a title across its life
+
+**sound** (gains, filters, mix)
+
+- `mix`: the sound of a stretch as waveforms under one another
+
+**shots** (single shots and frames)
+
+- `frame`: one frame of the cut as it renders, at its own size unless width says less
+- `strip`: frames of the cut side by side
+- `cut`: the cut at a shot's first frame
+
+**sources** (logged clips)
+
+- `sourceFrame`: one frame of a logged clip, by its number or its time in the clip
+- `sourceSheet`: a logged clip as a contact sheet
+- `sourceStrip`: consecutive frames of a logged clip about one of them
+- `compareSources`: the same moment of several logged clips side by side, by frame number or time
+- `motionTrack`: a motion track of a logged clip (trackMotion)
+- `matte`: a matte clip over the clip it belongs to
+
+**song** (the song)
+
+- `song`: the song's waveform with its beats, its bars and its sections, from start to end in song time
+
+**review** (what changed, what is left to look at)
+
+- `cuts`: every cut of a stretch as a row, the frames before it on the left and from it on on the right, so the cuts run down the middle
+- `sheet`: the cut as a contact sheet
+- `changes`: only what changed since an edit, the last one of this timeline when left out
+- `without`: a shot as it is and without one decision, everything else alike, with how much of the picture changes
+- `variants`: the same frames of the cut as it is and as each variant would make it, a row each
+
+### Readings of `inspect`
+
+**timing** (placing, trimming, moving, speed)
+
+- `curve`: a keyframed value of a shot, a track or the timeline (songGain, output.vertical.zoom)
+- `shotTime`: how a shot goes through its source
+
+**project** (timelines, the library's notes, grades, styles)
+
+- `project`: the project in short
+- `timelines`: the timelines
+- `uses`: where a source, a timeline, a grade or a text style of the project is used
+
+**shots** (single shots and frames)
+
+- `shots`: the shots that lie on the frames firstFrame to lastFrame, those that began earlier among them
+- `shot`: one shot whole
+- `map`: turns a place in time from one clock into all others
+
+**sources** (logged clips)
+
+- `sources`: the logged sources, those whose name, description or tags hold search
+- `source`: one logged source whole
+- `candidates`: the parts of the logged clips that would fill length frames of the timeline
+
+**song** (the song)
+
+- `song`: the song
+
+**review** (what changed, what is left to look at)
+
+- `changes`: what became of the project since an edit or a named point
+- `unlooked`: what of a cut no picture has shown as it is now
+- `stale`: what was worked out from something that has changed since
+- `resume`: what a session that takes the project up has to know
+
+<!-- end of what is from the registry -->
 
 ## The project folder
 
@@ -132,7 +261,9 @@ project's own folder, never a pile of trimmed clips:
 | `grades.json` | The project's named grades, once one was kept: colour settings under a name; `grades/` their `.cube` files |
 | `song.json` | The song: `file` and `measured` as for a clip, `beatMap` (`tempos`, `beats`, `bars`, `note` and `confirmed`, or null while the beats are not mapped), `sections` and `lyrics` |
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks, what its mix does and its outputs |
-| `review/` | Pictures made for review |
+| `links.json` | What of the cut was worked out from what, and how that was then |
+| `brief.json` | What the project is for, what must be kept, and what is open, in the words of who directs it |
+| `review/` | Pictures made for review, and `seen.json`, what they showed |
 | `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch; the same of each of its outputs under `outputs/<output>/` |
 | `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/`, what vidstab measured of stabilized clips in `stabilize/`, the tiles measured of every frame of a clip in `measures/` |
 | `history.git/` | The project's history: every edit as an entry of its own, which the owner's git never sees |
@@ -203,7 +334,7 @@ every other such call, in this server or another. A call that finds itself alone
 file of `review/`, `renders/` and `cache/` that still carries the name it was being made under: with nobody making
 any, each is what a stopped process left. A file another call is making at that moment is never touched.
 
-`logSource`, `analyseSource`, `setSong`, `mapSong` and `trackSongRange` measure first and then make their edit. What a
+`logSource`, `analyseSource`, `song`, `song` and `song` measure first and then make their edit. What a
 measurement was made from is checked in it: findings of
 a clip that was logged again from other content in the meantime are not written, and a stretch of beats is put into
 the song as it stands at that moment, so sections recorded while it was tracked stay.
@@ -213,10 +344,10 @@ the song as it stands at that moment, so sections recorded while it was tracked 
 A media file is named as `{"root": "footage", "path": "day1/take3.mp4"}`. The root `project` is the project folder
 itself. Every other root is a name that this machine maps to a folder in its roots file, a JSON object such as
 `{"footage": "D:\\shoot"}` kept outside any repository; the `mediaRootsFile` environment variable names that file.
-`logSource` and `setSong` take a full path and store the reference: the project root when the file is inside the
+`logSource` and `song` take a full path and store the reference: the project root when the file is inside the
 project, else the deepest mapped root that holds it; a file under no root is refused. A reference to a root this
 machine does not map stops the tool, naming the root and the roots file. The file is read at every use, so a root
-added with `setMediaRoot` works at once. Another machine opens the same project by mapping the same names to its
+added with `mediaRoots` works at once. Another machine opens the same project by mapping the same names to its
 own folders.
 
 ## A clip's identity
@@ -231,7 +362,7 @@ Every look at a clip (a grab, a sheet, a strip, a comparison, an analysis, a son
 cache. A file with the size and modified time the cache holds is not read again, so a look costs one `stat`. Any
 other file is hashed: a copy, a move, a restore from backup or a touch of the same content passes and is
 remembered, and a file with other content stops the tool with both hashes; logging the clip again with `replace` is
-the fix for a clip, and putting the file back, or `setSong` with `replace`, for the song. Nothing Claude or a
+the fix for a clip, and putting the file back, or `song` with `replace`, for the song. Nothing Claude or a
 listener judged is ever lost to a changed modified time. Frame times and checksums are likewise measured once per
 machine and then read from the cache; they must be the frames the entry was logged with, or the tool stops.
 
@@ -389,10 +520,10 @@ A contact sheet decodes the whole stretch between its first and last tile, so a 
 long as decoding that stretch.
 
 **Reading a place off a picture.** Masks, patches, titles, framings and the regions of a colour match are placed
-by numbers, in pixels of the timeline's frame. `grabCutFrame` and `maskPicture` take `grid`, a step in those
+by numbers, in pixels of the timeline's frame. The view `frame` and the view `mask` take `grid`, a step in those
 pixels, and draw a yellow line at every multiple of it across and down, each labelled with its coordinate (x at
 the top of a line that runs down, y at the left of one that runs across), whatever the picture's own width: on a
-draft 640 wide of a frame 1920 wide, the line labelled 960 is the frame's middle. `grabSourceFrame` takes the same
+draft 640 wide of a frame 1920 wide, the line labelled 960 is the frame's middle. The view `sourceFrame` takes the same
 in pixels of the source's displayed picture. The lines lie at least 32 pixels of the picture apart; a smaller step
 is refused with the smallest that fits.
 
@@ -448,7 +579,7 @@ The findings follow from those numbers and the limits given, which are recorded 
   that moves on every second or third frame has most frames near zero, and a median would call every move a spike.)
   `returns` is true when the frames either side are closer to each
   other than the spike is to the frame before it: one odd frame, reported once. Flicker and the jumps of generated
-  clips show here; so does any sudden real movement, so a spike is a place to look with `sourceFrameStrip`, not a
+  clips show here; so does any sudden real movement, so a spike is a place to look with the view `sourceStrip`, not a
   verdict.
 
 **The condition a clip is in** is measured beside them (`condition`), on eight frames spread over the clip and, for
@@ -470,7 +601,7 @@ A run is stored by its first and last frame. A source of one frame is refused: t
 
 ## The song
 
-**A song is its file and its place on the timeline.** `setSong` measures a file's sound and writes `song.json`;
+**A song is its file and its place on the timeline.** `song` measures a file's sound and writes `song.json`;
 with that, every render lays the song under the cut from the timeline's `songStart`. Of a file with a picture only
 the sound is used, and of a file with several sounds the one `audioStream` names. Setting the same sound again,
 from wherever its file now lies, keeps everything recorded about it; another sound is refused unless `replace` is
@@ -480,15 +611,15 @@ set, and then starts without the beat map, sections and lyrics, which were of th
 
 The beat map is a layer on top of the song, and nothing needs it but what reads beats: `checkTimeline` measures
 each cut against the nearest beat and bar when the song has one and says `beatMap: null` when it has not,
-`songStrip` draws its ticks or none, and `trackSongRange` and `setSongBars` refuse a song without one, naming
-`mapSong`.
+The view `song` draws its ticks or none, and `song` and `setSongBars` refuse a song without one, naming
+`song`.
 
-`mapSong` decodes the song with ffmpeg and tracks beats with librosa on a 10 ms grid. The sound is brought to 48 kHz
+`song` decodes the song with ffmpeg and tracks beats with librosa on a 10 ms grid. The sound is brought to 48 kHz
 and its samples numbered from the first before anything is cut from it, so a time means the same place in the song
 whatever the file's sample rate and whatever the sound's start time in the file.
 
 A beat tracker follows one pulse of the music; it cannot hear which pulse a listener would tap or which beat starts
-the bar, and it can lock onto double, half or a cross-rhythm of the true beat. So `mapSong` returns its evidence
+the bar, and it can lock onto double, half or a cross-rhythm of the true beat. So `song` returns its evidence
 beside the beats: `tempoCandidates`, the strongest repeat periods of the song's onsets, and `barPhaseAccents`, the
 mean low-frequency accent on the beats that would be downbeats for each possible bar start. A listener settles
 both.
@@ -496,7 +627,7 @@ both.
 Tempo and bar length may change along a song, so both are lists of stretches:
 
 - `tempos`: each `{"start", "beatsPerMinute"}` is the tempo the beats from that time on were tracked at.
-  `trackSongRange` tracks one stretch again at its own tempo and leaves the beats outside it untouched.
+  `song` tracks one stretch again at its own tempo and leaves the beats outside it untouched.
 - `bars`: each `{"start", "beatsPerBar"}` says that from the beat at that time bars have that many beats, until the
   next entry. Beats before the first entry belong to no bar. `setSongBars` replaces the list; a bar of another
   length is one more entry at its first beat and another where the usual length resumes.
@@ -505,11 +636,11 @@ A song with one tempo and one bar length has one entry in each. Sections and lyr
 and need no beats.
 
 **Whose beats they are is part of the map.** `note` says whose count the tempo and bars are or how they were
-settled, and `confirmed` whether the one whose song it is has confirmed them; `mapSong` writes both (no note and
-not confirmed unless told: a tracker's reading is nobody's judgement), `trackSongRange` and `setSongBars` change
+settled, and `confirmed` whether the one whose song it is has confirmed them; `song` writes both (no note and
+not confirmed unless told: a tracker's reading is nobody's judgement), `song` and `setSongBars` change
 them when given them, and `setSongBars` with `confirmed` alone records a confirmation without tracking again.
 Every reader of beats tells them with the beats: each song tool's result, `checkTimeline` in `beatMap` beside
-its cuts (tempos, bars, note, confirmed), and `songStrip` in its result and as a line under its last
+its cuts (tempos, bars, note, confirmed), and the view `song` in its result and as a line under its last
 row, such as "120 beats a minute, bars of 4: counted by the editor; not confirmed". A cut's distance from a beat
 is a fact about that reading of the song; no tool moves a cut to a beat.
 
@@ -530,10 +661,10 @@ steady noise a tenth of full scale lost all its beats but one to it.)
 What the tracker cannot do is hear a beat that does not stand out of the sound around it. Measured on clicks of half
 of full scale, 4 ms long, every half second over white noise: over noise a tenth of full scale every click is a
 beat; over noise a fifth of full scale the clicks' onsets (1.6) are down among the noise's own (up to 1.4), and the
-tracked beats drift off the clicks, 52 of 59 on them. `mapSong` then returns beats that are not the song's; the
-`songStrip` shows it, and the song stays usable without a beat map.
+tracked beats drift off the clicks, 52 of 59 on them. `song` then returns beats that are not the song's; the
+The view `song` shows it, and the song stays usable without a beat map.
 
-`songStrip` draws the waveform of a stretch in one or more rows of equal time: section names over time labels in
+The view `song` draws the waveform of a stretch in one or more rows of equal time: section names over time labels in
 seconds, the waveform, and under it a grey tick at every beat and a taller white tick at every beat that starts a
 bar, with a yellow line through the row where a section starts. The samples drawn in each row are checked to be the
 stretch asked for.
@@ -639,7 +770,7 @@ transition shows frames of it beyond its own. The picture on a frame is the sour
   frame, moves everything from there on later, and fills the frames between with a new shot of speed 0 whose takes
   start on the source time that frame showed and whose opacity and transform are the numbers they were on that
   frame.
-- **Speed ramps**: keyframes of the value `speed` (`setKeyframe`), with every interpolation a keyframed value has.
+- **Speed ramps**: keyframes of the value `speed` (`setKeyframes`), with every interpolation a keyframed value has.
   A ramp may cross 0 and turn the shot round.
 - **A time outside the clip is refused at the edit**, on whichever frame it falls: every frame's source time lies
   from 0 up to, not including, the clip's length, as it must at one speed.
@@ -647,8 +778,8 @@ transition shows frames of it beyond its own. The picture on a frame is the sour
   with open groups of pictures, forwards, backwards, held and ramped; the tests hold each to it frame by frame.
 - A synced take plays at speed 1 on every frame.
 
-`readShotTime` returns the speed, the exact source time and the source frame of every frame of a shot, and
-`shotTimeStrip` shows the shot's own source picture on frames spread over it with those numbers under each.
+The reading `shotTime` returns the speed, the exact source time and the source frame of every frame of a shot, and
+The view `shotTime` shows the shot's own source picture on frames spread over it with those numbers under each.
 
 An edit that moves a shot's first frame while its picture stays (a trim or roll of its head, the later half of a
 split) moves every take's `sourceIn` by the source time the speeds of the frames it steps over add up to, and the
@@ -671,7 +802,7 @@ source frame can. What is held by tests is that the picture is the same in which
 motion search used looks at the two frames alone; ffmpeg's default search carries what it found from one pair of
 frames to the next, so that a picture depended on where its piece started), that a blend lies within a few levels
 of the stated mix, and that a moving shape lies between its two places. `motion` can tear or smear where things
-cross, appear or change shape, and has to be looked at (`shotTimeStrip`, `cutFrameStrip`). `readShotTime` and
+cross, appear or change shape, and has to be looked at (the view `shotTime`, the view `strip`). The reading `shotTime` and
 `checkTimeline` say which frames are source frames and how many are generated. Generating needs a speed above 0 on
 every frame the shot is shown on, or below 0 on every one, and a clip stored in a planar YUV or grey format
 (`yuv420p` and its like, with or without alpha): the generator would convert any other by assumptions of its own
@@ -916,11 +1047,11 @@ Every e runs from 0 to 1 without leaving that range, so a value never leaves the
 overshoot), and a limit that holds for the keyframes (an opacity from 0 to 1, a scale above 0) holds on every
 frame. The last keyframe's interpolation is used once a later keyframe is set.
 
-`setKeyframe` sets one keyframe, in place of the one on its frame or as one more. **Set on a value that was a
+`setKeyframes` sets one keyframe, in place of the one on its frame or as one more. **Set on a value that was a
 number, it makes that one keyframe the whole value**: the number is gone, so a change over time needs a keyframe
-where it starts as well as where it ends. `removeKeyframe` takes one off. **`setKeyframe` without a frame makes
+where it starts as well as where it ends. `removeKeyframes` takes one off. **`setKeyframes` without a frame makes
 the value a number again**, whatever keyframes it had, and is how a value that does not change is set.
-`readValueCurve` returns a value's keyframes and its
+The reading `curve` returns a value's keyframes and its
 exact value on every frame of a stretch, as fractions and as decimals.
 
 An edit that moves a shot's first frame while its picture stays (a trim or roll of its head, the later half of a
@@ -1017,7 +1148,7 @@ of the frame, and the layer's alpha on a pixel is its own alpha times what its m
 | `matte` | `matteShot`, another shot of the timeline, and `matteChannel`, `brightness` or `alpha` |
 
 **Every number of a drawn shape is in pixels of the timeline's frame**, x to the right and y down from the frame's
-top left corner, **and is a keyframed value**: `setKeyframe` names them `mask1.centreX`, `mask1.centreY`,
+top left corner, **and is a keyframed value**: `setKeyframes` names them `mask1.centreX`, `mask1.centreY`,
 `mask1.width`, `mask1.height`, `mask1.rotation`, `mask1.feather`, and `mask1.x1`, `mask1.y1`, `mask1.x2` ... for
 the points of an outline, the first number being the mask's place among the shot's masks, from 1. They count frames
 from the shot's first, and an edit that moves the shot's head keeps them on their frames like every other
@@ -1065,8 +1196,8 @@ first, as one whose transform moves is. The shot that is a matte is drawn
 with every piece of the shot it is the matte of, and cuts it where its own source turns round or its transform
 moves.
 
-`setMask` sets, replaces (`mask`: its number) or takes off (`shape: none`) one mask. `maskPicture` shows a shot's
-masks on a frame; `cutLayerSheet` shows a masked layer as it is laid on, the checkerboard showing through what its
+`setMask` sets, replaces (`mask`: its number) or takes off (`shape: none`) one mask. The view `mask` shows a shot's
+masks on a frame; the view `layers` shows a masked layer as it is laid on, the checkerboard showing through what its
 masks take away, and labels it `masked`; `checkTimeline` lists under `masked` the shots that have masks and, per
 matte, the frames on which the matte's shot does not lie.
 
@@ -1081,7 +1212,7 @@ shot's frames or on `firstFrame` to `lastFrame` of them, and has one mask, a `re
 - `heldFrame`: a frame of the timeline whose picture the copy holds (speed 0): the place as it was before the mark
   appeared, for a shot whose camera stands still.
 - `replaces`: patches of the shot from earlier calls, removed in the same edit: a patch is tried again with
-  another size, feather, source or path by one call. `cutFrameStrip` with `step` and `region` shows the place close
+  another size, feather, source or path by one call. The view `strip` with `step` and `region` shows the place close
   up on many frames at once, before and after.
 - `centreAtEnd`: the shape's centre goes evenly from `centre` on the patch's first frame to there on its last, for
   a mark that drifts.
@@ -1093,7 +1224,7 @@ shot's frames or on `firstFrame` to `lastFrame` of them, and has one mask, a `re
   afterwards to weigh the two sides otherwise.
 
 The patch goes on `track`, or on the track just above the shot's where that has the frames free, else on a new
-track put there (`patch1`, `patch2`). It is an ordinary shot: its mask is `mask1`, `setKeyframe` moves it,
+track put there (`patch1`, `patch2`). It is an ordinary shot: its mask is `mask1`, `setKeyframes` moves it,
 `setMask` adds a second mask (a `subtract` outline keeps the patch off something in front of the mark), and
 `removeShot` takes it away. A patch does not follow a transition of the shot it lies on: over a transition's
 frames it shows at its own opacity.
@@ -1116,7 +1247,7 @@ null}}}
 ```
 
 **Coordinates** are pixels of the source's upright picture at its display size, x to the right and y down from the
-top left corner, a pixel's centre half a pixel in, kept to a thousandth of a pixel; `grabSourceFrame` with `grid`
+top left corner, a pixel's centre half a pixel in, kept to a thousandth of a pixel; the view `sourceFrame` with `grid`
 shows them. **The frames are the proven frames:** a track is measured on frames decoded as every picture of a source
 is, each proven by its timestamp and by the checksum it was logged with before a pixel of it is used, so frame n of
 a track is the frame n every render proves.
@@ -1175,7 +1306,7 @@ would take eight keyframed corner values on a shot, and the layout, which works 
 picture a frame takes, what a layer covers and where a mask lies from an affine placement, redone for a projective
 one.) The frames followed are those both shots lie on, or `firstFrame` to `lastFrame`; **a frame on which the clip's
 frame is not in the track is refused**, with the frames the track does reach. The value's earlier keyframes are
-replaced; results tell long keyframe lists in short, and `readValueCurve` has every frame.
+replaced; results tell long keyframe lists in short, and the reading `curve` has every frame.
 
 `patchShot` with `motion` is the first user: the patch's shape follows the mark it covers, where `centreAtEnd` could
 only go evenly from one place to another.
@@ -1299,7 +1430,7 @@ clip took 8 s with the model loaded (the first call of a process loads it, about
 the frame, opaque, on every frame of the shot. White to end on, black under a title, a flash: the shot is a layer
 like any other, so it fades by its opacity, takes masks, a blend mode, a transform and a look, hides what is below
 it where it is opaque, and comes in from the shot before it by a transition. The colour's levels reach the
-composite as they are written. Such a shot has one take, the speed 1 and no sound, and `listShots` says `colour`
+composite as they are written. Such a shot has one take, the speed 1 and no sound, and the reading `shots` says `colour`
 for what it shows.
 
 ### Titles
@@ -1391,7 +1522,7 @@ lines stand under one another, each as tall as its font says (ascent plus descen
 it holds**, so lines of different words stand at one height. `align` (`left`, `centre`, `right`) says which of the
 lines' ends, or their middle, lies on `x`, and lines them up with one another; `verticalAlign` (`top`, `middle`,
 `bottom`) whether the first line's top, the lines' middle or the last line's bottom lies on `y`; each to the whole
-pixel at or before it. The box is the lines' rectangle grown by `boxPadding` on every side. `grabCutFrame` with
+pixel at or before it. The box is the lines' rectangle grown by `boxPadding` on every side. The view `frame` with
 `grid` shows where a point lies.
 
 **Lines that break themselves.** `width` is the widest a line may be, in pixels of the timeline's frame (nine tenths
@@ -1458,7 +1589,7 @@ its drawing reaches in the timeline's frame (`ink`), whether it reaches an edge 
 (`reachesFrameEdge`, which is where a text too large for the frame is cut off), its `lines` where its width broke
 them, and under `outputs` the same for each output, in that output's pixels and with the lines as they break
 there. Under `outputs` of the check itself, `textProblems` holds what a render of an output would stop at.
-`outputPicture` shows one frame in every output's frame side by side, and `titleStrip` with `output` a title
+The view `outputs` shows one frame in every output's frame side by side, and the view `title` with `output` a title
 across its life in one output's frame.
 
 **What size means.** `size` is the font's size in pixels of the timeline's frame: the height of its em square, of
@@ -1467,7 +1598,7 @@ of the frame's height. `outline` is the outline's width, `shadowX`, `shadowY` th
 the standard deviation of its blur, all in those pixels.
 
 **Keyframes.** `size`, and `outline`, `shadowX`, `shadowY`, `shadowBlur`, `shadowOpacity`, `boxPadding` and
-`boxOpacity` where the title states them itself, are keyframed values (`setKeyframe` with `title.size` and so on),
+`boxOpacity` where the title states them itself, are keyframed values (`setKeyframes` with `title.size` and so on),
 counted from the shot's first frame; one that the title leaves to its style is refused there with the reason,
 since it follows the size already. **Each is rounded to a whole pixel of the drawing, a half upwards**, as `drawtext` takes them, so a size
 that is keyframed grows in steps of a pixel; a title that grows or moves evenly does so by its shot's `scale` and
@@ -1498,9 +1629,9 @@ line as `lyricLine`, which is how the next `placeLyrics` on that track finds the
 any other way stay, and the placed ones are ordinary shots to move, trim, restyle or remove; `remove` takes all
 of a track's lyric lines away in one call and leaves its other titles. A line that would lie
 wholly before frame 0 is left out and named. The result tells the titles in short, as `placedLines` (line, shot,
-first frame, frames) and `replacedShots`: each in full is over a thousand characters, and `listShots` has that.
+first frame, frames) and `replacedShots`: each in full is over a thousand characters, and the reading `shots` has that.
 
-`titleStrip` shows a title across its life. A title whose font this machine lacks is named under `titles` of
+The view `title` shows a title across its life. A title whose font this machine lacks is named under `titles` of
 `checkTimeline` with the reason, and under `sourceProblems` nothing, a title having no source.
 
 ### Sound
@@ -1534,14 +1665,14 @@ kept in the cache under a hash of everything that decides its samples.
   than the mix's is first brought to it whole by ffmpeg's resampler, and q counts its samples then. Sound of one
   channel is laid on both sides at its level; sound of two is taken as it is. Of a clip whose sound stream starts
   later or ends earlier than its picture, there is silence where the stream, by what was logged of it, has nothing,
-  and `checkTimeline` and `mixPicture` give the frames of the shot that hold none of it (`framesWithoutSound`). A
+  and `checkTimeline` and the view `mix` give the frames of the shot that hold none of it (`framesWithoutSound`). A
   stream that decodes to fewer samples than it was logged with is refused, on a picture track as on a sound track.
 
 **Levels.** `sound` on a shot is `{"gain", "fadeIn", "fadeOut"}`; a track has `gain`, the timeline `songGain`.
 Every sample of a sound is multiplied by
 
 - `10 ^ ((the shot's gain + its track's gain) / 20)`: **gains are decibels**, from -96 to 24, 0 leaving the sound
-  as it is, and **keyframed values** (`setKeyframe` with `gain` and a shot or a track; with `songGain` and neither,
+  as it is, and **keyframed values** (`setKeyframes` with `gain` and a shot or a track; with `songGain` and neither,
   on frames of the timeline). A gain's value on a frame holds on the sample that frame starts on, and between two
   frames' samples the decibels go evenly, so a keyframed gain has no steps.
 - its **fades**: `fadeIn` frames over which the level rises evenly from 0 on the shot's first sample to 1, and
@@ -1565,7 +1696,7 @@ a shot's frames, whatever is heard in them. A ducker that listens to the level w
 another result than the whole cut gives there, and would pump with every pause in a voice; this one gives the same
 samples for the same edit, and the shape is in the file to be changed.
 
-**Loudness.** `mixPicture` measures the mix with ffmpeg's `ebur128`: its integrated loudness in LUFS and its true
+**Loudness.** the view `mix` measures the mix with ffmpeg's `ebur128`: its integrated loudness in LUFS and its true
 peak in decibels of full scale. `setMix` with `loudness` gives the timeline a target (`loudness`: `target`,
 `truePeak`). **The whole cut's mix is then measured, and every sample of every render and preview is multiplied
 by one gain**: the target less the measured loudness, or less than that where it would lift the true peak above
@@ -1579,7 +1710,7 @@ a mix too quiet or too short to be measured is left as it is, and the result say
 **How it is made.** ffmpeg decodes each sound and brings it to the mix's rate; the samples are multiplied by their
 levels and added up here, in double precision; ffmpeg encodes the sum (AAC, 256 kbit/s) once, and the picture is
 joined to it as before. Nothing limits the sum: **where it goes beyond full scale the encoded sound is cut off
-there**, which `checkTimeline` and `mixPicture` name.
+there**, which `checkTimeline` and the view `mix` name.
 
 `checkTimeline` reports under `sound`: `shots`, every shot with sound in the stretch with its peak as mixed and,
 where it is `silent`, why (**its source has no sound stream**, which a picture shot with its sound on may have, or
@@ -1588,7 +1719,7 @@ source's sound**, as after its source was logged again from a shorter file), whi
 words; `peak`, the mix's peak before any loudness gain, and `framesOverFullScale`, **the frames in which the sum
 lies beyond full scale**.
 
-`mixPicture` draws the mix: a row for each sound track, for each picture track with shots whose own sound is on,
+The view `mix` draws the mix: a row for each sound track, for each picture track with shots whose own sound is on,
 for the song and, last, for the mix as it is rendered, all over the same frames, with frame numbers and seconds on
 top. A row shows the peak of its samples under each column as a bar about its middle (red beyond full scale), the
 level the sound was multiplied by as a yellow line, where a fade, a crossfade and the song's ducking show as
@@ -1620,7 +1751,7 @@ is cut off between the steps**:
 | | | the result is brought into 0 to 1 |
 | `lut` | a `.cube` file; null for none | the file's table: a 1D table (`LUT_1D_SIZE`) works on each channel alone, a 3D table (`LUT_3D_SIZE`, up to 129 a side) on the three together, the colour taken between the table's entries by straight lines (trilinear for 3D), over the input range the file states (`DOMAIN_MIN`, `DOMAIN_MAX`, or `LUT_3D_INPUT_RANGE`; 0 to 1 otherwise) |
 
-Every number is a **keyframed value** (`setKeyframe` with its name on a shot or a track: `exposure`, `tint`, a wheel's
+Every number is a **keyframed value** (`setKeyframes` with its name on a shot or a track: `exposure`, `tint`, a wheel's
 channel as `gain.red` once the shot has wheels, a range's as `range1.exposure`); curves, a range's bounds and the table
 are not.
 
@@ -1726,7 +1857,7 @@ levels, from 4 on worth correcting. A drift put into a clip (the contrast down b
 measured 11.4 levels and 0.4 after the correction; seven sample clips measure 1.1 to 3.3 but for one, which a light
 floods and which is refused.
 
-`colourPicture` is the picture to judge by: the shot without and with its own settings between the last frame of
+The view `colour` is the picture to judge by: the shot without and with its own settings between the last frame of
 the shot before it on its track and the first frame of the one after, each labelled with the mean and the spread
 of its red, green and blue. With `scopes` a row for each scope named, drawn here from the tile's own pixels: `waveform`
 (every pixel's brightness upwards over the picture's width), `parade` (the same of red, green and blue side by side),
@@ -1746,7 +1877,7 @@ of a cut are one adjustment shot above it.
 
 A layer's picture goes through **the cleaning of its clip, the key, the colour settings, then blur, sharpen, glow, vignette and grain** (the
 shot's looks and then its track's), and after them through its masks and its opacity. Lengths are **pixels of the timeline's
-frame**, scaled with a render of another size. Each number is a keyframed value (`setKeyframe` with the name in
+frame**, scaled with a render of another size. Each number is a keyframed value (`setKeyframes` with the name in
 the table and a shot or a track; a shot's keyframes count its own frames, a track's the timeline's) and takes
 hold on its own frame. Levels run from 0 to 1, and `hold` below brings a number into that. Blur and glow work on light or
 on levels as `light` says ("The compositing engine"); the others on levels always.
@@ -1766,7 +1897,7 @@ the colour plane, where a dark or a pale colour lies near grey: pure green lies 
 drawn night sky 0.16. A fixed tolerance that suits green would take every grey with that sky. So a new key's
 tolerance is 0.36 and its softness 0.24 of how far its colour lies from grey (0.152 and 0.101 for #00FF00), and a
 colour nearer than 0.03 to grey is refused for a chroma key. `colourAt` takes the colour from the shot's own
-picture in place of a guess: `[x, y]`, a point of the frame read off `grabCutFrame` with `grid`, gives the mean of
+picture in place of a guess: `[x, y]`, a point of the frame read off the view `frame` with `grid`, gives the mean of
 the 16 by 16 pixels about it on the shot's middle frame (`[x, y, frame]` on another), in the picture as placed,
 before key, colour settings and looks, and the result names it as `pickedColour`. With it one call keys a
 background out: `setLook(shot, look="chromaKey", colourAt=["100", "100"])`.
@@ -1804,7 +1935,7 @@ thousandths rounded up, at which a picture that filled the frame still fills it 
 `max(2 * ((w/2 + a) * cos r + (h/2 + a) * sin r) / w, 2 * ((h/2 + a) * cos r + (w/2 + a) * sin r) / h)` for a
 frame `w` by `h`, `a` pixels and `r` degrees.
 
-`lookPicture` is the picture to judge by: the frame as it is composited without the looks of a shot and its
+The view `look` is the picture to judge by: the frame as it is composited without the looks of a shot and its
 track beside the frame with them, labelled with each look's numbers on that frame; for a keyed shot, between the
 two, what the key leaves of it as black and white and the shot as it is laid on over a checkerboard, the last
 tile showing it over the layers below. **Under them the same close up**: the part of the frame a sixth of it across
@@ -1880,7 +2011,7 @@ A take may show **another timeline of the same project** in place of a source: `
 - Not for it: a synced take (a timeline has no measured place against the song), generated in-betweens, and the
   checks that read a clip's analysis and usable ranges.
 
-`placeShot` and `addTake` take `nestedTimeline` in place of `source`. `nestedStrip` shows such a shot's frames over
+`placeShot` and `addTake` take `nestedTimeline` in place of `source`. The view `nested` shows such a shot's frames over
 the shown timeline's own.
 
 ## Transitions
@@ -1960,7 +2091,7 @@ cannot hold one whose shots do not touch.
 content. Setting a transition renders its piece and the two shots' pieces beside it, which have become shorter;
 changing its easing or kind renders the one piece.
 
-`transitionStrip` shows a transition frame by frame with what it mixes by, and `matchCutPicture` lays the last
+The view `transition` shows a transition frame by frame with what it mixes by, and the view `matchCut` lays the last
 frame before any cut over the first after it.
 
 ### Joins
@@ -2003,7 +2134,7 @@ alone is not placed on a timeline.
 
 The library changes under a timeline: a clip is logged again from a shorter file, an entry is removed, the song is
 replaced. A take that could fill its shot then cannot. The timeline file holds such a take as it is, and it is
-shown wherever the shot is: `checkTimeline` lists it under `sourceProblems`, `listShots` gives the problem where it
+shown wherever the shot is: `checkTimeline` lists it under `sourceProblems`, the reading `shots` gives the problem where it
 would give what the shot shows, every edit of the shot names it in its result's `brokenTakes`, and a render or a
 picture that needs its frames refuses with the same words; renders and pictures of the rest of the cut go on.
 
@@ -2037,7 +2168,7 @@ as `newShot`.
 | `setSongStart` | Moves the song against the timeline; shots stay on their frames and synced takes show another stretch |
 | `moveTrack` | Puts a track at `position` among the layers, 0 being the bottom |
 | `setBlendMode` | Sets the blend mode of a track or of a shot; a shot's `null` means its track's |
-| `setKeyframe`, `removeKeyframe` | Edit a keyframed value of a shot or a track, named by `value`; see "Keyframes". A shot's `speed` is one of them |
+| `setKeyframes`, `removeKeyframes` | Edit a keyframed value of a shot or a track, named by `value`; see "Keyframes". A shot's `speed` is one of them |
 | `animateFraming` | Replaces a shot's scale and position keyframes by those of a move from one framing to another; the shot's rotation must be 0 and its anchor not keyframed |
 
 `ripple` on `placeShot`, `trimShot` and `removeShot` is `track` (the shot's own track moves) or `all` (every track
@@ -2095,7 +2226,7 @@ a cut). `only` names the parts wanted, such as `["gaps", "cuts"]`; what says how
 
 A long cut is read a stretch at a time, so that no result outgrows what a tool call can hand back. `checkTimeline`
 checks at most 60 cuts at once (`mostCutsChecked` in its result): its `lastFrame` is then the frame before the next
-cut, `cutsFollowing` counts the cuts left, and `nextFirstFrame` is the `firstFrame` that goes on. `listShots` lists
+cut, `cutsFollowing` counts the cuts left, and `nextFirstFrame` is the `firstFrame` that goes on. The reading `shots` lists
 at most 60 shots (`mostShotsListed`), those that start between `firstFrame` and `lastFrame` in order of their first
 frame, each with what its active take shows (the source time on its first frame and its first and last source
 frame), and continues the same way.
@@ -2171,7 +2302,7 @@ its file's SHA-256, its stream, the samples taken and its levels; the loudness g
 so an edit of the pictures alone costs no encoding. A project with neither a song nor a shot that has sound renders
 without a sound stream, and the result says `hasSound: false`.
 
-| | `renderCut` | `previewCut` |
+| | `renderCut` | `renderCut` with `draft` |
 |---|---|---|
 | File | `renders/<timeline>/cut.mp4` | `renders/<timeline>/preview.mp4` |
 | Size | the timeline's | `width` pixels wide (640), even, at least 64, the timeline's shape |
@@ -2195,7 +2326,7 @@ minutes on a timeline of 1920 by 1080 previews from 96 wide.
 **A timeline rendered without an output is itself**: its own frame, at its own size, as every render and picture
 above. **A named output** (`setOutput`) is the same cut in a frame of another size or shape: vertical for a phone,
 square, a smaller copy, a larger delivery size. An output is data of the timeline: its frame, where its window
-lies on the timeline's frame, how it is encoded and how loud it is; `renderCut` and `previewCut` take its name.
+lies on the timeline's frame, how it is encoded and how loud it is; `renderCut` and `renderCut` with `draft` take its name.
 One call makes one: `setOutput(output="vertical")` is a 1080 by 1920 frame filled from the middle of the
 timeline's.
 
@@ -2221,7 +2352,7 @@ x = centreX + (X + 1/2 - w / 2) / k        y = centreY + (Y + 1/2 - h / 2) / k
 ```
 
 and is black where that lies outside the frame. `centreX`, `centreY` and `zoom` are keyframed values: an output's
-own are `output.<name>.centreX` and so on, set by `setKeyframe` with neither shot nor track, on the timeline's
+own are `output.<name>.centreX` and so on, set by `setKeyframes` with neither shot nor track, on the timeline's
 frames. **A shot may have a reframe for an output** (`setOutput` with `shot`, then `reframe.<name>.centreX` and so
 on with the shot, on the shot's own frames): three values of its own that stand in the place of the output's on the
 shot's frames, which is how a vertical cut follows its subject shot by shot. `centreAtEnd` beside `centre` makes
@@ -2249,7 +2380,7 @@ held piece by piece, so a short piece may be over or under it. The pixel format 
 4:2:2 and 4:4:4 are for a further step in another program, since few players take them. **The colour tags follow
 the one colour rule**, by the size of the rendered frame: BT.709 for a frame at least 1280 wide or more than 576
 high, BT.601 for a smaller one, limited range, with the primaries and transfer curve of the same standard. The
-result of `renderCut` states all of it under `encoding`. A draft (`previewCut`) of an output is encoded as every
+result of `renderCut` states all of it under `encoding`. A draft (`renderCut` with `draft`) of an output is encoded as every
 draft is.
 
 ffmpeg here could also write H.265 (libx265), AV1 (libsvtav1, libaom-av1, librav1e), VP9 (libvpx-vp9), ProRes
@@ -2280,12 +2411,12 @@ key holds its bitrate and loudness target. So rendering one output never renders
 of one output's framing renders that output's pieces alone, and `pruneCache` keeps what every output of every
 timeline is joined from. Renders go to `renders/<timeline>/outputs/<output>/`.
 
-`outputPicture` is the picture to judge by: one frame of the timeline with every output's window drawn on it,
+The view `outputs` is the picture to judge by: one frame of the timeline with every output's window drawn on it,
 each in a colour of its own, and beside it that frame of each output at the same height, labelled with its size,
 its framing and zoom there, the shot whose reframe decides, and the share of the frame it shows. What a vertical
 cut loses lies outside its rectangle, and where one output alone is shown that part of the timeline's frame is
 dimmed; with `grid` the timeline's frame is ruled in its pixels, to read a centre off. Every column is as wide as
-its own tile. For every shot of a cut at once, see `cutContactSheet` with `output`. The titles of the frame stand in each output's tile as that output lays them out. `checkTimeline` lists, per
+its own tile. For every shot of a cut at once, see the view `sheet` with `output`. The titles of the frame stand in each output's tile as that output lays them out. `checkTimeline` lists, per
 output, the shots whose reframe decides, the frames on which its window reaches beyond the frame, how far it
 enlarges, what of its titles a render would stop at, and `trackedOutsideTheWindow`: **for every shot on screen
 whose clip has a motion track (`trackMotion`), the frames on which the track's middle lies inside the timeline's
@@ -2409,33 +2540,33 @@ references, the time warps, a negative `time_scalar` and the `Custom` transition
 
 Claude reviews the cut as stills. A picture's frames come out of the same pieces a render is joined from: the pieces
 that hold the wanted frames are rendered or taken from the cache and joined as a render is, and the tiles are frames
-of that join, each proven by its timestamp. With a tile width the pieces are drafts of that width; `grabCutFrame`
+of that join, each proven by its timestamp. With a tile width the pieces are drafts of that width; the view `frame`
 without a width shows the frame at the timeline's size and final quality. Each tile is labelled with its shots
 (`shot 12`, `shot 12+47` for two layers from the bottom, or `no shot`) over its frame number and time
 (`f150 6.250s`), and the result lists every tile with its row, column, frame, time and shots. **Every picture of
 the cut shows the composite**: what the layers, blends, opacities and transforms make of the frame.
 
-- `grabCutFrame`: one frame, by frame number or by a time of the timeline.
-- `cutFrameStrip`: a frame with the frames before and after it in a row, or with `shot` that shot from its first
+- the view `frame`: one frame, by frame number or by a time of the timeline.
+- the view `strip`: a frame with the frames before and after it in a row, or with `shot` that shot from its first
   frame to its last (every `step`-th frame, the last always shown; without a step, the step that gives at most
   twelve tiles); with `step` every so many frames, with
   `columns` in several rows, with `grid` each under coordinate lines: one picture that follows a mark, a move or a
   light through a shot and gives its place on each frame as numbers. With `region` (`[left, top, width, height]`
-  in pixels of the timeline's frame, also on `grabCutFrame`) every tile shows that part of the frame alone, up to
+  in pixels of the timeline's frame, also on the view `frame`) every tile shows that part of the frame alone, up to
   the frame's own pixels: the close look a paint-out or a mask's edge is judged by, on many frames at once.
-  With `output` every frame is the pair that `cutContactSheet` with `output` shows: the timeline's frame, bright
+  With `output` every frame is the pair that the view `sheet` with `output` shows: the timeline's frame, bright
   where the output's window keeps it, beside the output's frame. **With `shot`, `step` and `output` this is the
   picture a moving reframe is timed by**: a window that is empty for some frames, and a thing the shot is about
   that happens outside the window, stand in it frame by frame (`columns` then counts pairs; left out, a row holds
   the pairs that lie within 3840 pixels). The middle of every motion track of the shots on screen is boxed in
   cyan on the timeline's frame, and a track the window does not hold is named under the tile (`not subject`); each
   tile of the result lists them under `tracked` with `inTheWindow`.
-- `cutPointStrip`: the cut at a shot's first frame: the frames before it and the shot's own first frames.
-- `cutPointSheet`: every cut of a stretch, one row each, the frames before the cut on the left and from it on on the
+- the view `cut`: the cut at a shot's first frame: the frames before it and the shot's own first frames.
+- the view `cuts`: every cut of a stretch, one row each, the frames before the cut on the left and from it on on the
   right, so the cuts run down the middle of the picture. A cut is where what shows changes, to another shot or to
   black. Cuts closer together than the frames shown either side share frames between their rows: a gap of one
   frame, or a shot of two, shows whole in each row it belongs to.
-- `cutContactSheet`: one tile per piece that shows a shot, in cut order: the middle frame of the stretch over which
+- the view `sheet`: one tile per piece that shows a shot, in cut order: the middle frame of the stretch over which
   the same layers reach the screen. Every patch, adjustment, title and lyric line starts and ends a stretch, so
   on a layered cut that is several tiles a shot; with `track` the sheet has one tile for each shot of that track,
   the frame of the cut in the middle of the shot, which for the picture track is the sheet of the cut's pictures.
@@ -2447,42 +2578,42 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   the frame that shows half of it. `grid` then rules the timeline's tiles, so the centre that would hold the
   subject is read off the same picture; each tile of the result has its window, centre and zoom, the shot whose
   reframe decides, the share of the frame shown and the motion tracks on screen (`tracked`, as in a strip of an
-  output). A sheet shows each shot's middle frame: a reframe that moves is judged with `cutFrameStrip` with
+  output). A sheet shows each shot's middle frame: a reframe that moves is judged with the view `strip` with
   `shot` and `output`.
-- `transitionStrip`: the transition a shot comes in by, in rows: the frame before it, every one of its frames and
+- the view `transition`: the transition a shot comes in by, in rows: the frame before it, every one of its frames and
   the frame after it, each labelled with its layers (the transition as `3>4`), its frame, and what the transition
   mixes by there: `in 0.429` for a crossfade, `dip 0.500` and then `in 0.250` for a dip, `wipe 0.250` (the
   progress) for a wipe. The result gives each tile's exact progress; a transition of more than 98
   frames is read picture by picture.
-- `matchCutPicture`: the cut at a shot's first frame as a match cut is judged, four tiles in a row: the last frame
+- the view `matchCut`: the cut at a shot's first frame as a match cut is judged, four tiles in a row: the last frame
   of the shot before it, the shot's first frame, the two **half and half** and their
   **difference** (black where they are alike). Each shot is shown as its transform places it, over black and at
   full opacity, whatever its opacity and whatever transition lies on the cut; the shot before is the one that
   touches on the same track, or any shot named as `fromShot`.
-- `nestedStrip`: a shot that shows another timeline, at frames spread evenly over it, in two rows: the cut's frame,
+- the view `nested`: a shot that shows another timeline, at frames spread evenly over it, in two rows: the cut's frame,
   and under it the frame of the shown timeline that the shot shows there, from that timeline's own pieces,
   labelled with that timeline's shots, frame and time.
-- `shotTimeStrip`: a shot's own source picture, over a checkerboard and before its transform and opacity, at
+- the view `shotTime`: a shot's own source picture, over a checkerboard and before its transform and opacity, at
   frames spread evenly over it, each labelled with the cut's frame, the source frame and time (`source f31
   1.033s`, or `made after f31` for a generated picture between frames 31 and 32) and the speed there.
-- `cutLayerSheet`: the layers of one frame in a row, from the bottom: each layer that reaches the screen **alone
+- the view `layers`: the layers of one frame in a row, from the bottom: each layer that reaches the screen **alone
   over a grey checkerboard**, as it is laid on the stack (placed by its transform, at its opacity, the checkerboard
   showing where it is transparent; its blend mode is named, not applied), labelled with its shot and track and
   with its blend mode and opacity (`screen opacity 0.500`); last the frame as the render has it. The result also
   names the shots that cover the frame and are hidden. On a frame of a transition both its shots are shown, each
   as it is laid on, and the result names the transition with each.
-- `maskPicture`: a shot's masks on one frame (the shot's middle frame unless one is named), four tiles in a row:
+- the view `mask`: a shot's masks on one frame (the shot's middle frame unless one is named), four tiles in a row:
   the shot's picture as its transform places it, over a checkerboard, **dimmed where the masks take it away** (to
   the level 90 of 255, so a soft edge shows as a ramp) **with the line of every drawn shape in yellow**; what the
   masks leave as black and white, white showing; the shot as it is laid on the stack, the checkerboard showing
   through; and the frame as the render has it. The result gives each mask with the numbers it has on that frame.
-- `colourPicture`: a shot's colour on one frame (its middle frame unless one is named) beside its neighbours', in a
+- the view `colour`: a shot's colour on one frame (its middle frame unless one is named) beside its neighbours', in a
   row: the last frame of the shot before it on its track, the shot **without its own colour settings**, the shot
   **with them**, and the first frame of the shot after it; each as its transform places it over a checkerboard,
   with its own settings and without its track's, and labelled with the mean and spread of its red, green and blue.
   With `scopes` (`waveform`, `parade`, `histogram`, `vectorscope`) a row for each holds that scope of each tile, and with
   `range` a last row the matte of one of the shot's ranges of colour.
-- `shotMotionStrip`: a shot at frames spread evenly from its first to its last, in two rows, for following a
+- the view `motion`: a shot at frames spread evenly from its first to its last, in two rows, for following a
   keyframed transform as stills. On top the cut's frame as the render has it. Under it the shot's own picture
   before its transform, over a checkerboard, with **a yellow outline of what the frame shows of it** on that frame:
   a push-in is an outline that shrinks, a pan one that travels, a turn one that tilts the other way. The lower

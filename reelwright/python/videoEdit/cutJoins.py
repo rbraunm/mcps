@@ -99,7 +99,7 @@ def cutBetween(timeline, shot):
   earlier = next((other for other in track.entries if other.end == entry.start), None)
   if earlier is None or timeline.isSoundTrack(track):
     raise ProjectError(f"no shot of a picture track ends where shot {shot} starts, so there is no join there")
-  return track, earlier, entry
+  return track, timeline.mine(track, earlier), entry
 
 
 def isJoin(context, earlier, later):

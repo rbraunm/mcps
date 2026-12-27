@@ -10,7 +10,7 @@ import anyio
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
-from syntheticMedia import identitiesOfVideo, identityOfPicture, projectWith, standardSources, tools
+from syntheticMedia import identitiesOfVideo, projectWith, standardSources, tools
 from videoEdit.mediaTools import ffmpegFolderVariable
 
 settingNames = (ffmpegFolderVariable, "mediaRootsFile", "LOCALAPPDATA")
@@ -50,20 +50,30 @@ class ServerTests(unittest.TestCase):
     self.assertEqual((ended.returncode, ended.stdout, ended.stderr.strip().splitlines()[-1]), (1, "", "the reelwright MCP "
       "server cannot start: the ffmpegFolder environment variable must name the folder holding ffmpeg.exe and ffprobe.exe"))
 
-  def testASmallCutIsMadeFromNothingOverTheProtocol(self):
+  def testASmallCutIsMadeInOneEditTakenBackAndRendered(self):
     with projectWith("plain.mp4") as project:
       async def work(session, call):
+        first = [tool.name for tool in (await session.list_tools()).tools if (tool.meta or {}).get("anthropic/alwaysLoad")]
         await call("logSource", projectFolder=project, name="walk", file=os.path.join(project, "media", "plain.mp4"))
-        await call("createTimeline", projectFolder=project, frameRate="30", width=192, height=108)
-        await call("addTrack", projectFolder=project, name="V1")
-        await call("placeShot", projectFolder=project, track="V1", source="walk", start=0, length=8, sourceIn="1/3")
-        refused = await call("placeShot", projectFolder=project, track="V1", source="walk", start=4, length=8, sourceIn="0")
-        seen = await call("grabCutFrame", projectFolder=project, frame=3)
+        made = await call("edit", projectFolder=project, reason="the cut", operations=[
+          {"op": "createTimeline", "name": "main", "frameRate": 30, "width": 192, "height": 108, "tracks": ["V1"]},
+          {"op": "placeShot", "id": "one", "track": "V1", "source": "walk", "start": 0, "length": 8, "sourceIn": "1/3"},
+          {"op": "splitShot", "id": "cut", "shot": {"ref": "one.shot"}, "frame": 4},
+          {"op": "slipShot", "shot": {"ref": "cut.newShot"}, "by": 1}])
+        refused = await call("edit", projectFolder=project, operations=[{"op": "slipShot", "shot": 1, "by": 0.1},
+          {"op": "placeShot", "track": "V1", "source": "walk", "start": 6, "length": 8}])
+        tried = await call("edit", projectFolder=project, keep=False, operations=[{"op": "removeShot", "shot": 1, "closeGap": True}])
+        gone = await call("edit", projectFolder=project, operations=[{"op": "removeShot", "shot": 2}])
+        back = await call("history", projectFolder=project, takeBack=[gone["edit"]])
         rendered = await call("renderCut", projectFolder=project)
-        return refused, identityOfPicture(seen["file"]), identitiesOfVideo(rendered["file"])
-      refused, seen, rendered = self.withServer(work)
+        return first, made, refused, tried, gone, back, identitiesOfVideo(rendered["file"])
+      first, made, refused, tried, gone, back, frames = self.withServer(work)
+    self.assertEqual(first, ["discover", "inspect", "edit", "pictures", "checkTimeline", "renderCut"])
+    self.assertEqual(made["made"], [{"op": "placeShot", "id": "one", "shot": 1}, {"op": "splitShot", "id": "cut", "newShot": 2}])
     self.assertIn("a track's entries are in order and do not overlap", refused)
-    self.assertEqual((seen, rendered), ((1, 13), [(1, 10 + k) for k in range(8)]))
+    self.assertEqual((tried["kept"], tried["edit"], tried["timelines"][0]["frames"]), (False, made["edit"], [8, 4]))
+    self.assertEqual((gone["edit"], back["edit"]), (made["edit"] + 1, made["edit"] + 2))
+    self.assertEqual(frames, [(1, 10 + k) for k in range(4)] + [(1, 44 + k) for k in range(4)])
 
 
 if __name__ == "__main__":

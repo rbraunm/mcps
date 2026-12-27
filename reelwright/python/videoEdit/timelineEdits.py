@@ -1188,19 +1188,14 @@ def describedMix(timeline):
     "loudness": None if timeline.loudness is None else timeline.loudness.model_dump(mode="json")}
 
 
-# The numbers a result always tells; the others are told where they change something.
-plainColourValues = ("exposure", "contrast", "saturation", "warmth")
-
-
 def describedColour(colour):
-  """Colour settings for a result: each number or its keyframes, the curves that are not straight, and the table's
+  """Colour settings for a result: each number that changes something or its keyframes, the curves that are not straight, and the table's
   file."""
   curves = {} if colour.curves is None else {**{name: [[formatTime(level) for level in point] for point in
     getattr(colour.curves, name)] for name in curveNames if getattr(colour.curves, name) != straightCurve},
     "smooth": colour.curves.smooth}
   return {**({} if colour.grade is None else {"grade": colour.grade}),
-    **{name: keyframes.described(colour.value(name)) for name in colourValues if name in plainColourValues
-      or colour.value(name) != colourRanges[name][0]},
+    **{name: keyframes.described(colour.value(name)) for name in colourValues if colour.value(name) != colourRanges[name][0]},
     **({} if colour.wheels is None else {wheel: [keyframes.described(getattr(getattr(colour.wheels, wheel), name))
       for name in wheelChannels] for wheel in wheelRanges}),
     **({"ranges": [describedRange(own) for own in colour.ranges]} if colour.ranges else {}),

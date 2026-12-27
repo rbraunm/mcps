@@ -331,7 +331,7 @@ def changeProject(projectFolder, work, reason=None, expected=None, isKept=lambda
     changes = {name: content for name, content in changes.items() if content != standing.read(name)} if len(changes) > 1 else changes
     if changes:
       with projectHistories.proven():
-        edit.number = standing.apply(changes, reason or because.get() or f"changed {', '.join(sorted(edit.staged))}")
+        edit.number = standing.apply(changes, (reason(edit) if callable(reason) else reason) or because.get() or f"changed {', '.join(sorted(edit.staged))}")
       for name in changes:
         path = os.path.normpath(os.path.join(projectFolder, name))
         if edit.staged[name] is None:
