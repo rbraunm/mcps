@@ -105,9 +105,12 @@ def factsOf(body, turn, rise):
   arms, _ = area("leftArm", "leftHand", "rightArm", "rightHand")
   others, _ = area("trunk", "leftArm", "leftHand", "rightArm", "rightHand", "leftLeg", "rightLeg")
   facts["headClear"] = f"{1 - (head & others).sum() / head.sum():.0%}"
-  covered = head & arms & ~numpy.isin(owners, [seen.names.index("head") + 1])
-  if covered.sum() > 0.03 * head.sum():
-    facts["armsBeforeHead"] = f"{covered.sum() / head.sum():.0%}"
+  x, y, _, _ = seen.seen(joints["face"])
+  rows, columns = numpy.ogrid[:owners.shape[0], :owners.shape[1]]
+  face = head & ((columns / factScale + window[0] - x) ** 2 + (rows / factScale + window[1] - y) ** 2 < 0.34 ** 2)
+  covered = face & arms & (owners != seen.names.index("head") + 1)
+  if (seen.matrix @ body.frames["head"][0])[2] < 0.5 and covered.sum() > 0.03 * face.sum():
+    facts["armsBeforeFace"] = f"{covered.sum() / face.sum():.0%}"
   weight = sum(joints[name] * share for name, share in weights.items())
   spots = numpy.array([[joints[side + name] @ stage[axis] for axis in (0, 2)] for side in sides for name in ("Heel", "Toe")])
   outside = beyond(spots, numpy.array([weight @ stage[0], weight @ stage[2]]))
@@ -179,8 +182,8 @@ def tried(person, poses, turns, rise, halfway, man, columns):
     raise DrawingError("there is no pose to try")
   if not standing:
     raise DrawingError("; ".join(f"{name}: {reason}" for name, reason in bodies))
-  between_ = [(f"half way to {second[0]}", between(first[1], second[1], 0.5)) for first, second in zip(bodies, bodies[1:]) if not
-    (isinstance(first[1], str) or isinstance(second[1], str))] if halfway else []
+  between_ = [(f"{'half way' if halfway == 1 else f'{number}/{halfway + 1}'} to {second[0]}", between(first[1], second[1], number / (halfway + 1)))
+    for first, second in zip(bodies, bodies[1:]) if not (isinstance(first[1], str) or isinstance(second[1], str)) for number in range(1, halfway + 1)]
   columns = min(columns, len(bodies))
   rows = []
   small, large = smallMan / manHeads, man / manHeads
@@ -196,8 +199,8 @@ def tried(person, poses, turns, rise, halfway, man, columns):
   facts = {name: {"refused": body} if isinstance(body, str) else factsOf(body, turns[0], rise) for name, body in bodies}
   for name, body in between_:
     found = factsOf(body, turns[0], rise)
-    if "armsBeforeHead" in found:
-      facts.setdefault("halfway", {})[name] = f"arms before {found['armsBeforeHead']} of the head"
+    if "armsBeforeFace" in found:
+      facts.setdefault("halfway", {})[name] = f"arms before {found['armsBeforeFace']} of the face"
   return picture, facts, blindSheet(bodies, turns[0], rise)
 
 

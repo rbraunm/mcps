@@ -45,10 +45,35 @@ def between(first, second, share):
   for side in sides:
     start, end = local("neck", f"{side}Shoulder", "chest")
     joints[f"{side}Shoulder"] = joints["neck"] + (start * (1 - share) + end * share) @ chest
-    joints[f"{side}Elbow"] = joints[f"{side}Shoulder"] + swung(*local(f"{side}Shoulder", f"{side}Elbow", "chest"), share) @ chest * bones.upperArm
-    joints[f"{side}Wrist"] = joints[f"{side}Elbow"] + swung(*local(f"{side}Elbow", f"{side}Wrist", "chest"), share) @ chest * bones.forearm
+    hand = second.pose.hands.get(side)
+    if hand is not None and hand.way != "straight":
+      byTheWay(body, first, second, side, hand.way, share)
+    else:
+      joints[f"{side}Elbow"] = joints[f"{side}Shoulder"] + swung(*local(f"{side}Shoulder", f"{side}Elbow", "chest"), share) @ chest * bones.upperArm
+      joints[f"{side}Wrist"] = joints[f"{side}Elbow"] + swung(*local(f"{side}Elbow", f"{side}Wrist", "chest"), share) @ chest * bones.forearm
     along = unit(joints[f"{side}Wrist"] - joints[f"{side}Elbow"])
     across = frames[f"{side}Hand"][1]
     across = unit(across - along * (across @ along))
     frames[f"{side}Hand"] = numpy.array([along, across, numpy.cross(along, across)])
   return body
+
+
+# Where a hand passes half way, from the shoulder: forward, up and out, and where the elbow then points.
+passages = {"pastEar": ((0.25, 0.62, 0.12), "out"), "low": ((0.25, -0.75, 0.1), "back"), "wide": ((0.3, 0.1, 1.5), "out")}
+
+
+def byTheWay(body, first, second, side, way, share):
+  """The hand goes through the passage of its way: the way there and on from there are each half."""
+  joints, chest, bones, outward = body.joints, body.frames["chest"], body.person.bones, 1 if side == "left" else -1
+  ends = [one.frames["chest"] @ (one.joints[f"{side}Wrist"] - one.joints[f"{side}Shoulder"]) for one in (first, second)]
+  spot, elbow = passages[way]
+  middle = numpy.array(spot) * (1, 1, outward)
+  # A curve through the passage in the middle.
+  bend = 2 * middle - (ends[0] + ends[1]) / 2
+  local = ends[0] * (1 - share) ** 2 + bend * 2 * share * (1 - share) + ends[1] * share ** 2
+  length, most = numpy.linalg.norm(local), (bones.upperArm + bones.forearm) * straightest
+  least = ((bones.upperArm ** 2 + bones.forearm ** 2 + 2 * bones.upperArm * bones.forearm * numpy.cos(numpy.radians(body.person.limits.elbow))) ** 0.5) * 1.001
+  local = local * min(1, most / length) * max(1, least / length)
+  shoulder = joints[f"{side}Shoulder"]
+  joints[f"{side}Wrist"] = shoulder + local @ chest
+  joints[f"{side}Elbow"] = body.elbowOf(side, shoulder, joints[f"{side}Wrist"], elbow)

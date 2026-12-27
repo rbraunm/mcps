@@ -139,8 +139,8 @@ class Body:
     aside = unit(numpy.cross(turned(numpy.cross(level, chest[1]), rise) @ chest[1], way))
     head = numpy.array([way, numpy.cross(way, aside), aside])
     self.frames["head"] = head @ turned(way, -self.pose.tilt).T
-    self.joints["head"] = self.joints["skull"] + self.frames["head"][1] * 0.42 + self.frames["head"][0] * 0.06
-    self.joints["face"] = self.joints["skull"] + self.frames["head"][1] * 0.24 + self.frames["head"][0] * 0.34
+    self.joints["head"] = self.joints["skull"] + self.frames["head"][1] * 0.42 + self.frames["head"][0] * 0.14
+    self.joints["face"] = self.joints["skull"] + self.frames["head"][1] * 0.24 + self.frames["head"][0] * 0.42
 
   def lookedAt(self):
     look, stage = self.pose.look, self.frames["stage"]
@@ -155,7 +155,7 @@ class Body:
   def leansOn(self, side):
     """Whether a hand is placed by the other one, which then has to be there first."""
     hand = self.pose.hands.get(side)
-    return hand is not None and isinstance(hand.at, str) and hand.at.partition("+")[0] in ("otherHand", f"{other(side)}Hand")
+    return hand is not None and (hand.elbow == "behind" or isinstance(hand.at, str) and hand.at.partition("+")[0] in ("otherHand", f"{other(side)}Hand"))
 
   def place(self, side, at):
     """Where a place of the stage or of the body lies."""
@@ -194,8 +194,10 @@ class Body:
       else:
         toward, share = unit(self.frames["stage"][0] * 0.12 - up + chest[2] * outward * 0.22), 0.97
       ahead, high, out = chest @ toward * (1, 1, outward)
-      give = numpy.clip(share * 2 - 1, 0, 1) * limits.shoulderGives * (chest[1] * max(0, high) + chest[0] * numpy.clip(ahead, -0.5, 1)
-        * 0.8 - chest[2] * outward * 0.25 * max(0, high))
+      # A raised arm takes the collarbone and the blade with it, whatever its reach; forward and back the shoulder gives when it has to.
+      raised = max(0, high) * max(0.5, min(1, share))
+      give = limits.shoulderGives * (chest[1] * 1.4 * raised - chest[2] * outward * 0.35 * raised + chest[0] * numpy.clip(ahead, -0.5, 1)
+        * numpy.clip(share * 2 - 1, 0, 1) * 0.8)
       shoulder = rest + give
       wrist = rest + gap if goal is not None else shoulder + toward * length * min(share, straightest)
       elbow = self.elbowOf(side, shoulder, wrist, hand.elbow)
@@ -230,12 +232,18 @@ class Body:
     middle, radius, axis = self.circle(f"{side} arm", shoulder, wrist, bones.upperArm, bones.forearm, limits.elbow)
     stage, away = self.frames["stage"], chest[2] * outward
     meant = numpy.array(hint, float) @ stage if not isinstance(hint, str) else {"down": -up - chest[0] * 0.25 + away * 0.35, "up": up + away * 0.3,
-      "out": away, "in": chest[0] * 0.3 - away, "back": -stage[0], "forward": stage[0]}[hint]
+      "out": away, "in": chest[0] * 0.3 - away, "back": -stage[0], "forward": stage[0], "behind": -stage[0]}[hint]
     first = unit(numpy.cross(axis, up if abs(axis @ up) < 0.95 else chest[0]))
     second = numpy.cross(axis, first)
     aside = first[None] * numpy.cos(swivels)[:, None] + second[None] * numpy.sin(swivels)[:, None]
     elbows = middle + aside * radius
     cost = 1 - aside @ unit(meant)
+    if hint == "behind":
+      ahead = self.middleOf(other(side)) if f"{other(side)}Wrist" in self.joints else wrist + stage[0]
+      line = unit(wrist - ahead)
+      along = (elbows - wrist) / bones.forearm
+      # Straight behind the hand, and rather a little above the line than under it.
+      cost = 2 * (1 - along @ line) + 1.5 * numpy.maximum(0, along @ -up) + 0.5 * numpy.maximum(0, along @ up - 0.2)
     upper = (elbows - shoulder) / bones.upperArm @ chest.T * (1, 1, outward)
     back = -math.sin(math.radians(limits.armBack)) + 0.4 * numpy.clip(upper[:, 1] / 0.7, 0, 1)
     across = -math.sin(math.radians(limits.armAcross)) + 0.3 * numpy.clip(-upper[:, 0] / 0.4, 0, 1)

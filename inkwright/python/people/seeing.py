@@ -23,13 +23,17 @@ class Seen:
     self.names, self.balls, self.eggs = [], [], []
     chest, head = frames["chest"], frames["head"]
     self.trunk()
-    self.egg("head", joints["skull"] + head[1] * 0.54 - head[0] * 0.02, head, volumes.skull)
-    self.egg("head", joints["skull"] + head[1] * 0.24 + head[0] * 0.17, head, volumes.jaw)
-    self.limb("head", joints["skull"] + head[1] * 0.4 + head[0] * 0.4, joints["skull"] + head[1] * 0.26 + head[0] * 0.5, [(0, 0.04), (1, 0.065)])
+    self.egg("head", joints["skull"] + head[1] * 0.54 + head[0] * 0.08, head, volumes.skull)
+    self.egg("head", joints["skull"] + head[1] * 0.26 + head[0] * 0.2, head, volumes.face)
+    self.limb("head", joints["skull"] + head[1] * 0.4 + head[0] * 0.44, joints["skull"] + head[1] * 0.26 + head[0] * 0.54, [(0, 0.04), (1, 0.065)])
     self.limb("neck", joints["neck"], joints["skull"] + head[1] * 0.1, volumes.neck)
-    for side in ("left", "right"):
+    for side, outward in (("left", 1), ("right", -1)):
       at = lambda name: joints[side + name]
-      self.limb("trunk", joints["neck"] - chest[1] * 0.08, at("Shoulder"), volumes.girdle)
+      hinge = joints["skull"] + head[1] * 0.17 + head[0] * 0.05 + head[2] * outward * 0.2
+      self.limb("head", hinge, joints["skull"] - head[1] * 0.02 + head[0] * 0.34 + head[2] * outward * 0.05, volumes.jaw)
+      # The muscle that slopes from the neck to the shoulder, and the blade that carries the shoulder on the back.
+      self.limb("trunk", joints["neck"] + (joints["skull"] - joints["neck"]) * 0.45 - chest[0] * 0.06, at("Shoulder"), volumes.girdle)
+      self.limb("trunk", joints["neck"] - chest[1] * 0.62 - chest[0] * 0.12 + chest[2] * outward * 0.42, at("Shoulder") - chest[1] * 0.06, volumes.blade)
       self.limb(f"{side}Arm", at("Shoulder"), at("Elbow"), volumes.upperArm)
       self.limb(f"{side}Arm", at("Elbow"), at("Wrist"), volumes.forearm)
       self.hand(side)
