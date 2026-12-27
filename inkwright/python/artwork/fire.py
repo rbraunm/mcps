@@ -148,6 +148,7 @@ class Fire:
     self.fire, self.outlines, self.cycle = fire, outlines, fire.cycle / perSecond
     random = numpy.random.default_rng([fire.seed, 17])
     self.lattice, self.tongues = latticeOf(fire.seed), []
+    self.known = {}
     self.up = numpy.array([math.cos(math.radians(fire.towards)), math.sin(math.radians(fire.towards))])
     self.side = numpy.array([-self.up[1], self.up[0]])
     if not outlines:
@@ -190,7 +191,17 @@ class Fire:
 
   def drawing(self, number, left, where, resolution):
     """[(tone, rings)] of one drawing; left is how much of the fire there is, 0 to 1, resolution the pixels to a unit it is
-    worked out at."""
+    worked out at. While nothing moves it, it is worked out once."""
+    longest = 2 / self.fire.rise
+    rests = [tuple(where(-seconds).ravel().round(6)) for seconds in numpy.arange(0, longest, 1 / 24)]
+    if len(set(rests)) > 1:
+      return self.workedOut(number, left, where, resolution)
+    key = number % self.fire.cycle, round(left, 4), round(resolution, 4), rests[0]
+    if key not in self.known:
+      self.known[key] = self.workedOut(number, left, where, resolution)
+    return self.known[key]
+
+  def workedOut(self, number, left, where, resolution):
     if left <= 0:
       return []
     fire, where = self.fire, functools.lru_cache(maxsize=None)(lambda seconds, before=where: before(seconds))
