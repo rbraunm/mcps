@@ -1,12 +1,15 @@
 """Operations on what the whole project shares: its timelines, what is known of its sources and its song, and its brief."""
+import json
+
 import pydantic
 from pydantic import ConfigDict
 
 from editSurface import briefs
 from editSurface.registry import Exact, operation
-from videoEdit import songMap, sourceLibrary, sourceMotion, sourceSync, timelineEdits, timelineModel
+from videoEdit import colourGrades, projectHistories, songMap, sourceLibrary, sourceMotion, sourceSync, textStyles, timelineEdits, timelineModel
 from videoEdit.exactTime import formatTime
-from videoEdit.projectFiles import ProjectError, changeModel, isFile, readModel
+from videoEdit.mediaRoots import projectRoot
+from videoEdit.projectFiles import ProjectError, changeModel, checkedProjectFolder, isFile, readModel, readText
 from videoEdit.timelineModel import Timeline, loadTimeline, timelineNames, timelinePath
 
 
@@ -152,3 +155,63 @@ def setBrief(edit, purpose: str | None = None, deliverables: list[str] | None = 
   undone, with its reason; questions that are still open. Each given replaces what was there; what is left out stays. inspect:
   resume tells it with the state of the cut."""
   briefs.change(edit.folder, purpose, deliverables, keep, questions)
+
+
+@operation("project", "import copy reuse share other project template style grade clips")
+def bringFrom(edit, projectFolder: str, sources: list[str] | None = None, grades: list[str] | None = None, styles: list[str] | None = None,
+    timelines: list[str] | None = None, replace: bool = False):
+  """Brings things over from another project of this machine: logged sources, with their notes and without measuring them again; grades;
+  text styles; and timelines, with every source, grade, style and timeline they need. A source that lies inside the other project's
+  own folder cannot come along (a media root both share can). replace: what this project has under a name may go; without it, a name
+  that stands for the same thing is passed over, and one that stands for another is refused."""
+  edit.settle()
+  other = checkedProjectFolder(projectFolder)
+  if other == edit.folder:
+    raise ProjectError("that is this project")
+  brought = []
+  wanted = {"sources": list(sources or []), "timelines": list(timelines or []), "grades": list(grades or []), "textStyles": list(styles or [])}
+  for name in wanted["timelines"]:
+    needed = projectHistories.needs(json.loads(readText(timelinePath(other, name))))
+    for kind, names in (("sources", "source"), ("timelines", "timeline"), ("grades", "grade"), ("textStyles", "text style")):
+      wanted[kind] += [one for one in sorted(needed[names]) if one not in wanted[kind]]
+
+  def placed(path, model, content, what):
+    def put(own):
+      if own is not None and own != content:
+        edit.losing(replace, f"the {what} this project has")
+      return content if own != content else own
+    if changeModel(edit.folder, path, model, put)[0] != content:
+      brought.append(what)
+  for name in wanted["sources"]:
+    entry = sourceLibrary.loadSource(other, name)
+    if entry.file.root == projectRoot:
+      raise ProjectError(f"the source {name} lies in the folder of the other project ({entry.file.path}); log it here from there, under a media root")
+    placed(sourceLibrary.entryPath(edit.folder, name), sourceLibrary.SourceEntry, entry.model_copy(update={"sync": None}), f"source {name}")
+  for kind, module, load, keep in (("grades", "grade", colourGrades.loadGrades, colourGrades.setGrade), ("textStyles", "text style", textStylesOf, setTextStyleTo)):
+    theirs, ours = load(other), load(edit.folder)
+    for name in wanted[kind]:
+      if name not in theirs:
+        raise ProjectError(f"the other project has no {module} {name}; it has {sorted(theirs)}")
+      if name in ours and ours[name] != theirs[name]:
+        edit.losing(replace or (kind == "textStyles" and name == "project" and name not in setStyles(edit.folder)), f"the {module} {name} this project has")
+      if ours.get(name) != theirs[name]:
+        keep(edit.folder, name, theirs[name])
+        brought.append(f"{module} {name}")
+  for name in reversed(wanted["timelines"]):
+    placed(timelinePath(edit.folder, name), Timeline, timelineModel.heldTimeline(other, name), f"timeline {name}")
+  edit.context = None
+  return {"brought": brought}
+
+
+def textStylesOf(folder):
+  return textStyles.loadStyles(folder)
+
+
+def setStyles(folder):
+  """The names of the text styles a project has set, that named project only where it was."""
+  path = textStyles.stylesPath(folder)
+  return set(readModel(path, textStyles.TextStyles).styles) if isFile(path) else set()
+
+
+def setTextStyleTo(folder, name, style):
+  textStyles.setStyle(folder, name, {field: getattr(style, field) for field in type(style).model_fields})

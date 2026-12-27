@@ -42,7 +42,7 @@ are looked for.
 | `pictures` | Shows, several views in one call, the pictures in the answer, within a budget |
 | `checkTimeline` | Measures the cut and sorts what it finds into faults, what is worth a look, and what follows from the edit; or the full facts of the parts named |
 | `renderCut` | The cut with its sound, as a draft with shot numbers and time burned in, or final, as itself or as one of its outputs |
-| `createProject`, `mediaRoots` | A folder made a project; the names that stand for this machine's folders |
+| `createProject`, `machine` | A folder made a project; the names that stand for this machine's folders, and the projects worked on here lately |
 | `logSource`, `analyseSource` | A clip, still or sound measured into the library; every frame of a clip looked through for faults |
 | `trackMotion`, `segmentSource` | A thing followed through a clip; a thing cut out of a clip as a matte |
 | `song`, `measureSourceSync` | The song and its beat map; where a clip lies against the song |
@@ -168,6 +168,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `setSongBars`: records a listener's judgement of the song's beat map
 - `setSongSections`: records the song's sections in place of those it had
 - `setSongLyrics`: records the song's lyric lines in place of those it had
+- `bringFrom`: brings things over from another project of this machine
 
 **review** (what changed, what is left to look at)
 
@@ -369,7 +370,7 @@ itself. Every other root is a name that this machine maps to a folder in its roo
 `logSource` and `song` take a full path and store the reference: the project root when the file is inside the
 project, else the deepest mapped root that holds it; a file under no root is refused. A reference to a root this
 machine does not map stops the tool, naming the root and the roots file. The file is read at every use, so a root
-added with `mediaRoots` works at once. Another machine opens the same project by mapping the same names to its
+added with `machine` works at once. Another machine opens the same project by mapping the same names to its
 own folders.
 
 ## A clip's identity
@@ -2695,7 +2696,7 @@ tests have passed on it. Labels on review pictures are drawn with Consolas (`%WI
 Windows ships.
 
 The server's own folder on a machine is `%LOCALAPPDATA%\reelwright`: the log, one file per day in `logs`, kept 90
-days, and the media cache, `mediaCache.sqlite3`.
+days, the media cache, `mediaCache.sqlite3`, and the projects worked on lately, `projects.json`.
 
 ## Setup
 

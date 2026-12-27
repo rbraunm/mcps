@@ -19,9 +19,9 @@ from videoEdit.sourceProbe import MediaFacts
 from videoEdit.strictModel import StrictModel
 
 songFileName = "song.json"
-putBack = "put the song's file back, or make this file the song with setSong and replace"
-noSong = "the project has no song; setSong names its file"
-noBeatMap = "the song has no beat map; mapSong tracks its beats"
+putBack = "put the song's file back, or make this file the song with the tool song and replace"
+noSong = "the project has no song; the tool song takes its file"
+noBeatMap = "the song has no beat map; the tool song with beatsPerBar tracks one"
 longestNote = 500
 
 

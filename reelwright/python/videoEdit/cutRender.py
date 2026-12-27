@@ -365,7 +365,7 @@ class CutRenderer:
     face, sha256 = self.context.titleFont(self.layers.shown(entry).title.font)
     if readWhole:
       self.requireWhole(face.path, SimpleNamespace(sha256=sha256), "a title's font",
-        "set the font again (setTitle) or put the file back")
+        "set the font again (changeTitle) or put the file back")
     return face
 
   def isPlain(self, piece, profile):

@@ -1,6 +1,6 @@
 """Effects: what is done to a layer's picture beyond its colour settings and looks, as a list on a shot or a track that is
 worked through in its order, the shot's before the track's. Each is {"kind", "space", "values", "options"}: the values are
-keyframed like any other (setKeyframe with effect1.amount, the number being the effect's place in the list), the options
+keyframed like any other (setKeyframes with effect1.amount, the number being the effect's place in the list), the options
 are not.
 
 space says when an effect is applied. picture: to the shot's own picture as it lies in the frame untransformed, before its

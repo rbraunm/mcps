@@ -225,7 +225,7 @@ class ProjectEdit:
 def stagedFor(path):
   """(whether a running edit has changed a file, what it made of it)."""
   edit = running.get()
-  if edit is None or (name := edit.nameOf(path)) not in edit.staged:
+  if edit is None or not path.startswith(edit.folder) or (name := edit.nameOf(path)) not in edit.staged:
     return False, None
   return True, edit.staged[name]
 
@@ -249,7 +249,7 @@ def namesIn(projectFolder, folderName):
     held = heldFolders[folder] = Held(seen, frozenset() if seen is None else frozenset(fileName[:-len(".json")]
       for fileName in os.listdir(folder) if fileName.endswith(".json")))
   names, edit = held.content, running.get()
-  if edit is not None:
+  if edit is not None and edit.folder == projectFolder:
     changed = {name[len(folderName) + 1:-len(".json")]: content for name, content in edit.staged.items()
       if name.startswith(f"{folderName}/")}
     names = (names | {name for name, content in changed.items() if content is not None}) - {

@@ -349,7 +349,7 @@ def requireStart(clip, kind, frame, point, corners, size):
   if (point is None) == (kind == "point") or (corners is None) == (kind == "plane") or any(len(pair) != 2 for pair in given) or (
       kind == "plane" and len(given) != 4):
     raise ProjectError("a point track starts from point, [x, y], and a plane track from corners, four of [x, y] going "
-      "round the plane, in pixels of the source's picture (grabSourceFrame with grid shows them)")
+      "round the plane, in pixels of the source's picture (pictures: sourceFrame with grid shows them)")
   if any(not (0 <= x <= width and 0 <= y <= height) for x, y in given):
     raise ProjectError(f"a track starts inside the picture of {clip.name}, which is {width} by {height}, got "
       f"{[[formatTime(x)[:20], formatTime(y)[:20]] for x, y in given]}")

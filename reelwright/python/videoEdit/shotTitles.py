@@ -165,7 +165,7 @@ def resolvedFont(tools, roots, projectFolder, font):
   machine's fonts, or a font file checked to hold what it held when it was set."""
   if font.file is not None:
     path = roots.resolve(projectFolder, font.file.file)
-    remedy = "set the font again (setTitle with fontFile) or put the file back"
+    remedy = "set the font again (changeTitle) or put the file back"
     if not os.path.isfile(path):
       raise ProjectError(f"the font file {path} is not there; {remedy}")
     sha256, size = tools.cache.contentOf(path)

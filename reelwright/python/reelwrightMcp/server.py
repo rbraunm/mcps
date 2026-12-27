@@ -30,6 +30,7 @@ serverName = "reelwright"
 cacheFileName = "mediaCache.sqlite3"
 # Claude Code cuts the instructions of a server and the description of a tool off after this many characters.
 mostCharacters = 2048
+mostProjects = 40
 firstTools = ("discover", "inspect", "edit", "pictures", "checkTimeline", "renderCut")
 log = logging.getLogger("reelwrightMcp")
 instructions = (
@@ -51,6 +52,23 @@ def optionalTime(text):
   return None if text is None else parseTime(text)
 
 
+class LatelyWorkedOn:
+  """The projects worked on on this machine, the last first."""
+
+  def __init__(self, path):
+    self.path, self.noted = path, None
+
+  def lately(self):
+    held = json.loads(projectFiles.readText(self.path)) if os.path.isfile(self.path) else []
+    return [folder for folder in held if os.path.isfile(os.path.join(folder, projectFiles.markerFileName))]
+
+  def note(self, folder):
+    if folder != self.noted:
+      with projectFiles.lockedFile(f"{self.path}.lock", self.path):
+        projectFiles.writeText(self.path, json.dumps([folder, *(other for other in self.lately() if other != folder)][:mostProjects], indent=2) + "\n")
+      self.noted = folder
+
+
 def buildServer(environment):
   """The server for a machine's settings; a missing or wrong setting stops it here with the setting named."""
   try:
@@ -62,6 +80,7 @@ def buildServer(environment):
     raise SystemExit(f"the {serverName} MCP server cannot start: {error}") from error
   configureLogging(os.path.join(ownFolder, "logs"), serverName)
   editSurface.load()
+  projects = LatelyWorkedOn(os.path.join(ownFolder, "projects.json"))
   if len(instructions) > mostCharacters:
     raise ValueError(f"the instructions have {len(instructions)} characters, of which {mostCharacters} are read")
   server = MCPServer(name=serverName, instructions=instructions)
@@ -97,7 +116,11 @@ def buildServer(environment):
     return result
 
   def inProject(toolName, projectFolder, action):
-    return plain(answered(toolName, projectFolder, lambda: action(checkedProjectFolder(projectFolder))))
+    def worked():
+      folder = checkedProjectFolder(projectFolder)
+      projects.note(folder)
+      return action(folder)
+    return plain(answered(toolName, projectFolder, worked))
 
   def context(folder):
     return ProjectContext(tools, roots, folder)
@@ -200,7 +223,7 @@ def buildServer(environment):
     return inProject("renderCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline, firstFrame, None if lastFrame is None else lastFrame + 1,
       width if draft else None, output))
 
-  libraryTools.register(tool, answered, inProject, context, tools, roots, withPictures)
+  libraryTools.register(tool, answered, inProject, context, tools, roots, projects.lately, withPictures)
   perceptionTools.register(types.SimpleNamespace(tool=lambda: tool), inProject, context, optionalTime)
   return server
 

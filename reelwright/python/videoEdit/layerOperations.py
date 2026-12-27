@@ -69,7 +69,7 @@ def setExpression(timeline, value, expression, shot=None, track=None):
     if not isDriven(held):
       raise ProjectError(f"{value} follows no expression")
     if held.base is None:
-      raise ProjectError(f"{value} has nothing under its expression; setKeyframe without a frame gives it a number first")
+      raise ProjectError(f"{value} has nothing under its expression; setValue gives it a number first")
     owner.setValue(value, held.base)
   else:
     owner.setValue(value, Driven(expression=expression, base=held.base if isDriven(held) else held))

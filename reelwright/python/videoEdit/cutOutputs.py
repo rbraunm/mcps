@@ -200,7 +200,7 @@ def parted(piece, text, output):
     if len({entry.title is None for entry in shots(layer)}) > 1:
       raise ProjectError(f"shots {named(layer)} are a title and a picture with a transition between them: in the "
         f"output {output.name} a title is laid out in the output's own frame, where the picture does not lie, so the "
-        "two cannot be mixed; let the title come in and go out by its opacity (setTitle with fadeIn and fadeOut)")
+        "two cannot be mixed; let the title come in and go out by its opacity (changeTitle with fadeIn and fadeOut)")
   isTitle = [shots(layer)[0].title is not None for layer in piece.layers]
   count = sum(isTitle)
   if any(isTitle[:len(isTitle) - count]):

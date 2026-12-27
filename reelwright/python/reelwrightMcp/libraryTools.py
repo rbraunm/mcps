@@ -48,7 +48,7 @@ def withItsPicture(told, picture):
   return {**told, "file": picture["file"], "shown": [looks.asSeen(picture["file"])[0]]}
 
 
-def register(tool, answered, inProject, context, tools, roots, withPictures):
+def register(tool, answered, inProject, context, tools, roots, projectsHere, withPictures):
   @tool
   def createProject(projectFolder: str) -> dict:
     """Makes a folder a project by writing its marker, reelwright.json; the folder itself is made when only it is missing. Every other
@@ -57,14 +57,15 @@ def register(tool, answered, inProject, context, tools, roots, withPictures):
       "next": "logSource for each clip; then edit with createTimeline"})
 
   @tool
-  def mediaRoots(name: str | None = None, folder: str | None = None) -> dict:
-    """This machine's media roots: names that stand for folders outside a project, so that a project names its clips the same on every
-    machine. With name and folder, a full path, one is set; with nothing they are told. They hold for every project on this machine."""
-    def rooted():
-      if (name is None) != (folder is None):
-        raise ProjectError("a root is set by its name and its folder together")
-      return {"file": roots.path, "roots": roots.folders() if name is None else roots.setRoot(name, folder)}
-    return answered("mediaRoots", "this machine", rooted)
+  def machine(root: str | None = None, folder: str | None = None) -> dict:
+    """This machine: its media roots, names that stand for folders outside a project so that a project names its clips the same on every
+    machine, and the projects worked on here lately, the last first. With root, a name, and folder, a full path, a root is set, for
+    every project on this machine. edit: bringFrom brings clips, grades, text styles and timelines over from another project."""
+    def told():
+      if (root is None) != (folder is None):
+        raise ProjectError("a media root is set by its name (root) and its folder together")
+      return {"mediaRoots": roots.folders() if root is None else roots.setRoot(root, folder), "projects": projectsHere()}
+    return answered("machine", "this machine", told)
 
   @tool
   def logSource(projectFolder: str, file: str | None = None, name: str | None = None, files: dict[str, str] | None = None, description: str | None = None,

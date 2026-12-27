@@ -2,7 +2,7 @@
 transparent everywhere else. A drawing is a list of shapes, each laid over the ones before it.
 
 A shape is a path through points of the timeline's frame, or a rectangle, an ellipse, a star, a polygon of its sides. Its
-values are keyframed like any other (setKeyframe with sun.x, sun being the shape's name): x and y, by which it is moved
+values are keyframed like any other (setKeyframes with sun.x, sun being the shape's name): x and y, by which it is moved
 (for the named kinds the place of its middle); scale and rotation about its middle; opacity; strokeWidth; and trimStart and
 trimEnd, the share of its line that is drawn, so that a line draws itself. fill and stroke are colours or null, fillTo a
 second colour the fill goes over into, down the shape, at gradientAngle, or outwards from its middle. A point of a path has

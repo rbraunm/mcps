@@ -118,7 +118,7 @@ def removeStyle(projectFolder, name):
     if users:
       raise ProjectError(f"the text style {name} is still the style of shot {users[0][1]} of the timeline {users[0][0]}"
         + (f" and of {len(users) - 1} more titles" if len(users) > 1 else "")
-        + "; give its titles another (setTitle with textStyle) first")
+        + "; give its titles another (changeTitle with textStyle) first")
     return TextStyles(styles={other: style for other, style in held.styles.items() if other != name})
   changeModel(projectFolder, stylesPath(projectFolder), TextStyles, changed)
 

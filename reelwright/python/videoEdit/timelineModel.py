@@ -1273,7 +1273,7 @@ class Entry(StrictModel):
     if self.title is not None and isinstance(name, str) and name.startswith("title.") and name[6:] in titleValues:
       if name[6:] not in self.title.ownValues:
         raise ProjectError(f"shot {self.shot}'s title leaves its {name[6:]} to its text style, {self.title.style}, "
-          f"where it is a share of the title's size; setTitle with {name[6:]} gives the title a number of its own, "
+          f"where it is a share of the title's size; changeTitle with {name[6:]} in its style gives the title a number of its own, "
           "which can then be keyframed")
       return self.title, name[6:]
     found = maskValue.match(name) if isinstance(name, str) else None
@@ -1582,7 +1582,7 @@ class Timeline(StrictModel):
       from videoEdit import songMap
       song = songMap.loadSong(self._folder) if self._folder is not None else None
       if song is None or song.beatMap is None:
-        raise ProjectError("an expression asks for the song's beats, and the project's song has no beat map (mapSong makes it)")
+        raise ProjectError("an expression asks for the song's beats, and the project's song has no beat map (the tool song tracks it)")
       self._beats = {"beat": [float(time) for time in song.beatMap.beats], "bar": [float(time) for time in song.beatMap.downbeats]}
     times, time = self._beats[kind], float((frame - self.songStart) / self.frameRate)
     place = bisect.bisect_right(times, time) - 1
@@ -1596,8 +1596,10 @@ class Timeline(StrictModel):
     shots and tracks with expressions are its own, made once."""
     if self._bound is None:
       driven = lambda owner: [name for name in owner.valueNames if isDriven(owner.value(name))]
-      copied = {entry.shot: entry.model_copy(deep=True) for entry in self.allEntries if driven(entry)}
-      for entry in self.allEntries:
+      # The line of a held shot tells sooner than its hundred values that none of them is an expression.
+      copied = {entry.shot: entry.model_copy(deep=True) for track in self.allTracks for entry in track.entries
+        if '"expression"' in getattr(entry, "line", '"expression"') and driven(entry)}
+      for entry in self.allEntries if copied else ():
         for name in ("line", "isBound") if entry.shot in copied else ():
           object.__setattr__(copied[entry.shot], name, getattr(entry, name))
       if not copied and not driven(self) and not any(driven(track) for track in self.allTracks):

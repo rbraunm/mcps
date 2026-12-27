@@ -195,7 +195,7 @@ def withoutKeyframe(value, frame, what):
   if frame not in frames:
     raise ProjectError(f"{what} has no keyframe on frame {frame}; it has them on {frames}")
   if len(frames) == 1:
-    raise ProjectError(f"{what} has one keyframe; setKeyframe without a frame makes it a number that never "
+    raise ProjectError(f"{what} has one keyframe; setValue makes it a number that never "
       "changes")
   return [keyframe for keyframe in value if keyframe.frame != frame]
 

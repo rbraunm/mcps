@@ -101,7 +101,7 @@ def requirePrompt(clip, frame, points, excluded, box, firstFrame, lastFrame, mod
   named = [*points, *excluded]
   if not points and box is None:
     raise ProjectError("name the thing on the prompt's frame: points on it, each [x, y], or a box round it, [left, "
-      "top, width, height], in pixels of the source's picture (grabSourceFrame with grid shows them)")
+      "top, width, height], in pixels of the source's picture (pictures: sourceFrame with grid shows them)")
   if len(named) > mostPoints or any(len(point) != 2 for point in named) or (box is not None and len(box) != 4):
     raise ProjectError(f"points and excluded are at most {mostPoints} of [x, y] between them, and a box is [left, top, "
       "width, height]")

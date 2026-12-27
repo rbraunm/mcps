@@ -345,7 +345,7 @@ def fieldOrderOf(path, stream, frameTimes, stated):
     raise MediaError(f"{path} is interlaced: its file "
       + ("states no field order" if tagged == "unknown" else f"states the field order {tagged}")
       + f", and {frameTimes.interlacedFrames} of its {frameTimes.count} frames hold two fields of different moments; "
-      "interlaced video is not handled. Where a look at its frames (grabSourceFrame of a copy logged so) shows no "
+      "interlaced video is not handled. Where a look at its frames (pictures: sourceFrame of a copy logged so) shows no "
       "combing, state fieldOrder progressive")
   return tagged
 

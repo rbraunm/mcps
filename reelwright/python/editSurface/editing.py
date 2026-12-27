@@ -218,13 +218,16 @@ def touches(folder, name, change):
   before, after = change.before, change.after
   spans, sounding = [], []
   for timeline, shots in ((before, change.former), (after, change.latter)):
-    for shot in {*change.added, *change.changed, *change.removed, *change.moved}:
+    goingOn = {entry.transition.fromShot: entry.transition.after for track in timeline.allTracks for entry in track.entries if entry.transition is not None}
+    onSound = {id(track) for track in timeline.soundTracks}
+    for shot in (*change.added, *change.changed, *change.removed, *change.moved):
       if shot in shots:
         track, entry = shots[shot]
-        reach = timeline.reach(entry) if entry.isBound or any(other.transition is not None for other in track.entries) else (0, 0)
-        (sounding if timeline.isSoundTrack(track) else spans).append((entry.start - reach[0], entry.end + reach[1]))
-        if entry.sound is not None and not timeline.isSoundTrack(track):
-          sounding.append((entry.start - reach[0], entry.end + reach[1]))
+        span = entry.start - (entry.transition.before if entry.transition is not None else 0), entry.end + goingOn.get(shot, 0)
+        if id(track) not in onSound:
+          spans.append(span)
+        if entry.sound is not None:
+          sounding.append(span)
   settings = timelineEdits.settingsBetween(before, after)
   isWhole = {"tracks", "songStart"} & settings.keys() and after.length
   users = [other for other in timelineNames(folder) if other != name and any(take.timeline == name for entry in loadTimeline(folder, other).entries

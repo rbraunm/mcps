@@ -117,6 +117,8 @@ def registering(kind):
       if name in registered[kind] or not function.__doc__:
         raise ValueError(f"the {kind} {name} is registered twice or has no docstring")
       parameters = list(inspect.signature(function).parameters.values())[1:]
+      if kind == "operation" and {"op", "id", "timeline"} & {parameter.name for parameter in parameters}:
+        raise ValueError(f"op, id and timeline are of every operation, and {name} takes one of them as its own")
       fields = {parameter.name: (hints[parameter.name], ... if parameter.default is inspect.Parameter.empty else parameter.default)
         for parameter in parameters}
       model = pydantic.create_model(name, __config__=ConfigDict(extra="forbid", strict=True, arbitrary_types_allowed=True), **fields)
