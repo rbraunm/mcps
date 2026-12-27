@@ -176,6 +176,13 @@ class RefusalTests(unittest.TestCase):
     with self.assertRaisesRegex(MediaError, r"fieldOrder states what a clip's frames are and is one of \['progressive'\]"):
       measure(tools, os.path.join(standardSources(), "combed.avi"), fieldOrder="tff")
 
+  def testAClipOfHardMovingLinesThatLookCombedInEitherOrderIsNotTakenForAnInterlacedOne(self):
+    with tempfile.TemporaryDirectory() as folder:
+      path = os.path.join(folder, "lines.mkv")
+      runFFmpeg(["-f", "lavfi", "-i", "testsrc2=s=192x108:r=24:d=2,noise=alls=60:allf=t,scroll=v=0.013", "-c:v", "ffv1",
+        "-pix_fmt", "yuv420p", path])
+      self.assertEqual(measure(tools, path).video.frameCount, 48)
+
   def testVideoOfMoreThanEightBitsIsRefusedWithItsDepthAndPixelFormat(self):
     self.assertEqual(self.refusalOf("tenBit.mov"), "<file> has 10-bit video (pixel format yuv444p10le); only 8-bit "
       "video is handled")
@@ -302,9 +309,9 @@ class LoggedFramesTests(unittest.TestCase):
 
 class FrameTimesTests(unittest.TestCase):
   constant = FrameTimes(tuple(range(0, 9009, 1001)), Fraction(1, 30000), Fraction(30000, 1001), True,
-    Fraction(9009, 30000), Fraction(0), (0,), None, None, None)
+    Fraction(9009, 30000), Fraction(0), (0,), None, None, None, None)
   variable = FrameTimes((100, 110, 120, 150, 160), Fraction(1, 100), Fraction(50, 7), False, Fraction(7, 10),
-    Fraction(1), (100,), None, None, None)
+    Fraction(1), (100,), None, None, None, None)
 
   def testAConstantRateFrameIsOnScreenFromItsTimeUntilTheNext(self):
     self.assertEqual(self.constant.timeOf(2), Fraction(2002, 30000))
@@ -326,13 +333,13 @@ class FrameTimesTests(unittest.TestCase):
     # Frames every 0.1 s from 5 s of a container that starts at 2 s; keyframes every second. Frame 30, at 8 s, is
     # decoded from the keyframe at 8 s, so the seek goes to the one at 7 s, which is 5 s into the container.
     times = FrameTimes(tuple(range(500, 1000, 10)), Fraction(1, 100), Fraction(10), True, Fraction(5), Fraction(2),
-      (500, 600, 700, 800, 900), None, None, None)
+      (500, 600, 700, 800, 900), None, None, None, None)
     self.assertEqual([times.seekPoint(index) for index in (30, 39, 40, 49)],
       [Fraction(5), Fraction(5), Fraction(6), Fraction(6)])
 
   def testAFrameNearTheStartIsDecodedFromTheStartWithoutASeek(self):
     times = FrameTimes(tuple(range(500, 1000, 10)), Fraction(1, 100), Fraction(10), True, Fraction(5), Fraction(2),
-      (500, 550, 600, 700, 800, 900), None, None, None)
+      (500, 550, 600, 700, 800, 900), None, None, None, None)
     # Frames 0 to 9 have no keyframe before theirs, or only the first; the one before frame 10's lies half a second
     # in, short of the second a seek keeps from the start; the one before frame 20's lies a whole second in.
     self.assertEqual([times.seekPoint(index) for index in (0, 5, 9, 10, 19)], [None] * 5)
@@ -351,19 +358,19 @@ class FrameListTests(unittest.TestCase):
 
   def refusal(self, packets, decoded):
     with self.assertRaises(MediaError) as raised:
-      frameTimesFrom("clip.mp4", self.report(packets), decoded, None, None, None)
+      frameTimesFrom("clip.mp4", self.report(packets), decoded, None, None, (None, None))
     return str(raised.exception)
 
   def testTheFramesAreThoseADecodePutsOutWhateverThePacketsAre(self):
     packets = [self.packet(-8, "KD_"), self.packet(-4, "_D_"), self.packet(0), self.packet(4), self.packet(8, "K__")]
-    times = frameTimesFrom("clip.mp4", self.report(packets), [0, 4, 8], (11, 12, 13), True, 0)
+    times = frameTimesFrom("clip.mp4", self.report(packets), [0, 4, 8], (11, 12, 13), True, (0, 3))
     self.assertEqual((times.timestamps, times.keyframes, times.isConstant, times.frameRate, times.duration,
       times.checksums), ((0, 4, 8), (-8, 8), True, Fraction(25), Fraction(3, 25), (11, 12, 13)))
 
   def testPacketsWithoutAPresentationTimeGiveKeyframesByTheirDecodingTime(self):
     packets = [{"dts": timestamp, "duration": 4, "flags": "K__" if timestamp % 40 == 0 else "___"}
       for timestamp in range(0, 80, 4)]
-    times = frameTimesFrom("clip.avi", self.report(packets), list(range(0, 80, 4)), None, None, None)
+    times = frameTimesFrom("clip.avi", self.report(packets), list(range(0, 80, 4)), None, None, (None, None))
     self.assertEqual((times.count, times.keyframes), (20, (0, 40)))
 
   def testTwoFramesWithOneTimestampAreRefused(self):

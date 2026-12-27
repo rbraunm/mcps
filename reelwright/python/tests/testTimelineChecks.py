@@ -23,7 +23,7 @@ nothingFound = {"frames": 0, "seconds": "0", "hasSong": True, "beatMap": standin
   "gaps": [], "hidden": [], "layered": [], "unseen": [], "blendedOntoBlack": [], "masked": [], "titles": [],
   "sound": {"hasSound": True, "sampleRate": 48000, "shots": [], "problems": [], "peak": None, "framesOverFullScale": []}, "coloured": [], "looks": [], "outputs": [], "keyframesOutsideTheirShot": [], "retimed": [],
   "transitions": [], "nested": [],
-  "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "sourcesNotAnalysed": [],
+  "sourceProblems": [], "mediaProblems": [], "flaggedFrames": [], "doubledJoins": [], "sourcesNotAnalysed": [],
   "outsideUsableRanges": [], "cuts": [], "reuse": [], "shotLengths": None, "conform": [], "mostCutsChecked": 60,
   "cutsFollowing": 0, "nextFirstFrame": None}
 

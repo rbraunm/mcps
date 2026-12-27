@@ -22,7 +22,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Package | Role |
 |---|---|
-| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
+| `python/videoEdit` | Exact times (`exactTime.py`), ffmpeg and ffprobe (`mediaTools.py`), this machine's media cache (`mediaCache.py`), media roots (`mediaRoots.py`), what is measured about a media file, its frame times and frame checksums (`sourceProbe.py`), the rule for what a stream's colour means (`sourceColour.py`), the project's files, their locks and its marker (`projectFiles.py`, `strictModel.py`), the source library (`sourceLibrary.py`), frame grabs, contact sheets, strips and comparisons (`sourceFrames.py`), per-frame fault analysis (`sourceAnalysis.py`), what is measured of a whole clip frame by frame and its pulse (`clipMeasures.py`), the condition a clip is in (`clipCondition.py`), beat tracking (`beatAnalysis.py`), the song and its beat map (`songMap.py`), the song strip (`songPictures.py`), where a clip sits against the song (`sourceSync.py`), the timeline (`timelineModel.py`), keyframed values (`keyframes.py`), titles, their fonts, how text is drawn and how it is laid out in a frame (`shotTitles.py`), the project's text styles (`textStyles.py`), the mix that is a cut's sound (`cutSound.py`), which source time a shot shows on each frame (`shotTime.py`), the blend modes (`blendModes.py`), the editing operations (`timelineEdits.py`), one tool call's view of a project and the edit of a timeline file (`projectContext.py`), the layers of a cut, where a shot's picture lies and which shots reach the screen (`cutLayers.py`), masks and their levels (`shotMasks.py`), colour settings, their tables and the measures a match is made from (`shotColour.py`), looks and keys, their rules and the seeded grain (`shotLooks.py`), the cleaning of a clip's own frames (`shotCleaning.py`), joins of clips pinned on one picture (`cutJoins.py`), the measured checks (`timelineChecks.py`), the compiler, the renderer and the render cache (`cutRender.py`), renders and pictures of the cut (`cutReview.py`), the measuring and matching of shots' colour and its picture (`colourReview.py`), motion tracks, their pictures and what follows them (`sourceMotion.py`), stabilizing, its detection and filters (`shotStabilizing.py`) and its measure and picture (`stabilizeReview.py`), mattes from the segmentation model and their picture (`sourceMattes.py`), the picture of a shot's looks (`lookReview.py`), the outputs of a timeline, their windows and usual sizes (`cutOutputs.py`), the OpenTimelineIO export and its reader (`otioExport.py`), and the server's daily log (`dailyLog.py`) |
 | `python/reelwrightMcp` | The `reelwright` MCP server |
 
 ## Tools
@@ -35,7 +35,7 @@ project's own folder, never a pile of trimmed clips:
 | `logSource` | Measures a media file into the source library: SHA-256 and size, container, and per stream its number in the file, the codec, frame size, bit depth, colour tags, pixel shape, how the picture is turned and mirrored for display, whether every pixel is opaque, field order, frame rate and whether it is constant, frame count, start and duration |
 | `annotateSource` | Records what Claude judged about a logged clip: a description, tags, and the usable ranges |
 | `listSources` | The library, optionally only the clips whose name, description or tags contain a text |
-| `analyseSource` | Measures every frame of a clip and records its black runs, frozen runs, frame-difference spikes and shot changes |
+| `analyseSource` | Measures every frame of a clip and records its black runs, frozen runs, frame-difference spikes and shot changes, and the condition it is in: noise, blocks, banding and flicker, with the cleanings that would help |
 | `trackMotion` | Follows a point or a plane through a logged clip with OpenCV and keeps where it lies on each frame as a motion track of the source, with each frame's error and confidence, ending where it is lost; draws the track over a strip of the clip's frames |
 | `segmentSource` | Cuts a thing out of a logged clip with a segmentation model (optional part): named by points or a box on one frame, followed through the clip, written as a matte clip into the project and logged; draws the matte's line over a strip of the clip's frames; or draws any logged matte over its clip |
 | `grabSourceFrame` | One frame of a logged clip, by time or frame number, as a PNG in the review folder; with `grid`, under labelled lines every so many of the source's pixels |
@@ -66,10 +66,11 @@ project's own folder, never a pile of trimmed clips:
 | `setMix` | What the mix does with the song and its own level: the song's gain, the song ducking under the shots of chosen tracks, a loudness target |
 | `setColour` | Colour settings of a shot, of a track, or of an adjustment over everything below it: exposure, contrast, saturation, warmth, curves and a `.cube` table |
 | `matchColour` | Measures a shot and the shot it is to look like, writes the curves that bring the one to the other (per channel, or one line from the brightness alone), or only measures, and returns how far apart they were before and after |
-| `setLook` | Gives a shot, a track or an adjustment a look, by its name alone or with its numbers: blur, sharpen, glow, grain, vignette, or a chroma or luma key that takes a colour out of a shot's picture; takes one off |
+| `setLook` | Gives a shot, a track or an adjustment a look, by its name alone or with its numbers: blur, sharpen, glow, grain, vignette, or a chroma or luma key that takes a colour out of a shot's picture; or cleans the shot's clip: denoise, deband, deblock, lines (drawn lines sharpened), deflicker; takes one off |
 | `shakeShot` | Writes a seeded camera shake into a shot as ordinary keyframes of its position and rotation, on top of what they held |
 | `patchShot` | Paints something out of a shot: lays a copy of the shot over it that shows only inside a soft shape, taken from beside the place, from another frame, or both; the shape stays, drifts evenly or follows a motion track |
 | `stabilizeShot` | Steadies a shot's camera with ffmpeg's vidstab as data on the shot (a run of the clip's frames and settings), measures its motion before and after, or only measures it, and draws the camera's path and frames under a fixed grid; takes it off |
+| `mendJoin` | Mends a cut between two clips pinned on one picture: finds the doubled frame and drops it, the cut's length held or shortened, and on request eases the speed so that the motion runs on; shows the frames either side before and after with the motion into each |
 | `followMotion` | Writes a motion track into a shot as keyframes, one a frame: the shot's position (and for a plane its scale and rotation), a mask's place, or a reframe's centre, mapped through the shot that shows the tracked clip |
 | `animateFraming` | Writes the keyframes of a push-in, a pull-out or a pan from one framing to another |
 | `readValueCurve` | A keyframed value as numbers: its keyframes and its value on every frame |
@@ -98,7 +99,7 @@ project's own folder, never a pile of trimmed clips:
 | `cutContactSheet` | One tile per shot of a stretch, labelled with its shot number; or one per shot of one track; of the timeline's frame, optionally under coordinate lines; or for one of its outputs each frame as a pair: the timeline's frame with what the output's window keeps bright and the rest dimmed, beside the output's frame |
 | `cutLayerSheet` | The layers of one frame, each alone over a checkerboard, beside the frame as rendered |
 | `colourPicture` | A shot without and with its colour settings between the shots before and after it, each with the mean and spread of its colours; optionally a scope of each |
-| `lookPicture` | A shot's looks on one frame: the frame without them beside the frame with them, labelled with their numbers; for a keyed shot also the key as black and white and the shot over a checkerboard |
+| `lookPicture` | A shot's looks on one frame: the frame without them beside the frame with them, labelled with their numbers; for a keyed shot also the key as black and white and the shot over a checkerboard; under them the part of the frame they change most, close up, without, with and as the difference |
 | `maskPicture` | A shot's masks on one frame: over the shot with their lines drawn, as black and white, the shot as laid on, and the frame as rendered; with `grid`, each under the coordinate lines |
 | `mixPicture` | The cut's sound as waveforms: a row for each sound track, for picture tracks' own sound, for the song and for the mix, with shots, gains, fades and ducking as shapes and the mix's loudness |
 | `titleStrip` | A title across its life: the frame before it, frames over it where it comes in, stands and goes out, and the frame after, with the title alone over a checkerboard under each; in the timeline's frame or in an output's |
@@ -118,7 +119,7 @@ project's own folder, never a pile of trimmed clips:
 
 | Path | Holds |
 |---|---|
-| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 7}` |
+| `reelwright.json` | The marker that makes the folder a project, with the format of all its files: `{"format": 8}` |
 | `sources/<name>.json` | One logged clip: `file` (root and path), `measured` (what ffprobe and ffmpeg measured), `analysis` (the findings of `analyseSource` with the limits used, or null), `sync`, and `description`, `tags` and `usableRanges` (what Claude judged) |
 | `mattes/` | Matte clips made by `segmentSource`, each logged as a source; derived, so it keeps itself out of git |
 | `motion/<source>.json` | The motion tracks measured on one logged clip, with the content they were measured on |
@@ -127,7 +128,7 @@ project's own folder, never a pile of trimmed clips:
 | `timelines/<name>.json` | One cut: its frame rate, frame size, `songStart`, `nextShot`, its tracks of shots, each track and shot with its layer settings, its sound tracks, what its mix does and its outputs |
 | `review/` | Pictures made for review |
 | `renders/<timeline>/` | Rendered cuts of one timeline: `cut.mp4`, `preview.mp4`, and `cut.<first>-<last>.mp4` or `preview.<first>-<last>.mp4` for a stretch; the same of each of its outputs under `outputs/<output>/` |
-| `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/`, what vidstab measured of stabilized clips in `stabilize/` |
+| `cache/` | What renders and pictures are joined from: rendered pieces in `pieces/<how they were made>/`, groups of them in `groups/`, encoded sound in `sound/`, what vidstab measured of stabilized clips in `stabilize/`, the tiles measured of every frame of a clip in `measures/` |
 | `locks/` | The lock file of each project file that has been changed, and `derived.lock`, which every maker of pictures and renders holds |
 
 `review/`, `renders/`, `cache/` and `locks/` are derived, so each holds a `.gitignore` that keeps it out of git; all
@@ -152,7 +153,7 @@ would fold `take1.` into `take1` and open a device for `NUL.json`.
 
 ### The format of a project's files
 
-**A project has one format number**, in its marker: `{"format": 7}`. It speaks for every file of the project. A
+**A project has one format number**, in its marker: `{"format": 8}`. It speaks for every file of the project. A
 project's files are read together (a render reads the timeline, the sources it names and the song) and by one
 version of this code, so they change shape together; one number is checked at the door of every tool, and git
 shows the marker change in the same commit as the files it speaks for. A number in each file would allow a
@@ -244,10 +245,11 @@ numbers are recorded, and every later read of the clip names its stream.
 
 **Whether a clip is interlaced is seen, not only read.** A file's own field order is believed where it says
 interlaced; where it says progressive, or says nothing, the decode at logging looks at every frame as well (the
-decoder's own flags, and ffmpeg's `idet` for the combing of two fields of different moments), and a clip of which
-more than half the frames are interlaced is taken for one, with the count in the reason. Hard horizontal lines that
-jump could be mistaken for combing: `logSource` with `fieldOrder` `progressive` states what a look at the frames
-shows, and stands over both.
+decoder's own flags, and ffmpeg's `idet`, frame by frame, for the combing of two fields of different moments, counted
+where one order of fields is at least four times as common as the other: moving hard lines look combed in either
+order as often). A clip with more interlaced frames than whole ones, and at least a quarter of them, is taken for an
+interlaced one, with the count in the reason; `logSource` with `fieldOrder` `progressive` states what a look at the
+frames shows, and stands over both.
 
 Refused at logging, each with what was found: interlaced video, video of more than 8 bits (the bit
 depth and pixel format), high dynamic range video (the transfer curve), a display matrix that does more than turn
@@ -434,6 +436,20 @@ The findings follow from those numbers and the limits given, which are recorded 
   clips show here; so does any sudden real movement, so a spike is a place to look with `sourceFrameStrip`, not a
   verdict.
 
+**The condition a clip is in** is measured beside them (`condition`), on eight frames spread over the clip and, for
+its flicker, on all of them, and `wouldHelp` names the cleanings (see "Cleaning a clip") it passes the limit for:
+
+| Measure | Is | From | Look |
+|---|---|---|---|
+| `noise` | the standard deviation, in levels, of what changes from pixel to pixel where the picture is flat: 1.4826 / 6 of the median of the mask 1 -2 1, -2 4 -2, 1 -2 1 laid on the brightness | 1.5 | `denoise` |
+| `blocks` | how many times the steps between neighbouring pixels elsewhere those across the edges of the blocks of 8 by 8 are, where the picture changes slowly | 3 | `deblock` |
+| `banding` | of how much slow gradients rise, the percent they rise by in steps of two levels or so with flat levels either side | 25 | `deband` |
+| `flicker` | the root mean square of the clip's pulse, in percent | 0.6 | `deflicker` |
+
+On one drawn clip spoiled in known ways: noise put in with a deviation of 4.9 levels read 4.9; the clean clips read
+0; gently compressed clips have `blocks` of 1.8 to 2.1, one compressed at a constant rate factor of 36 without its
+own deblocking 4.9, an MPEG-4 at a quantiser of 14 96; a pulse of 3 percent read 2.7, clean clips 0.1 to 0.4.
+
 A run is stored by its first and last frame. A source of one frame is refused: there is nothing to compare.
 
 ## The song
@@ -519,7 +535,7 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
     "pixelFormat": "yuv420p", "soundBitrate": 256, "loudness": null}],
   "tracks": [{"name": "V1", "opacity": "1", "blend": "normal", "gain": "0",
     "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": null, "lut": null},
-    "look": {"blur": "0", "sharpen": "0", "glow": null, "grain": null, "vignette": null, "key": null},
+    "look": {"blur": "0", "sharpen": "0", "glow": null, "grain": null, "vignette": null, "key": null, "clean": null},
     "entries": [
     {"shot": 3, "start": 122, "length": 60, "speed": "1.6", "inBetweens": "none",
       "takes": [{"name": "a", "source": "sc", "timeline": null, "title": null, "fill": null, "synced": false, "sourceIn": "7/240",
@@ -540,7 +556,7 @@ A cut is `timelines/<name>.json`, `main` unless a tool names another:
           "green": [["0", "0"], ["255", "255"]], "blue": [["0", "0"], ["255", "255"]]},
         "lut": {"file": {"root": "project", "path": "looks/tv86.cube"}, "sha256": "9f2c...", "size": 921744}},
       "look": {"blur": "0", "sharpen": "0", "glow": {"strength": "0.6", "threshold": "0.6", "radius": "30",
-        "blend": "screen"}, "grain": null, "vignette": null, "key": null},
+        "blend": "screen"}, "grain": null, "vignette": null, "key": null, "clean": null},
       "sound": null,
       "reframes": [{"output": "vertical", "centreX": "1280", "centreY": "540", "zoom": "1"}]}
   ]}]
@@ -1686,7 +1702,7 @@ track's change the picture of every shot on it after the shot's own, and an adju
 layers below it built it, where its masks leave it and at its opacity: grain and a vignette over a whole stretch
 of a cut are one adjustment shot above it.
 
-A layer's picture goes through **the key, the colour settings, then blur, sharpen, glow, vignette and grain** (the
+A layer's picture goes through **the cleaning of its clip, the key, the colour settings, then blur, sharpen, glow, vignette and grain** (the
 shot's looks and then its track's), and after them through its masks and its opacity. Everything works on
 R'G'B' at full range in 8 bits, where the layers are laid on one another. Lengths are **pixels of the timeline's
 frame**, scaled with a render of another size. Each number is a keyframed value (`setKeyframe` with the name in
@@ -1751,7 +1767,45 @@ frame `w` by `h`, `a` pixels and `r` degrees.
 `lookPicture` is the picture to judge by: the frame as it is composited without the looks of a shot and its
 track beside the frame with them, labelled with each look's numbers on that frame; for a keyed shot, between the
 two, what the key leaves of it as black and white and the shot as it is laid on over a checkerboard, the last
-tile showing it over the layers below.
+tile showing it over the layers below. **Under them the same close up**: the part of the frame a sixth of it across
+that the looks change most, or the `region` named, at the timeline's own size and enlarged pixel by pixel, without
+the looks, with them, and their difference made visible. Fine detail (a grain, a sharpening, a cleaning) is judged
+there; a whole frame at 480 pixels across shows none of it.
+
+#### Cleaning a clip
+
+Five looks clean a shot's clip, or the clips of all the shots of a track that show one: they are numbers under `clean`
+in the look, each staying over the shot, and work on **the clip's own frames, at their own size, before anything
+else**, each frame proven by its logged checksum before it is touched. In this order:
+
+| Look | `amount` (when left out) | Does |
+|---|---|---|
+| `deblock` | 0 to 10 (2) | ffmpeg's `deblock` (weak) over the edges of 8 by 8 blocks, then `nlmeans` of that strength |
+| `denoise` | the noise's standard deviation in levels, 0 to 40 (as measured from the clip; one with too little is refused) | every pixel meaned with its own values on the four frames either side that lie within 4 times the amount of it, as long as they stray no more than 8 times in all (`atadenoise`), then `nlmeans` of half the amount within the frame |
+| `deband` | the largest step taken for a band, in levels, 0 to 32 (3) | ffmpeg's `deband` at 16 bits over 32 pixels, brought back to 8 bits with a dither |
+| `lines` | 0 to 4 (1.2) | a sharpening (`unsharp`, 5 by 5) through a mask of the drawn edges, so flat colour and what noise it has stay to the level |
+| `deflicker` | the share of the pulse taken out, 0 to 1 (1) | each frame's levels times `exp(-amount * pulse)` |
+
+**Why these filters.** Noise of a known deviation was put into drawn clips and what was left compared with the clean
+frame (decibels gained, at 1920 by 1080 with a deviation of 3 levels): `atadenoise` alone 3.7, with `nlmeans` 7.1 to
+8.5, and 1.4 to 2.2 on the drawn lines, which `nlmeans` or `vaguedenoiser` by themselves left as they were or worse
+at 960 by 540. `hqdn3d` gained 2 to 3 and remembers every frame before the one it works on, so a frame would come
+out another in every piece; it is not used. A denoised frame takes about 0.25 s at 1920 by 1080. For blocks,
+`deblock` alone gave back 0.1 decibels and `nlmeans` 0.35 to 0.6. A sky stored in steps of 3 levels kept a fifth of
+its bands (0.55 levels of error after a blur, then 0.09). Lines softened by a blur of 0.7 to 1.1 pixels came 2.7 to
+3.3 decibels back with the flats untouched, where a plain `unsharp` cost the flats 5 to 7.
+
+**The pulse of a clip** is how far each frame's brightness lies from what the frames around it lead to, by what most
+of the picture says: every frame is measured as 16 by 9 tiles, each tile's logarithm of brightness is taken less its
+own trend (a Gaussian of 8 frames), and the median of the tiles is the pulse, so a light that comes on in one part
+of the picture or a figure that walks in is not taken for one. A random pulse of 3 percent put into a clip was
+brought to 0.6. The tiles are derived data, kept in `cache/measures`.
+
+A filter that looks at other frames is handed the clip's frames around the piece's own, so **a cleaned frame is the
+same picture whichever piece shows it**: a test holds that level for level for all five at once, across splits, other
+speeds and backwards. A cleaned shot may be stabilized (the cleaned frames are steadied) and have generated
+in-betweens. A clip not stored in planar Y'CbCr of 8 bits is cleaned in 4:4:4; transparency stays as it was. A shot
+that shows no clip takes no cleaning; a track's is for the shots on it that show one.
 
 What looks do not do: grain is one field for the three channels, with no grain of its own in the colours; a
 sharpening's radius is fixed; a blur is the same across and down and has no direction; despill knows green and
@@ -1872,6 +1926,31 @@ changing its easing or kind renders the one piece.
 `transitionStrip` shows a transition frame by frame with what it mixes by, and `matchCutPicture` lays the last
 frame before any cut over the first after it.
 
+### Joins
+
+A generated clip may be made to start on the picture another ends on. Cut together, the picture they share plays
+twice, and the motion that dies down in the one and starts up in the other hitches there. `checkTimeline` lists such
+cuts (`doubledJoins`), and `mendJoin` mends one in one call.
+
+- **Alike** means near-equal, each clip having been encoded apart: the mean distance of the two frames' brightness, 320
+  pixels wide, is at most 2.5 levels and at most half of what the picture moves by from frame to frame on the livelier
+  side of the cut. Up to three frames of the later shot are compared with the earlier shot's last.
+- **Dropped with the length held** (`length` `hold`, taken): every shot keeps its frames on the timeline; the later one
+  shows its clip from the first frame that is not doubled, and where the clip has no frame left at the shot's end its
+  speed is lowered by the little that lets it end on the frame it ended on (28/29 for a clip of 30 frames). With
+  `ripple` the later shot loses the doubled frames, everything after it on its track moves earlier, and the cut is
+  that much shorter.
+- **Eased** (`ease`, a number of frames either side): the motion of each clip is measured from frame to frame (the
+  mean of OpenCV's DIS optical flow) and its way over those frames is shared out anew by keyframes of its speed: from
+  the motion outside them, over a level, to one amount at the cut that both sides meet in. What a clip lost by
+  slowing down is made up over those frames, so more of them dip less: a pan of 4 pixels a frame that died to 0 over
+  ten frames either side of the cut kept 1.3 to 2.3 with 12 frames and 1.7 to 3.2 with 24. No shot changes its length
+  and no clip runs out. At such speeds frames fall between two of the clip's, and repeating and skipping them is a
+  worse hitch than the one mended (measured), so `ease` has them generated (`inBetweens`, `motion` unless named).
+- **The picture** has four frames either side before and after, each labelled with how far the picture as rendered
+  moves into it, and the result the motions over twelve frames either side with `leastMotionShare`, the least motion of
+  three frames in a row as a share of the mean: near 0 the picture stands at the join, near 1 it runs on.
+
 ## Editing
 
 Each editing tool is one read, change and write of the timeline file under its lock. The changed timeline is
@@ -1960,6 +2039,7 @@ there, and the cuts, gaps and flagged frames inside it.
 | `retimed` | Shots that do not simply play at speed 1: the speed (a number or its keyframes), the `inBetweens`, the frames that show an earlier source time than the frame before (`backwards`) and the same one (`held`), and for a shot with generated in-betweens how many of its frames are `sourceFrames` and how many `generatedFrames` |
 | `nested` | Shots whose active take shows another timeline: the timeline, the lowest and highest of its `frames` shown, its length as `timelineFrames`, how its rate and frame differ from this timeline's, and under `problems` its takes that cannot fill their shots, which a render would stop at |
 | `transitions` | Per shot that comes in by a transition: its kind, frames, place, easing, softness and pattern, its `cutFrame`, `firstFrame` and `lastFrame`, and per handle its kind, how many frames it shows and the first and last source frame it reaches. What is doubtful: `shorterShots` (its shots that are shorter than the transition), `framesShowingOneSourceFrameOnBothSides` and `sourceFramesOnBothSides` where both shots are of one source (a picture mixed with itself, as at a split; frames that are on screen twice), and `flaggedInHandles`, what the analysis marked among the frames the handles reach |
+| `doubledJoins` | Cuts at which a picture plays twice (see "Joins"): the `cutFrame`, the two shots, how many `doubledFrames` the later one starts with, how far the pictures are apart (`difference`, in levels) and how far the picture moves from frame to frame there (`usualDifference`) |
 | `sourcesNotAnalysed` | Clips on screen with no analysis, of which nothing can be flagged; a still has one frame and nothing to analyse |
 | `outsideUsableRanges` | Shots whose frames, on screen or hidden, show source time outside every usable range annotated on their clip |
 | `cuts` | Every frame on which a layer that reaches the screen starts or one that reached it ends, and the cut of every transition that reaches the screen (the frame its incoming shot starts on, with the transition's kind and frames under `transitions`; before it the transition counts as its outgoing shot and from it on as its incoming one), with the shots on screen before and after it from the bottom (`from`, `to`), its time in the song and, where the song has a beat map, its distance from the nearest beat and the nearest bar start, in seconds and in frames, positive when the cut comes after; `isNearestFrame` is true when no frame starts nearer. Of two equally near beats the earlier is named |
@@ -2443,7 +2523,8 @@ and lyric lines as pixels (in Consolas, whose every character is as wide as ever
 to the pixel), their lines and layout in an output's frame and the project's text styles, `testOTIOExport.py` for
 the OpenTimelineIO file read back, `testCutSound.py` for the mix as samples (sources whose every sample is known, found on their exact
 samples of the mix), `testCutLooks.py` for looks and keys as levels against their stated rules, the seeded
-grain and the shake's keyframes, `testCutOutputs.py` for outputs as pixels and files (windows, reframes, keys of the
+grain and the shake's keyframes, `testCutCleaning.py` for cleaning against clips whose clean picture is known, and the
+condition measured of a clip, `testCutJoins.py` for joins against pans drawn with a known motion, `testCutOutputs.py` for outputs as pixels and files (windows, reframes, keys of the
 cache, encodings),
 `testLayerTools.py` for stills, the layer checks, the layer pictures,
 what the compiler leans on in ffmpeg and the layer tools through the server, `testSourceProbe.py`,

@@ -330,17 +330,17 @@ class WhereTests(LookTestCase):
     self.look(name, "glow")
     held = lambda: loadTimeline(self.project, name).tracks[0].entries[0].look.model_dump(mode="json")
     usual = {"strength": "0.6", "threshold": "0.6", "radius": "16/9", "blend": "screen"}
-    self.assertEqual(held(), {"blur": "0", "sharpen": "0", "glow": usual, "grain": None, "vignette": None, "key": None})
+    self.assertEqual(held(), {"blur": "0", "sharpen": "0", "glow": usual, "grain": None, "vignette": None, "key": None, "clean": None})
     self.look(name, "glow", amount="1.5")
     self.look(name, "grain")
     self.look(name, "blur")
     self.assertEqual(held(), {"blur": "16/15", "sharpen": "0", "glow": {**usual, "strength": "1.5"},
-      "grain": {"amount": "3.7", "size": "1", "seed": 1}, "vignette": None, "key": None})
+      "grain": {"amount": "3.7", "size": "1", "seed": 1}, "vignette": None, "key": None, "clean": None})
     self.look(name, "glow", off=True)
     self.assertEqual((held()["glow"], held()["grain"]["seed"]), (None, 1))
     self.assertEqual(loadTimeline(self.project, name).tracks[0].entries[0].valueNames[16:], ("blur", "sharpen", "grain.amount"))
     self.look(name, "none")
-    self.assertEqual(held(), {"blur": "0", "sharpen": "0", "glow": None, "grain": None, "vignette": None, "key": None})
+    self.assertEqual(held(), {"blur": "0", "sharpen": "0", "glow": None, "grain": None, "vignette": None, "key": None, "clean": None})
     with self.assertRaisesRegex(ProjectError, r"the look blur takes \['amount'\], got \['radius'\]"):
       self.look(name, "blur", radius="3")
 

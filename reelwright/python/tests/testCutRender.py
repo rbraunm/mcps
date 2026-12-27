@@ -128,7 +128,7 @@ class FrameRuleTests(CutTestCase):
   def testAnNTSCTimelineKeepsItsExactRate(self):
     with loggedProject(roots, ntsc="ntsc.mp4", plain="plain.mp4")[0] as project:
       build(project, [("V1", 0, 20, "ntsc", "10010/30000", "1"), ("V1", 20, 20, "plain", "1", "1")], "30000/1001")
-      result = cutReview.renderCut(ProjectContext(tools, roots, project), "main", None, None, None)
+      result = cutReview.renderCut(ProjectContext(tools, roots, project), "main", None, None, None, None)
       times = sourceProbe.frameTimesOf(tools, result["file"], 0)
       self.assertEqual((times.frameRate, times.isConstant, times.count), (Fraction(30000, 1001), True, 40))
       self.assertEqual(identitiesOfVideo(result["file"]), [(2, 10 + k) for k in range(20)]
@@ -234,7 +234,7 @@ class OtherSourceTests(unittest.TestCase):
   def testTheFinerTicksAreAWholeNumberToTheStreamsOwnAndNoLongerThanAFrameOfTheTimeline(self):
     # 25 frames a second counted in twenty-fifths, on 30 a second: fiftieths, two to a tick of the stream. Source
     # frame j, at tick 2j, first shows in slot ceil(6j / 5), which starts at tick 5/3 of a fiftieth times the slot.
-    coarse = FrameTimes(tuple(range(75)), Fraction(1, 25), Fraction(25), True, Fraction(3), Fraction(0), (0,), None, None, None)
+    coarse = FrameTimes(tuple(range(75)), Fraction(1, 25), Fraction(25), True, Fraction(3), Fraction(0), (0,), None, None, None, None)
     ticks = cutRender.Ticks.of(coarse, Fraction(30))
     self.assertEqual((ticks.aSecond, ticks.timestamps[:4]), (50, (0, 2, 4, 6)))
     # The first six frames of the timeline show source frames 0, 0, 1, 2, 3, 4: the stream ends after frame 4, at
@@ -252,7 +252,7 @@ class OtherSourceTests(unittest.TestCase):
       "select='if(lt(pts,3),if(lt(pts,0),0,1),if(lt(pts,8),0,if(lt(pts,11),1,0)))'")
     # Ticks of 1/15360 s are finer than a frame already and stay.
     fine = FrameTimes(tuple(range(0, 46080, 512)), Fraction(1, 15360), Fraction(30), True, Fraction(3), Fraction(0),
-      (0,), None, None, None)
+      (0,), None, None, None, None)
     self.assertEqual(cutRender.Ticks.of(fine, Fraction(30)).aSecond, 15360)
 
   def testShotsOfClipsWithOpenGroupsRenderWhereverTheyStart(self):

@@ -4,6 +4,7 @@ its shot and of its track, its colour settings, and then the looks, the shot's a
 order; its masks and its opacity come after. Every length is in pixels of the timeline's frame and is scaled with a
 render of another size; every number may be keyframed, and takes hold on its own frame.
 
+  clean      The clip's own frames, before they are placed: shotCleaning.py.
   key        The layer's picture as placed is brought to Y'CbCr by the BT.709 matrix at full range, without
              subsampling. chroma: with d = sqrt(((Cb - keyCb)^2 + (Cr - keyCr)^2) / (2 * 255^2)), meaned over the
              pixel and its eight neighbours (beyond the frame's edge the edge pixel goes on), the level is
@@ -42,7 +43,7 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import keyframes
+from videoEdit import clipMeasures, keyframes, shotCleaning
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineModel import colourText, lookParts, neutralLook
 
@@ -83,6 +84,8 @@ def usual(kind, timeline, colour=None):
     "glow": {"strength": Fraction(3, 5), "threshold": Fraction(3, 5), "radius": height / 36, "blend": "screen"},
     "grain": {"amount": Fraction(37, 10), "size": max(Fraction(1), height / 1080), "seed": 1},
     "vignette": {"amount": Fraction(2, 5), "radius": Fraction(4, 5), "softness": Fraction(3, 5)},
+    "deblock": {"amount": Fraction(2)}, "deband": {"amount": Fraction(3)}, "lines": {"amount": Fraction(6, 5)},
+    "denoise": {}, "deflicker": {"amount": Fraction(1)},
     "lumaKey": {"kind": "luma", "colour": "#000000", "tolerance": Fraction(1, 10), "softness": Fraction(1, 10),
       "despill": Fraction(0)}}[kind]
 
@@ -120,6 +123,8 @@ def described(look, first, end):
     else:
       runs.append([1, [str(number) for number in numbers]])
     last = numbers
+  if look.clean is not None:
+    parts["clean"] = {"rule": shotCleaning.cleanRule, "measure": clipMeasures.measureRule, **look.clean.model_dump(mode="json")}
   return {"rule": lookRule, "steps": blurSteps, "sharpenRadius": str(sharpenRadius), "names": list(look.valueNames),
     "parts": parts, "numbers": runs}
 

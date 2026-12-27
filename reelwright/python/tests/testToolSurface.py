@@ -134,7 +134,8 @@ def calls(project, spare):
     "listMediaRoots": [{}],
     "setMediaRoot": [{"name": "extra", "folder": spare}],
     "createProject": [{"projectFolder": os.path.join(spare, "another")}],
-    "logSource": [{"file": media("plain.mp4"), "name": "again", "replace": False, "videoStream": 0, "audioStream": 1},
+    "logSource": [{"file": media("plain.mp4"), "name": "again", "replace": False, "videoStream": 0, "audioStream": 1,
+      "fieldOrder": "progressive"},
       {"file": media("ramp.png"), "name": "ramp", "replace": True}],
     "annotateSource": [{"name": "plain", "description": "a walk", "tags": ["exterior"],
       "usableRanges": [{"start": "0", "end": "1", "note": "clean"}]}],
@@ -222,6 +223,8 @@ def calls(project, spare):
       {"shot": 3, "look": "vignette", "off": True}],
     "followMotion": [{"shot": 9, "motion": "mark", "value": "transform", "ofShot": 9, "firstFrame": 121, "lastFrame": 130,
       "timeline": "main"}],
+    "mendJoin": [{"shot": 10, "drop": 0, "length": "hold", "ease": 4, "inBetweens": "none", "measure": True, "tileWidth": 160,
+      "timeline": "main"}],
     "stabilizeShot": [{"shot": 9, "smoothing": 5, "shakiness": 4, "accuracy": 9, "edges": "keep", "zoom": "1",
       "firstFrame": 0, "lastFrame": 19, "tiles": 2, "tileWidth": 96, "timeline": "main"}, {"shot": 9, "measure": True},
       {"shot": 10, "off": True, "tiles": 2, "tileWidth": 96}],
@@ -280,7 +283,8 @@ def calls(project, spare):
       {"shot": 3, "time": "0.2", "tileWidth": 96}],
     "colourPicture": [{"shot": 2, "frame": 25, "tileWidth": 96, "scopes": "waveform", "timeline": "main"},
       {"shot": 2, "time": "1", "tileWidth": 96}],
-    "lookPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "timeline": "main"}, {"shot": 3, "time": "0.2", "tileWidth": 96}],
+    "lookPicture": [{"shot": 3, "frame": 8, "tileWidth": 96, "region": ["10", "10", "60", "40"], "timeline": "main"},
+      {"shot": 3, "time": "0.2", "tileWidth": 96}],
     "outputPicture": [{"frame": 8, "tileHeight": 64, "outputs": ["square"], "grid": 64, "timeline": "main"},
       {"time": "0.2", "tileHeight": 64}],
     "mixPicture": [{"firstFrame": 0, "lastFrame": 30, "width": 400, "timeline": "main"}],
@@ -300,7 +304,7 @@ def calls(project, spare):
 
 # The tools that write a timeline: what each of them accepted is then checked, rendered and looked at.
 editing = ("setSongStart", "addTrack", "removeTrack", "moveTrack", "setBlendMode", "setKeyframe", "removeKeyframe",
-  "animateFraming", "setMask", "patchShot", "followMotion", "stabilizeShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setLook", "shakeShot", "setOutput", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
+  "animateFraming", "setMask", "patchShot", "followMotion", "mendJoin", "stabilizeShot", "setTitle", "placeLyrics", "setSound", "setMix", "setColour", "setLook", "shakeShot", "setOutput", "matchColour", "placeShot", "removeShot", "trimShot", "slipShot", "slideShot", "moveShot",
   "splitShot", "setShotSpeed", "reverseShot", "freezeFrame", "setInBetweens", "shiftShotsAfter", "setTransition",
   "addTake", "setActiveTake", "markTake", "removeTake")
 
@@ -444,7 +448,7 @@ class ToolSurfaceTests(ServerTestCase):
     # of any length up to the title's 2000 characters; and a shift from a frame beyond every shot, which moves
     # nothing.
     smallest = shortened("0." + "0" * 400 + "1")
-    self.assertEqual((tried, sorted(written)), (19624, sorted([*[("addTake", "sourceIn", smallest)] * 2,
+    self.assertEqual((tried, sorted(written)), (19786, sorted([*[("addTake", "sourceIn", smallest)] * 2,
       *[("markTake", "note", shortened(text)) for text in wrongTexts if isExtreme(text)],
       ("moveShot", "atSongTime", smallest), *[("patchShot", name, smallest) for name in ("feather", "rotation")] * 3,
       *[("placeShot", "sourceIn", smallest)] * 3,

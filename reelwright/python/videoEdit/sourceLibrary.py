@@ -50,12 +50,22 @@ class ShotChange(StrictModel):
   score: ExactRatio
 
 
+class Condition(StrictModel):
+  """The state a clip is in (clipCondition.py): its noise in levels, its blocks as a ratio, its banding and its flicker in
+  percent."""
+  noise: ExactRatio
+  blocks: ExactRatio
+  banding: ExactRatio
+  flicker: ExactRatio
+
+
 class Analysis(StrictModel):
   settings: AnalysisSettings
   blackRuns: list[FrameRun]
   frozenRuns: list[FrameRun]
   spikes: list[Spike]
   shotChanges: list[ShotChange]
+  condition: Condition
 
 
 class SyncMeasure(StrictModel):

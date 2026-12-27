@@ -7,7 +7,7 @@ from fractions import Fraction
 
 import numpy
 
-from videoEdit import (cutOutputs, cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour,
+from videoEdit import (cutJoins, cutOutputs, cutSound, keyframes, shotColour, shotTime, shotTitles, songMap, sourceColour,
   sourceMotion)
 from videoEdit.blendModes import normal
 from videoEdit.cutLayers import Layers, cutsAmong, entriesOf, nowhere, runsOf, shownStretches
@@ -18,7 +18,7 @@ from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceFrames import displaySize
 from videoEdit.sourceLibrary import loggedNames, requireAsLogged
 from videoEdit.timelineEdits import isNeutral
-from videoEdit.timelineModel import lookParts
+from videoEdit.timelineModel import cleanRanges, lookParts
 
 halfAFrame = Fraction(1, 2)
 # A result lists its cuts one by one, and a tool's result has to stay readable: a cut of hundreds of shots is
@@ -442,7 +442,8 @@ def looksOf(timeline, checked):
   """The shots that have a look, of their own or their track's: which looks, and whether a key takes part of the
   shot away, so that it hides nothing below it."""
   named = lambda look: [*(name for name in ("blur", "sharpen") if any(keyframes.levelsOf(getattr(look, name)))),
-    *(part for part in lookParts if getattr(look, part) is not None)]
+    *(part for part in lookParts if getattr(look, part) is not None),
+    *(name for name in cleanRanges if look.clean is not None and getattr(look.clean, name))]
   return [{"shot": entry.shot, "track": track.name, "isAdjustment": entry.isAdjustment, "own": named(entry.look),
     "ofTrack": named(track.look),
     "isKeyed": not entry.isAdjustment and (entry.look.key is not None or track.look.key is not None)}
@@ -616,6 +617,7 @@ def checkTimeline(context, timeline, first=None, end=None):
     "flaggedFrames": flagged, "sourcesNotAnalysed": sorted(notAnalysed), "outsideUsableRanges": outsideUsable,
     "retimed": retimedOf(context, timeline, [entry for _, entry in checked]),
     "transitions": transitionsOf(context, layers, timeline, [entry for _, entry in checked]),
+    "doubledJoins": [] if end is None else cutJoins.doubledJoins(context, layers, timeline, first, end),
     "cuts": cutsOf(timeline, changes, song), "reuse": reuseOf(layers, timeline, shown, {entry.shot for _, entry in checked}),
     "shotLengths": {"shortest": ofLength(lengths[0][0]), "longest": ofLength(lengths[-1][0]),
       "median": formatTime(Fraction(statistics.median(length for length, _ in lengths)))} if lengths else None,

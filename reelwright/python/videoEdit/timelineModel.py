@@ -134,6 +134,8 @@ glowRanges = {"strength": (0, 4), "threshold": (0, Fraction(99, 100)), "radius":
 grainRanges = {"amount": (0, 64)}
 vignetteRanges = {"amount": (0, 1), "radius": (0, 2), "softness": (Fraction(1, 100), 2)}
 keyRanges = {"tolerance": (Fraction(1, 1000), 1), "softness": (0, 1), "despill": (0, 1)}
+# What cleans a clip's own frames (shotCleaning.py), each a number that stays over the shot, with its range; 0 is none.
+cleanRanges = {"deblock": (0, 10), "denoise": (0, 40), "deband": (0, 32), "lines": (0, 4), "deflicker": (0, 1)}
 lookParts = {"glow": glowRanges, "grain": grainRanges, "vignette": vignetteRanges, "key": keyRanges}
 glowBlends = ("screen", "add")
 keyKinds = ("chroma", "luma")
@@ -519,16 +521,36 @@ class Key(StrictModel):
     return self
 
 
+class Clean(StrictModel):
+  """What is done to a clip's own frames before anything else (shotCleaning.py): deblock and denoise, in levels,
+  deband, in levels, lines, how many times drawn lines are sharpened, and deflicker, the share of the clip's pulse
+  that is taken out. 0 is none; at least one is above it."""
+  deblock: ExactRatio
+  denoise: ExactRatio
+  deband: ExactRatio
+  lines: ExactRatio
+  deflicker: ExactRatio
+
+  @model_validator(mode="after")
+  def numbersAreInRange(self) -> Self:
+    requireRanges("a cleaning's", self, cleanRanges)
+    if not any(getattr(self, name) for name in cleanRanges):
+      raise ValueError("a cleaning does something: one of its numbers is above 0")
+    return self
+
+
 class Look(StrictModel):
   """What is done to a picture after its colour settings, in this order: blur (the standard deviation of a Gaussian
   blur, in pixels of the timeline's frame), sharpen (how many times the difference from a slightly blurred picture
-  is added back), glow, vignette and grain. key is applied before all of them, and before the colour settings."""
+  is added back), glow, vignette and grain. key is applied before all of them, and before the colour settings, and
+  clean before anything else, to the clip's own frames."""
   blur: Animated
   sharpen: Animated
   glow: Glow | None
   grain: Grain | None
   vignette: Vignette | None
   key: Key | None
+  clean: Clean | None
 
   @property
   def valueNames(self):
@@ -552,7 +574,7 @@ class Look(StrictModel):
 
 
 def neutralLook():
-  return Look(blur=Fraction(0), sharpen=Fraction(0), glow=None, grain=None, vignette=None, key=None)
+  return Look(blur=Fraction(0), sharpen=Fraction(0), glow=None, grain=None, vignette=None, key=None, clean=None)
 
 
 def requireFraming(what, framing):
@@ -997,6 +1019,9 @@ class Entry(StrictModel):
       if self.look.key is not None:
         raise ValueError(f"shot {self.shot} is an adjustment: it has no picture of its own to key; a key goes on the "
           "shot or the track whose picture is to be taken away by its colour")
+    if self.look.clean is not None and any(take.source is None for take in self.takes):
+      raise ValueError(f"shot {self.shot} shows no logged clip: a cleaning (deblock, denoise, deband, lines, deflicker) "
+        "works on a clip's own frames; a track's cleans the clips of the shots on it that show one")
     if self.sound is not None:
       if self.sound.fadeIn + self.sound.fadeOut > self.length:
         raise ValueError(f"shot {self.shot} is {self.length} frames long, and its sound fades in over "

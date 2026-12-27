@@ -13,9 +13,10 @@ import tempfile
 from decimal import Decimal
 from fractions import Fraction
 
-from videoEdit import sourceColour
+from videoEdit import clipCondition, sourceColour
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError, decoderComplaints, pictureInput, provenFrames
+from videoEdit.projectContext import ProjectContext
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sourceLibrary import Analysis, FrameRun, ShotChange, Spike, changeSource, verifiedSource
 from videoEdit.sourceProbe import shownFrames
@@ -101,8 +102,8 @@ def surroundingLevel(differences, index):
   return nearby[rank - 1]
 
 
-def judged(series, settings):
-  """The findings in a clip's per-frame measurements."""
+def judged(series, settings, condition):
+  """The findings in a clip's per-frame measurements, with the condition it is in."""
   shares, differences, scores, acrosses = zip(*series)
   blackRuns = runsWhere([share >= settings.blackShare for share in shares], 1)
   # A frame that repeats the one before it extends the run of that picture, which began one frame earlier.
@@ -125,7 +126,7 @@ def judged(series, settings):
     index += 2 if returns and (standsOut or scored) else 1
   return Analysis(settings=settings, blackRuns=[FrameRun(first=first, last=last) for first, last in blackRuns],
     frozenRuns=[FrameRun(first=first, last=last) for first, last in frozenRuns], spikes=spikes,
-    shotChanges=shotChanges)
+    shotChanges=shotChanges, condition=condition)
 
 
 def checkedSettings(settings):
@@ -148,6 +149,7 @@ def analyseSource(tools, roots, projectFolder, name, settings):
     raise ProjectError(f"{name} is an audio source; it has no frames to analyse")
   if video.frameCount < 2:
     raise ProjectError(f"{name} has one frame; an analysis compares each frame with the one before it")
-  analysis = judged(measuredSeries(tools, path, video, frameTimes, settings.blackLevel), settings)
+  analysis = judged(measuredSeries(tools, path, video, frameTimes, settings.blackLevel), settings,
+    clipCondition.conditionOf(ProjectContext(tools, roots, projectFolder), name))
   return changeSource(projectFolder, name, measuredFrom=entry.measured.identity,
     analysis=analysis.model_dump(mode="json")), frameTimes

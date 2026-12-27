@@ -19,8 +19,8 @@ from videoEdit.exactTime import formatTime
 from videoEdit.keyframes import Keyframe
 from videoEdit.projectFiles import ProjectError
 from videoEdit.textStyles import styleFields
-from videoEdit.timelineModel import (Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Reframe, Sound,
-  Take, Title, TitleFont, TitleLayout, Track, Transition, Vignette, colourValues, curveNames, framingValues, identityTransform,
+from videoEdit.timelineModel import (Clean, Curves, Ducking, Entry, Glow, Grain, Key, Loudness, Mask, MaskPoint, Reframe, Sound,
+  Take, Title, TitleFont, TitleLayout, Track, Transition, Vignette, cleanRanges, colourValues, curveNames, framingValues, identityTransform,
   largestOffset, lookParts, maskShapes,
   neutralColour, neutralLook, plainSound, shotValues, trackKinds, straightCurve, titleColours, titleValues,
   transitionReach, wipeKinds)
@@ -695,14 +695,17 @@ def setColour(timeline, shot, trackName, numbers, curves, table, reset):
 
 lookFields = {"blur": ("amount",), "sharpen": ("amount",), "glow": ("amount", "threshold", "radius", "blend"),
   "grain": ("amount", "size", "seed"), "vignette": ("amount", "radius", "softness"),
-  "chromaKey": ("colour", "tolerance", "softness", "despill"), "lumaKey": ("colour", "tolerance", "softness")}
+  "chromaKey": ("colour", "tolerance", "softness", "despill"), "lumaKey": ("colour", "tolerance", "softness"),
+  **{name: ("amount",) for name in cleanRanges}}
 # What setLook calls a part's number, where it is not the part's own name for it.
 lookAmounts = {"glow": "strength", "grain": "amount", "vignette": "amount"}
 lookModels = {"glow": Glow, "grain": Grain, "vignette": Vignette}
 
 
 def setLook(timeline, shot, trackName, kind, given, off):
-  """Sets one look of a shot or of a track. kind is blur, sharpen, glow, grain, vignette, chromaKey or lumaKey;
+  """Sets one look of a shot or of a track. kind is blur, sharpen, glow, grain, vignette, chromaKey, lumaKey or one
+  of what cleans a clip (deblock, denoise, deband, lines, deflicker; a new denoise needs its amount, which follows
+  from a measure of the clip);
   given holds, by the names lookFields lists for it, what is stated, and everything else stays as the look has it
   or, for a look that was not there, is what makes it look like itself on this timeline (shotLooks.usual). off
   takes the look off; the kind none takes every look off."""
@@ -720,6 +723,9 @@ def setLook(timeline, shot, trackName, kind, given, off):
     raise ProjectError(f"the look {kind} takes {list(lookFields[kind])}, got {unknown}")
   if off and given:
     raise ProjectError(f"off takes the look {kind} off and goes with no numbers, got {sorted(given)}")
+  if kind == "denoise" and not off and "amount" not in given and (look.clean is None or not look.clean.denoise):
+    raise ProjectError("a new denoise needs its amount, the noise's standard deviation in levels; for a shot that shows a "
+      "clip setLook measures it from the clip when it is left out, and analyseSource gives it")
   usual = shotLooks.usual(kind, timeline, given.get("colour"))
 
   def part(model, held, fields):
@@ -737,6 +743,11 @@ def setLook(timeline, shot, trackName, kind, given, off):
     requireHeld(any(keyframes.levelsOf(held)))
     setattr(look, kind, Fraction(0) if off else given["amount"] if "amount" in given
       else held if any(keyframes.levelsOf(held)) else usual["amount"])
+  elif kind in cleanRanges:
+    held = {name: Fraction(0) if look.clean is None else getattr(look.clean, name) for name in cleanRanges}
+    requireHeld(held[kind])
+    held[kind] = Fraction(0) if off else given["amount"] if "amount" in given else held[kind] or usual["amount"]
+    look.clean = Clean(**held) if any(held.values()) else None
   elif kind in lookModels:
     fields = {(lookAmounts[kind] if name == "amount" else name): value for name, value in given.items()}
     requireHeld(getattr(look, kind) is not None)
@@ -906,7 +917,8 @@ def describedLook(look):
     **{name: value for name, value in getattr(look, part).model_dump(mode="json").items() if name not in ranges}}
     for part, ranges in lookParts.items() if getattr(look, part) is not None}
   return {**{name: keyframes.described(getattr(look, name)) for name in ("blur", "sharpen") if getattr(look, name) != 0},
-    **parts}
+    **parts, **({} if look.clean is None else {"clean": {name: formatTime(getattr(look.clean, name)) for name in cleanRanges
+      if getattr(look.clean, name)}})}
 
 
 def fadeKeyframes(length, fadeIn, fadeOut):

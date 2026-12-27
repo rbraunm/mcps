@@ -5,7 +5,7 @@ results describe them."""
 transformNames = ("positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", "cropLeft", "cropTop",
   "cropRight", "cropBottom")
 noTransform = {name: "1" if name == "scale" else "0" for name in transformNames}
-plainLook = {"blur": "0", "sharpen": "0", "glow": None, "grain": None, "vignette": None, "key": None}
+plainLook = {"blur": "0", "sharpen": "0", "glow": None, "grain": None, "vignette": None, "key": None, "clean": None}
 plainShot = {"inBetweens": "none", "opacity": "1", "blend": None, "transform": noTransform, "transition": None, "masks": [],
   "colour": {"exposure": "0", "contrast": "1", "saturation": "1", "warmth": "0", "curves": None, "lut": None},
   "look": plainLook, "sound": None, "reframes": [], "stabilize": None}

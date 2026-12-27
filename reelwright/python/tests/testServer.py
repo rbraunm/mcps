@@ -121,7 +121,7 @@ class ServerProcessTests(ServerTestCase):
         "cutContactSheet", "cutFrameStrip", "cutLayerSheet", "cutPointSheet", "cutPointStrip", "exportOTIO", "followMotion",
         "freezeFrame",
         "grabCutFrame", "grabSourceFrame", "listMediaRoots", "listShots", "listSources", "listTimelines", "logSource",
-        "lookPicture", "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "mixPicture", "moveShot", "moveTrack", "nestedStrip", "outputPicture", "patchShot", "placeLyrics", "placeShot",
+        "lookPicture", "mapSong", "markTake", "maskPicture", "matchColour", "matchCutPicture", "measureSourceSync", "mendJoin", "mixPicture", "moveShot", "moveTrack", "nestedStrip", "outputPicture", "patchShot", "placeLyrics", "placeShot",
         "previewCut", "pruneCache", "readShotTime", "readValueCurve", "removeKeyframe", "removeShot", "removeTake",
         "removeTrack", "renderCut", "reverseShot", "segmentSource", "setActiveTake", "setBlendMode", "setColour", "setInBetweens", "setKeyframe", "setLook", "setMask",
         "setMediaRoot", "setMix", "setOutput", "setShotSpeed", "setSong", "setSongBars", "setSongLyrics", "setSongSections", "setSongStart", "setSound",
@@ -299,7 +299,7 @@ class ServerProcessTests(ServerTestCase):
       self.assertEqual((json.loads(created.content[0].text), listed.structured_content),
         ({"projectFolder": folder, "marker": "reelwright.json"}, {"result": []}))
       with open(os.path.join(folder, "reelwright.json"), encoding="utf-8") as marker:
-        self.assertEqual(json.load(marker), {"format": 7})
+        self.assertEqual(json.load(marker), {"format": 8})
       self.assertEqual((again.is_error, again.content[0].text), (True, "Error executing tool createProject: "
         f"{folder} is already a reelwright project"))
 

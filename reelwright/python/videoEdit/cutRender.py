@@ -57,7 +57,7 @@ from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 
-from videoEdit import (cutOutputs, cutSound, keyframes, mediaCache, shotColour, shotLooks, shotMasks, shotStabilizing,
+from videoEdit import (cutOutputs, cutSound, keyframes, mediaCache, shotCleaning, shotColour, shotLooks, shotMasks, shotStabilizing,
   shotTime, shotTitles, songMap, sourceColour, sourceProbe)
 from videoEdit.blendModes import blendModes, normal
 from videoEdit.cutLayers import (Change, Layers, Piece, coversFrame, dipColours, opaque, rounded, runsOf, softnessSteps,
@@ -68,7 +68,7 @@ from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder,
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 17
+compilerVersion = 18
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -533,7 +533,8 @@ class Proof:
   a timeline a shot shows (nested) there are no checksums: frameTimes is None and wanted holds the timestamp each
   picked frame has to carry, which is its number among the frames composited. A stabilized shot has two: the
   clip's frames handed to the stabilizer, each proven by its checksum (steadied), and the frames picked from what
-  it puts out, which are moved pictures that no checksum proves and are held to their timestamps (steady)."""
+  it puts out, which are moved pictures that no checksum proves and are held to their timestamps (steady). So has a
+  shot whose clip is cleaned: the frames handed over (dirty), and those picked from the cleaned ones (cleaned)."""
   entry: object
   frameTimes: object
   wanted: list
@@ -632,6 +633,8 @@ def checkShownFrames(report, proofs):
         "pattern": f"the wipe into shot {proof.entry.shot} should take its pattern from",
         "steadied": f"the stabilizer of shot {proof.entry.shot} should be handed",
         "steady": f"shot {proof.entry.shot} should pick from its stabilized frames",
+        "dirty": f"the cleaning of shot {proof.entry.shot}'s clip should be handed",
+        "cleaned": f"shot {proof.entry.shot} should pick from its cleaned frames",
         "nested": f"shot {proof.entry.shot} should pick from the timeline it shows"}[proof.role]
       if k not in shown:
         # The generator is ended once the piece's last picture is made, and may not have taken the last frames
@@ -639,10 +642,10 @@ def checkShownFrames(report, proofs):
         if proof.role == "handed" and k > 0:
           break
         raise MediaError(f"{what} a frame, and ffmpeg put out none there" + decoderComplaints(report))
-      if proof.role in ("nested", "steady"):
+      if proof.role in ("nested", "steady", "cleaned"):
         if stamps[k] != index:
           raise MediaError(f"{what} the frame stamped {index}, and ffmpeg picked the one stamped {stamps[k]}")
-      elif index is not None and shown[k] != proof.frameTimes.checksums[index]:
+      elif index is not None and proof.frameTimes is not None and shown[k] != proof.frameTimes.checksums[index]:
         raise MediaError(f"{what} source frame {index}, and ffmpeg put out another picture there"
           + decoderComplaints(report))
 
@@ -1025,12 +1028,13 @@ class CutRenderer:
     chain, held = self.sourceParts(graph, entry, first, end, scaled, readWhole, (0, 0, *scaled))
     return ",".join([chain, *held])
 
-  def scaling(self, video, scaled, part):
+  def scaling(self, video, scaled, part, held=None):
     """The filters that turn a stream's frames into a part (left, top, width, height) of its upright picture
     scaled to a size, in planar R'G'B' with alpha. Where scaling a part of the stored picture gives the same
-    pixels, that part alone is scaled; the picture is turned as its source was logged once it is scaled."""
+    pixels, that part alone is scaled; the picture is turned as its source was logged once it is scaled. held is the
+    colour the frames are in where a cleaning has made it another than the stream's."""
     stored, turn = sourceProbe.upright(video, scaled)
-    colour = sourceColour.stated(sourceColour.colourOf(self.tools, video))
+    colour = sourceColour.stated(sourceColour.colourOf(self.tools, video) if held is None else held)
     whole = [colour, f"scale={stored[0]}:{stored[1]}:out_range=pc:{conversion}", "format=gbrap", *turn]
     cut = f"crop={part[2]}:{part[3]}:{part[0]}:{part[1]}"
     if part == (0, 0, *scaled):
@@ -1060,12 +1064,17 @@ class CutRenderer:
       return ",".join([self.nestedChain(graph, entry, first, end, scaled, readWhole), *cut]), []
     source, path, frameTimes = self.checkedSource(entry, readWhole)
     video = source.measured.video
-    scaling = self.scaling(video, scaled, part)
+    cleans = shotCleaning.cleansOf(self.layers.looks(entry))
+    cleaned = shotCleaning.changesFrames(cleans)
+    cleaning, held = shotCleaning.cleaning(self.tools, video, cleans, graph.label("clean")) if cleaned else ([], None)
+    reach, scaling = shotCleaning.reachOf(cleans), self.scaling(video, scaled, part, held)
+    # The clip's frames as the clip has them, from as many before a run as the cleaning looks back to as many after.
+    around = lambda low, high: list(range(max(0, low - reach), min(frameTimes.count - 1, high + reach) + 1))
     if facts.isStill:
       # A still's one frame is proven and scaled once and then held; a clip's frames are each proven where they show.
       decoded, proofs, held = [0], [Proof(entry, frameTimes, [0], first, "shown")], slotFilters(Ticks.of(frameTimes, rate),
         [0], rate)
-      filters = ["showinfo", *scaling]
+      filters = ["showinfo", *cleaning, *scaling]
     elif entry.stabilize is not None:
       # The clip's frames from the run's first on are handed to the stabilizer in the clip's order, each proven
       # before it is moved; the frames the piece shows are picked from what comes out, by their timestamps.
@@ -1074,18 +1083,39 @@ class CutRenderer:
       placing, picked = slotFilters(ticks, decoded, rate), ticks.picked(handed, False)
       proofs, held = [Proof(entry, frameTimes, handed, first, "steadied"),
         Proof(entry, None, [ticks.timestamps[frame] for frame in shown], first, "steady")], []
-      filters = [*picked, "showinfo", *shotStabilizing.steadying(self.context, source, path, frameTimes, entry.stabilize),
-        *placing[:len(picked)], "showinfo", *placing[len(picked):], *scaling]
-      decoded = handed
+      steadying = shotStabilizing.steadying(self.context, source, path, frameTimes, entry.stabilize)
+      placed = [*placing[:len(picked)], "showinfo", *placing[len(picked):], *scaling]
+      if cleaned:
+        dirty = around(handed[0], handed[-1])
+        filters = [*ticks.picked(dirty, False), "showinfo", *cleaning, *picked, *steadying, *placed]
+        proofs[0], decoded = Proof(entry, frameTimes, dirty, first, "dirty"), dirty
+      else:
+        filters, decoded = [*picked, "showinfo", *steadying, *placed], handed
     elif entry.inBetweens == "none":
       decoded = [frameTimes.indexAt(time) for time in self.layers.times(entry, first, end)]
-      proofs, held = [Proof(entry, frameTimes, decoded, first, "shown")], []
-      filters = [*slotFilters(Ticks.of(frameTimes, rate), decoded, rate), "showinfo", *scaling]
+      ticks, held = Ticks.of(frameTimes, rate), []
+      placing = slotFilters(ticks, decoded, rate)
+      if cleaned:
+        dirty, shown = around(min(decoded), max(decoded)), sorted(set(decoded))
+        picked = ticks.picked(dirty, False)
+        proofs = [Proof(entry, frameTimes, dirty, first, "dirty"),
+          Proof(entry, None, [ticks.timestamps[frame] for frame in shown], first, "cleaned")]
+        filters, decoded = [*picked, "showinfo", *cleaning, *placing[:len(picked)], "showinfo", *placing[len(picked):],
+          *scaling], dirty
+      else:
+        proofs, filters = [Proof(entry, frameTimes, decoded, first, "shown")], [*placing, "showinfo", *scaling]
     else:
       held = []
       generating, decoded, wanted = self.generatedFilters(entry, frameTimes, first, end)
       proofs = [Proof(entry, frameTimes, decoded, first, "handed"), Proof(entry, frameTimes, wanted, first, "shown")]
       filters = [*generating, "showinfo", *scaling]
+      if cleaned:
+        # The generator then works on cleaned frames, which no checksum proves: they are proven before the cleaning.
+        dirty = around(min(decoded), max(decoded))
+        filters = [*Ticks.of(frameTimes, max(rate, generatorSteps)).picked(dirty, False), "showinfo", *cleaning, *filters]
+        proofs = [Proof(entry, frameTimes, dirty, first, "dirty"), *(dataclasses.replace(proof, frameTimes=None)
+          for proof in proofs)]
+        decoded = dirty
     if min(decoded) < 0 or max(decoded) >= frameTimes.count:
       raise ProjectError(f"shot {entry.shot} would show frames {min(decoded)} to {max(decoded)} of its clip on frames "
         f"{first} to {end - 1} of the cut, and the clip has frames 0 to {frameTimes.count - 1}")
@@ -1326,8 +1356,23 @@ class CutRenderer:
     return faded
 
   def placed(self, graph, entry, first, end, size, readWhole):
-    """Adds the chain of a shot's picture as its transform places it in the frame on each of the timeline's frames
-    first to end - 1, with its own alpha and before its opacity, and returns its label."""
+    """Adds the chains of a shot's picture as its transform places it in the frame on each of the timeline's frames
+    first to end - 1, its clip cleaned (shotCleaning.py), with its own alpha and before its opacity, and returns its
+    label."""
+    label = self.placedPicture(graph, entry, first, end, size, readWhole)
+    if self.layers.shown(entry).source is None or self.layers.shown(entry).isStill:
+      return label
+    gains = shotCleaning.gains(self.context, entry.activeTake.source, self.layers.framesShown(entry, first, end),
+      shotCleaning.cleansOf(self.layers.looks(entry)))
+    if gains is None:
+      return label
+    name, levels = graph.label("steadyLight"), [f"0.5+val*{literal(gain)}" for gain in gains]
+    graph.chains.append(f"[{label}]" + ",".join(perFrame(f"lutrgb@{name}", {"r": levels, "g": levels, "b": levels},
+      self.timeline.frameRate)) + f"[{name}]")
+    return name
+
+  def placedPicture(self, graph, entry, first, end, size, readWhole):
+    """Adds the chain of a shot's picture as its transform places it in the frame."""
     if self.layers.shown(entry).isAdjustment:
       raise ProjectError(f"shot {entry.shot} is an adjustment, which has no picture of its own to place")
     layout, label = self.layers.layout(entry, size), graph.label("layer")

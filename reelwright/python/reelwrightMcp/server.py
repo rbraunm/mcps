@@ -7,7 +7,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import ValidationError
 
-from videoEdit import (colourReview, cutOutputs, cutReview, lookReview, otioExport, shotColour, shotTitles, songMap, songPictures,
+from videoEdit import (clipCondition, colourReview, cutJoins, cutOutputs, cutReview, lookReview, otioExport, shotColour, shotTitles, songMap, songPictures,
   sourceAnalysis, sourceFrames, sourceLibrary, sourceMattes, sourceMotion, sourceSync, shotStabilizing, stabilizeReview,
   textStyles, timelineChecks, timelineEdits, timelineModel)
 from videoEdit import projectFiles
@@ -200,7 +200,8 @@ def findings(entry, frameTimes):
     "spikes": [{"frame": spike.frame, "time": time(spike.frame), "difference": formatTime(spike.difference),
       "surrounding": formatTime(spike.surrounding), "returns": spike.returns} for spike in analysis.spikes],
     "shotChanges": [{"frame": change.frame, "time": time(change.frame), "score": formatTime(change.score)}
-      for change in analysis.shotChanges]}
+      for change in analysis.shotChanges],
+    "condition": {**analysis.model_dump(mode="json")["condition"], "wouldHelp": clipCondition.wouldHelp(analysis.condition)}}
 
 
 def songSummary(song):
@@ -287,7 +288,7 @@ def buildServer(environment):
     decoded sound (audio). The frames counted are those a decode puts out. A file with more than one video or audio
     stream is refused with its streams listed until videoStream or audioStream names, by its number in the file, the
     one this source uses. A clip is taken as interlaced when its file says so or, whatever the file says or leaves
-    out, when more than half of its frames hold two fields of different moments; fieldOrder progressive states that
+    out, when more of its frames hold two fields of different moments than one; fieldOrder progressive states that
     a look at its frames shows none. Interlaced, more than 8-bit and high dynamic range video, a CMYK JPEG or TIFF, a TIFF of
     several pages and a file ffmpeg reports errors in are refused with what was found. An animated GIF, PNG or WebP
     is a clip of its frames at their own times. A name already logged is refused unless replace is set, which
@@ -331,7 +332,12 @@ def buildServer(environment):
     ffmpeg's scene score of shotChangeScore or more. spikes: other frames whose difference is at least spikeFloor
     and spikeRatio times surrounding, the level nine in ten of the 12 frames either side stay under, which is how
     an isolated flicker or morph glitch shows while footage that steps on every second or third frame does not;
-    returns is true when the frames either side of the spike are alike, as with a single odd frame."""
+    returns is true when the frames either side of the spike are alike, as with a single odd frame. condition: the
+    state the clip is in, and under wouldHelp the looks of setLook that would clean it: noise (its standard deviation
+    in levels, in the flat parts; from 1.5 on denoise helps), blocks (how many times other steps the step across
+    the edges of a compressed clip's blocks is; from 3 deblock), banding (the percent of slow gradients that
+    rise in steps of two levels or more; from 25 deband) and flicker (how much the whole picture's brightness
+    pulses from frame to frame, in percent; from 0.6 deflicker)."""
     def analysed(folder):
       settings = AnalysisSettings(blackLevel=blackLevel, blackShare=parseTime(blackShare),
         frozenDifference=parseTime(frozenDifference), minimumFrozenFrames=minimumFrozenFrames,
@@ -940,6 +946,39 @@ def buildServer(environment):
     return result if motion is None else shortened({**result, **said})
 
   @server.tool()
+  def mendJoin(projectFolder: str, shot: int, drop: int | None = None, length: str = "hold", ease: int = 0,
+      inBetweens: str = "motion", measure: bool = False, tileWidth: int = 240, timeline: str = "main") -> dict:
+    """Mends the cut at a shot's first frame where one clip was made to start on the picture the other ends on, as
+    generated clips are pinned: the shared picture plays twice there and the motion hitches (checkTimeline lists such
+    cuts under doubledJoins). With shot alone, the later shot, the doubled frames are found by comparing the pictures
+    either side (near-equal ones, each clip having been encoded apart) and dropped. drop: how many frames, 0 to 3, in
+    place of as many as are found. length: hold (taken), the cut keeps its length and every shot its frames: the later
+    shot shows its clip from the first frame that is not doubled, and where the clip has no frame left for the shot's
+    end its speed is lowered by the little that lets it end on the same frame; or ripple, the later shot loses the
+    doubled frames and what follows on its track moves earlier, so the cut is that much shorter. ease: over how many
+    frames either side of the cut the speed is eased too (12 is a good first try, 24 dips less; 0 for none), as
+    ordinary keyframes of each shot's speed that make the motion run on through the cut: what a clip lost by
+    slowing down into the shared picture is made up over those frames, and the shots keep their lengths.
+    readValueCurve shows the keyframes, and setShotSpeed takes them off. inBetweens, with ease: how the frames show
+    that then fall between two of a clip's, motion (taken), blend, or none, which repeats and skips frames and is a
+    worse hitch than the one mended, unless the drawing itself is held on twos. measure: writes nothing and shows what the call would do. Returns droppedFrames, and one picture: four
+    frames either side of the cut before and after, a row each, every frame labelled with how far the picture as
+    rendered moves into it (the mean optical flow, in pixels of the frame), and under before and after those motions over twelve
+    frames either side, the motion at the cut and leastMotionShare, the least motion of three frames in a row as a
+    share of the mean: near 0 the picture comes to a stand at the join, near 1 the motion runs on."""
+    def mended(folder):
+      project, before = context(folder), timelineModel.loadTimeline(folder, timeline)
+      operation = lambda cut: cutJoins.joined(project, cut, shot, drop, length, ease, inBetweens)[0]
+      count = cutJoins.joined(project, before.model_copy(deep=True), shot, drop, length, ease, inBetweens)
+      after, difference = count[0], {}
+      if not measure:
+        _, after = project.editTimeline(timeline, operation)
+        difference = timelineEdits.changesBetween(before, after)
+      return shortened({"timeline": timeline, "written": not measure, "droppedFrames": count[1], "frames": after.length,
+        **difference, "picture": cutJoins.joinPicture(project, timeline, before, after, shot, tileWidth)})
+    return inProject("mendJoin", projectFolder, mended)
+
+  @server.tool()
   def stabilizeShot(projectFolder: str, shot: int, smoothing: int | None = None, shakiness: int | None = None,
       accuracy: int | None = None, edges: str | None = None, zoom: str | None = None, firstFrame: int | None = None,
       lastFrame: int | None = None, off: bool = False, measure: bool = False, tiles: int = 6, tileWidth: int = 320,
@@ -1478,7 +1517,15 @@ def buildServer(environment):
     pickedColour; grabCutFrame with grid gives the point. Tolerance and softness are distances in the colour plane,
     and left out they follow from the colour: 0.36 and 0.24 of how far it lies from grey (0.15 and 0.1 for pure
     green, less for a dark or pale colour), so that greys stay. lumaKey: takes away what is as bright as colour (#000000, so the
-    dark; #FFFFFF takes the bright), within tolerance (0.1) and softness (0.1) of full scale. A key becomes part of
+    dark; #FFFFFF takes the bright), within tolerance (0.1) and softness (0.1) of full scale.
+    Five looks clean a clip: they work on the clip's own frames before anything else, for a shot that shows a logged
+    clip or for a track whose shots do, each by an amount that stays over the shot: denoise (amount: the noise's
+    standard deviation in levels; left out for a shot it is measured from the clip and returned as measuredNoise,
+    and a clip with too little to matter is refused; what stands still is meaned over nine frames, then the rest is
+    smoothed within the frame, drawn lines being kept), deband (steps of up to amount levels in slow gradients, 3),
+    deblock (what hard compression left, 2), lines (drawn lines sharpened by amount, 1.2, flat colour and its noise
+    untouched), deflicker (the share of the clip's pulse in brightness taken out, 1). analyseSource says which of
+    them a clip needs. A key becomes part of
     the layer's alpha before its colour settings, like a mask, so a keyed shot hides nothing below it; an
     adjustment has no picture to key. The order is key, colour settings, blur, sharpen, glow, vignette, grain,
     then masks and opacity. off true takes the named look off; the look none takes every look off. Each number is
@@ -1494,15 +1541,31 @@ def buildServer(environment):
       return lookReview.pickedColour(context(folder), timeline, shot, numbers(colourAt))
     picked = None if colourAt is None else inProject("setLook", projectFolder, pick)
 
+    def measuredNoise(folder):
+      if off or amount is not None or shot is None or look != "denoise":
+        return None
+      entry = timelineModel.loadTimeline(folder, timeline).located(shot)[1]
+      if entry.activeTake.source is None or (entry.look.clean is not None and entry.look.clean.denoise):
+        return None
+      noise = clipCondition.conditionOf(context(folder), entry.activeTake.source).noise
+      if noise < clipCondition.helped["denoise"][1]:
+        raise ProjectError(f"{entry.activeTake.source} has a noise of {formatTime(noise)} levels, too little for a "
+          "denoise to help: it would only soften what is drawn; amount sets one all the same")
+      return noise
+    noise = inProject("setLook", projectFolder, measuredNoise)
+
     def looked(cut):
       given = {name: parseTime(number) for name, number in (("amount", amount), ("threshold", threshold),
         ("radius", radius), ("size", size), ("softness", softness), ("tolerance", tolerance), ("despill", despill))
         if number is not None}
       given.update({name: said for name, said in (("blend", blend), ("seed", seed), ("colour", picked or colour))
         if said is not None})
+      if noise is not None:
+        given["amount"] = noise
       return timelineEdits.setLook(cut, shot, track, look, given, off)
     result = edited("setLook", projectFolder, timeline, looked)
-    return {**result, **({} if picked is None else {"pickedColour": picked})}
+    return {**result, **({} if picked is None else {"pickedColour": picked}),
+      **({} if noise is None else {"measuredNoise": formatTime(noise)})}
 
   @server.tool()
   def shakeShot(projectFolder: str, shot: int, amount: str | None = None, rotation: str | None = None,
@@ -2043,16 +2106,20 @@ def buildServer(environment):
 
   @server.tool()
   def lookPicture(projectFolder: str, shot: int, time: str | None = None, frame: int | None = None,
-      tileWidth: int = 480, timeline: str = "main") -> dict:
+      tileWidth: int = 480, region: list[str] | None = None, timeline: str = "main") -> dict:
     """Writes a shot's looks on one frame of the cut as tiles in a row: the frame as the render composites it
     without the looks of the shot and of its track, and the frame with them, labelled with what each look is on
     that frame (for an adjustment, the frame below it without and with what it does). For a keyed shot two tiles
     stand between them: what the key leaves of the shot as black and white, white staying, and the shot as it is
     laid on the stack, keyed, coloured, masked and faded, over a checkerboard; the last tile then shows it over
-    the layers below. frame or time: a frame of the timeline inside the shot; left out, its middle frame. Returns
-    the tiles' columns and each look with its numbers on that frame."""
+    the layers below. A second row shows a part of the frame close up, at the timeline's own size and enlarged
+    pixel by pixel: without the looks, with them, and the difference made visible, which is where grain, a
+    sharpening or a clip's cleaning is judged. region: that part, [left, top, width, height] in pixels of the
+    timeline's frame; left out, the part a sixth of the frame across that the looks change most. frame or time: a
+    frame of the timeline inside the shot; left out, its middle frame. Returns the tiles' columns, the region shown
+    and by how many times the difference is, and each look with its numbers on that frame."""
     return inProject("lookPicture", projectFolder, lambda folder: lookReview.lookPicture(context(folder), timeline, shot,
-      optionalTime(time), frame, tileWidth))
+      optionalTime(time), frame, tileWidth, numbers(region)))
 
   @server.tool()
   def mixPicture(projectFolder: str, firstFrame: int | None = None, lastFrame: int | None = None, width: int = 1600,
