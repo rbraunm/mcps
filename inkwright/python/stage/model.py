@@ -57,8 +57,8 @@ class Somebody(Strict):
 
 
 class Thing(Strict):
-  """rod: a sword, staff or stave of a length held where it is said and pointing along, a direction of the stage or a way of whoever holds it; bow, a tall bow with its string to the other
-  hand; ribbon, from one place to another, sagging by slack; ball; what glows is lit by itself. from and until are frames."""
+  """rod: a sword, staff or stave of a length held where it is said and pointing along, a direction of the stage or a way of whoever holds it; bow, a tall bow, upright
+  where along does not say otherwise, its string drawn to to, with an arrow of a colour on it, until it is loosed; ribbon, from one place to another, sagging by slack; ball; what glows is lit by itself. from and until are frames."""
   what: Literal["rod", "bow", "ribbon", "ball"]
   id: Name | None = None
   at: str | tuple[Finite, Finite, Finite]
@@ -67,6 +67,8 @@ class Thing(Strict):
   length: Size = 3
   thick: Size = 0.07
   slack: Finite = 0
+  arrow: Colour | None = None
+  loosed: Frame | None = None
   colour: Colour = "#8a7a60"
   glows: bool = False
   since: Frame = 0

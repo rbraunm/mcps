@@ -213,7 +213,7 @@ class Played:
     count = len(bodies) * len(parts)
     for index, thing in enumerate(self.stage.things):
       if thing.since <= frame and (thing.until is None or frame < thing.until):
-        self.put(solids, thing, spots, count + index, bodies)
+        self.put(solids, thing, spots, count + index, frame)
     return solids, spots
 
   def spot(self, at, spots):
@@ -226,7 +226,7 @@ class Played:
       raise DrawingError(f"there is no place {at!r} on this stage; there are {', '.join(sorted(spots))}")
     return spots[name] + (numpy.array([float(value) for value in offset.split(",")]) if offset else 0)
 
-  def put(self, solids, thing, spots, owner, bodies):
+  def put(self, solids, thing, spots, owner, frame):
     start = self.spot(thing.at, spots)
     colour = coloured(thing.colour)
     if thing.what == "ball":
@@ -241,27 +241,31 @@ class Played:
       for first, second in zip(line, line[1:]):
         solids.add(*tube(first, second, [(0, thing.thick), (1, thing.thick)], 8), colour, owner, thing.glows)
       return
-    along = self.wayOf(thing, spots) if isinstance(thing.along, str) else numpy.array(thing.along, float) if thing.along else self.spot(thing.to, spots) - start if thing.to else self.handsWay(thing.at, spots)
-    along = unit(along)
-    if thing.what == "rod":
-      solids.add(*tube(start - along * thing.length * 0.12, start + along * thing.length * 0.88, [(0, thing.thick), (0.9, thing.thick), (1, thing.thick * 0.3)], 8), colour, owner, thing.glows)
+    if thing.what == "bow":
+      self.putBow(solids, thing, spots, owner, start, colour, frame)
       return
-    # The bow stands in one hand, its string goes to the other.
-    strung = 0.45
-    away = numpy.array([0.0, 0, 0])
-    if thing.to:
-      drawn = self.spot(thing.to, spots)
-      away = unit(drawn - start)
-      strung = min(1.3, 0.45 + 0.25 * numpy.linalg.norm(drawn - start))
-    else:
-      away = self.wayOf(thing.model_copy(update={"along": "back"}), spots)
-      drawn = start + away * strung
+    along = unit(self.alongOf(thing, spots) if thing.along else self.spot(thing.to, spots) - start if thing.to else self.handsWay(thing.at, spots))
+    solids.add(*tube(start - along * thing.length * 0.12, start + along * thing.length * 0.88, [(0, thing.thick), (0.9, thing.thick), (1, thing.thick * 0.3)], 8), colour, owner, thing.glows)
+
+  def putBow(self, solids, thing, spots, owner, start, colour, frame):
+    isDrawn = thing.to is not None and (thing.loosed is None or frame < thing.loosed)
+    drawn = self.spot(thing.to, spots) if isDrawn else None
+    away = unit(drawn - start) if isDrawn else self.wayOf(thing.model_copy(update={"along": "back"}), spots)
+    # Upright means square to the arrow and as near to up as that goes.
+    up = numpy.array([0.0, 1, 0])
+    along = unit(self.alongOf(thing, spots) if thing.along else up - away * (up @ away))
+    strung = min(1.3, 0.45 + 0.25 * numpy.linalg.norm(drawn - start)) if isDrawn else 0.45
     shares = numpy.linspace(-1, 1, 11)
     line = start + along * (shares * thing.length / 2)[:, None] + away * (shares ** 2 * strung)[:, None]
     for first, second in zip(line, line[1:]):
       solids.add(*tube(first, second, [(0, thing.thick), (1, thing.thick)], 8), colour, owner)
     for tip in (line[0], line[-1]):
-      solids.add(*tube(tip, drawn, [(0, 0.012), (1, 0.012)], 4), numpy.array([230, 225, 210], numpy.float32), owner)
+      solids.add(*tube(tip, drawn if isDrawn else start + away * strung, [(0, 0.012), (1, 0.012)], 4), numpy.array([230, 225, 210], numpy.float32), owner)
+    if isDrawn and thing.arrow:
+      solids.add(*tube(drawn, start - away * 0.9, [(0, 0.035), (0.92, 0.035), (0.93, 0.08), (1, 0.01)], 6), coloured(thing.arrow), owner)
+
+  def alongOf(self, thing, spots):
+    return self.wayOf(thing, spots) if isinstance(thing.along, str) else numpy.array(thing.along, float)
 
   def wayOf(self, thing, spots):
     """A way as the one who holds the thing stands: ahead, back, up, down, his left or right."""
