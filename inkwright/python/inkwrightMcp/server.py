@@ -38,7 +38,8 @@ instructions = (
   "touched, what stayed, and where a part is placed; read before it only what the change needs; picture shows "
   "things and references side by side in one window. The quick way to a drawing: importReference a concept picture, "
   "picture it with a grid, and draw all layers in one change with seen, the knots read off that picture in its pixels; "
-  "then picture both side by side. warp takes a drawing over to the next key by a few dozen spots, sway gives hair and "
+  "then picture both side by side. take draws one thing as it lies in the reference: point at it, name its tones and "
+  "what lies beside it. warp takes a drawing over to the next key by a few dozen spots, sway gives hair and "
   "cloth to the wind. A character has versions; a shot's cast refuses drawings of another; history lists, compares, takes back and names points.")
 
 

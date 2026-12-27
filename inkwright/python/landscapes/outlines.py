@@ -4,49 +4,27 @@ import math
 import numpy
 from scipy import ndimage
 
-from artwork.curves import DrawingError
+from artwork.curves import DrawingError, lineThrough, parseKnot
 
 
 def parsedOutline(text):
-  """Places "x,y x,y! x,y" as an array, and which of them are corners, marked with !."""
-  places, corners = [], []
-  for word in text.split():
-    try:
-      x, y = word.removesuffix("!").split(",")
-      places.append((float(x), float(y)))
-    except ValueError:
-      raise DrawingError(f"an outline is places \"x,y x,y\", a corner with ! after it, got {word!r}") from None
-    corners.append(word.endswith("!"))
-  if len(places) < 2:
+  """Places "x,y x,y! x,y" as knots, ! after a corner."""
+  knots = [parseKnot(word) for word in text.split()]
+  if len(knots) < 2:
     raise DrawingError(f"an outline has at least two places, got {text!r}")
-  return numpy.array(places), numpy.array(corners)
-
-
-def writtenOutline(points):
-  return " ".join(f"{x:g},{y:g}" for x, y in numpy.round(points).astype(int))
+  if any(knot.place.point is not None or knot.place.line is not None for knot in knots):
+    raise DrawingError(f"the places of an outline are numbers, \"x,y x,y\", got {text!r}")
+  return knots
 
 
 def curvedThrough(text, closed, smooth, step=6.0):
-  """An outline as close points: straight from place to place, or a curve through them that breaks at the corners."""
-  places, corners = parsedOutline(text)
-  if not smooth:
+  """An outline as close points: straight from place to place, or the curve a path has that breaks at the corners."""
+  knots = parsedOutline(text)
+  places = numpy.array([knot.place.offset for knot in knots], float)
+  if not smooth or len(places) < 3:
     return evenly(places, step, closed)
-  count = len(places)
-  made = []
-  for index in range(count if closed else count - 1):
-    one, two = places[index], places[(index + 1) % count]
-    before = places[index - 1] if closed or index else one
-    after = places[(index + 2) % count] if closed or index + 2 < count else two
-    length = numpy.hypot(*(two - one))
-    leaving = (two - before) / 2 if not corners[index] else (two - one)
-    coming = (after - one) / 2 if not corners[(index + 1) % count] else (two - one)
-    leaving, coming = (way * min(1, length / max(numpy.hypot(*way), 1e-9)) for way in (leaving, coming))
-    share = numpy.linspace(0, 1, max(2, math.ceil(length / step) + 1))[:-1, None]
-    made.append((2 * share ** 3 - 3 * share ** 2 + 1) * one + (share ** 3 - 2 * share ** 2 + share) * leaving
-      + (3 * share ** 2 - 2 * share ** 3) * two + (share ** 3 - share ** 2) * coming)
-  if not closed:
-    made.append(places[-1:])
-  return numpy.concatenate(made)
+  points = lineThrough(knots, places, closed, 0.12).points
+  return evenly(points[:-1] if closed and numpy.hypot(*(points[0] - points[-1])) < 1e-6 else points, step, closed)
 
 
 def evenly(points, step, closed):

@@ -16,6 +16,7 @@ from artwork.fitting import fitted, lightnessOf
 from artwork.inBetweens import partBetween
 from artwork.layers import Draw, Sway, drawnOn, swayed
 from artwork.library import Library, kinds, modelOf, namedBy, problemsOf, stylesFile
+from artwork.taking import Take, takenFrom, takenIntoMark, takenIntoPart
 
 Address = Annotated[str, Field(min_length=1)]
 
@@ -112,7 +113,7 @@ class InBetween(models.Strict):
   to: models.Name
 
 
-Change = Annotated[Bring | Draw | Sway | Put | Set | Remove | Copy | Move | Fit | InBetween | Register | Warp, Field(discriminator="do")]
+Change = Annotated[Take | Bring | Draw | Sway | Put | Set | Remove | Copy | Move | Fit | InBetween | Register | Warp, Field(discriminator="do")]
 
 
 def splitAddress(address):
@@ -397,6 +398,33 @@ class Draft:
     drafted = self.drafted()
     self.putThing(Put(do="put", at=change.to, value=partBetween(*(evaluated(drafted, name, [], {}, 0.05) for name in
       (change.first, change.second)), change.share)))
+
+  def takeThing(self, change):
+    made, told, window = takenFrom(self.drafted(), change)
+    path, steps = splitAddress(change.at)
+    source = {"reference": change.reference, "window": window}
+    if path.startswith("landscapes/"):
+      if len(steps) != 4 or steps[0] != "parts" or steps[2] != "marks":
+        raise DrawingError(f"{change.at}: what is taken into a landscape is a mark, as in landscapes.hill.parts.near.marks.stone")
+      holder = reach(self.value(path), steps[:3], change.at)
+      mark = next((mark for mark in holder if mark["id"] == steps[3]), None)
+      if mark is None:
+        mark = {"id": steps[3]}
+        holder.insert(placeIn(holder, change.before, change.at) if change.before else len(holder), mark)
+      takenIntoMark(mark, change, made)
+      mark["drawnFrom"], colours = source, self.value(path)["palette"]
+      missing = {tone.style or tone.id: colour for tone, shapes, colour in made if shapes and (tone.style or tone.id) not in colours}
+      colours.update(missing)
+    elif path.startswith("parts/") and not steps:
+      if path not in self.values and self.library.version(path) is None or self.values.get(path, path) is None:
+        self.values[path] = models.Part().model_dump(mode="json")
+      takenIntoPart(self.value(path), change, made)
+      self.value(path)["drawnFrom"], styles = source, self.value(stylesFile)["styles"]
+      missing = {tone.style or tone.id: colour for tone, shapes, colour in made if shapes and (tone.style or tone.id) not in styles}
+      styles.update({name: {"colour": colour} for name, colour in missing.items()})
+    else:
+      raise DrawingError(f"{change.at}: a thing is taken into a part or into a mark of a landscape")
+    self.told += told + ([f"colours made: {', '.join(f'{name} {colour}' for name, colour in missing.items())}"] if missing else [])
 
   def moveThing(self, change):
     targets = {}

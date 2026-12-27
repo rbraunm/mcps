@@ -5,6 +5,8 @@ import zlib
 import numpy
 
 from artwork.curves import DrawingError
+from landscapes import trees
+from landscapes.fittedStrokes import strokeShapes
 from landscapes.outlines import broken, brushed, curvedThrough, evenly, outwards, torn, wander
 from landscapes.shapes import Group, ShapeList
 
@@ -19,8 +21,8 @@ class Builder:
   """Works out one landscape's shapes. What a mark draws by chance hangs on its own name and seed alone, so a change to
   one mark leaves every other as it was."""
 
-  def __init__(self, landscape):
-    self.landscape, self.shapes = landscape, ShapeList()
+  def __init__(self, landscape, fits):
+    self.landscape, self.shapes, self.fits = landscape, ShapeList(), fits
     self.washNames = [name for name, colour in landscape.palette.items() if not isinstance(colour, str)]
     self.clipOutlines = []
     left, top, width, height = landscape.frame
@@ -33,8 +35,9 @@ class Builder:
     self.part, self.areas, self.areaColours, self.clipOf = part, {}, {}, {}
     self.plane = planeOf(part.depth)
     self.shift, self.scale, self.pivot = numpy.array(part.shift), part.scale, numpy.array(part.pivot)
+    self.shapes.grade = part.grade
     for mark in part.marks:
-      if mark.hidden and mark.kind != "area":
+      if mark.hidden and mark.kind not in ("area", "fitted"):
         continue
       self.random = numpy.random.default_rng([zlib.crc32(f"{part.id}.{mark.id}".encode()), mark.seed])
       self.mark = mark
@@ -135,6 +138,24 @@ def drawArea(builder, mark):
   colour, paint = builder.colour(mark.colour)
   for points in outlines:
     builder.shapes.add(points[None], colour, planesOfDepth=builder.plane, **paint)
+
+
+def drawDrawn(builder, mark):
+  """The lowest layer's outlines are also the area others may be kept within or stand around."""
+  drawn = [(layer.colour, [builder.moved(curvedThrough(outline, True, mark.curved, 24)) for outline in layer.outlines]) for layer in mark.layers]
+  builder.areas[mark.id], builder.areaColours[mark.id] = drawn[0][1], mark.layers[0].colour
+  if mark.hidden:
+    return
+  root = None if mark.root is None else builder.moved(numpy.array(mark.root, float))
+  top = min(outline[:, 1].min() for _, outlines in drawn for outline in outlines)
+  own = {"planesOfDepth": builder.plane if root is None else builder.standing(root[None])[0], "stirs": mark.stir * builder.scale}
+  if root is not None:
+    own |= {"roots": root, "swings": math.radians(mark.sway)}
+  for name, outlines in drawn:
+    colour, paint = builder.colour(name)
+    for outline in outlines:
+      lifts = None if root is None else (((root[1] - outline[:, 1]) / (root[1] - top)).clip(0, 1) ** 1.4)[None]
+      builder.shapes.add(outline[None], colour, lifts=lifts, **own, **paint)
 
 
 def strewn(builder, outlines, spacing):
@@ -543,4 +564,239 @@ def strewnFar(builder, outline, spacing):
   return places[inside(outline, places)]
 
 
-rules = {"area": drawArea, "strokes": drawStrokes, "grass": drawGrass, "bush": drawBush, "stone": drawStone, "crowns": drawCrowns}
+def drawLine(builder, mark):
+  random = builder.random
+  colour, paint = builder.colour(mark.colour)
+  for outline in mark.along:
+    points = builder.moved(curvedThrough(outline, False, mark.curved, max(3.0, mark.width)))
+    if len(points) < 3:
+      points = evenly(points, numpy.hypot(*(points[-1] - points[0])) / 6, False)
+    share = numpy.linspace(0, 1, len(points))
+    ends = 1 - mark.taper * numpy.abs(share * 2 - 1) ** 3
+    half = mark.width * builder.scale / 2 * ends * (1 + mark.uneven * 0.5 * wander(random, len(points), 2.5, False))
+    side = outwards(points, False)
+    drift = side * (wander(random, len(points), 4, False) * mark.uneven * mark.width * builder.scale * 0.25)[:, None]
+    builder.shapes.add(numpy.concatenate([points + drift - side * half[:, None], (points + drift + side * half[:, None])[::-1]])[None],
+      colour, planesOfDepth=builder.plane, **paint)
+
+
+def drawTree(builder, mark):
+  foot = builder.moved(numpy.array(mark.at, float))
+  addTree(builder, mark, foot, mark.height * builder.scale, mark.breadth * builder.scale, mark.lean, builder.standing(foot[None])[0])
+
+
+def addTree(builder, mark, foot, height, breadth, lean, plane):
+  random = builder.random
+  tree = trees.Tree(random, foot, height, breadth, lean, mark.spread, mark.generations, mark.boughs, mark.clear, mark.droop)
+  bark = builder.colourAt(mark.bark, foot[None])[0]
+  lit = None if mark.lit is None else builder.colourAt(mark.lit, foot[None])[0]
+  sway = {"roots": foot, "swings": 0.035 / mark.stiff, "planesOfDepth": plane, "phases": float(random.random())}
+  lift = lambda points: ((foot[1] - points[..., 1]) / height).clip(0, 1.2) ** 1.6
+  if breadth > 40 * (height / 1400) and mark.generations > 1:
+    flare = trees.roots(random, foot, breadth, 6)
+    builder.shapes.add(trees.limbs(flare, numpy.full(6, breadth * 0.42), 0.1), bark * 0.92, **sway)
+  for order, (lines, breadths, tip) in reversed(list(enumerate(tree.orders))):
+    points = trees.limbs(lines, breadths, tip)
+    if order == 0 and breadth > 24:
+      points = trees.rugged(random, points, breadth * 0.05)
+    tone = bark if lit is None or order < 2 else bark * 0.75 + lit * 0.25
+    own = {**sway, "leafRoots": lines[:, 0], "leafSwings": random.uniform(0.3, 1, len(lines)) * 0.03 * order / mark.stiff,
+      "phases": random.random(len(lines))}
+    along = numpy.concatenate([numpy.linspace(0, 1, trees.spots), numpy.linspace(1, 0, trees.spots)])
+    builder.shapes.add(points, builder.varied(numpy.repeat(tone[None], len(lines), axis=0), 0.05), lifts=lift(points), leafLifts=along, **own)
+    if lit is not None and order < 3:
+      strips = trees.litSides(lines, breadths, tip, towardsLight, mark.litShare)
+      builder.shapes.add(strips, builder.varied(numpy.repeat(lit[None], len(lines), axis=0), 0.05), lifts=lift(strips), leafLifts=along, **own)
+  trunk, breadths, tip = tree.orders[0]
+  if breadth > 24:
+    for name, count, lighter in ((mark.fleck, 46, 1.0), (mark.lit, 26, 0.9)):
+      if name is not None:
+        shapes, across = trees.flecks(random, trunk[0], breadth, tip, count, breadth * 0.55)
+        builder.shapes.add(shapes, builder.varied(numpy.repeat(builder.colourAt(name, foot[None]) * lighter, count, axis=0), 0.08), lifts=lift(shapes), **sway)
+  if mark.leaf is not None:
+    addFoliage(builder, mark, tree, lift, sway)
+
+
+def addFoliage(builder, mark, tree, lift, sway):
+  """Leaves about the ends of the last twigs, lighter towards the light."""
+  random = builder.random
+  lines = tree.orders[-1][0]
+  many = 5
+  places = numpy.repeat(lines[:, -2:].reshape(-1, 2), many, axis=0)
+  size = mark.leafSize * builder.scale
+  places = places + random.normal(0, size * 1.3, places.shape)
+  low, high = places.min(axis=0), places.max(axis=0)
+  shining = ((places - (low + high) / 2) / numpy.maximum((high - low) / 2, 1)) @ towardsLight
+  colours = builder.varied(builder.colourAt(mark.leaf, places) * (1 + 0.22 * shining)[:, None], 0.09)
+  order = numpy.argsort(shining + random.normal(0, 0.3, len(places)))
+  places, colours = places[order], colours[order]
+  points, along = leaves(random, places, random.uniform(0, 2 * numpy.pi, len(places)), size * random.uniform(0.7, 1.4, len(places)), 1.1)
+  builder.shapes.add(points, colours, lifts=numpy.repeat(lift(places)[:, None], points.shape[1], axis=1), leafLifts=along,
+    **{**sway, "leafRoots": places, "leafSwings": random.uniform(0.2, 0.5, len(places)) / mark.stiff, "phases": random.random(len(places))})
+
+
+def drawTrees(builder, mark):
+  random = builder.random
+  line = builder.moved(curvedThrough(mark.along, False, True))
+  steps = numpy.concatenate([[0], numpy.cumsum(numpy.hypot(*(line[1:] - line[:-1]).T))])
+  at = (numpy.arange(mark.count) + random.uniform(0.1, 0.9, mark.count)) / mark.count * steps[-1]
+  feet = numpy.stack([numpy.interp(at, steps, line[:, axis]) for axis in (0, 1)], axis=1)
+  feet[:, 1] += random.normal(0, mark.height * 0.012, mark.count) * builder.nearness(feet)
+  feet = feet[numpy.argsort(feet[:, 1])]
+  near = builder.nearness(feet)
+  grownBy = near * (1 + mark.vary * random.uniform(-1, 1, mark.count))
+  for foot, size, plane, isFir in zip(feet, grownBy, builder.standing(feet), random.random(mark.count) < mark.firs):
+    height, breadth = mark.height * size, mark.breadth * size * random.uniform(0.75, 1.3)
+    if isFir:
+      addFir(builder, foot, height, height * 0.42, mark.bark, mark.lit, mark.stiff, plane)
+    else:
+      addTree(builder, mark, foot, height, breadth, mark.lean + random.normal(0, 3.5), plane)
+
+
+def drawFir(builder, mark):
+  foot = builder.moved(numpy.array(mark.at, float))
+  addFir(builder, foot, mark.height * builder.scale, mark.breadth * builder.scale, mark.colour, mark.lit, mark.stiff,
+    builder.standing(foot[None])[0])
+
+
+def addFir(builder, foot, height, breadth, colour, lit, stiff, plane):
+  random = builder.random
+  tone = builder.colourAt(colour, foot[None])[0]
+  sway = {"roots": foot, "swings": 0.03 / stiff, "planesOfDepth": plane, "phases": float(random.random())}
+  lift = lambda points: ((foot[1] - points[..., 1]) / height).clip(0, 1.2) ** 1.6
+  stem = numpy.array([[-0.016, 0], [-0.008, -0.6], [0.008, -0.6], [0.016, 0]]) * height + foot
+  builder.shapes.add(stem[None], tone * 0.7, lifts=lift(stem)[None], **sway)
+  boughs = trees.firBoughs(random, foot, height, breadth)
+  builder.shapes.add(boughs, builder.varied(numpy.repeat(tone[None], len(boughs), axis=0), 0.06), lifts=lift(boughs), **sway)
+  if lit is not None:
+    tops = foot + (boughs - foot) * [0.86, 1] + [0, -height * 0.012]
+    tops = tops[1::2] * 0.45 + tops[1::2].mean(axis=1, keepdims=True) * 0.55 + [breadth * 0.05, 0]
+    builder.shapes.add(tops, builder.varied(numpy.repeat(builder.colourAt(lit, foot[None]), len(tops), axis=0), 0.08), lifts=lift(tops), **sway)
+
+
+def drawMasonry(builder, mark):
+  """Stones laid row by row: each fills its place but for the joint, its corners knocked off by chance."""
+  random, places, sizes = builder.random, [], []
+  for outline in builder.outlinesOf(mark.over):
+    low, high = outline.min(axis=0), outline.max(axis=0)
+    y = low[1]
+    while y < high[1]:
+      x = low[0] - random.random() * mark.size
+      near = builder.nearness(numpy.array([low[0], y])[None])[0]
+      tall = max(mark.size * mark.flat * near * random.uniform(1 - mark.uneven * 0.5, 1 + mark.uneven * 0.5), 1.5)
+      row = []
+      while x < high[0]:
+        near = builder.nearness(numpy.array([[x, y]]))[0]
+        wide = max(mark.size * near * random.uniform(1 - mark.uneven, 1 + mark.uneven), 2.0)
+        row.append((x + wide / 2, y + tall / 2, wide, tall))
+        x += wide
+      row = numpy.array(row)
+      row = row[inside(outline, row[:, :2])]
+      places.append(row[:, :2])
+      sizes.append(row[:, 2:])
+      y += tall
+  places, sizes = numpy.concatenate(places), numpy.concatenate(sizes)
+  count = len(places)
+  if not count:
+    return
+  corner = numpy.array([[-1, -0.35], [-0.72, -0.92], [0.05, -1], [0.74, -0.9], [1, -0.3], [0.96, 0.45], [0.66, 0.95], [-0.1, 1], [-0.75, 0.92], [-1, 0.4]])
+  shape = corner * (1 + random.normal(0, 0.12 * (0.4 + mark.uneven), (count, 10, 2))) * (1 - mark.joint)
+  points = shape * sizes[:, None] / 2 + places[:, None]
+  planes = numpy.repeat(builder.plane[None], count, axis=0)
+  tones = random.standard_normal(count)
+  base = builder.colourAt(mark.stone, places)
+  builder.shapes.add(points, builder.varied(base if mark.shade is None else builder.colourAt(mark.shade, places), mark.vary, tones), planesOfDepth=planes)
+  if mark.shade is not None:
+    upper = (shape * [0.94, 0.8] + [0.03, -0.13]) * sizes[:, None] / 2 + places[:, None]
+    builder.shapes.add(upper, builder.varied(base, mark.vary, tones), planesOfDepth=planes)
+  if mark.lit is not None:
+    some = random.random(count) < 0.8
+    cap = numpy.array([[-0.8, -0.55], [-0.6, -0.86], [0.05, -0.93], [0.7, -0.84], [0.93, -0.3], [0.75, -0.02], [0.45, -0.42], [-0.1, -0.38], [-0.45, -0.6]])
+    caps = cap * (1 + random.normal(0, 0.12, (count, 9, 2))) * (1 - mark.joint) * sizes[:, None] / 2 + places[:, None]
+    builder.shapes.add(caps[some], builder.varied(builder.colourAt(mark.lit, places), mark.vary, tones)[some], planesOfDepth=planes[some])
+
+
+def drawLitter(builder, mark):
+  random = builder.random
+  places = numpy.concatenate([strewnFar(builder, outline, 10 * mark.size / math.sqrt(mark.density) / 3) for outline in builder.outlinesOf(mark.over)])
+  places = places[numpy.argsort(places[:, 1])]
+  count = len(places)
+  near = builder.nearness(places)
+  points, _ = leaves(random, numpy.zeros((count, 2)), random.uniform(0, 2 * numpy.pi, count), mark.size * near * random.uniform(0.6, 1.4, count), 1.5)
+  points = points * [1, mark.flat] + places[:, None]
+  names = random.integers(0, len(mark.colours), count)
+  colours = numpy.array([builder.colourAt(name, places) for name in mark.colours])[names, numpy.arange(count)]
+  builder.shapes.add(points, builder.varied(colours, mark.vary), planesOfDepth=builder.standing(places))
+
+
+def drawGlow(builder, mark):
+  """Rings that together fall off as light does; the smaller they are the more of them lie on one another."""
+  at, reach = builder.moved(numpy.array(mark.at, float)), mark.reach * builder.scale
+  around = numpy.linspace(0, 2 * numpy.pi, 41)[:-1]
+  ring = numpy.stack([numpy.cos(around), numpy.sin(around) * mark.flat], axis=1)
+  sizes = numpy.linspace(1, 0.04, 22)
+  colour = builder.colourAt(mark.colour, at[None])[0]
+  colours = numpy.concatenate([numpy.repeat(colour[None], len(sizes), axis=0), (0.02 + 0.1 * (1 - sizes) ** 1.5)[:, None]], axis=1)
+  builder.shapes.add(ring[None] * sizes[:, None, None] * reach + at, colours, planesOfDepth=builder.standing(at[None])[0],
+    flickers=mark.flicker, phases=builder.random.random(), paperTone=0)
+
+
+def drawCrystals(builder, mark):
+  random = builder.random
+  places, _ = rootsAlong(builder, builder.moved(curvedThrough(mark.along, False, True)), False, mark.height * mark.breadth * 1.3 / mark.density)
+  count = len(places)
+  if not count:
+    return
+  near = builder.nearness(places)
+  tall = mark.height * near * random.uniform(0.3, 1.1, count) ** 1.3
+  order = numpy.argsort(-tall)
+  places, tall, near = places[order], tall[order], near[order]
+  turns = numpy.radians(mark.turn + random.normal(0, mark.fan * 0.6, count))
+  wide = tall * mark.breadth * random.uniform(0.7, 1.35, count)
+  ridge = random.uniform(-0.12, 0.2, count)
+  planes = builder.standing(places)
+
+  def laid(corners):
+    points = numpy.stack([numpy.stack([numpy.broadcast_to(along, count) * tall, numpy.broadcast_to(across, count) * wide], axis=1) for along, across in corners], axis=1)
+    return turned(points, turns) + places[:, None]
+  tip, left, right = (1.0, ridge * 0.4), (random.uniform(0.7, 0.85, count), -0.5), (random.uniform(0.62, 0.8, count), 0.5)
+  middle = (random.uniform(0.6, 0.72, count), ridge)
+  foot = -0.05
+  lit, shade, edge = (builder.varied(builder.colourAt(name, places), 0.06) for name in (mark.lit, mark.shade, mark.edge))
+  glint = {"planesOfDepth": planes, "blinks": 0.0}
+  builder.shapes.add(laid([(foot, -0.42), left, tip, middle, (foot, ridge)]), shade, **glint)
+  builder.shapes.add(laid([(foot, ridge), middle, tip, right, (foot, 0.42)]), lit, **glint)
+  builder.shapes.add(laid([(0.1, ridge - 0.03), (middle[0], ridge - 0.05), (1.0, ridge * 0.4), (middle[0], ridge + 0.05)]), edge, **glint)
+
+
+def drawRipples(builder, mark):
+  random = builder.random
+  places = numpy.concatenate([strewnFar(builder, outline, mark.length * 0.9 / math.sqrt(mark.density)) for outline in builder.outlinesOf(mark.over)])
+  count = len(places)
+  near = builder.nearness(places)
+  share = numpy.linspace(0, 1, 7)
+  body = numpy.sin(share * numpy.pi) ** 0.7
+  length, breadth = mark.length * near * random.uniform(0.4, 1.5, count), mark.breadth * near * random.uniform(0.6, 1.4, count)
+  wave = random.normal(0, 0.35, (count, 7)) * breadth[:, None]
+  x = (share - 0.5) * length[:, None]
+  points = numpy.concatenate([numpy.stack([x, wave - body * breadth[:, None] / 2], axis=2), numpy.stack([x, wave + body * breadth[:, None] / 2],
+    axis=2)[:, ::-1]], axis=1) + places[:, None]
+  names = random.integers(0, len(mark.colours), count)
+  colours = numpy.array([builder.colourAt(name, places) for name in mark.colours])[names, numpy.arange(count)]
+  builder.shapes.add(points, builder.varied(colours, mark.vary), planesOfDepth=builder.standing(places), blinks=mark.restless, phases=random.random(count))
+
+
+def drawFitted(builder, mark):
+  outline = curvedThrough(mark.outline, True, mark.curved)
+  builder.areas[mark.id], builder.areaColours[mark.id] = [builder.moved(outline)], None
+  if mark.hidden:
+    return
+  points, radii, colours, whole = builder.fits(mark, outline)
+  builder.shapes.add(builder.moved(outline)[None], whole, planesOfDepth=builder.plane)
+  strokes = strokeShapes(points, radii, builder.random, mark.dry)
+  builder.shapes.add(builder.moved(strokes), colours, planesOfDepth=builder.plane)
+
+
+rules = {"area": drawArea, "drawn": drawDrawn, "strokes": drawStrokes, "grass": drawGrass, "bush": drawBush, "stone": drawStone, "crowns": drawCrowns,
+  "line": drawLine, "tree": drawTree, "trees": drawTrees, "fir": drawFir, "masonry": drawMasonry, "litter": drawLitter, "glow": drawGlow,
+  "crystals": drawCrystals, "ripples": drawRipples, "fitted": drawFitted}

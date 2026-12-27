@@ -10,7 +10,8 @@ import numpy
 eachShape = {"colours": (4, 1.0), "sheens": (3, 0.0), "sheenShare": (0, 0.0), "washes": (0, -1), "washMix": (0, 1.0),
   "paperTone": (0, 0.0), "brushTone": (0, 0.0), "brushTurns": (0, 0.0), "brushSizes": (0, 1.0), "clips": (0, -1),
   "groups": (0, 0), "planesOfDepth": (3, 0.0), "roots": (2, 0.0), "swings": (0, 0.0), "lags": (0, 0.0), "leafRoots": (2, 0.0),
-  "leafSwings": (0, 0.0), "phases": (0, 0.0), "steps": (0, 1), "drifts": (2, 0.0)}
+  "leafSwings": (0, 0.0), "phases": (0, 0.0), "steps": (0, 1), "drifts": (2, 0.0),
+  "blinks": (0, 0.0), "flickers": (0, 0.0), "stirs": (0, 0.0)}
 # How far away one depth is, in the units of the nearest ground.
 groundUnits = 1900
 wholeNumbers = ("washes", "clips", "groups", "steps")
@@ -31,7 +32,7 @@ class ShapeList:
     self.points, self.lifts, self.leafLifts, self.counts = [], [], [], []
     self.fields = {name: [] for name in eachShape}
     self.groups = [Group()]
-    self.standing = {}
+    self.standing, self.grade = {}, None
 
   def setting(self, **values):
     """What the shapes added from here on have unless they say otherwise."""
@@ -47,9 +48,11 @@ class ShapeList:
     self.counts.append(numpy.full(count, corners))
     for held, lift in ((self.lifts, lifts), (self.leafLifts, leafLifts)):
       held.append(numpy.zeros(count * corners) if lift is None else numpy.broadcast_to(lift, (count, corners)).reshape(-1))
-    colours = numpy.atleast_2d(numpy.asarray(colours, float))
+    colours = numpy.array(numpy.atleast_2d(colours), float)
     if colours.shape[1] == 3:
       colours = numpy.concatenate([colours, numpy.ones((len(colours), 1))], axis=1)
+    if self.grade is not None:
+      colours[:, :3] = graded(colours[:, :3], self.grade)
     given = {**self.standing, **values, "colours": colours, "groups": len(self.groups) - 1}
     if set(given) - set(eachShape):
       raise ValueError(f"shapes have no {sorted(set(given) - set(eachShape))}")
@@ -59,6 +62,11 @@ class ShapeList:
 
   def finished(self):
     return Shapes(self)
+
+
+def graded(colours, grade):
+  grey = colours @ [0.3, 0.59, 0.11]
+  return ((grey[..., None] + (colours - grey[..., None]) * grade.colourful) * grade.times + grade.plus).clip(0, 1)
 
 
 class Shapes:
@@ -114,7 +122,7 @@ def seenFrom(x, y, near, middle, aside, rise, forward, lookX, lookY, zoom):
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
-def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, planes, colours, sheens,
+def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, blinks, flickers, stirs, planes, colours, sheens,
     sheenShare, middle, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale, offset):
   """The shapes from first to last as the wind and the camera leave them on a frame, in pixels. offset is where the middle
   of what the camera sees lies."""
@@ -126,10 +134,16 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
     begin, end = starts[shape], starts[shape + 1]
     for channel in range(4):
       madeColours[shape, channel] = colours[shape, channel]
-    sway, flutter = 0.0, 0.0
-    if strength > 0 and (swings[shape] != 0 or leafSwings[shape] != 0):
+    held = frame // steps[shape] * steps[shape] / rate
+    if blinks[shape] > 0:
+      shown = 0.5 + 0.8 * math.sin(6.2832 * (held * (0.35 + 0.5 * phases[shape]) + phases[shape] * 13))
+      madeColours[shape, 3] *= 1 - blinks[shape] * (1 - min(max(shown, 0.0), 1.0))
+    if flickers[shape] > 0:
+      madeColours[shape, 3] *= 1 + flickers[shape] * 0.5 * (math.sin(held * 21 + phases[shape] * 6) * 0.5 + math.sin(held * 34 + 1.7) * 0.5 - 0.4)
+    sway, flutter, gust = 0.0, 0.0, 0.0
+    if strength > 0 and (swings[shape] != 0 or leafSwings[shape] != 0 or stirs[shape] != 0):
       near = max(a + b * roots[shape, 0] + c * roots[shape, 1], 1e-4)
-      time = frame // steps[shape] * steps[shape] / rate
+      time = held
       ground = (roots[shape, 0] - middle[0]) / near
       blowing = windAt(field, ground, 1 / near, time - lags[shape], speed, gustLength)
       gust = strength * blowing
@@ -137,7 +151,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
       sway = swings[shape] * (1 - math.exp(-1.3 * gust)) + 0.09 * gust * beat * min(abs(swings[shape]) * 2, 1)
       flutter = leafSwings[shape] * gust * (0.45 + 0.75 * math.sin(6.2832 * (time * 2.3 + phases[shape] * 7)))
       if sheenShare[shape] > 0:
-        shown = min(max((blowing - 0.48) * 2.6, 0.0), 1.0) * sheenShare[shape]
+        shown = min(max((blowing - 0.62) * 2.6, 0.0), 1.0) * sheenShare[shape]
         for channel in range(3):
           madeColours[shape, channel] += (sheens[shape, channel] - colours[shape, channel]) * shown
     slidX, slidY = drifts[shape, 0] * frame / rate, drifts[shape, 1] * frame / rate
@@ -149,6 +163,12 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
         across, down = x - leafRoots[shape, 0], y - leafRoots[shape, 1]
         x = leafRoots[shape, 0] + across * math.cos(angle) - down * math.sin(angle)
         y = leafRoots[shape, 1] + across * math.sin(angle) + down * math.cos(angle)
+      if stirs[shape] > 0:
+        # What is near one another stirs alike, whatever shape it belongs to, so that shapes laid on one another hold together.
+        here = max(a + b * x + c * y, 1e-4)
+        play = stirs[shape] * here * strength * windAt(field, (x - middle[0]) / here, 1 / here, held, speed, gustLength)
+        x, y = x + play * math.sin(x * 0.071 + y * 0.043 - held * 9.0) * math.cos(y * 0.09 - held * 4.1), y + 0.45 * play * math.sin(
+          x * 0.052 - y * 0.083 + held * 7.3)
       if sway != 0 and lifts[corner] != 0:
         angle = sway * lifts[corner]
         across, down = x - roots[shape, 0], y - roots[shape, 1]

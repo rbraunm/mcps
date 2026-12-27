@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, Field, model_validator
 
-from artwork.models import Colour, Finite, Name, NotNegative, Share, Size, Strict, checked
+from artwork.models import Colour, Finite, Name, NotNegative, Share, Size, Source, Strict, checked
 from landscapes.outlines import parsedOutline
 
 Outline = Annotated[str, checked(parsedOutline)]
@@ -55,6 +55,7 @@ class Mark(Strict):
   light: bool = False
   brush: Brush | None = None
   hidden: bool = False
+  drawnFrom: Source | None = None
 
 
 class Area(Mark):
@@ -64,6 +65,23 @@ class Area(Mark):
   curved: bool = False
   colour: Name
   edge: Edge | None = None
+
+
+class Layer(Strict):
+  colour: Name
+  outlines: Annotated[list[Outline], Field(min_length=1)]
+
+
+class Drawn(Mark):
+  """A thing drawn shape by shape, as read off a concept or set by hand: layers of flat colour from the lowest to the
+  uppermost, each a list of outlines with curves between their places and corners at the ones marked !. With a root it
+  sways about it in the wind, so many degrees at the top; stir lets its edges play by so many units, neighbours alike."""
+  kind: Literal["drawn"]
+  layers: Annotated[list[Layer], Field(min_length=1)]
+  curved: bool = True
+  root: Place | None = None
+  sway: NotNegative = 0
+  stir: NotNegative = 0
 
 
 class Strokes(Mark):
@@ -145,13 +163,151 @@ class Crowns(Mark):
   vary: NotNegative = 0.02
 
 
-AnyMark = Annotated[Area | Strokes | Grass | Bush | Stone | Crowns, Field(discriminator="kind")]
+class Line(Mark):
+  """Strokes set by hand along lines: ropes, beams, cracks, the edge of a roof. A width for each share of the way."""
+  kind: Literal["line"]
+  along: Annotated[list[Outline], Field(min_length=1)]
+  curved: bool = False
+  colour: Name
+  width: Size
+  taper: Share = 0.4
+  uneven: Share = 0.2
+
+
+class Tree(Mark):
+  """A tree without its leaves, or with them where leaf names their colour: its foot, how high and how broad it is, how
+  many boughs leave the trunk and in how many generations, and where on the trunk they begin (clear)."""
+  kind: Literal["tree"]
+  at: Place
+  height: Size
+  breadth: Size
+  lean: Finite = 0
+  spread: Finite = 42
+  boughs: Annotated[int, Field(ge=1, le=30)] = 9
+  generations: Annotated[int, Field(ge=1, le=5)] = 4
+  clear: Share = 0.35
+  droop: Finite = 0
+  bark: Name
+  lit: Name | None = None
+  litShare: Share = 0.3
+  fleck: Name | None = None
+  leaf: Name | None = None
+  leafSize: Size = 8
+  stiff: Size = 1
+
+
+class Trees(Tree):
+  """Many such trees, or firs, along a line of their feet, each its own; height, breadth and all are those at the nearest
+  ground, and vary by vary."""
+  kind: Literal["trees"]
+  at: Place = (0, 0)
+  along: Outline
+  count: Annotated[int, Field(ge=1, le=400)]
+  firs: Share = 0
+  vary: Share = 0.25
+
+
+class Fir(Mark):
+  """A fir, its boughs in rows, with the lighter tops of them where lit names their colour."""
+  kind: Literal["fir"]
+  at: Place
+  height: Size
+  breadth: Size
+  colour: Name
+  lit: Name | None = None
+  stiff: Size = 2
+
+
+class Masonry(Mark):
+  """Stones fitted together over an area: in courses or as they came, each with a lit upper side, the joints showing the
+  colour below. size is a stone's breadth at the nearest ground, flat how much lower than broad it is."""
+  kind: Literal["masonry"]
+  over: Name
+  size: Size
+  flat: Annotated[float, Field(gt=0, le=3)] = 0.6
+  joint: Share = 0.12
+  uneven: Share = 0.35
+  stone: Name
+  lit: Name | None = None
+  shade: Name | None = None
+  vary: NotNegative = 0.07
+
+
+class Litter(Mark):
+  """Leaves lying over an area of ground."""
+  kind: Literal["litter"]
+  over: Name
+  colours: Annotated[list[Name], Field(min_length=1)]
+  density: Size
+  size: Size
+  flat: Share = 0.45
+  vary: NotNegative = 0.08
+
+
+class Glow(Mark):
+  """Light about a place, brightest there and gone at its reach; flicker lets it breathe as fire does."""
+  kind: Literal["glow"]
+  at: Place
+  reach: Size
+  colour: Name
+  flat: Annotated[float, Field(gt=0, le=1)] = 1
+  flicker: Share = 0
+
+
+class Crystals(Mark):
+  """Shards that grow from a line out of the rock: each a lit and a shaded side and a bright edge."""
+  kind: Literal["crystals"]
+  along: Outline
+  height: Size
+  breadth: Size = 0.22
+  density: Size = 1
+  turn: Finite = -90
+  fan: NotNegative = 35
+  lit: Name
+  shade: Name
+  edge: Name
+
+
+class Ripples(Mark):
+  """Short level strokes on water over an area, that come and go."""
+  kind: Literal["ripples"]
+  over: Name
+  colours: Annotated[list[Name], Field(min_length=1)]
+  density: Size
+  length: Size
+  breadth: Size
+  restless: Share = 0.6
+  vary: NotNegative = 0.05
+
+
+class Fitted(Mark):
+  """What a reference shows within an outline, painted over in strokes of the brush, coarse ones first and fine ones where
+  it needs them; care is how far a colour may be off. The strokes are worked out once and are then the part's own."""
+  kind: Literal["fitted"]
+  outline: Outline
+  curved: bool = False
+  reference: Name
+  coarse: Size = 30
+  fine: Size = 3.4
+  care: Share = 0.035
+  dry: Share = 0.3
+
+
+AnyMark = Annotated[Area | Drawn | Strokes | Grass | Bush | Stone | Crowns | Line | Tree | Trees | Fir | Masonry | Litter | Glow | Crystals
+  | Ripples | Fitted, Field(discriminator="kind")]
 
 
 def ranked(points):
   if not isinstance(points, float) and any(depth <= 0 for _, _, depth in points):
     raise ValueError("a depth is over 0")
   return points
+
+
+class Grade(Strict):
+  """Another light on a part's own colours: how colourful they stay, then each channel times one number and plus another."""
+  colourful: NotNegative = 1
+  times: tuple[Finite, Finite, Finite] = (1, 1, 1)
+  plus: tuple[Finite, Finite, Finite] = (0, 0, 0)
 
 
 class LandscapePart(Strict):
@@ -167,6 +323,7 @@ class LandscapePart(Strict):
   drift: Place = (0, 0)
   on: Annotated[int, Field(ge=1, le=24)] = 2
   hidden: bool = False
+  grade: Grade | None = None
   marks: list[AnyMark] = []
 
 
@@ -190,13 +347,13 @@ class Landscape(Strict):
         where = f"{part.id}.{mark.id}"
         if mark.id in {before.id for before in part.marks[:part.marks.index(mark)]}:
           raise ValueError(f"{part.id} has two marks {mark.id}")
-        named = {getattr(mark, field, None) for field in ("colour", "under", "sheen", "lit", "dark", "shade", "crack", "petal",
-          "heart")} | set(getattr(mark, "colours", ()))
+        named = {layer.colour for layer in getattr(mark, "layers", [])} | {getattr(mark, field, None) for field in ("colour", "under", "sheen", "lit", "dark", "shade", "crack", "petal",
+          "heart", "bark", "fleck", "leaf", "stone", "edge") if isinstance(getattr(mark, field, None), str)} | set(getattr(mark, "colours", ()))
         if named - {None} - set(self.palette):
           raise ValueError(f"{where}: the palette has no {', '.join(sorted(named - {None} - set(self.palette)))}")
         spoken = {getattr(mark, field, None) for field in ("within", "around", "over")} - {None}
         if spoken - known:
           raise ValueError(f"{where}: {part.id} has no area {', '.join(sorted(spoken - known))} before it")
-        if mark.kind in ("area", "stone"):
+        if mark.kind in ("area", "stone", "fitted", "drawn"):
           known.add(mark.id)
     return self

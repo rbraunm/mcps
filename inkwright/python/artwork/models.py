@@ -187,9 +187,16 @@ class Placed(Mark):
 AnyMark = Annotated[Stroke | Fill | Paint | Placed, Field(discriminator="kind")]
 
 
+class Source(Strict):
+  """Where a thing was drawn from: a reference and the window of it, in the drawing's units."""
+  reference: Name
+  window: tuple[Finite, Finite, Size, Size]
+
+
 class Part(Strict):
   """A drawing. version, as in rand.falme, says that it shows a character as he is in one part of the story alone."""
   about: str = ""
+  drawnFrom: Source | None = None
   controls: dict[Name, Control] = {}
   points: dict[Name, Place] = {}
   paths: dict[Name, Path] = {}
@@ -356,6 +363,12 @@ class Reference(Strict):
     cosine, sine = math.cos(math.radians(self.turn)) * self.pixelsPerUnit, math.sin(math.radians(self.turn)) \
       * self.pixelsPerUnit
     return numpy.asarray(places) @ numpy.array([[cosine, sine], [-sine, cosine]]) + self.origin
+
+  def unitsOf(self, pixels):
+    """Where places of the picture lie in the drawing."""
+    cosine, sine = math.cos(math.radians(self.turn)) / self.pixelsPerUnit, math.sin(math.radians(self.turn)) \
+      / self.pixelsPerUnit
+    return (numpy.asarray(pixels) - self.origin) @ numpy.array([[cosine, -sine], [sine, cosine]])
 
 
 class Styles(Strict):

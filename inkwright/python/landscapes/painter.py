@@ -8,6 +8,7 @@ from scipy.interpolate import PchipInterpolator
 
 from artwork.curves import DrawingError
 from landscapes import paintRaster
+from landscapes.fits import fittedTo
 from landscapes.rules import Builder, rgbOf
 from landscapes.shapes import Camera, placed
 
@@ -45,9 +46,9 @@ class Frame:
 
 
 class Painter:
-  def __init__(self, landscape):
+  def __init__(self, landscape, library=None):
     self.landscape = landscape
-    built = Builder(landscape)
+    built = Builder(landscape, lambda mark, outline: fittedTo(library, mark, outline))
     self.shapes, self.middle, self.clipOutlines = built.shapes.finished(), built.middle, built.clipOutlines
     washes = [landscape.palette[name] for name in built.washNames]
     self.washBoxes = numpy.array([wash.box for wash in washes], float).reshape(-1, 4)
@@ -74,7 +75,7 @@ class Painter:
 
     def place(first):
       placed(shapes.points, shapes.starts, shapes.lifts, shapes.leafLifts, shapes.roots, shapes.swings, shapes.lags,
-        shapes.leafRoots, shapes.leafSwings, shapes.phases, shapes.steps, shapes.drifts, shapes.planesOfDepth, shapes.colours,
+        shapes.leafRoots, shapes.leafSwings, shapes.phases, shapes.steps, shapes.drifts, shapes.blinks, shapes.flickers, shapes.stirs, shapes.planesOfDepth, shapes.colours,
         shapes.sheens, shapes.sheenShare, self.middle, stated, number, float(rate), (wind.strength, float(wind.speed),
         float(wind.gustLength)), paper, first, min(first + 4000, count), points, colours, boxes, backs, scale, offset)
     list(paintRaster.pool.map(place, range(0, count, 4000)))
@@ -163,8 +164,9 @@ def smoothAcross(rows, count):
 painters, mostPainters = [], 6
 
 
-def painterOf(landscape):
+def painterOf(library, name):
   """The painter of a landscape, its shapes worked out once for as long as it is among the ones last asked for."""
-  held = next((painter for painter in painters if painter.landscape is landscape), None) or Painter(landscape)
+  landscape = library.landscape(name)
+  held = next((painter for painter in painters if painter.landscape is landscape), None) or Painter(landscape, library)
   painters[:] = [held, *(painter for painter in painters if painter is not held)][:mostPainters]
   return held

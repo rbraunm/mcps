@@ -13,6 +13,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | Package | Role |
 |---|---|
 | `python/artwork` | Curves and constructions, the model of a project's files (`models.py`), evaluation, the painter, edits, fitting to pictures, exposure sheets, movies |
+| `python/landscapes` | Painted places: recipes, the rules of what is far and repeated, depth, wind, the painter |
 | `python/inkwrightMcp` | The `inkwright` MCP server: its tools |
 | [`../reelwright/python/projectHistory`](../reelwright/python/projectHistory) | The history of a project folder, shared with reelwright |
 
@@ -81,6 +82,26 @@ not show.
   {"id": "cheek", "fill": "ink", "knots": "645,862! 720,890! 780,870 ..."},
   {"id": "frown", "line": 7, "knots": "1115,370! 1180,410 1210,480!"}]}
 ```
+
+**Take a thing as it lies in the picture.** `take` names one thing, points at it and says what colours it is of; the picture says
+where exactly it lies. What comes back are closed shapes of few knots with their corners, stacked so that none gapes against the
+next, or with `ink` single strokes with their widths. Everything after that is ordinary: knots, marks and styles to correct.
+
+```json
+{"do": "take", "at": "oldStone", "reference": "hill", "window": [210, 610, 210, 90], "points": ["300,640"],
+ "tones": [{"id": "lit", "like": ["#dcb3a0", "330,650"]}, {"id": "shade", "like": ["250,670"]}, {"id": "crack", "like": ["#30305a"]}],
+ "leaveOut": ["#808d27", "#0b2f86"]}
+```
+
+- `tones` go from the lowest to the uppermost, their colours as `#rrggbb` or as places to read them at. A tone without
+  colours is what the thing closes in of its surroundings' colours: leaves before a meadow of the same green.
+- `leaveOut` names the colours beside it, `points` the pieces that are meant, `outline` (instead of `window`) cuts by hand.
+- `bridge` is the widest gap in the ink that is no way out, and with `ink` the widest a line is drawn through.
+- `behind` names things drawn already that stand before this one: under them it goes on.
+- A thing that runs out of its window is refused: it leaks into its neighbour, or its side belongs in `open`. So is one of
+  more than `most` pieces: one thing at a time, never a whole picture.
+
+At a landscape's mark (`landscapes.hill.parts.near.marks.stone`) the same change draws that mark.
 
 The other changes: `put`, `set` (to, times, plus), `remove`, `copy`, `move` (with a `reach`, a pull that fades), `fit` (a
 path onto the picture's ink or edge), `register` (a reference laid under a part by its spots), `warp` (a drawing taken

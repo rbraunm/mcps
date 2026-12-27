@@ -11,7 +11,7 @@ def withLandscape(library, shot, state, picture, window):
   behind = [part.id for part in landscape.parts if part.id not in backdrop.front]
 
   def laid(parts, soft):
-    return painterOf(landscape).painted(window, state.number, state.standing, shot.rate, parts, soft, state.paperSize)
+    return painterOf(library, backdrop.of).painted(window, state.number, state.standing, shot.rate, parts, soft, state.paperSize)
   whole = laid(behind, backdrop.soft)
   whole = whole * (1 - picture[..., 3:]) + picture
   if backdrop.front:

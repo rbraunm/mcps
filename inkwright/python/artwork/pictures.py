@@ -113,7 +113,7 @@ def framePicture(library, shot, state, window, ground):
 def drawnPicture(panel, library, window):
   if panel.of.startswith("landscapes."):
     landscape = library.landscape(panel.of.removeprefix("landscapes."))
-    return onPaper(painterOf(landscape).painted(window, panel.frame or 0))
+    return onPaper(painterOf(library, panel.of.removeprefix("landscapes.")).painted(window, panel.frame or 0))
   if panel.of.startswith("shots.") and panel.view == "plain":
     shot = library.shot(panel.of.removeprefix("shots."))
     return onPaper(framePicture(library, shot, FrameState(library, shot, panel.frame or 0), window, shot.ground))
