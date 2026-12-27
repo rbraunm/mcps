@@ -168,7 +168,7 @@ def beamed(picture, view, foremost, start, end, first, last, colour, isPointed):
   off, depth = numpy.full((height, width), 1e9, numpy.float32), numpy.full((height, width), 1e9, numpy.float32)
   offBeam(seen, spots[:, 2], off, depth)
   light = (1 - ((off - 0.6) / 0.6).clip(0, 1)) ** 1.5 + 0.4 * (1 - (off / 2.6).clip(0, 1)) ** 2
-  light = light.clip(0, 1) * numpy.where(foremost < depth - 0.6, 0.12, 1)
+  light = light.clip(0, 1) * (foremost >= depth - 0.6)
   core = (1 - (off / 0.8).clip(0, 1))[..., None]
   return picture + (colour + (1 - colour) * core - picture) * light[..., None].astype(numpy.float32)
 

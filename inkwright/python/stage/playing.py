@@ -27,9 +27,9 @@ plainSky = "#26335c", "#8fa3c4"
 
 
 class Shot:
-  def __init__(self, folder, places, name, sung):
+  def __init__(self, folder, places, name, sung, version="stages"):
     self.name = name
-    stage, self.round, self.leftOut = readStage(os.path.join(folder, "stages", f"{name}.json"), sung)
+    stage, self.round, self.leftOut = readStage(os.path.join(folder, version, f"{name}.json"), sung)
     self.places, self.missing = [], []
     for at, place in ([(0, self.round.place)] if self.round.place else []) + self.round.places:
       found = readPlace(places, place)
@@ -233,13 +233,13 @@ class Asked:
 class Shots:
   """All stages of a folder, each put together when its first frame is asked for. One that cannot be is a card that says why."""
 
-  def __init__(self, folder, places, cues):
-    self.folder, self.places, self.cues, self.held = folder, places, cues, {}
+  def __init__(self, folder, places, cues, version):
+    self.folder, self.places, self.cues, self.version, self.held = folder, places, cues, version, {}
 
   def shot(self, name):
     if name not in self.held:
       self.held.clear()
-      self.held[name] = Shot(self.folder, self.places, name, self.cues.shots.get(name))
+      self.held[name] = Shot(self.folder, self.places, name, self.cues.shots.get(name), self.version)
     return self.held[name]
 
   def picture(self, asked):
@@ -255,9 +255,10 @@ class Shots:
 
   def painted(self, name, frame, width):
     try:
-      return self.shot(name).picture(frame, width)
+      return self.shot(name).picture(frame, width), None
     except refusals as error:
-      return card(f"{name}, frame {frame}: {type(error).__name__} {error}", width)
+      refused = f"{type(error).__name__} {error}"
+      return card(f"{name}, frame {frame}: {refused}", width), refused
 
 
 def card(text, width):
@@ -271,33 +272,36 @@ def card(text, width):
   return picture
 
 
-def playedInto(folder, places, names, into, ffmpeg, width):
-  """Writes <name>.mp4 for each stage, and tells of each what is wrong with it."""
+def playedInto(folder, places, names, into, ffmpeg, width, version="stages"):
+  """Writes <name>.mp4 for each stage, and tells of each what is wrong with it, all their names, and which were refused in whole or in part."""
   os.makedirs(into, exist_ok=True)
-  cues, known = readCues(folder), stageNames(folder)
+  cues, known = readCues(folder), stageNames(folder, version)
   names = names or known
   strange = [name for name in names if name not in known]
   if strange:
     raise DrawingError(f"there is no stage {', '.join(strange)}; there are {', '.join(known)}")
-  shots, told, lengths = Shots(folder, places, cues), {}, {}
+  shots, told, lengths, eyes = Shots(folder, places, cues, version), {}, {}, {}
   for name, (length, lines, moves) in zip(names, crew.done(shots, [Asked(name) for name in names])):
     slot = cues.shots[name].length if name in cues.shots else None
     lengths[name], told[name] = length or slot or rate, lines
     if length and slot and length != slot:
       lines.append(f"is {length} frames long and its place in the film {slot}")
-    with open(os.path.join(into, f"{name}.json"), "w", encoding="utf-8") as file:
-      json.dump({"eyeMoves": moves}, file)
+    eyes[name] = moves
   pictures = crew.done(shots, [Asked(name, tuple(range(0, lengths[name], step)[first:first + together]), width) for name in names
     for first in range(0, -(-lengths[name] // step), together)])
   pictures = (picture for made in pictures for picture in made)
   for name in names:
-    length = lengths[name]
+    length, refused = lengths[name], []
     path, partial = os.path.join(into, f"{name}.mp4"), os.path.join(into, f"{name}.partial.mp4")
     if os.path.exists(partial):
       os.remove(partial)
-    encoded(partial, ffmpeg, rate, (picture for start in range(0, length, step) for picture in [next(pictures)] for _ in range(min(step, length - start))), False)
+    encoded(partial, ffmpeg, rate, (picture for start in range(0, length, step) for picture, refusal in [next(pictures)] for _ in [refusal and refused.append(refusal)] for _ in range(min(step, length - start))), False)
     os.replace(partial, path)
-  return {name: lines for name, lines in told.items() if lines}, names
+    if refused and not any(line.startswith("cannot") for line in told[name]):
+      told[name].append(f"{len(refused)} of its pictures cannot be painted: {refused[0]}")
+    with open(os.path.join(into, f"{name}.json"), "w", encoding="utf-8") as file:
+      json.dump({"eyeMoves": eyes[name], "refused": refused[:1]}, file)
+  return {name: lines for name, lines in told.items() if lines}, names, [name for name in names if any(line.startswith("cannot") or "cannot be painted" in line for line in told[name])]
 
 
 def picturesOf(path, every=1):
@@ -309,9 +313,9 @@ def picturesOf(path, every=1):
   film.release()
 
 
-def seen(folder, places, name, frames, width):
+def seen(folder, places, name, frames, width, version="stages"):
   """Frames of one shot as they will be in its film, below one another in pairs, and what is to be told of it."""
-  shot = Shot(folder, places, name, readCues(folder).shots.get(name))
+  shot = Shot(folder, places, name, readCues(folder).shots.get(name), version)
   beyond = [frame for frame in frames if not 0 <= frame < shot.length]
   if beyond:
     raise DrawingError(f"{name} has the frames 0 to {shot.length - 1}, not {beyond}")

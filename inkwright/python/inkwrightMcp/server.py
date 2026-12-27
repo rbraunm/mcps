@@ -223,8 +223,8 @@ def buildServer(environment):
     with told():
       crew.gather()
       into = os.path.join(folder, "played")
-      lines, played = playing.playedInto(folder, places, names, into, ffmpeg, width)
-      result = {"played": len(played), "into": into, "told": lines}
+      lines, played, refused = playing.playedInto(folder, places, names, into, ffmpeg, width)
+      result = {**({"NOT WHOLE, refused": refused} if refused else {}), "played": len(played), "into": into, "told": lines}
       if sideBySide:
         if len(played) not in (2, 3):
           raise DrawingError("two or three shots are laid side by side: name them")

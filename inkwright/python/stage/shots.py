@@ -232,7 +232,9 @@ def marksOf(marks):
   return {f"{name}.{part}": numpy.array(spot[:3] if part != "facing" else (0, 0, 0), float) for name, spot in marks.items() for part in ("chest", "head", "eyes", "facing")}
 
 
-def stageNames(folder):
-  """The shots of a folder in the order of their names, 2 before 10."""
-  names = [file[:-5] for file in os.listdir(os.path.join(folder, "stages")) if file.endswith(".json")]
+def stageNames(folder, version="stages"):
+  """The shots of a version, a folder of stage files, in the order of their names, 2 before 10."""
+  if not os.path.isdir(os.path.join(folder, version)):
+    raise DrawingError(f"{folder} holds no folder {version}")
+  names = [file[:-5] for file in os.listdir(os.path.join(folder, version)) if file.endswith(".json")]
   return sorted(names, key=lambda name: [(1, "", int(part)) if part.isdigit() else (0, part, 0) for part in re.findall(r"\d+|[^\d.]+", name)])
