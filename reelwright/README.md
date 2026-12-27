@@ -347,9 +347,11 @@ the container's own start time. A frame is on screen from its own time until the
 the frame rate; for a variable-rate clip each frame starts at its own timestamp. A song's time 0 is the first
 sample of its sound, whatever the sound's start time in its file.
 
-Every range has an exclusive end: it runs from its start up to, not including, its end. That holds for usable
+A range of times has an exclusive end: it runs from its start up to, not including, its end. That holds for usable
 ranges, sections, lyric lines, and the runs `analyseSource` returns, whose `end` is the time the run's last frame
 leaves the screen. A usable range that starts at a black run's `end` starts on the first frame after the run.
+A range of frames given as `firstFrame` and `lastFrame` has both in it: `lastFrame` is the last frame of the range,
+and one frame alone has the same number in both.
 
 ## Review pictures
 
@@ -2181,13 +2183,13 @@ frames of a faster timeline would then start inside one tick, so the frames are 
 number of which make up one of the stream's own and at least one of which starts in every frame of the timeline. A
 25 a second AVI renders on a timeline of 30, of 30000/1001 or of 60 a second like any other clip.
 
-The sound is the song, whether or not its beats are mapped. The song's sample that plays as frame f starts is
-`(f - songStart) / frameRate` times the song's sample rate, rounded down; a render carries the samples from its
-first frame's to its last frame's end, with silence where the song does not reach. A stretch rendered alone carries
-exactly the samples the whole cut carries there. The sound of a stretch is encoded once and kept in the cache under
-the hash of what decides its samples (the song's SHA-256, its stream, the samples taken, the encoding and the
-versions), so an edit that leaves the cut's length and the song's start alone costs no encoding. A project without
-a song renders without sound, and the result says `hasSound: false`.
+The sound is the cut's mix (see "Sound"): the song, whether or not its beats are mapped, the sound tracks' shots and
+the own sound of picture shots that have it turned on. A render carries the mix's samples from its first frame's
+start to its last frame's end, so a stretch rendered alone carries exactly the samples the whole cut carries there.
+The sound of a stretch is encoded once and kept in the cache under the hash of what decides its samples (per sound
+its file's SHA-256, its stream, the samples taken and its levels; the loudness gain, the encoding and the versions),
+so an edit of the pictures alone costs no encoding. A project with neither a song nor a shot that has sound renders
+without a sound stream, and the result says `hasSound: false`.
 
 | | `renderCut` | `previewCut` |
 |---|---|---|
