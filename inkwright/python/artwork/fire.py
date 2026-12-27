@@ -17,9 +17,11 @@ mostPixels, enlarged = 2600, 1.5
 kinds = ((0.4, 0.85, 1.25, 0.92), (0.32, 0.5, 0.78, 1.05), (0.28, 0.2, 0.36, 1.6))
 crowd = 2.2
 # Along what is slender so many tongues stand on a length as long as the fire is high, while nothing moves it.
-calm = 0.7
+calm = 3.4
 # How many cuts there are in what trails from a slender thing, and how broad the broadest is, of its length.
 cuts, cutWide = 4, 0.12
+# At either end of a slender thing so much of its length bears no tongues.
+bare = 0.07
 # What is less broad to each side than this share of the fire's size keeps its shape clean, its tones laid round it.
 thin = 0.1
 
@@ -78,9 +80,9 @@ class Tongue:
     self.birth, self.foot, self.outward, self.tones = birth, foot, outward, len(fire.tones)
     kind = kinds[int(numpy.searchsorted(numpy.cumsum([kind[0] for kind in kinds]), random.random()).clip(0, len(kinds) - 1))]
     share = random.uniform(kind[1], kind[2])
-    if stands and thick < thin * fire.size:
-      # Few and unlike one another, none of them small.
-      share = random.uniform(0.5, 1.2)
+    if thick < thin * fire.size:
+      # A torn fringe, a few of them longer; what a swing drags along is not much longer than that.
+      share = random.uniform(0.35, 0.9) if not stands else random.uniform(0.2, 0.46) if random.random() < 0.82 else random.uniform(0.5, 0.8)
     self.tall, self.life = fire.size * share, 0.6 + 0.45 * share
     self.wide = min(self.tall * fire.broad * kind[3] * random.uniform(0.85, 1.2), thick * 5)
     self.lean, self.phase, self.speed = random.uniform(-0.1, 0.1), random.uniform(-0.7, 0.7), random.uniform(0.9, 1.2)
@@ -184,6 +186,9 @@ class Fire:
       clear = numpy.minimum(clear, abs(feet @ axis - (feet @ axis).min() - middle * length) - wide * length / 2)
     if not slender:
       clear[:] = numpy.inf
+    # The ends of a slender thing stay clear, or its point would not be seen.
+    ends = numpy.minimum(feet @ axis - (feet @ axis).min(), (feet @ axis).max() - feet @ axis) / length
+    likely = likely * numpy.where(ends < bare, 1 - slender, 1)
     chances = [numpy.cumsum(share) / share.sum() for share in (likely, numpy.where(clear > 0, 1, 1 - slender) * likely)]
     # Each kind is spread over the edges and over the cycle by itself, or those that stand would come up side by side.
     for many, stands in ((standing, True), (count - standing, False)):
@@ -275,7 +280,7 @@ class Fire:
     for tone in tones:
       if tone:
         # No tone comes nearer to the edge of the one round it than this.
-        margin = max(1, round((fire.size * 0.03 * min(1, self.thick / (0.1 * fire.size)) if body else fire.flame.width * 0.05) * scale)) * 2 + 1
+        margin = max(1, round((fire.size * 0.03 * min(1, self.thick / (0.1 * fire.size)) * (1 - 0.9 * self.slender) if body else fire.flame.width * 0.05) * scale)) * 2 + 1
         masks[tone] = numpy.minimum(masks[tone], cv2.erode(masks[tone - 1], cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (margin, margin)),
           borderValue=255))
       made.append((tone, [ring / scale + low for ring in ringsOf(masks[tone], fire.size * scale)]))
@@ -353,28 +358,33 @@ class Fire:
       return cv2.resize(made.astype(numpy.float32), None, fx=coarse, fy=coarse, interpolation=cv2.INTER_LINEAR)[:size[1], :size[0]]
     field = through(boil)
     if slender:
-      # The edge of a slender thing is torn into small points that run up it, and its heart swells and shrinks.
-      points = 1 - 2.4 * abs(through(lambda time: boiling(self.lattice, across / (thick * 2.2) + 5, (ahead - risen * 1.2 * time) / (thick * 4.5),
-        time * 3 + 3)))
-      heart = through(lambda time: boiling(self.lattice, across / (thick * 9) + 3, (ahead - risen * time) / (thick * 14), time * 2 + 11))
+      # The edge of a slender thing is torn into small points that run up it; it keeps its own shape as the heart.
+      points = numpy.maximum(-0.6, 1 - 2.4 * abs(through(lambda time: boiling(self.lattice, across / (thick * 2.2) + 5, (ahead - risen * 1.2 * time) / (thick * 4.5),
+        time * 3 + 3))))
     gone = (1 - left) * (self.deepest + thick + 2.2 * rough)
 
     def burn(index, outline, masks):
       solid = numpy.zeros(size[::-1], numpy.uint8)
       cv2.fillPoly(solid, [numpy.round((outline - low) * scale * 16).astype(numpy.int32)], 1, cv2.LINE_8, 4)
       depth = (cv2.distanceTransform(solid, cv2.DIST_L2, 5) - cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5)) / scale
-      # Where it tapers to a point, so does what is laid round it.
-      span = 2 * max(1, round(2.4 * thick * scale)) + 1
-      full = (cv2.dilate(depth, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (span, span))) / (0.8 * thick)).clip(0.25, 1) if slender else 1.0
+      # Where it tapers to a point, so does what is laid round it: by how thick it is there along its length.
+      full = 1.0
+      if slender:
+        axis = numpy.linalg.svd(outline - outline.mean(0), full_matrices=False)[2][0]
+        row, column = numpy.mgrid[:size[1], :size[0]]
+        at = (((column / scale + low[0]) * axis[0] + (row / scale + low[1]) * axis[1] - (outline @ axis).min()) / numpy.ptp(outline @ axis) * 256).astype(int)
+        profile = numpy.zeros(257)
+        numpy.maximum.at(profile, at[solid > 0].clip(0, 256), depth[solid > 0])
+        full = numpy.where((at < 0) | (at > 256), 0, (profile / (0.8 * thick)).clip(0, 1)[at.clip(0, 256)] ** 0.8 * (numpy.minimum(at, 256 - at) / 28).clip(0, 1) ** 0.7)
       for tone, mask in enumerate(masks):
         way = tone / (len(fire.tones) - 1)
         begins = slender * thick * (0.95 * way - 0.95) * full + (1 - slender) * (thick * 1.25 * way - (0.4 * rough if tone == 0 else 0)) + gone
-        edge = depth + field * rough * (0.6 + 0.3 * min(tone, 1)) * (1 - 0.75 * slender * way)
+        edge = depth + field * rough * (0.6 + 0.3 * min(tone, 1)) * (1 - slender * way)
         if slender:
-          edge = edge + slender * thick * full * ((1 - way) * (0.85 * points - 0.2) + way * (0.32 * heart - 0.02))
+          edge = edge + slender * thick * full * (1 - way) * (0.9 * points - 0.25)
         if index and tone and slender:
           # Where one slender thing lies on another its rim is drawn, or the two would be one.
-          mask[(edge <= begins) & (edge > begins - 0.55 * thick)] = 0
+          mask[(edge <= begins) & (edge > begins - 0.45 * thick * full)] = 0
         mask[edge > begins] = 255
     return [functools.partial(burn, index, outline) for index, outline in enumerate(body)]
 
