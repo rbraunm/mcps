@@ -13,6 +13,9 @@ named with layers and layers.json, from the back to the front:
    "camera": {"x": [[0, -40], [60, 40]], "focus": 0},
    "operations": [{"op": "setEffect", "shot": {"ref": "figure.shot"}, "kind": "softness"}]}
 
+inkwright's play writes such a folder. A layer with "isLight": true gives light: a copy of it lies under it as <name>Glow, with the
+look celGlow, and operations may name it (another colour of light, a light falling on a figure).
+
 away is how many pixels behind the frame's plane a layer stands (sceneSpace.py), lightFrom the layer whose light falls on it,
 and the camera's numbers are one each or keyframes [frame, value]. operations are those of an edit, worked on the layers' own timeline
 once they lie there, a layer's shot and track named as {"ref": "figure.shot"} and {"ref": "figure.track"}: all that makes the shot
@@ -130,14 +133,21 @@ def layersOf(path):
     with open(os.path.join(path, layersFile), encoding="utf-8") as held:
       stated = json.load(held)
     layers, camera, operations = stated["layers"], stated.get("camera", {}), stated.get("operations", [])
-    strays = sorted({*stated} - {"layers", "camera", "operations"} | {key for layer in layers for key in {*layer} - {"file", "away", "blend", "name", "lightFrom", "opacity"}})
+    strays = sorted({*stated} - {"layers", "camera", "operations"} | {key for layer in layers for key in {*layer} - {"file", "away", "blend", "name", "lightFrom", "opacity", "isLight"}})
     names = [layer.get("name") or os.path.splitext(layer["file"])[0] for layer in layers]
   except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
     raise ProjectError(f"{os.path.join(path, layersFile)} does not state layers as shotPlan.py has them: {error!r:.200}") from error
   if strays or not layers or len(set(names)) != len(names) or not isinstance(operations, list):
-    raise ProjectError(f"{os.path.join(path, layersFile)}: it has layers, each with file, away, blend, name, lightFrom and opacity, all of different names, a "
+    raise ProjectError(f"{os.path.join(path, layersFile)}: it has layers, each with file, away, blend, name, lightFrom, opacity and isLight, all of different names, a "
       f"camera, and a list of operations; got {strays or names}")
-  return [{**layer, "name": name} for layer, name in zip(layers, names)], camera, operations
+  stated = []
+  for layer, name in zip(layers, names):
+    if layer.get("isLight"):
+      if f"{name}Glow" in names:
+        raise ProjectError(f"{os.path.join(path, layersFile)}: {name} gives light, so the name {name}Glow is that of its glow")
+      stated.append({**layer, "name": f"{name}Glow", "of": name})
+    stated.append({**layer, "name": name})
+  return stated, camera, operations
 
 
 def logged(edit, name, file):
@@ -185,7 +195,8 @@ def layered(edit, own, path, cut, length):
   """The timeline own of the layers of a folder, back to front, at their distances before its camera: {layer: its shot and track}."""
   layers, camera, _ = layersOf(path)
   for layer in layers:
-    logged(edit, f"{own}-{layer['name']}", os.path.join(path, layer["file"]))
+    if "of" not in layer:
+      logged(edit, f"{own}-{layer['name']}", os.path.join(path, layer["file"]))
   fresh(edit, own, cut)
 
   shots = {}
@@ -195,11 +206,13 @@ def layered(edit, own, path, cut, length):
       track = plainTrack(layer["name"])
       timelineEdits.addTrack(cut, track)
       shots[layer["name"]] = cut.nextShot
-      timelineEdits.placeShot(cut, track, 0, length, timelineEdits.newTake("a", f"{own}-{layer['name']}", Fraction(0), False), Fraction(1), "place",
+      timelineEdits.placeShot(cut, track, 0, length, timelineEdits.newTake("a", f"{own}-{layer.get('of', layer['name'])}", Fraction(0), False), Fraction(1), "place",
         "track")
       if "away" in layer:
         layerOperations.setDepth(cut, shots[layer["name"]], away=layer["away"])
-      if "blend" in layer:
+      if "of" in layer:
+        layerOperations.stylize(cut, "celGlow", shots[layer["name"]])
+      elif "blend" in layer:
         timelineEdits.setBlend(cut, shots[layer["name"]], None, layer["blend"])
       if "opacity" in layer:
         timelineEdits.clearKeyframes(cut, shots[layer["name"]], None, "opacity", layerOperations.number(layer["opacity"]))

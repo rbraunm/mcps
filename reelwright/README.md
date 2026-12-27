@@ -2130,7 +2130,7 @@ slot, a moving one before a held one, a later one before an earlier; what stood 
 copied into the project's folder `drawn`, since the folders they come from are drawn into again. One that is shorter than its slot is named and not put in. Layers may hold transparency (ProRes 4444, PNG) and are stated from the back to the front
 in `layers.json`, with how far behind the frame's plane each stands, which layer's light falls on it, a camera, and the operations of
 an edit that make the shot out of them, so that a layer drawn anew falls into all of it by one call (`videoEdit/shotPlan.py` has the
-form); a camera that would look past what is painted is refused with the frames, the edge and the
+form). inkwright's `play` writes such a folder with `into`; a layer it names as a light gets its glow under it; a camera that would look past what is painted is refused with the frames, the edge and the
 layer.
 
 The reading `film` counts what stands where, slot by slot; the view `filmPlan` shows it, and `alike` lays the slots that are made

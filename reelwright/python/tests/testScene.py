@@ -1,5 +1,6 @@
 """One scene as levels and one mix as samples: layers, colour and a title where the timeline puts them, and every sound on
 its sample at its level."""
+import json
 import math
 import os
 import struct
@@ -9,8 +10,10 @@ from fractions import Fraction
 
 import numpy
 
+import editSurface
+from editSurface.editing import run
 from layerCut import LevelTestCase, build, composite, keyed, merged
-from syntheticMedia import layerProject, layerSide, roots, tools
+from syntheticMedia import layerProject, layerSide, roots, runFFmpeg, tools
 from videoEdit import cutSound, songMap, sourceLibrary
 from videoEdit import timelineEdits as edits
 from videoEdit.cutRender import CutRenderer
@@ -54,6 +57,40 @@ class SceneTests(LevelTestCase):
       self.assertEqual(int(seen[box].min(axis=0).max()), 255)
       seen[box] = wanted[box]
       self.assertLevels(seen, wanted, frame)
+
+
+class HandedOverTests(LevelTestCase):
+  def testAFolderOfLayersFallsIntoItsSlotWithALightThatShinesAndOperationsThatStay(self):
+    editSurface.load()
+    holder, _ = layerProject(roots, ramp="ramp.png")
+    self.addCleanup(holder.cleanup)
+    build(holder.name, [("V1", 0, 3, "ramp")])
+    folder = os.path.join(holder.name, "handed", "1.1")
+    os.makedirs(folder)
+
+    def draw(name, colour, box):
+      runFFmpeg(["-y", "-f", "lavfi", "-i", f"color=black@0:s={layerSide}x{layerSide},format=rgba,drawbox={box}:color={colour}:t=fill:replace=1",
+        "-frames:v", "1", os.path.join(folder, name)])
+    draw("ground.png", "0x202020", "0:0:64:64")
+    draw("lamp.png", "0xFF8000", "24:24:16:16")
+    draw("figure.png", "0x404040", "48:0:16:64")
+    with open(os.path.join(folder, "layers.json"), "w", encoding="utf-8") as stated:
+      json.dump({"layers": [{"file": "ground.png"}, {"file": "lamp.png", "isLight": True}, {"file": "figure.png"}], "operations": [
+        {"op": "setValue", "shot": {"ref": "figure.shot"}, "value": "opacity", "to": "1/2"}]}, stated)
+
+    def brought(*first):
+      told = run(ProjectContext(tools, roots, holder.name), "main", [*first, {"op": "bringDrawn", "moving": os.path.dirname(folder)}])
+      return told["made"][-1]["brought"], composite(ProjectContext(tools, roots, holder.name), "main")[0]
+    name, picture = brought({"op": "planShot", "shot": 1, "name": "1.1", "shows": "a lamp"})
+    self.assertEqual(name, {"1.1": "moving-1"})
+    self.assertEqual([track.name for track in loadTimeline(holder.name, "moving-1.1-1").tracks], ["ground", "lampGlow", "lamp", "figure"])
+    self.assertEqual([round(float(level)) for level in picture[:, 32, 32]], [255, 128, 0])
+    self.assertGreater(float(picture[0, 32, 22]), 0x20 + 25)
+    self.assertLess(float(abs(picture[:, 2, 60] - 0x30).max()), 1.6)
+    draw("figure.png", "0x808080", "48:0:16:64")
+    name, picture = brought()
+    self.assertEqual(name, {"1.1": "moving-2"})
+    self.assertLess(float(abs(picture[:, 2, 60] - 0x50).max()), 1.6)
 
 
 class MixTests(unittest.TestCase):
