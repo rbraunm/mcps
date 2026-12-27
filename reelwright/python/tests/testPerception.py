@@ -130,7 +130,7 @@ class PerceptionTests(unittest.TestCase):
       ask(take=2)
     self.assertEqual([(entry["state"], entry["estimate"], entry["job"]) for entry in ledger.entries(most=2)], [("notCharged", 206, "other"), ("unsettled", 206, "job")])
     with self.assertRaisesRegex(PaidWorkError, "state mostCredits"):
-      makePicture(service, "a red apple", "gpt-image-2", {"quality": "low"}, folder=machine.name)
+      makePicture(service, "a red apple", "gpt-image-2", {"quality": "high"}, folder=machine.name)
     self.assertEqual(answers, [])
 
 
