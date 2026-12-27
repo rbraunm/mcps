@@ -16,6 +16,7 @@ from testServer import ServerTestCase
 from videoEdit import cutReview, cutSound, songMap, sourceLibrary, timelineChecks
 from videoEdit import timelineEdits as edits
 from videoEdit.cutRender import CutRenderer
+from videoEdit.mediaTools import MediaError
 from videoEdit.projectContext import ProjectContext
 from videoEdit.projectFiles import ProjectError
 from videoEdit.timelineModel import changeTimeline, createTimeline, loadTimeline
@@ -279,6 +280,18 @@ class SongTests(SoundTestCase):
       [0.5, 0.5, 0.5 * 10 ** -0.5, 0.05, 0.05])
 
 
+  def testAPictureShotsSoundThatStartsLateOrEndsEarlyIsToldByTheFramesItHoldsNothingFor(self):
+    # The clip shows 60 frames; its sound starts a quarter of a second in and lasts half a second: frames 7.5 to 22.5.
+    path = makeSoundVideo(os.path.join(self.project, "media", "short.mkv"), 26, 60, "30",
+      [value / 32767 for value in ramp(24000)], soundDelay="0.25")
+    sourceLibrary.logSource(tools, roots, self.project, path, "short", True)
+    self.timeline()
+    self.place("V1", 5, 40, "short")
+    self.edit(lambda cut: edits.setSound(cut, 1, None, True, None, None, None))
+    voice, = self.mixed().voices
+    self.assertEqual((voice.framesWithoutSound, voice.silent), ([[5, 11], [28, 44]], None))
+
+
 class MeasureTests(SoundTestCase):
   @classmethod
   def setUpClass(cls):
@@ -287,6 +300,21 @@ class MeasureTests(SoundTestCase):
 
   def check(self):
     return timelineChecks.checkTimeline(self.context(), loadTimeline(self.project, self.name))["sound"]
+
+  def testASoundThatDecodesShorterThanItWasLoggedIsRefusedOnAPictureTrackToo(self):
+    path = makeSoundVideo(os.path.join(self.project, "media", "cutOff.mkv"), 26, 60, "30",
+      [value / 32767 for value in ramp(24000)])
+    sourceLibrary.logSource(tools, roots, self.project, path, "cutOff", True)
+    self.timeline()
+    self.place("V1", 0, 30, "cutOff")
+    self.edit(lambda cut: edits.setSound(cut, 1, None, True, None, None, None))
+    context = self.context()
+    # An entry that says the stream is longer than it decodes to.
+    context.source("cutOff").measured.audio.duration += 1
+    with self.assertRaises(MediaError) as raised:
+      cutSound.Mix(context, loadTimeline(self.project, self.name)).mixed(0, 30, None)
+    self.assertEqual(str(raised.exception), "the sound of cutOff gave 24000 samples from its sample 0 on where shot 1 "
+      "needs 48000 of those it was logged with")
 
   def testTheCheckNamesWhereTheMixGoesBeyondFullScaleAndWhichShotsAreSilent(self):
     self.timeline()
@@ -298,7 +326,7 @@ class MeasureTests(SoundTestCase):
     self.assertEqual(self.check(), {"hasSound": True, "sampleRate": 48000, "problems": [], "peak": 3.52,
       "framesOverFullScale": [[10, 14]], "shots": [
         {"shot": 1, "track": "V1", "ownSound": True, "source": "mute", "peak": None,
-          "silent": "its source has no sound stream"},
+          "silent": "its source has no sound stream", "framesWithoutSound": [[0, 39]]},
         {"shot": 2, "track": "A1", "ownSound": False, "source": "loud", "peak": -2.5},
         {"shot": 3, "track": "A2", "ownSound": False, "source": "loud", "peak": -2.5},
         {"shot": 4, "track": "A2", "ownSound": False, "source": "zero", "peak": None,

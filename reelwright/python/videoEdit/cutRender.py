@@ -68,7 +68,7 @@ from videoEdit.projectFiles import ProjectError, cacheFolderName, derivedFolder,
 from videoEdit.sourceLibrary import logAgain, requireAsLogged
 from videoEdit.timelineModel import loadTimeline, timelineNames
 
-compilerVersion = 16
+compilerVersion = 17
 # Pieces rendered at once: the encoder of a piece at final quality keeps every core busy by itself, and a draft's
 # does not.
 encodings = {"final": (("-c:v", "libx264", "-preset", "medium", "-crf", "16"), 4),
@@ -375,10 +375,18 @@ def shotText(names):
   return "+".join(names) or "-"
 
 
+def burnedShots(size, names):
+  """The shot numbers as a frame of a size carries them: all of them where they fit across it, else the lowest
+  layer's whole and how many lie on it, as 22 (+3)."""
+  whole = shotText(names)
+  fits = burnInLeft + math.ceil(len(whole) * burnInSizes(size)[0] * burnInAdvance) + burnInBorder <= size[0]
+  return whole if fits or len(names) < 2 else f"{names[0]} (+{len(names) - 1})"
+
+
 def burnInFilters(tools, timeline, size, shots, firstFrame):
   """Filters that write the shot numbers large and, under them, the timeline frame and its time."""
   large, small = burnInSizes(size)
-  return [burnInLine(tools, shotText(shots), burnInTop, large),
+  return [burnInLine(tools, burnedShots(size, shots), burnInTop, large),
     burnInLine(tools, clockExpression(timeline, firstFrame), 2 * burnInTop + large, small)]
 
 
@@ -406,14 +414,16 @@ def burnInExtent(size, shots, clock):
 def requireBurnInFits(timeline, profile, pieces):
   """Stops a preview too small to carry what is burned into it: a shot number or a clock that runs out of the
   frame would be a preview nobody can give notes against."""
-  shots = max((shotText(piece.names) for piece in pieces), key=len)
+  layered = list(dict.fromkeys(tuple(piece.names) for piece in pieces))
   clock = clockText(timeline, pieces[-1].end - 1)
+  sizeAt = lambda width: renderSize(timeline, dataclasses.replace(profile, width=width))
+  longest = lambda size: max((burnedShots(size, names) for names in layered), key=len)
   fits = lambda width: all(needed <= side for needed, side in zip(
-    burnInExtent(renderSize(timeline, dataclasses.replace(profile, width=width)), shots, clock),
-    renderSize(timeline, dataclasses.replace(profile, width=width))))
+    burnInExtent(sizeAt(width), longest(sizeAt(width)), clock), sizeAt(width)))
   if fits(profile.width):
     return
   wide = [width for width in range(smallestRenderWidth, frameOf(timeline, profile.output)[0] + 1, 2) if fits(width)]
+  shots = longest(renderSize(timeline, profile))
   needed = burnInExtent(renderSize(timeline, profile), shots, clock)
   raise ProjectError(f"a preview {profile.width} wide is too small for what is burned into it: the shot number "
     f"\"{shots}\" and the line \"{clock}\" reach {needed[0]} pixels across and {needed[1]} down a frame of "

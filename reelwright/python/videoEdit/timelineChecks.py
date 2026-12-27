@@ -199,8 +199,8 @@ def titlesOf(context, timeline, entries):
 def soundOf(context, timeline, first, end):
   """What the checks find of the cut's sound from frame first up to frame end: whether it has any; per shot with
   sound there (a shot of a sound track, or a picture shot whose own sound is on) its source, its peak in decibels
-  of full scale as it is mixed, and why it is silent where it is (its source has no sound stream, or every sample
-  of it is zero); problems, the takes of sound shots that cannot play (a source without sound, a shot that runs
+  of full scale as it is mixed, why it is silent where it is (its source has no sound stream, or every sample
+  of it is zero), and the frames its source holds no sound for; problems, the takes of sound shots that cannot play (a source without sound, a shot that runs
   past its source's sound), which a render would stop at; the mix's peak before any loudness gain, and
   framesOverFullScale, the frames in which a sample of the sum lies beyond full scale, where the encoded sound is
   cut off. The mix is put together to measure it, with the shots that cannot play left out."""
@@ -235,7 +235,8 @@ def soundOf(context, timeline, first, end):
     framesOverFullScale=stretchesOf([bool(over) for over in mixed.frameOf(mix, loudest > 1)], first),
     shots=[{"shot": voice.entry.shot, "track": voice.track.name, "ownSound": not timeline.isSoundTrack(voice.track),
       "source": voice.entry.activeTake.source, "peak": cutSound.decibels(voice.peak),
-      **({} if voice.silent is None else {"silent": voice.silent})} for voice in mixed.voices])
+      **({} if voice.silent is None else {"silent": voice.silent}),
+      **({"framesWithoutSound": voice.framesWithoutSound} if voice.framesWithoutSound else {})} for voice in mixed.voices])
   return found
 
 

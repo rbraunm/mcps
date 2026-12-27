@@ -139,6 +139,10 @@ def standardSources():
       "1:v", "-c", "copy", os.path.join(folder, "twoPictures.mkv")])
     makeVideo(os.path.join(folder, "interlaced.mp4"), 8, 30, "25",
       ["-vf", "setfield=tff", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-flags", "+ilme+ildct", "-x264opts", "tff=1"])
+    # Two fields of different moments in every frame, in a file that has no place to say so: 48 frames a second woven
+    # into 24, a bar of one line's height moving under them.
+    runFFmpeg(["-f", "lavfi", "-i", "testsrc2=s=192x108:r=48:d=1.5", "-vf", "tinterlace=interleave_top,setfield=prog",
+      "-c:v", "ffv1", "-pix_fmt", "yuv420p", os.path.join(folder, "combed.avi")])
     makeVideo(os.path.join(folder, "tenBit.mov"), 9, 10, "25", ["-c:v", "prores_ks", "-profile:v", "0"])
     # The stream's own colour tags, as numbers of the H.264 standard: 9 and 16 are BT.2020 and the PQ curve, 1 is BT.709.
     makeVideo(os.path.join(folder, "brightRange.mp4"), 10, 10, "25", [*h264, "-bsf:v",

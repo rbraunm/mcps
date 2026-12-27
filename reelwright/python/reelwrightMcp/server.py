@@ -273,7 +273,7 @@ def buildServer(environment):
 
   @server.tool()
   def logSource(projectFolder: str, file: str, name: str, replace: bool = False, videoStream: int | None = None,
-      audioStream: int | None = None) -> dict:
+      audioStream: int | None = None, fieldOrder: str | None = None) -> dict:
     """Measures a media file and writes it into the project's source library as sources/<name>.json; the file itself
     is only read. file: the clip's full path, inside the project or under one of this machine's media roots. name:
     what the edit calls the clip (letters, digits, dots, hyphens, underscores). Every frame is decoded once, so
@@ -286,12 +286,14 @@ def buildServer(environment):
     constant, frame count, start time and duration (video), or sample rate, channels, start time and duration of the
     decoded sound (audio). The frames counted are those a decode puts out. A file with more than one video or audio
     stream is refused with its streams listed until videoStream or audioStream names, by its number in the file, the
-    one this source uses. Interlaced, more than 8-bit and high dynamic range video, a CMYK JPEG or TIFF, a TIFF of
+    one this source uses. A clip is taken as interlaced when its file says so or, whatever the file says or leaves
+    out, when more than half of its frames hold two fields of different moments; fieldOrder progressive states that
+    a look at its frames shows none. Interlaced, more than 8-bit and high dynamic range video, a CMYK JPEG or TIFF, a TIFF of
     several pages and a file ffmpeg reports errors in are refused with what was found. An animated GIF, PNG or WebP
     is a clip of its frames at their own times. A name already logged is refused unless replace is set, which
     measures the file again, keeps the description, tags and usable ranges, and drops the analysis."""
     return inProject("logSource", projectFolder, lambda folder: sourceDetail(name,
-      sourceLibrary.logSource(tools, roots, folder, file, name, replace, videoStream, audioStream)))
+      sourceLibrary.logSource(tools, roots, folder, file, name, replace, videoStream, audioStream, fieldOrder)))
 
   @server.tool()
   def annotateSource(projectFolder: str, name: str, description: str, tags: list[str],

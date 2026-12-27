@@ -139,7 +139,7 @@ def requireOneSpelling(projectFolder, name):
     raise ProjectError(f"a source named {others[0]} is already logged; names differ by more than letter case")
 
 
-def logSource(tools, roots, projectFolder, file, name, replace, videoStream=None, audioStream=None):
+def logSource(tools, roots, projectFolder, file, name, replace, videoStream=None, audioStream=None, fieldOrder=None):
   """Measures a file into the library. The measuring is done first and takes as long as the file is long; the
   entry is then read, decided on and written under its lock."""
   if not os.path.isabs(file):
@@ -147,7 +147,7 @@ def logSource(tools, roots, projectFolder, file, name, replace, videoStream=None
   path = entryPath(projectFolder, name)
   requireOneSpelling(projectFolder, name)
   reference = roots.referenceFor(projectFolder, os.path.normpath(file))
-  measured = sourceProbe.measure(tools, os.path.normpath(file), videoStream, audioStream)
+  measured = sourceProbe.measure(tools, os.path.normpath(file), videoStream, audioStream, fieldOrder=fieldOrder)
 
   def logged(previous):
     requireOneSpelling(projectFolder, name)

@@ -24,7 +24,13 @@ shownFrame = re.compile(
   r"\[Parsed_showinfo_([0-9]+) @ [^\]]+\] \[info\] n:\s*([0-9]+) pts:\s*(-?[0-9]+) .*? checksum:([0-9A-F]+) ")
 interlacedFieldOrders = ("tt", "bb", "tb", "bt")
 highDynamicRangeTransfers = ("smpte2084", "arib-std-b67")
-frameRule = 3
+# idet, which looks for combing, takes brightness planes in these formats as they are.
+combableFormat = re.compile(r"\A(yuvj?4[0-9]{2}p|gray)([0-9]+le)?\Z")
+combed = re.compile(r"Multi frame detection: TFF:\s*([0-9]+) BFF:\s*([0-9]+) Progressive:\s*([0-9]+) Undetermined:\s*([0-9]+)")
+flaggedInterlaced = re.compile(r"\[Parsed_showinfo_0 @ [^\]]+\] \[info\] n:.*? i:[TB] ")
+# What a caller may state of a stream's fields in place of what its file says or a look at its frames finds.
+statedFieldOrders = ("progressive",)
+frameRule = 4
 # What a display matrix may say, by the four numbers that turn and mirror (in 65536ths): (the quarter turns
 # counter-clockwise the picture is shown by, whether it is first mirrored left to right). The matrix gives a point
 # (x, y) of the stored picture, y counted downwards, the place (a * x + c * y, b * x + d * y) on the display.
@@ -100,7 +106,9 @@ class FrameTimes:
   keyframes are the timestamps a decode can start from. checksums holds, per frame, the checksum of its pixels as
   the whole decode at logging put them out, by which every later use of the frame is proven; None for a file this
   server rendered, whose frames are not decoded to learn their times. opaque says whether that decode found every
-  pixel of every frame opaque (a stream without an alpha channel is); None for a rendered file."""
+  pixel of every frame opaque (a stream without an alpha channel is); None for a rendered file. interlacedFrames is
+  how many frames that decode found interlaced: flagged so by the decoder, or showing the combing of two fields of
+  different moments (ffmpeg's idet over several frames), whichever is more."""
   timestamps: tuple
   timeBase: Fraction
   frameRate: Fraction
@@ -110,6 +118,7 @@ class FrameTimes:
   keyframes: tuple
   checksums: tuple | None
   opaque: bool | None
+  interlacedFrames: int | None
 
   @property
   def count(self):
@@ -145,14 +154,14 @@ class FrameTimes:
 
   def packed(self):
     return {"timestamps": list(self.timestamps), "keyframes": list(self.keyframes), "isConstant": self.isConstant,
-      "checksums": list(self.checksums), "opaque": self.opaque,
+      "checksums": list(self.checksums), "opaque": self.opaque, "interlacedFrames": self.interlacedFrames,
       **{name: str(getattr(self, name)) for name in ("timeBase", "frameRate", "duration", "containerStart")}}
 
   @classmethod
   def unpacked(cls, packed):
     return cls(tuple(packed["timestamps"]), Fraction(packed["timeBase"]), Fraction(packed["frameRate"]),
       packed["isConstant"], Fraction(packed["duration"]), Fraction(packed["containerStart"]), tuple(packed["keyframes"]),
-      tuple(packed["checksums"]), packed["opaque"])
+      tuple(packed["checksums"]), packed["opaque"], packed["interlacedFrames"])
 
 
 def displayMatrix(sideData):
@@ -215,27 +224,32 @@ def opaqueChecksum(width, height):
   return high << 16 | low
 
 
-def decodedFrames(tools, path, stream, size, pixelFormat):
+def decodedFrames(tools, path, stream, size, formatName):
   """((timestamp, checksum of its pixels) of every frame a decode of the whole stream puts out, in the order they
-  come out, whether every pixel of every one is opaque). Nothing a decoder says during this decode is let pass:
+  come out, whether every pixel of every one is opaque, how many are interlaced: FrameTimes). Nothing a decoder says during this decode is let pass:
   the checksums are what every later use of a frame is proven against. Of a stream with an alpha channel the alpha
   of every frame is looked at too, by its own checksum: a format that can hold transparency says nothing of
   whether the file does (a palette PNG's always can). A palette's colours are first looked up, each with its
   alpha as it is: ffmpeg takes no alpha out of a palette by itself."""
+  pixelFormat = tools.pixelFormat(formatName)
   alpha = ["format=rgba" if pixelFormat.isPalette else None, "alphaextract", "showinfo"] if pixelFormat.holdsAlpha else []
-  chain = ",".join(step for step in ("showinfo", *alpha) if step)
+  looked = ["idet"] if combableFormat.match(formatName) else []
+  chain = ",".join(step for step in ("showinfo", *looked, *alpha) if step)
   _, report = tools.runFFmpeg(["-copyts", *pictureInput(path), "-map", f"0:{stream}", "-vf", chain, "-f", "null", "-"])
   shown = shownFrames(report)
   frames = [(timestamp, checksum) for number, _, timestamp, checksum in shown if number == 0]
   alphas = [checksum for number, _, _, checksum in shown if number != 0]
   if pixelFormat.holdsAlpha and len(alphas) != len(frames):
     raise MediaError(f"the video stream of {path} put out {len(frames)} frames and the alpha of {len(alphas)}")
-  return frames, all(checksum == opaqueChecksum(*size) for checksum in alphas)
+  upper, lower, _, _ = (int(count) for count in combed.findall(report)[-1]) if looked else (0, 0, 0, 0)
+  return (frames, all(checksum == opaqueChecksum(*size) for checksum in alphas),
+    max(upper + lower, len(flaggedInterlaced.findall(report))))
 
 
-def frameTimesFrom(path, report, decoded, checksums, opaque):
+def frameTimesFrom(path, report, decoded, checksums, opaque, interlacedFrames):
   """Frame times from ffprobe's report of a stream's packets and the timestamps a decode put out, with the
-  checksums of the frames when they were decoded for it and whether they were all opaque."""
+  checksums of the frames when they were decoded for it, whether they were all opaque and how many were
+  interlaced."""
   timeBase, nominalRate = (Fraction(report["streams"][0][key]) for key in ("time_base", "r_frame_rate"))
   if not decoded:
     raise MediaError(f"the video stream of {path} decodes to no frames")
@@ -264,7 +278,7 @@ def frameTimesFrom(path, report, decoded, checksums, opaque):
   # A container without a start time is one ffmpeg seeks in from zero.
   containerStart = Fraction(Decimal(report["format"].get("start_time", "0")))
   return FrameTimes(timestamps, timeBase, nominalRate if isConstant else len(timestamps) / duration, isConstant,
-    duration, containerStart, keyframes, checksums, opaque)
+    duration, containerStart, keyframes, checksums, opaque, interlacedFrames)
 
 
 def frameTimesOf(tools, path, stream):
@@ -274,10 +288,10 @@ def frameTimesOf(tools, path, stream):
     path])
   report = json.loads(output)
   described = report["streams"][0]
-  decoded, opaque = decodedFrames(tools, path, stream, (described["width"], described["height"]),
-    tools.pixelFormat(described["pix_fmt"]))
+  decoded, opaque, interlacedFrames = decodedFrames(tools, path, stream, (described["width"], described["height"]),
+    described["pix_fmt"])
   return frameTimesFrom(path, report, [timestamp for timestamp, _ in decoded],
-    tuple(checksum for _, checksum in decoded), opaque)
+    tuple(checksum for _, checksum in decoded), opaque, interlacedFrames)
 
 
 def measuredBy(tools):
@@ -305,10 +319,31 @@ def renderedFrameTimes(tools, path):
     reads=ownRender)
   report = json.loads(output)
   packets = [(packet["pts"], packet["dts"]) for packet in report["packets"]]
-  return frameTimesFrom(path, report, sorted(shown for shown, _ in packets), None, None), packets
+  return frameTimesFrom(path, report, sorted(shown for shown, _ in packets), None, None, None), packets
 
 
-def measureVideo(tools, path, stream, sha256):
+def fieldOrderOf(path, stream, frameTimes, stated):
+  """The field order of a stream that is one whole picture a frame; refused where the file says, or its frames
+  show, that it is not. A tag is believed; where the file carries none, or says progressive, the frames are what
+  tells: more than half of them interlaced is an interlaced clip. stated, a caller's own judgement from a look at
+  the frames, stands over both."""
+  if stated is not None:
+    if stated not in statedFieldOrders:
+      raise MediaError(f"fieldOrder states what a clip's frames are and is one of {list(statedFieldOrders)}, got {stated!r}")
+    return stated
+  tagged = stream.get("field_order", "unknown")
+  if tagged in interlacedFieldOrders:
+    raise MediaError(f"{path} is interlaced (field order {tagged}); interlaced video is not handled")
+  if 2 * frameTimes.interlacedFrames > frameTimes.count:
+    raise MediaError(f"{path} is interlaced: its file "
+      + ("states no field order" if tagged == "unknown" else f"states the field order {tagged}")
+      + f", and {frameTimes.interlacedFrames} of its {frameTimes.count} frames hold two fields of different moments; "
+      "interlaced video is not handled. Where a look at its frames (grabSourceFrame of a copy logged so) shows no "
+      "combing, state fieldOrder progressive")
+  return tagged
+
+
+def measureVideo(tools, path, stream, sha256, fieldOrder=None):
   """The stream's facts, its frame times and whether those were measured now (they are not when this machine's cache
   already holds them for the content); refused for the kinds of video nothing here handles yet, with what was
   found."""
@@ -316,9 +351,6 @@ def measureVideo(tools, path, stream, sha256):
   if not all(stream.get(key) for key in ("pix_fmt", "width", "height")):
     raise MediaError(f"ffprobe could not tell the frame size and pixel format of the video of {path}: nothing of "
       "what it read of the stream could be decoded")
-  fieldOrder = stream.get("field_order", "unknown")
-  if fieldOrder in interlacedFieldOrders:
-    raise MediaError(f"{path} is interlaced (field order {fieldOrder}); interlaced video is not handled")
   bitDepth, holdsAlpha = tools.pixelFormat(stream["pix_fmt"]).bits, tools.pixelFormat(stream["pix_fmt"]).holdsAlpha
   if bitDepth != 8:
     raise MediaError(f"{path} has {bitDepth}-bit video (pixel format {stream['pix_fmt']}); only 8-bit video is handled")
@@ -335,6 +367,7 @@ def measureVideo(tools, path, stream, sha256):
     raise MediaError(f"{path} is high dynamic range video (transfer {colour.transfer}); it is not handled")
   kept = tools.cache.frameTimes(sha256, stream["index"], measuredBy(tools))
   frameTimes = frameTimesOf(tools, path, stream["index"]) if kept is None else FrameTimes.unpacked(kept)
+  fieldOrder = fieldOrderOf(path, stream, frameTimes, fieldOrder)
   rotation, mirrored = orientationOf(tools, path, stream)
   facts = VideoFacts(stream=stream["index"], codec=stream["codec_name"], width=stream["width"], height=stream["height"],
     pixelFormat=stream["pix_fmt"], bitDepth=bitDepth, colour=colour, sampleAspectRatio=sampleAspectRatioOf(stream),
@@ -433,7 +466,7 @@ def chosenStream(streams, kind, chosen, path):
   return named[0]
 
 
-def measure(tools, path, videoStream=None, audioStream=None, soundOnly=False):
+def measure(tools, path, videoStream=None, audioStream=None, soundOnly=False, fieldOrder=None):
   """Measures a file and remembers its content and frame times in this machine's media cache. soundOnly leaves the
   picture of a file out, for a song. The file is read several times over; the stamp taken before the first read and
   after the last spans them all, and nothing is remembered of a file that changed in between."""
@@ -448,7 +481,7 @@ def measure(tools, path, videoStream=None, audioStream=None, soundOnly=False):
   audio = chosenStream(streams, "audio", audioStream, path)
   if video is None and audio is None:
     raise MediaError(f"{path} has no audio" if soundOnly else f"{path} has neither a video nor an audio stream")
-  videoFacts, frameTimes, measuredNow = measureVideo(tools, path, video, sha256) if video else (None, None, False)
+  videoFacts, frameTimes, measuredNow = measureVideo(tools, path, video, sha256, fieldOrder) if video else (None, None, False)
   audioFacts = measureAudio(tools, path, audio) if audio else None
   if stampOf(path) != stamp:
     raise MediaError(f"{path} changed while it was being read")

@@ -242,7 +242,14 @@ A file with more than one video or audio stream is refused with its streams list
 `audioStream` names the one the source uses, by its number in the file; a stream is never picked for the caller. The
 numbers are recorded, and every later read of the clip names its stream.
 
-Refused at logging, each with what was found: interlaced video (the field order), video of more than 8 bits (the bit
+**Whether a clip is interlaced is seen, not only read.** A file's own field order is believed where it says
+interlaced; where it says progressive, or says nothing, the decode at logging looks at every frame as well (the
+decoder's own flags, and ffmpeg's `idet` for the combing of two fields of different moments), and a clip of which
+more than half the frames are interlaced is taken for one, with the count in the reason. Hard horizontal lines that
+jump could be mistaken for combing: `logSource` with `fieldOrder` `progressive` states what a look at the frames
+shows, and stands over both.
+
+Refused at logging, each with what was found: interlaced video, video of more than 8 bits (the bit
 depth and pixel format), high dynamic range video (the transfer curve), a display matrix that does more than turn
 by quarter turns and mirror, a colour matrix nothing here converts, frames whose timestamps do not rise, a file
 that changes while it is being measured, and the kinds of picture named under "Pictures of every kind".
@@ -1508,7 +1515,9 @@ kept in the cache under a hash of everything that decides its samples.
   the next. The tests place known samples and find each on its exact sample of the mix. Sound of another rate
   than the mix's is first brought to it whole by ffmpeg's resampler, and q counts its samples then. Sound of one
   channel is laid on both sides at its level; sound of two is taken as it is. Of a clip whose sound stream starts
-  later or ends earlier than its picture, there is silence where the stream has nothing.
+  later or ends earlier than its picture, there is silence where the stream, by what was logged of it, has nothing,
+  and `checkTimeline` and `mixPicture` give the frames of the shot that hold none of it (`framesWithoutSound`). A
+  stream that decodes to fewer samples than it was logged with is refused, on a picture track as on a sound track.
 
 **Levels.** `sound` on a shot is `{"gain", "fadeIn", "fadeOut"}`; a track has `gain`, the timeline `songGain`.
 Every sample of a sound is multiplied by
@@ -2049,7 +2058,7 @@ a song renders without sound, and the result says `hasSound: false`.
 | File | `renders/<timeline>/cut.mp4` | `renders/<timeline>/preview.mp4` |
 | Size | the timeline's | `width` pixels wide (640), even, at least 64, the timeline's shape |
 | Picture | H.264, preset medium, CRF 16, 4:2:0 | H.264, preset veryfast, CRF 24, 4:2:0 |
-| Burned in | nothing | top left on every frame: the shot's number large (the numbers of all the layers on screen from the bottom, as `12+47`, a transition as `12>13`), and under it the timeline frame and the time as `f150 0:06.250` (minutes, seconds, milliseconds); a dash for a frame no shot covers |
+| Burned in | nothing | top left on every frame: the shot's number large (the numbers of all the layers on screen from the bottom, as `12+47`, a transition as `12>13`; where they are wider than the frame, the lowest layer's whole and how many lie on it, as `22 (+3)`), and under it the timeline frame and the time as `f150 0:06.250` (minutes, seconds, milliseconds); a dash for a frame no shot covers |
 | Sound | AAC, 256 kbit/s | the same |
 | Sources | read whole and hashed | checked by size and modified time, and every frame by its checksum |
 
@@ -2060,7 +2069,7 @@ Both take `firstFrame` and `lastFrame` for a stretch, which goes to `cut.<first>
 
 The shot number is drawn in a font a sixth of the frame's height, the frame and time line in one a fourteenth, never
 under 16 and 10 pixels. **A preview too small to carry them is refused, with the smallest width that does**: the
-longest shot number and the clock of the stretch's last frame have to lie whole inside the frame. A cut of ten
+longest shot number, as it is written there, and the clock of the stretch's last frame have to lie whole inside the frame. A cut of ten
 minutes on a timeline of 1920 by 1080 previews from 96 wide.
 
 ### Outputs

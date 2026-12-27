@@ -946,7 +946,8 @@ def mixPicture(context, name, first, end, width):
           "firstFrame": voice.entry.start, "lastFrame": voice.entry.end - 1,
           "x": [columnOf(voice.first - mixed.start), columnOf(voice.end - 1 - mixed.start)], "gain": gain,
           "fadeIn": sound.fadeIn, "fadeOut": sound.fadeOut, "peak": cutSound.decibels(voice.peak),
-          **({} if voice.silent is None else {"silent": voice.silent})})
+          **({} if voice.silent is None else {"silent": voice.silent}),
+          **({"framesWithoutSound": voice.framesWithoutSound} if voice.framesWithoutSound else {})})
       described.append({"row": row, "kind": kind, "top": top + mixLabelHeight, "bottom": top + mixLabelHeight + mixRowHeight,
         "peak": peak, **({"shots": shots} if kind in ("soundTrack", "ownSound") else {})})
     axis = numpy.zeros((mixAxisHeight, width, 3), dtype=numpy.uint8)

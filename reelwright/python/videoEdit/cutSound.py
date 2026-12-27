@@ -13,7 +13,8 @@ frame's sample up to its end's. So a sound starts on the very sample its shot's 
 another rate than the mix's is first brought to it whole by ffmpeg's resampler, and q counts its samples then;
 sound of one channel is laid on both sides at its level, sound of two is taken as it is, and sound of more is
 refused. Of a clip whose sound stream starts later or ends earlier than its picture there is silence where the
-stream has nothing.
+stream, by what was logged of it, has nothing, and the frames that hold none of it are told with the shot; a stream
+that decodes to fewer samples than it was logged with is refused, whatever track its shot lies on.
 
 Its level. Every sound is multiplied, sample by sample, by
   10 ^ ((the shot's gain + its track's gain) / 20), the gains in decibels, each a keyframed value: the value on a
@@ -84,7 +85,8 @@ def requireMixable(audio, name):
 class Voice:
   """One shot's sound within a stretch of the mix: its track and entry, what its row in the mix's picture is
   called, the samples of the mix it lies on, its level on each of those (a number where it does not change), its
-  peak there, and why it is silent, if it is."""
+  peak there, why it is silent, if it is, and the frames, as [first, last] of each run, for which its source holds
+  no sound: a clip's sound stream may start after its picture or end before it."""
   track: object
   entry: object
   row: str
@@ -93,6 +95,7 @@ class Voice:
   level: object
   peak: float
   silent: str | None
+  framesWithoutSound: list
 
 
 @dataclasses.dataclass(frozen=True)
@@ -126,6 +129,11 @@ class Mix:
 
   def sample(self, frame):
     return self.timeline.mixSample(frame, self.rate)
+
+  def frameAt(self, sample):
+    """The frame of the timeline a sample of the mix lies in."""
+    frame = self.timeline.songStart + int(sample * self.timeline.frameRate // self.rate)
+    return frame + 1 if self.sample(frame + 1) <= sample else frame
 
   @property
   def sounding(self):
@@ -246,6 +254,19 @@ class Mix:
       "-c:a", "pcm_f32le", "-"])
     return numpy.frombuffer(output, dtype=numpy.float32).reshape(-1, channels)
 
+  def framesWithout(self, low, high, first, end):
+    """The frames of the timeline, as [first, last] of each run, that lie among the mix's samples low to high - 1
+    and hold none of the samples first to end - 1."""
+    frame, runs = self.frameAt(low), []
+    while self.sample(frame) < high:
+      if max(self.sample(frame), low, first) >= min(self.sample(frame + 1), high, end):
+        if runs and runs[-1][1] == frame - 1:
+          runs[-1][1] = frame
+        else:
+          runs.append([frame, frame])
+      frame += 1
+    return runs
+
   def checkedPath(self, name, requireWhole):
     """The path of a source's file, checked to hold what was logged; read whole where a render asks for it."""
     entry, path = self.context.source(name), self.context.sourcePath(name)
@@ -291,25 +312,27 @@ class Mix:
       row = rows.setdefault(self.rowOf(track), numpy.zeros((stop - start, channels), dtype=numpy.float32))
       level = self.levelOf(track, entry, low, high)
       if audio is None:
-        voices.append(Voice(track, entry, self.rowOf(track), low, high, level, 0.0, "its source has no sound stream"))
+        voices.append(Voice(track, entry, self.rowOf(track), low, high, level, 0.0, "its source has no sound stream",
+          self.framesWithout(low, high, 0, 0)))
         continue
       place = self.sourceSample(entry) - self.sample(entry.start)
-      wanted = (max(low + place, 0), high + place)
+      held = audio.duration * self.rate
+      wanted = (max(low + place, 0), min(high + place, held.numerator // held.denominator))
       samples = numpy.zeros((high - low, channels), dtype=numpy.float32)
       if wanted[0] < wanted[1]:
         found = self.decoded(self.checkedPath(entry.activeTake.source, requireWhole), audio, *wanted)
         missing = wanted[1] - wanted[0] - len(found)
         allowed = resampledShortfall if audio.sampleRate != self.rate else 0
-        if missing > allowed and entry.shot in self.timeline.soundShots:
+        if missing > allowed:
           raise MediaError(f"the sound of {entry.activeTake.source} gave {len(found)} samples from its sample "
-            f"{wanted[0]} on where shot {entry.shot} needs {wanted[1] - wanted[0]}")
+            f"{wanted[0]} on where shot {entry.shot} needs {wanted[1] - wanted[0]} of those it was logged with")
         samples[wanted[0] - place - low:wanted[0] - place - low + len(found)] = found
       silent = None if samples.any() else "every sample of it is zero"
       samples *= level[:, None] if isinstance(level, numpy.ndarray) else numpy.float32(level)
       row[low - start:high - start] += samples
       total[low - start:high - start] += samples
       voices.append(Voice(track, entry, self.rowOf(track), low, high, level, float(numpy.abs(samples).max(initial=0)),
-        silent))
+        silent, self.framesWithout(low, high, wanted[0] - place, wanted[1] - place)))
     return Mixed(first, end, start, self.rate, total, song, songLevel, rows, voices)
 
   def described(self, first, end):

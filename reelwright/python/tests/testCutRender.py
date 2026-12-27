@@ -234,7 +234,7 @@ class OtherSourceTests(unittest.TestCase):
   def testTheFinerTicksAreAWholeNumberToTheStreamsOwnAndNoLongerThanAFrameOfTheTimeline(self):
     # 25 frames a second counted in twenty-fifths, on 30 a second: fiftieths, two to a tick of the stream. Source
     # frame j, at tick 2j, first shows in slot ceil(6j / 5), which starts at tick 5/3 of a fiftieth times the slot.
-    coarse = FrameTimes(tuple(range(75)), Fraction(1, 25), Fraction(25), True, Fraction(3), Fraction(0), (0,), None, None)
+    coarse = FrameTimes(tuple(range(75)), Fraction(1, 25), Fraction(25), True, Fraction(3), Fraction(0), (0,), None, None, None)
     ticks = cutRender.Ticks.of(coarse, Fraction(30))
     self.assertEqual((ticks.aSecond, ticks.timestamps[:4]), (50, (0, 2, 4, 6)))
     # The first six frames of the timeline show source frames 0, 0, 1, 2, 3, 4: the stream ends after frame 4, at
@@ -252,7 +252,7 @@ class OtherSourceTests(unittest.TestCase):
       "select='if(lt(pts,3),if(lt(pts,0),0,1),if(lt(pts,8),0,if(lt(pts,11),1,0)))'")
     # Ticks of 1/15360 s are finer than a frame already and stay.
     fine = FrameTimes(tuple(range(0, 46080, 512)), Fraction(1, 15360), Fraction(30), True, Fraction(3), Fraction(0),
-      (0,), None, None)
+      (0,), None, None, None)
     self.assertEqual(cutRender.Ticks.of(fine, Fraction(30)).aSecond, 15360)
 
   def testShotsOfClipsWithOpenGroupsRenderWhereverTheyStart(self):
@@ -1011,6 +1011,21 @@ class BurnInTests(CutTestCase):
       with self.assertRaises(ProjectError) as raised:
         self.render(previewWidth=width)
       self.assertEqual(str(raised.exception), f"a render's width is even, from 64 to the timeline's 192, got {width}")
+
+  def testManyLayersAreBurnedInAsTheLowestShotAndHowManyLieOnItWhereTheirNumbersAreWiderThanTheFrame(self):
+    # At 96 by 54 a character of the shot line is 16 * 1126 / 2048 = 8.8 pixels: nine of them reach 8 + 80 + 4 = 92.
+    self.assertEqual([cutRender.burnedShots((96, 54), names) for names in (["22", "303", "331"], ["22", "303"],
+      ["1", "2", "3", "4", "5"], ["22>23", "303", "331"], ["1234567890"], [])],
+      ["22 (+2)", "22+303", "1+2+3+4+5", "22>23 (+2)", "1234567890", "-"])
+    name = "stacked"
+    createTimeline(self.project, name, Fraction(30), frameWidth, frameHeight, 0)
+    for number in range(12):
+      changeTimeline(self.project, name, lambda cut: edits.addTrack(cut, f"V{number}"))
+      changeTimeline(self.project, name, lambda cut: edits.placeShot(cut, f"V{number}", 0, 3,
+        edits.newTake("a", "plain", Fraction(0), False), Fraction(1), "place", "track"))
+      changeTimeline(self.project, name, lambda cut: edits.setKeyframe(cut, number + 1, None, "opacity", 0,
+        Fraction(1, 2), "linear", None))
+    self.assertEqual((self.render(previewWidth=96, name=name)["frames"]), 3)
 
   def testAPreviewTooSmallToCarryItsBurnInIsRefusedWithTheSmallestWidthThatCarriesIt(self):
     # At 64 by 36 the fonts are at their smallest, 16 and 10: "f108 0:03.600" is 13 characters of 5.5 pixels.
