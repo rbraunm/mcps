@@ -247,8 +247,10 @@ class Crowns(Mark):
 
 
 class Line(Mark):
-  """Strokes set by hand along lines: ropes, beams, cracks, the edge of a roof. A width for each share of the way."""
+  """Strokes set by hand along lines: ropes, beams, cracks, the edge of a roof. A width for each share of the way. on names a
+  drawn thing before it that it is drawn on and moves with, as veins do with their petals."""
   kind: Literal["line"]
+  on: Name | None = None
   along: Annotated[list[Outline], Field(min_length=1)]
   curved: bool = False
   colour: Name
@@ -452,7 +454,7 @@ class Landscape(Strict):
           "heart", "bark", "fleck", "tip", "leaf", "stone", "edge") if isinstance(getattr(mark, field, None), str)} | set(getattr(mark, "colours", ()))
         if named - {None} - set(self.palette):
           raise ValueError(f"{where}: the palette has no {', '.join(sorted(named - {None} - set(self.palette)))}")
-        spoken = {getattr(mark, field, None) for field in ("within", "around", "over")} | ({mark.of.partition(".")[0]} if mark.kind == "rim"
+        spoken = {getattr(mark, field, None) for field in ("within", "around", "over", "on")} | ({mark.of.partition(".")[0]} if mark.kind == "rim"
           else set())
         spoken -= {None}
         if spoken - known:

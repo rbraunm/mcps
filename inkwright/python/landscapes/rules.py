@@ -665,6 +665,9 @@ def strewnFar(builder, outline, spacing):
 def drawLine(builder, mark):
   random = builder.random
   colour, paint = builder.colour(mark.colour)
+  if mark.on is not None and mark.on not in builder.moves:
+    raise DrawingError(f"{builder.part.id}.{mark.id} is on {mark.on}, which is no drawn thing")
+  own, liftOf = builder.moves.get(mark.on, ({"planesOfDepth": builder.plane}, lambda points: None))
   for outline in mark.along:
     points = builder.moved(curvedThrough(outline, False, mark.curved, max(3.0, mark.width)))
     if len(points) < 3:
@@ -674,8 +677,8 @@ def drawLine(builder, mark):
     half = mark.width * builder.scale / 2 * ends * (1 + mark.uneven * 0.5 * wander(random, len(points), 2.5, False))
     side = outwards(points, False)
     drift = side * (wander(random, len(points), 4, False) * mark.uneven * mark.width * builder.scale * 0.25)[:, None]
-    builder.shapes.add(numpy.concatenate([points + drift - side * half[:, None], (points + drift + side * half[:, None])[::-1]])[None],
-      colour, planesOfDepth=builder.plane, **paint)
+    stroke = numpy.concatenate([points + drift - side * half[:, None], (points + drift + side * half[:, None])[::-1]])
+    builder.shapes.add(stroke[None], colour, lifts=liftOf(stroke), **own, **paint)
 
 
 def drawTree(builder, mark):
