@@ -120,6 +120,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `setExpression`: has a value follow a line of arithmetic on every frame, on top of the number or keyframes it has, which stand in it as value
 - `linkShot`: links a shot to another, whose position, scale and rotation, and its parent's, then carry it along
 - `setDepth`: stands a shot in space before the timeline's camera
+- `partPicture`: parts a picture for the camera
 - `setCamera`: gives the timeline a camera that sees the shots that have a depth, or changes its numbers
 - `setShutter`: smears a shot by what its transform, its links and the camera do while the shutter is open
 - `placeDrawing`: places a shot whose picture is a drawing, sharp at every size and transparent elsewhere

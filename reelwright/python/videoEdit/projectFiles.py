@@ -293,6 +293,11 @@ def textOf(content):
     ensure_ascii=False) + "\n"
 
 
+def isSame(content, other):
+  """Whether two contents of a file would be written alike."""
+  return content is other or (content is not None and other is not None and textOf(content) == textOf(other))
+
+
 def changeModel(projectFolder, path, model, change):
   """Changes one file of a project within the running edit, or as an edit of its own. change is given the file's content
   (None when there is no file) and returns the new content, a new one and never the given one changed, or None to remove
@@ -300,7 +305,7 @@ def changeModel(projectFolder, path, model, change):
   def changed(edit):
     before = readModel(path, model) if isFile(path) else None
     after = change(before)
-    if after is before or after == before:
+    if isSame(before, after):
       return before, before
     if after is not None and not getattr(after, "held", False):
       after = hold(after if hasattr(after, "written") else model.model_validate_json(textOf(after)))

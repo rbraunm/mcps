@@ -9,7 +9,7 @@ from editSurface.registry import Exact, operation
 from videoEdit import colourGrades, projectHistories, songMap, sourceLibrary, sourceMotion, sourceSync, textStyles, timelineEdits, timelineModel
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaRoots import projectRoot
-from videoEdit.projectFiles import ProjectError, changeModel, checkedProjectFolder, isFile, readModel, readText
+from videoEdit.projectFiles import ProjectError, changeModel, checkedProjectFolder, isFile, isSame, readModel, readText
 from videoEdit.timelineModel import Timeline, loadTimeline, timelineNames, timelinePath
 
 
@@ -177,10 +177,11 @@ def bringFrom(edit, projectFolder: str, sources: list[str] | None = None, grades
 
   def placed(path, model, content, what):
     def put(own):
-      if own is not None and own != content:
-        edit.losing(replace, f"the {what} this project has")
-      return content if own != content else own
-    if changeModel(edit.folder, path, model, put)[0] != content:
+      if own is None or isSame(own, content):
+        return own or content
+      edit.losing(replace, f"the {what} this project has")
+      return content
+    if not isSame(changeModel(edit.folder, path, model, put)[0], content):
       brought.append(what)
   for name in wanted["sources"]:
     entry = sourceLibrary.loadSource(other, name)
