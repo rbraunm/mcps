@@ -63,7 +63,7 @@ def planFilm(edit, track: str, shots: list[Slot], until: Exact):
 def planShot(edit, shot: int, name: str | None = None, shows: str | None = None, words: str | None = None, staging: str | None = None,
     animation: str | None = None, points: list[PointGiven] | None = None, like: list[str] | None = None, state: State | None = None,
     isStartOpen: bool | None = None, off: bool = False):
-  """Makes a shot a slot of the film's plan, or changes what its slot says; off takes it out of the plan."""
+  """Makes a shot a slot of the film's plan, or changes what its slot says, its card with it; off takes it out of the plan."""
   entry = edit.cut.located(shot)[1]
   if off:
     entry.plan = None
@@ -73,6 +73,7 @@ def planShot(edit, shot: int, name: str | None = None, shows: str | None = None,
     held["points"] = [timelineModel.PlannedPoint(frame=frameNear(edit.cut, point.at) - entry.start, says=point.says) for point in points]
   entry.plan = timelineModel.Planned(**{**held, **{field: value for field, value in (("name", name), ("shows", shows), ("words", words), ("staging", staging),
     ("animation", animation), ("like", like), ("state", state), ("isStartOpen", isStartOpen)) if value is not None}})
+  entry.takes = [shotPlan.card(edit.cut, entry.plan) if take.name == "card" else take for take in entry.takes]
 
 
 class Picture(Given):
@@ -92,8 +93,7 @@ def standIn(edit, name: str, pictures: list[Picture] | None = None, kind: Litera
   card stands there again. What stood there before stays as another take."""
   entry = shotPlan.slot(edit.cut, name)[1]
   if pictures is None:
-    if "card" not in [take.name for take in entry.takes]:
-      entry.takes.append(shotPlan.card(edit.cut, entry.plan))
+    entry.takes = [take for take in entry.takes if take.name != "card"] + [shotPlan.card(edit.cut, entry.plan)]
     entry.active = "card"
     return
   cut, own = edit.held, f"{shotPlan.standInName}-{name}"

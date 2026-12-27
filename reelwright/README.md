@@ -99,7 +99,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `setSongStart`: sets the frame of the timeline on which the song's time 0 plays, below 0 for a cut that starts inside the song
 - `holdPictures`: has a shot hold each of its pictures for step frames, as animation on twos (2) and threes (3) does
 - `planFilm`: lays a whole shot list out on an empty track, each shot a slot
-- `planShot`: makes a shot a slot of the film's plan, or changes what its slot says
+- `planShot`: makes a shot a slot of the film's plan, or changes what its slot says, its card with it
 - `standIn`: puts a stand-in into the slot name of the plan
 - `numberSlots`: writes every slot's number small into the upper left corner of the picture, on a track of its own, with the word stand-in beside it where what stands there does not show the shot itself (a concept picture)
 - `bringDrawn`: brings the pictures drawn for planned shots in, round after round

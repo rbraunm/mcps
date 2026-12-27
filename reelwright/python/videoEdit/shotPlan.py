@@ -65,8 +65,8 @@ def cardText(plan):
 
 def card(timeline, plan):
   """A take that shows a slot's name, what it is to show and its words, on black."""
-  title = timelineEdits.titleWith(timeline, cardText(plan)[:2000], timelineModel.TitleFont(family="Segoe UI"), {"size": Fraction(timeline.height, 24),
-    "width": Fraction(timeline.width * 7, 10), "colour": "#C8C8C8", "outline": Fraction(0), "shadowOpacity": Fraction(0)})
+  title = timelineEdits.titleWith(timeline, cardText(plan)[:2000], timelineModel.TitleFont(family="Segoe UI"), {"size": Fraction(timeline.height, 15),
+    "width": Fraction(timeline.width * 8, 10), "colour": "#FFFFFF", "outline": Fraction(0), "shadowOpacity": Fraction(0)})
   return timelineModel.Take(name="card", title=title, sourceIn=Fraction(0), stage="standIn", note="card")
 
 
