@@ -1,0 +1,63 @@
+"""A stage played: people get where they are told by the frame that is said, and the eye takes in what it is asked to."""
+import json
+import os
+import tempfile
+import unittest
+
+import numpy
+
+from stage.staging import Played
+
+smith = {"look": {"hair": {"colour": "#403020"}}}
+everyone = {"poses": [{"id": "stand"}, {"id": "points", "hands": {"right": {"toward": [1, 0, 0]}}}, {"id": "lies", "tips": 90}]}
+
+
+class Staged(unittest.TestCase):
+  def setUp(self):
+    self.folder = tempfile.TemporaryDirectory()
+    self.addCleanup(self.folder.cleanup)
+    os.makedirs(os.path.join(self.folder.name, "people"))
+    for name, value in (("smith", smith), ("jones", smith), ("everyone", everyone)):
+      with open(os.path.join(self.folder.name, "people", f"{name}.json"), "w", encoding="utf-8") as file:
+        json.dump(value, file)
+
+  def played(self, **stage):
+    return Played(self.folder.name, {"length": 48, **stage})
+
+  def testOneWhoWalksIsThereByTheFrameAndHisStandingFootStays(self):
+    played = self.played(people=[{"who": "smith", "stands": [0, 0], "faces": "right", "does": [{"at": 0}, {"at": 40, "to": [8, 0], "walks": True, "way": "slow"}]}])
+    spots = [played.scene(frame)[1] for frame in range(0, 42, 2)]
+    self.assertAlmostEqual(spots[0]["smith.feet"][0], 0)
+    self.assertAlmostEqual(spots[-1]["smith.feet"][0], 8)
+    ground = numpy.array([[each[f"smith.{side}Foot"][0] for side in ("left", "right")] for each in spots[1:-1]])
+    self.assertGreater((numpy.abs(numpy.diff(ground, axis=0)).min(axis=1) < 0.12).mean(), 0.6)
+
+  def testAHandTakesHoldOfSomebodyElse(self):
+    played = self.played(people=[{"who": "smith", "stands": [0, 0], "faces": "jones", "does": [{"hands": {"right": "jones.chest"}}]}, {"who": "jones", "stands": [2.4, 0], "faces": "smith"}])
+    spots = played.scene(0)[1]
+    self.assertLess(numpy.linalg.norm(spots["smith.rightHand"] - spots["jones.chest"]), 0.45)
+
+  def testTheEyeShowsHimFromHeadToWaistWhereverItStands(self):
+    for side in ("front", "left 60", "his back", "behind"):
+      played = self.played(people=[{"who": "smith"}], eye=[{"on": "smith", "shows": "waist", "side": side, "height": "knee"}])
+      _, _, eye, spots = played.picture(0, 160, 90)
+      head, hips, feet = (eye.seen(spots[f"smith.{name}"], 160, 90)[0] for name in ("head", "hips", "feet"))
+      self.assertTrue(0 < head[1] < 30 and 45 < hips[1] < 110 and feet[1] > 90, (side, head, hips, feet))
+      self.assertAlmostEqual(head[0], 80, delta=12)
+
+  def testWhoStandsNearerLiesBeforeTheOther(self):
+    played = self.played(people=[{"who": "smith", "stands": [0, 0]}, {"who": "jones", "stands": [0, 3]}], eye=[{"on": "smith", "shows": "whole", "side": "front"}])
+    picture, depths, eye, spots = played.picture(0, 160, 90)
+    column, row, away = eye.seen(spots["smith.chest"], 160, 90)[0]
+    self.assertEqual(picture[int(row), int(column), 3], 255)
+    self.assertLess(depths[int(row), int(column)], away + 0.1)
+    self.assertTrue(numpy.isinf(depths[2, 2]))
+
+  def testOneOnHisBackLiesOnTheGround(self):
+    spots = self.played(people=[{"who": "smith", "does": [{"pose": "lies"}]}]).scene(0)[1]
+    self.assertLess(spots["smith.head"][1], 1)
+    self.assertLess(abs(spots["smith.head"][1] - spots["smith.hips"][1]), 0.6)
+
+
+if __name__ == "__main__":
+  unittest.main()

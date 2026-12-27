@@ -1,0 +1,96 @@
+"""A shot said in a few lines: who is where and does what when, from where it is seen, and where the light comes from. Lengths are
+head lengths of a man, x to the picture's right, y up, z away from us, the ground at 0; at is a frame."""
+from typing import Annotated, Literal
+
+from pydantic import Field
+
+from artwork.models import Colour, Finite, Name, NotNegative, Share, Size, Strict
+
+Spot = tuple[Finite, Finite] | tuple[Finite, Finite, Finite]
+Frame = Annotated[Finite, Field(ge=0)]
+Way = Literal["sudden", "steady", "slow", "cut"]
+Word = Literal["calm", "afraid", "rage", "grief", "laughing", "smile", "cold", "awe", "cry", "pain", "closed", "greed", "empty"]
+
+
+class Does(Strict):
+  """What somebody has become by the frame at: a pose by name, a place he has come to, whom or what he faces and looks at, what his face
+  says and what his hands have hold of. He comes into it over the frames before: sudden in 4, steady in 12, slow all the time since what
+  he did last, or over so many; walks lets him walk to the place. What is not said stays."""
+  at: Frame = 0
+  pose: Name | None = None
+  to: Spot | None = None
+  walks: bool = False
+  faces: str | Finite | None = None
+  looks: str | tuple[Finite, Finite, Finite] | None = None
+  face: Word | None = None
+  hands: dict[Literal["left", "right"], str | tuple[Finite, Finite, Finite]] | None = None
+  way: Way = "steady"
+  over: Frame | None = None
+
+
+class Somebody(Strict):
+  """who is a person of people/, id his name in this shot when he is in it twice; tips lays him down: 90 on his back, -90 on his face,
+  tipped about his feet."""
+  who: Name
+  id: Name | None = None
+  stands: Spot = (0, 0)
+  faces: str | Finite = "left"
+  does: Annotated[list[Does], Field(min_length=1)] = [Does()]
+  still: bool = False
+
+  @property
+  def called(self):
+    return self.id or self.who
+
+
+class Thing(Strict):
+  """rod: a sword, staff or stave of a length held where it is said and pointing along; bow, a tall bow with its string to the other
+  hand; ribbon, from one place to another, sagging by slack; ball; what glows is lit by itself. from and until are frames."""
+  what: Literal["rod", "bow", "ribbon", "ball"]
+  id: Name | None = None
+  at: str | tuple[Finite, Finite, Finite]
+  to: str | tuple[Finite, Finite, Finite] | None = None
+  along: tuple[Finite, Finite, Finite] | None = None
+  length: Size = 3
+  thick: Size = 0.07
+  slack: Finite = 0
+  colour: Colour = "#8a7a60"
+  glows: bool = False
+  since: Frame = 0
+  until: Frame | None = None
+
+
+class EyeKey(Strict):
+  """From where it is seen by the frame at. on: whom, one or several, or a place; shows: how much of him fills the height of the picture, or
+  a number of heads; side: from where, "front" of the stage, "left 25", "right 40", "behind", or of the person: "his front", "his left 30", "his back";
+  height: at which height the eye is, a word or heads; lens: how wide it sees; holds: where across the picture they are; roll tilts the
+  picture. What is not said stays."""
+  at: Frame = 0
+  on: str | list[str] | tuple[Finite, Finite, Finite] | None = None
+  shows: Literal["far", "wide", "whole", "knee", "waist", "bust", "face", "eyes"] | Size | None = None
+  side: str | None = None
+  height: Literal["ground", "knee", "waist", "chest", "eye", "above", "sky"] | Finite | None = None
+  lens: Literal["wide", "normal", "long"] | Annotated[float, Field(ge=5, le=100)] | None = None
+  holds: Literal["left", "center", "right"] | Annotated[float, Field(ge=-0.5, le=0.5)] | None = None
+  roll: Finite | None = None
+  shakes: NotNegative = 0
+  way: Way = "slow"
+
+
+class Light(Strict):
+  """from is where it comes from as seen from the middle of the stage; dark says how black it is where it does not fall."""
+  from_: Annotated[tuple[Finite, Finite, Finite], Field(alias="from")] = (-0.7, 0.6, -0.5)
+  colour: Colour = "#ffffff"
+  dark: Share = 0.75
+
+
+class Stage(Strict):
+  about: str = ""
+  place: str | None = None
+  length: Annotated[int, Field(ge=1)]
+  people: list[Somebody] = []
+  things: list[Thing] = []
+  eye: Annotated[list[EyeKey], Field(min_length=1)] = [EyeKey(shows="whole")]
+  light: Light = Light()
+  wind: tuple[Finite, Finite, Finite] = (0.15, 0, 0)
+

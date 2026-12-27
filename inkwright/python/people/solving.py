@@ -62,6 +62,20 @@ class Body:
     self.turnHead()
     for side in sorted(sides, key=lambda side: self.leansOn(side)):
       self.reach(side)
+    if self.pose.tips or self.pose.rolls or self.pose.lifts:
+      self.layDown()
+
+  def layDown(self):
+    """Tips the whole of him and lets him down until he touches the ground."""
+    stage = self.frames["stage"]
+    whole = turned(numpy.cross(up, stage[2]), self.pose.rolls) @ turned(numpy.cross(up, stage[0]), -self.pose.tips)
+    about = self.joints["pelvis"] * (1, 0, 1)
+    self.joints = {name: whole @ (spot - about) + about for name, spot in self.joints.items()}
+    self.frames = {name: frame if name == "stage" else frame @ whole.T for name, frame in self.frames.items()}
+    reach = {"pelvis": 0.42, "loin": 0.4, "neck": 0.4, "head": 0.5, "leftShoulder": 0.32, "rightShoulder": 0.32}
+    lowest = max(spot[1] + reach.get(name, 0.14) for name, spot in self.joints.items())
+    middle = self.joints["pelvis"] * (1, 0, 1) - about if abs(self.pose.tips) > 45 else 0
+    self.joints = {name: spot - (0, lowest + self.pose.lifts, 0) - middle for name, spot in self.joints.items()}
 
   def stand(self):
     person, pose, bones = self.person, self.pose, self.person.bones
@@ -95,7 +109,9 @@ class Body:
       if aside > longest:
         raise Unreachable(f"the {side} foot stands {aside - longest:.2f} heads too far from the hip for the leg")
       heights.append(math.sqrt(longest ** 2 - aside ** 2) - ankles[side][1] + offset[1])
-    middle[1] = -(min(heights) - pose.pelvis.sink)
+    if pose.pelvis.height is not None and pose.pelvis.height > min(heights):
+      raise Unreachable(f"the hips would be {pose.pelvis.height - min(heights):.2f} heads higher than the legs allow")
+    middle[1] = -(pose.pelvis.height if pose.pelvis.height is not None else min(heights) - pose.pelvis.sink)
     self.joints["pelvis"] = middle
     for side in sides:
       hip = self.joints[f"{side}Hip"] = middle + pelvis[2] * bones.hip * (1 if side == "left" else -1)

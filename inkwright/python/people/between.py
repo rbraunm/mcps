@@ -19,24 +19,33 @@ def swung(first, second, share):
 def between(first, second, share):
   body = Body.__new__(Body)
   body.person, body.pose = first.person, types.SimpleNamespace(hands=(first if share < 0.5 else second).pose.hands,
-    id=f"{first.pose.id} > {second.pose.id}", feet=(first if share < 0.5 else second).pose.feet, eye=first.pose.eye)
+    id=f"{first.pose.id} > {second.pose.id}", feet=(first if share < 0.5 else second).pose.feet, eye=first.pose.eye, neck=0)
+  body.facing = first.facing + ((second.facing - first.facing + 180) % 360 - 180) * share
   bones = body.person.bones
   frames = body.frames = {name: turnedToward(first.frames[name], second.frames[name], share) for name in first.frames}
   straight = lambda name: first.joints[name] * (1 - share) + second.joints[name] * share
   joints = body.joints = {side + name: straight(side + name) for side in sides for name in ("Ankle", "Ball", "Heel", "Toe")}
   joints["pelvis"] = straight("pelvis")
-  longest = (bones.thigh + bones.shin) * straightest
-  for side in sides:
-    offset = frames["pelvis"][2] * bones.hip * (1 if side == "left" else -1)
-    gap = joints["pelvis"] + offset - joints[f"{side}Ankle"]
-    room = max(0, longest ** 2 - gap[0] ** 2 - gap[2] ** 2) ** 0.5
-    joints["pelvis"][1] += max(0, -room - gap[1])
-  for side in sides:
-    hip = joints[f"{side}Hip"] = joints["pelvis"] + frames["pelvis"][2] * bones.hip * (1 if side == "left" else -1)
-    joints[f"{side}Knee"] = body.hinge(f"{side} knee", hip, joints[f"{side}Ankle"], bones.thigh, bones.shin,
-      frames[f"{side}Foot"][0] + frames["pelvis"][0] * 0.5, body.person.limits.knee)
   chest = frames["chest"]
   local = lambda start, end, frame: tuple(body_.frames[frame] @ (body_.joints[end] - body_.joints[start]) for body_ in (first, second))
+  outward = {"left": 1, "right": -1}
+  if first.pose.tips or second.pose.tips:
+    # One who falls or lies does not stand on his feet: his legs swing from the hips.
+    for side in sides:
+      joints[f"{side}Hip"] = joints["pelvis"] + frames["pelvis"][2] * bones.hip * outward[side]
+      joints[f"{side}Knee"] = joints[f"{side}Hip"] + swung(*local(f"{side}Hip", f"{side}Knee", "pelvis"), share) @ frames["pelvis"] * bones.thigh
+      ankle = joints[f"{side}Ankle"] = joints[f"{side}Knee"] + swung(*local(f"{side}Knee", f"{side}Ankle", "pelvis"), share) @ frames["pelvis"] * bones.shin
+      for name in ("Ball", "Heel", "Toe"):
+        joints[side + name] = ankle + (first.joints[side + name] - first.joints[f"{side}Ankle"]) @ first.frames[f"{side}Foot"].T @ frames[f"{side}Foot"]
+  else:
+    longest = (bones.thigh + bones.shin) * straightest
+    for side in sides:
+      gap = joints["pelvis"] + frames["pelvis"][2] * bones.hip * outward[side] - joints[f"{side}Ankle"]
+      room = max(0, longest ** 2 - gap[0] ** 2 - gap[2] ** 2) ** 0.5
+      joints["pelvis"][1] += max(0, -room - gap[1])
+    for side in sides:
+      hip = joints[f"{side}Hip"] = joints["pelvis"] + frames["pelvis"][2] * bones.hip * outward[side]
+      joints[f"{side}Knee"] = body.hinge(f"{side} knee", hip, joints[f"{side}Ankle"], bones.thigh, bones.shin, frames[f"{side}Foot"][0] + frames["pelvis"][0] * 0.5, body.person.limits.knee)
   joints["loin"] = joints["pelvis"] + frames["waist"][1] * bones.loin
   joints["neck"] = joints["loin"] + chest[1] * bones.chest
   joints["skull"] = joints["neck"] + swung(*local("neck", "skull", "chest"), share) @ chest * bones.neck

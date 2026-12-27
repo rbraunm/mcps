@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, model_validator
 
 from artwork.models import Finite, Name, NotNegative, Profile, Size, Strict
+from stage.look import Look
 
 Triple = tuple[Finite, Finite, Finite]
 Pair = tuple[Finite, Finite]
@@ -98,8 +99,9 @@ class Foot(Strict):
 
 
 class Pelvis(Strict):
-  """sink: how much lower than the legs allow; forward and left: how far from the middle between the feet."""
+  """sink: how much lower than the legs allow, or height: how high the hips are above the ground, to sit or kneel; forward and left: how far from the middle between the feet."""
   sink: NotNegative = 0.05
+  height: Size | None = None
   forward: Finite = 0
   left: Finite = 0
 
@@ -122,7 +124,8 @@ class BodyPose(Strict):
   it back. force says what carries through the whole of him and how much: braced, his weight dropped and thrown back against what
   pulls; driven, hurled forward off the rear foot; reared, the back arched, the chest out, the head thrown back; ducked, the head driven
   down between the shoulders; wrung, the chest wound open against the hips; shrugged, the shoulders up at the jaw. look is a way or
-  a place of the body; face are the settings of his drawn head; eye is from where the pose is meant to be seen; tilt lays the head to his left. like takes everything not said here from another pose."""
+  a place of the body; face are the settings of his drawn head; tips lays all of him down, 90 on his back and -90 on his face, rolls onto his left, and lifts
+  him off the ground; eye is from where the pose is meant to be seen; tilt lays the head to his left. like takes everything not said here from another pose."""
   id: Name
   like: Name | None = None
   about: str = ""
@@ -141,6 +144,9 @@ class BodyPose(Strict):
   hands: dict[Side, Hand] = {}
   face: dict[Name, Finite] = {}
   eye: Eye = Eye()
+  tips: Finite = 0
+  rolls: Finite = 0
+  lifts: NotNegative = 0
 
   @model_validator(mode="after")
   def staysHimself(self):
@@ -210,8 +216,9 @@ class Hung(Strict):
 
 
 class Person(Strict):
-  """A person: how he is built, and the poses he is known in. What is left out is that of a man of seven and a half heads."""
+  """A person: how he is built, or whose build he shares, and the poses he is known in. What is left out is that of a man of seven and a half heads."""
   about: str = ""
+  built: Name | None = None
   headLength: Size = 100
   bones: Bones = Bones()
   limits: Limits = Limits()
@@ -221,6 +228,7 @@ class Person(Strict):
   drawn: list[DrawnPart] = []
   hung: list[Hung] = []
   poses: list[BodyPose] = []
+  look: Look | None = None
 
 
 def merged(pose, others):

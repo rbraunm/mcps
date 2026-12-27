@@ -1,0 +1,366 @@
+"""Plays a stage: where everybody is at a frame, from where that is seen, and the picture of it."""
+import functools
+import json
+import math
+import os
+
+import numpy
+
+from artwork.curves import DrawingError
+from people.between import between
+from people.model import BodyPose, Person, merged
+from people.solving import Body, facings, turned, unit
+from stage.figure import Clothed, coloured, flip, parts
+from stage.model import Does, EyeKey, Stage
+from stage.render import Eye, Solids, tube
+
+taken = {"sudden": 4, "steady": 12, "cut": 0}
+extents = {"far": 30, "wide": 16, "whole": 10, "knee": 6.6, "waist": 4.7, "bust": 2.9, "face": 1.55, "eyes": 0.62}
+heights = {"ground": 0.35, "knee": 2.1, "waist": 4.3, "chest": 5.8, "eye": 7.4, "above": 12, "sky": 22}
+lenses = {"wide": 58, "normal": 34, "long": 16}
+held = {"left": -0.2, "center": 0, "right": 0.2}
+everyone = "everyone"
+
+
+@functools.lru_cache(maxsize=256)
+def readAs(model, path, changed):
+  with open(path, encoding="utf-8") as file:
+    return model.model_validate(json.load(file))
+
+
+def personIn(folder, name):
+  person = inFolder(Person, folder, "people", name)
+  if person.built is None:
+    return person
+  other = personIn(folder, person.built)
+  return person.model_copy(update={"bones": other.bones, "limits": other.limits, "volumes": other.volumes, "built": None})
+
+
+def inFolder(model, folder, kind, name):
+  path = os.path.join(folder, kind, f"{name}.json")
+  if not os.path.isfile(path):
+    raise DrawingError(f"there is no {path}")
+  return readAs(model, path, os.stat(path).st_mtime_ns)
+
+
+@functools.lru_cache(maxsize=4096)
+def solvedAs(folder, who, stamp, pose, facing):
+  person = personIn(folder, who)
+  known = {each.id: each for each in [*inFolder(Person, folder, "people", everyone).poses, *person.poses]}
+  if pose not in known:
+    raise DrawingError(f"{who} knows no pose {pose}; there are {', '.join(known)}")
+  try:
+    return Body(person, merged(known[pose], known).model_copy(update={"facing": facing}))
+  except ValueError as error:
+    raise DrawingError(f"{who}, {pose}: {error}") from error
+
+
+def eased(share, way):
+  if way == "sudden":
+    return 1 - (1 - share) ** 3
+  return share * share * (3 - 2 * share)
+
+
+class Played:
+  """A stage with everything that was left unsaid filled in from what was said before."""
+
+  def __init__(self, folder, stage):
+    self.folder, self.stage = folder, stage if isinstance(stage, Stage) else Stage.model_validate(stage)
+    self.somebodies = {one.called: one for one in self.stage.people}
+    if len(self.somebodies) != len(self.stage.people):
+      raise DrawingError("two people of a stage have the same name: give one of them an id")
+    self.people = {one.called: personIn(folder, one.who) for one in self.stage.people}
+    self.stamp = tuple(os.stat(os.path.join(folder, "people", f"{name}.json")).st_mtime_ns for name in (everyone, *sorted({one.who for one in self.stage.people})))
+    self.keys = {name: self.filled(one) for name, one in self.somebodies.items()}
+    self.eyes = []
+    before = EyeKey(on=[one.called for one in self.stage.people] or [0, 4, 0], shows="whole", side="front", height="chest", lens="normal", holds="center", roll=0)
+    for key in sorted(self.stage.eye, key=lambda key: key.at):
+      before = before.model_copy(update=key.model_dump(exclude_none=True, exclude_unset=True))
+      self.eyes.append(before)
+      before = before.model_copy(update={"shakes": 0, "way": "slow"})
+
+  def filled(self, one):
+    before = Does(pose="stand", to=one.stands, faces=one.faces, face="calm")
+    result = []
+    for does in sorted(one.does, key=lambda does: does.at):
+      before = before.model_copy(update={"walks": False, "way": "steady", "over": None, **does.model_dump(exclude_none=True, exclude_unset=True)})
+      result.append(before)
+    if result[0].at > 0:
+      result.insert(0, Does(pose="stand", to=one.stands, faces=one.faces, face="calm"))
+    return result
+
+  def moment(self, keys, frame):
+    """The key before and the one he goes to, and how far he is on the way."""
+    index = max(0, sum(key.at <= frame for key in keys) - 1)
+    if index + 1 == len(keys):
+      return keys[index], keys[index], 0.0
+    here, there = keys[index], keys[index + 1]
+    over = getattr(there, "over", None)
+    over = over if over is not None else there.at - here.at if there.way == "slow" else min(taken[there.way], there.at - here.at)
+    share = 1 - (there.at - frame) / over if over and frame > there.at - over else 0.0
+    return here, there, share
+
+  def facingOf(self, name, faces, places):
+    if not isinstance(faces, str):
+      return float(faces)
+    if faces in facings:
+      return facings[faces]
+    other = faces.split(".")[0]
+    if other not in places:
+      raise DrawingError(f"{name} faces {faces!r}, which is neither a side of the picture nor somebody here")
+    way = numpy.array(places[other]) - places[name]
+    return math.degrees(math.atan2(way[0], -way[-1])) if numpy.linalg.norm(way) > 0.01 else 0
+
+  def bodies(self, frame):
+    moments = {name: self.moment(keys, frame) for name, keys in self.keys.items()}
+    ground = lambda spot: numpy.array([spot[0], spot[1] if len(spot) == 3 else 0, spot[-1]], float)
+    places = {}
+    for name, (here, there, share) in moments.items():
+      places[name] = ground(here.to) * (1 - (even := share if there.walks else eased(share, there.way))) + ground(there.to) * even
+    result = {}
+    for name, (here, there, share) in moments.items():
+      one, even = self.somebodies[name], eased(share, there.way)
+      flat = lambda does: self.facingOf(name, does.faces, places)
+      first = solvedAs(self.folder, one.who, self.stamp, here.pose, round(flat(here), 1))
+      if share <= 0:
+        body = first
+      elif there.walks:
+        body = self.walking(one, here, there, share, places[name])
+      else:
+        body = between(first, solvedAs(self.folder, one.who, self.stamp, there.pose, round(flat(there), 1)), even) if (here.pose, flat(here)) != (there.pose, flat(there)) else first
+      face = there.face if share > 0.5 else here.face
+      result[name] = [body, places[name], face, there.looks if share > 0.5 else here.looks, there.hands if share > 0.5 else here.hands]
+    return result
+
+  def walking(self, one, here, there, share, place):
+    """Two steps make a stride; the foot that stands stays where it was set down."""
+    start, end = (numpy.array([spot[0], spot[-1]], float) for spot in (here.to, there.to))
+    way = end - start
+    long = numpy.linalg.norm(way)
+    steps = max(1, round(long / 2.1))
+    step, gone = long / steps, share * steps
+    number, part = int(min(gone, steps - 1e-6)), gone - int(min(gone, steps - 1e-6))
+    back = -step * (part - 0.0) * 1.0 + step * 0.5
+    ahead = back - step + 2 * step * (part * part * (3 - 2 * part)) - 0.0
+    lifted = math.sin(math.pi * part) * 0.45
+    stands, swings = ("left", "right") if number % 2 else ("right", "left")
+    pose = {"id": "walks", "facing": round(math.degrees(math.atan2(way[0], -way[1])), 1), "lean": [5, 0], "twist": (12 if swings == "left" else -12) * math.cos(math.pi * part),
+      "feet": {stands: {"at": [back, 0.22 if stands == "left" else -0.22]}, swings: {"at": [ahead, 0.22 if swings == "left" else -0.22], "up": lifted, "heel": 35 * (1 - part)}},
+      "pelvis": {"forward": -(back + ahead) / 2, "sink": 0.12},
+      "hands": {stands: {"toward": [0.5 * math.cos(math.pi * (1 - part)), -1, 0.12 if stands == "left" else -0.12], "stretch": 0.96},
+        swings: {"toward": [-0.5 * math.cos(math.pi * (1 - part)), -1, 0.12 if swings == "left" else -0.12], "stretch": 0.96}}}
+    return Body(self.people[one.called], BodyPose.model_validate(pose))
+
+  def scene(self, frame):
+    """The solids of the frame, and where hands, heads and shoulders are."""
+    frame = frame - frame % 2
+    solids, spots, clothed, bodies = Solids(), {}, {}, self.bodies(frame)
+    for name, (body, place, *_) in bodies.items():
+      spots |= placesOf(name, body, place)
+    for number, (name, (body, place, face, looks, hands)) in enumerate(bodies.items()):
+      one = self.somebodies[name]
+      if not one.still:
+        body = breathing(body, frame + 17 * number)
+      if hands:
+        body = holding(body, {side: self.spot(at, spots) - place for side, at in hands.items()})
+      gaze = None
+      if looks is not None:
+        target = self.spot(looks, spots) if isinstance(looks, str) else None
+        gaze = unit(target - (body.joints["head"] * flip + place)) if target is not None else unit(numpy.array(looks, float))
+        body = lookingTo(body, gaze * flip)
+      spots |= placesOf(name, body, place)
+      clothed[name] = Clothed(solids, body, self.people[name].look, (place[0], place[2], place[1]), number, face, gaze, self.stage.wind)
+    count = len(bodies) * len(parts)
+    for index, thing in enumerate(self.stage.things):
+      if thing.since <= frame and (thing.until is None or frame < thing.until):
+        self.put(solids, thing, spots, count + index, bodies)
+    return solids, spots
+
+  def spot(self, at, spots):
+    """A place: three numbers, somebody's rightHand, head, chest, shoulders, feet, with +x,y,z after it, or somebody alone, his chest."""
+    if not isinstance(at, str):
+      return numpy.array(at, float)
+    name, _, offset = at.partition("+")
+    name = name if "." in name else f"{name}.chest"
+    if name not in spots:
+      raise DrawingError(f"there is no place {at!r} on this stage; there are {', '.join(sorted(spots))}")
+    return spots[name] + (numpy.array([float(value) for value in offset.split(",")]) if offset else 0)
+
+  def put(self, solids, thing, spots, owner, bodies):
+    start = self.spot(thing.at, spots)
+    colour = coloured(thing.colour)
+    if thing.what == "ball":
+      solids.add(*tube(start - (0, 0.001, 0), start + (0, 0.001, 0), [(0, thing.thick), (1, thing.thick)], 16), colour, owner, thing.glows)
+      return
+    if thing.what == "ribbon":
+      end = self.spot(thing.to, spots)
+      shares = numpy.linspace(0, 1, 14)
+      line = start + (end - start) * shares[:, None] - numpy.outer(4 * shares * (1 - shares) * thing.slack, (0, 1, 0))
+      for first, second in zip(line, line[1:]):
+        solids.add(*tube(first, second, [(0, thing.thick), (1, thing.thick)], 8), colour, owner, thing.glows)
+      return
+    along = numpy.array(thing.along, float) if thing.along else self.spot(thing.to, spots) - start if thing.to else self.handsWay(thing.at, spots)
+    along = unit(along)
+    if thing.what == "rod":
+      solids.add(*tube(start - along * thing.length * 0.12, start + along * thing.length * 0.88, [(0, thing.thick), (0.9, thing.thick), (1, thing.thick * 0.3)], 8), colour, owner, thing.glows)
+      return
+    # The bow stands in one hand, its string goes to the other.
+    drawn = self.spot(thing.to, spots) if thing.to else start
+    back = drawn - start
+    shares = numpy.linspace(-1, 1, 11)
+    pull = min(1.2, numpy.linalg.norm(back) * 0.35)
+    away = unit(back) if numpy.linalg.norm(back) > 0.05 else numpy.zeros(3)
+    line = start + along * (shares * thing.length / 2)[:, None] + away * (shares ** 2 * pull)[:, None]
+    for first, second in zip(line, line[1:]):
+      solids.add(*tube(first, second, [(0, thing.thick), (1, thing.thick)], 8), colour, owner)
+    for tip in (line[0], line[-1]):
+      solids.add(*tube(tip, drawn if numpy.linalg.norm(back) > 0.05 else start + (0, 0, 0), [(0, 0.012), (1, 0.012)], 4), numpy.array([230, 225, 210], numpy.float32), owner)
+
+  def handsWay(self, at, spots):
+    name, _, hand = at.partition(".")
+    return spots.get(f"{name}.{hand}Way", numpy.array([0.0, 1.0, 0.0]))
+
+  # From where it is seen.
+
+  def eyeAt(self, frame, wide=16 / 9, spots=None):
+    if spots is None:
+      spots = self.scene(frame)[1]
+    here, there, share = self.moment(self.eyes, frame)
+    first = self.lookOf(here, spots, wide)
+    if share > 0:
+      second = self.lookOf(there, spots, wide)
+      even = eased(share, there.way)
+      first = [a * (1 - even) + b * even for a, b in zip(first, second)]
+    position, target, spread, roll, aside = first
+    shakes = there.shakes if share > 0 else here.shakes
+    if shakes:
+      chance = numpy.random.default_rng(int(frame) // 2)
+      target = target + chance.uniform(-1, 1, 3) * shakes * 0.1
+    position = position.copy()
+    position[1] = max(position[1], 0.12)
+    return Eye(position, target, float(spread), float(roll), float(aside))
+
+  def lookOf(self, key, spots, wide):
+    names = [key.on] if isinstance(key.on, str) else list(key.on) if all(isinstance(name, str) for name in key.on) else None
+    shows = extents[key.shows] if isinstance(key.shows, str) else key.shows
+    single = names is not None and len(names) == 1
+    if names is None:
+      middle, facing, crown = numpy.array(key.on, float), 0, None
+    else:
+      heads = [spots[f"{name.partition('.')[0]}.head"] for name in names]
+      facing = spots[f"{names[0].partition('.')[0]}.facing"][0]
+      if single and "." in names[0]:
+        middle, crown = self.spot(names[0], spots), None
+      else:
+        points = numpy.array([*heads, *(spots[f"{name}.chest"] for name in names)])
+        middle = (points.min(0) + points.max(0)) / 2
+        crown = max(head[1] for head in heads) + 0.62
+        if isinstance(key.shows, str) and key.shows in ("face", "eyes") and single:
+          middle = spots[f"{names[0]}.eyes"] - (0, 0.13 if key.shows == "face" else 0, 0)
+          crown = None
+        elif not single:
+          # All of them have to be in it, side by side.
+          across = numpy.linalg.norm((points.max(0) - points.min(0))[[0, 2]]) + 2.4
+          shows = max(shows, across / wide)
+    if crown is not None:
+      # The picture hangs from above the head down, or stands on the ground when that is nearer.
+      room = 0.07 * shows
+      middle = middle.copy()
+      middle[1] = max(crown + room - shows / 2, shows / 2 - 0.09 * shows)
+    lens = lenses[key.lens] if isinstance(key.lens, str) else key.lens
+    distance = shows / 2 / math.tan(math.radians(lens) / 2)
+    turn, ofHim = sideOf(key.side)
+    if ofHim:
+      turn = turn - facing
+    height = heights[key.height] if isinstance(key.height, str) else key.height
+    if isinstance(key.height, str) and key.height == "eye" and names is not None:
+      height = heads[0][1]
+    ahead = numpy.array([-math.sin(math.radians(turn)), 0, math.cos(math.radians(turn))])
+    rise = height - middle[1]
+    level = math.sqrt(max((0.35 * distance) ** 2, distance ** 2 - rise ** 2))
+    position = middle - ahead * level + (0, rise, 0)
+    return [position, middle, lens, key.roll, held[key.holds] if isinstance(key.holds, str) else key.holds]
+
+  def picture(self, frame, width, height, solids=None):
+    solids, spots = self.scene(frame)
+    eye = self.eyeAt(frame, width / height, spots)
+    light = self.stage.light
+    picture, depths = solids.picture(eye, width, height, light.from_, coloured(light.colour), light.dark)
+    return picture, depths, eye, spots
+
+
+def sideOf(side):
+  words = side.split()
+  ofHim = words[0] == "his"
+  words = words[1:] if ofHim else words
+  number = float(words[1]) if len(words) > 1 else 90 if words[0] in ("left", "right") else 0
+  known = {"front": 0, "behind": 180, "back": 180, "left": -number, "right": number}
+  if words[0] not in known:
+    raise DrawingError(f"a side is front, behind, left or right with degrees, or his front, his back, his left 30, not {side!r}")
+  # His own left lies to the viewer's right when he faces us.
+  return (known[words[0]] * (-1 if ofHim else 1)), ofHim
+
+
+def placesOf(name, body, place):
+  at = lambda joint: body.joints[joint] * flip + place
+  head = body.frames["head"] * flip
+  result = {f"{name}.head": at("head"), f"{name}.eyes": at("skull") + head[1] * 0.4 + head[0] * 0.4, f"{name}.chest": at("neck") - body.frames["chest"][1] * flip * 0.8,
+    f"{name}.hips": at("pelvis"), f"{name}.feet": place + (0, 0, 0), f"{name}.facing": numpy.array([body.facing, 0, 0], float), f"{name}.mouth": at("skull") + head[1] * 0.1 + head[0] * 0.45}
+  for side in ("left", "right"):
+    hand = body.frames[f"{side}Hand"] * flip
+    result |= {f"{name}.{side}Hand": at(f"{side}Wrist") + hand[0] * body.person.bones.hand * 0.55, f"{name}.{side}Shoulder": at(f"{side}Shoulder"),
+      f"{name}.{side}HandWay": hand[1], f"{name}.{side}Foot": at(f"{side}Ball")}
+  return result
+
+
+def copied(body):
+  other = Body.__new__(Body)
+  other.person, other.pose, other.facing = body.person, body.pose, body.facing
+  other.joints, other.frames = dict(body.joints), dict(body.frames)
+  return other
+
+
+def breathing(body, frame):
+  """A hold lives: chest, shoulders and head rise and sink a little, hands follow late."""
+  other = copied(body)
+  up = other.frames["chest"][1]
+  for joint, much, late in (("neck", 0.035, 0), ("leftShoulder", 0.045, 0.2), ("rightShoulder", 0.045, 0.2), ("skull", 0.03, 0.3), ("head", 0.03, 0.3), ("face", 0.03, 0.3),
+      ("leftElbow", 0.03, 0.6), ("rightElbow", 0.03, 0.6), ("leftWrist", 0.022, 0.9), ("rightWrist", 0.022, 0.9)):
+    other.joints[joint] = other.joints[joint] + up * much * math.sin(frame / 48 * 2 * math.pi - late)
+  return other
+
+
+def lookingTo(body, way):
+  """Turns the head towards something, as far as the neck lets it."""
+  other, limits, chest = copied(body), body.person.limits, body.frames["chest"]
+  local = chest @ way
+  turn = numpy.clip(math.degrees(math.atan2(local[2], local[0])), -limits.headTurn, limits.headTurn)
+  rise = numpy.clip(math.degrees(math.asin(numpy.clip(local[1], -1, 1))), -limits.headDown, limits.headUp)
+  level = turned(chest[1], turn) @ chest[0]
+  aim = turned(numpy.cross(level, chest[1]), rise)
+  old = body.frames["head"]
+  other.frames["head"] = numpy.array([aim @ level, aim @ chest[1], numpy.cross(aim @ chest[1], aim @ level)])
+  for name in ("head", "face"):
+    other.joints[name] = other.joints["skull"] + old @ (body.joints[name] - body.joints["skull"]) @ other.frames["head"]
+  return other
+
+
+def holding(body, goals):
+  """Hands reach for places of the stage, as near as the arm comes."""
+  other, bones = copied(body), body.person.bones
+  for side, goal in goals.items():
+    shoulder = other.joints[f"{side}Shoulder"]
+    gap = goal * flip - shoulder
+    distance = numpy.linalg.norm(gap)
+    reach = numpy.clip(distance - bones.hand * 0.5, 0.75, (bones.upperArm + bones.forearm) * 0.995)
+    wrist = shoulder + gap / distance * reach
+    try:
+      elbow = other.elbowOf(side, shoulder, wrist, "down")
+    except DrawingError:
+      continue
+    along = unit(wrist - elbow)
+    across = other.frames[f"{side}Hand"][1]
+    across = unit(across - along * (across @ along) + 1e-4)
+    other.joints |= {f"{side}Elbow": elbow, f"{side}Wrist": wrist}
+    other.frames[f"{side}Hand"] = numpy.array([along, across, numpy.cross(along, across)])
+  return other

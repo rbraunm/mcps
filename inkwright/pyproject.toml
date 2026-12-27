@@ -11,4 +11,4 @@ dependencies = ["mcp==2.2.0", "numba==0.68.1", "numpy==2.5.5", "opencv-python==5
 
 [tool.setuptools.packages.find]
 where = ["python"]
-include = ["artwork", "inkwrightMcp", "landscapes", "people"]
+include = ["artwork", "inkwrightMcp", "landscapes", "people", "stage"]

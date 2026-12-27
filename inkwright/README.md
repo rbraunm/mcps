@@ -15,6 +15,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `python/artwork` | Curves and constructions, the model of a project's files (`models.py`), evaluation, the painter, edits, fitting to pictures, exposure sheets, movies; `crew.py` paints the frames of a shot in up to 12 processes that wait 5 minutes for the next one |
 | `python/landscapes` | Painted places: recipes, the rules of what is far and repeated, depth, wind, the painter |
 | `python/people` | A person as a body in space: bones, limits, volumes; poses solved, seen from any side, measured |
+| `python/stage` | A shot staged: who does what when, seen from where, in plain figures; pictures with depth |
 | `python/inkwrightMcp` | The `inkwright` MCP server: its tools |
 | [`../projectHistory`](../projectHistory/README.md) | The history of a project folder, a package of its own |
 
@@ -110,6 +111,31 @@ with the way it looks) and things `hung` at his belt, the change `figure` draws 
 Everything is black first; on it lies what the light leaves, a few long shapes with corners. Sleeves are pulled straight or fold at
 the inside of a bend, the skirt of the coat lies over a raised thigh, an arm lies before or behind him as it does in space. What
 comes out is an ordinary part: `copy` it and `draw` the layers again that a pose deserves better, under their own names.
+
+## The stage
+
+Before anything is drawn a shot is staged: people in space, in their own plain clothes, seen by an eye, played in seconds. A folder
+holds `people/<name>.json` (build, `look`, poses of his own), `people/everyone.json` (the poses anybody knows) and a stage is a few lines:
+
+```json
+{"length": 58,
+ "people": [
+  {"who": "smith", "stands": [-2.2, 0], "faces": "jones", "does": [
+   {"at": 0, "pose": "standHard", "face": "cold", "looks": "jones.eyes"}, {"at": 34, "pose": "pushes", "way": "sudden", "face": "rage"}]},
+  {"who": "jones", "stands": [1.7, 0], "faces": "smith", "does": [
+   {"at": 12, "pose": "touchesShoulder", "hands": {"right": "smith.leftShoulder"}}, {"at": 40, "pose": "thrownBack", "to": [4.6, 0], "way": "sudden"}]}],
+ "eye": [{"at": 0, "on": ["smith", "jones"], "shows": "waist", "side": "right 38", "height": "chest"},
+  {"at": 34, "shows": "knee", "height": "knee", "lens": "wide", "way": "sudden", "shakes": 3}],
+ "light": {"from": [-0.8, 0.5, -0.3], "dark": 0.85}}
+```
+
+Lengths are head lengths, x to the picture's right, y up, z away; `at` is the frame by which something is reached, `way` how he comes
+to it: `sudden` in 4 frames, `steady` in 12, `slow` all the time since the last, `cut` at once, or `over` so many. What is not said
+stays. Places are three numbers or somebody's `head`, `eyes`, `chest`, `hips`, `rightHand`, `leftShoulder`, with `+x,y,z` behind.
+
+`Played(folder, stage).picture(frame, width, height)` of `stage.staging` answers with the picture (RGBA, clear where nobody is), how many
+heads away each pixel is, the eye (`eye.seen(places, width, height)` gives pixels and depth for anything else on the stage) and where
+hands, heads and shoulders are.
 
 ## Drawing from a picture
 
