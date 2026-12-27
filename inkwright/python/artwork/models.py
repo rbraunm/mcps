@@ -1,0 +1,263 @@
+"""What the files of a project hold. A value that is left out has the default given here and is not written."""
+import json
+import re
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+from artwork.curves import DrawingError, parseKnot, parsePiece, parsePlace
+
+nameRule = "letters and digits, starting with a letter"
+namePattern = re.compile(r"\A[A-Za-z][A-Za-z0-9]{0,63}\Z")
+colourPattern = re.compile(r"\A#[0-9a-f]{6}\Z")
+longestLine = 116
+
+
+def checked(parse):
+  def check(text):
+    try:
+      parse(text)
+    except DrawingError as error:
+      raise ValueError(str(error)) from error
+    return text
+  return AfterValidator(check)
+
+
+def named(text):
+  if not namePattern.match(text):
+    raise ValueError(f"a name is {nameRule}, got {text!r}")
+  return text
+
+
+def rising(profile):
+  shares = [share for share, _ in profile]
+  if not shares or shares != sorted(set(shares)) or shares[0] < 0 or shares[-1] > 1:
+    raise ValueError(f"a profile is [share of the length, value] pairs with shares rising from 0 to 1, got {profile}")
+  return profile
+
+
+def coloured(text):
+  if not colourPattern.match(text):
+    raise ValueError(f"a colour is # and six lower-case hexadecimal digits, got {text!r}")
+  return text
+
+
+Finite = Annotated[float, Field(allow_inf_nan=False)]
+Size = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+NotNegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
+Share = Annotated[float, Field(ge=0, le=1)]
+Name = Annotated[str, AfterValidator(named)]
+Place = Annotated[str, checked(parsePlace)]
+Knot = Annotated[str, checked(parseKnot)]
+Piece = Annotated[str, checked(parsePiece)]
+Profile = Annotated[list[tuple[Finite, Finite]], AfterValidator(rising)]
+Colour = Annotated[str, AfterValidator(coloured)]
+Pieces = Annotated[list[Piece], Field(min_length=1)]
+
+
+class Strict(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+
+class Path(Strict):
+  knots: Annotated[list[Knot], Field(min_length=2)]
+  closed: bool = False
+
+
+class Control(Strict):
+  """Drives any values of the part: each key holds what they are when the control stands there. At rest they are as the
+  part itself states them, and between keys they pass evenly from one to the next."""
+  rest: Finite
+  least: Finite
+  most: Finite
+  keys: dict[str, dict[str, object]]
+  about: str = ""
+
+
+class Ellipse(Strict):
+  kind: Literal["ellipse"]
+  at: Place
+  width: Size
+  height: Size
+  turn: Finite = 0
+
+
+class Blade(Strict):
+  kind: Literal["blade"]
+  at: Place
+  turn: Finite
+  length: Size
+  bend: Finite
+  late: Share = 0
+  rootWidth: Size
+  pointWidth: Size
+  pointLength: Size
+  pointRoundness: Annotated[float, Field(ge=1, le=6)] = 2
+  tipSide: Annotated[float, Field(ge=-1, le=1)] = 0
+
+
+class Band(Strict):
+  kind: Literal["band"]
+  along: Piece
+  widths: Profile
+
+
+class Beside(Strict):
+  kind: Literal["beside"]
+  along: Piece
+  by: Profile
+
+
+class Between(Strict):
+  kind: Literal["between"]
+  first: Piece
+  second: Piece
+  share: Profile
+
+
+Construction = Annotated[Ellipse | Blade | Band | Beside | Between, Field(discriminator="kind")]
+
+
+class Mark(Strict):
+  id: Name
+  style: Name | None = None
+  clip: list[Name] = []
+  soft: NotNegative = 0
+  opacity: Share = 1
+  when: dict[Name, tuple[Finite, Finite]] = {}
+
+
+class Stroke(Mark):
+  kind: Literal["stroke"]
+  along: Pieces
+  widths: Profile
+  weight: NotNegative = 1
+
+
+class Fill(Mark):
+  kind: Literal["fill"]
+  within: Pieces
+  holes: list[Pieces] = []
+
+
+class Paint(Mark):
+  """Painted pixels, a picture of the media folder, laid with its middle at a place."""
+  kind: Literal["paint"]
+  media: str
+  at: Place
+  unitsPerPixel: Size
+  turn: Finite = 0
+
+
+class Placed(Mark):
+  """Another part, placed by its own origin."""
+  kind: Literal["part"]
+  part: Name
+  at: Place = "0,0"
+  scale: Size = 1
+  stretch: Size = 1
+  turn: Finite = 0
+  flip: bool = False
+  poses: list[Name] = []
+  set: dict[Name, Finite] = {}
+
+
+AnyMark = Annotated[Stroke | Fill | Paint | Placed, Field(discriminator="kind")]
+
+
+class Part(Strict):
+  about: str = ""
+  controls: dict[Name, Control] = {}
+  points: dict[Name, Place] = {}
+  paths: dict[Name, Path] = {}
+  constructions: dict[Name, Construction] = {}
+  marks: list[AnyMark] = []
+
+
+class Texture(Strict):
+  """Uneven colour laid into a style: how much lighter and darker, over spots of what size, drawn out along a
+  direction. The seed says which."""
+  strength: Share
+  size: Size
+  drawnOut: Annotated[float, Field(ge=1)] = 1
+  turn: Finite = 0
+  seed: Annotated[int, Field(ge=0)]
+
+
+class Style(Strict):
+  colour: Colour
+  texture: Texture | None = None
+
+
+class Sheet(Strict):
+  """A picture: a frame in its own units with parts placed in it."""
+  about: str = ""
+  frame: tuple[Finite, Finite, Size, Size]
+  ground: Name | None = None
+  marks: list[AnyMark] = []
+
+
+class Pose(Strict):
+  """Named settings of a part's controls: an expression, a gesture."""
+  about: str = ""
+  part: Name
+  set: dict[Name, Finite]
+
+
+class Reference(Strict):
+  """A picture to draw from: where the drawing's origin lies in it and how many of its pixels make one unit."""
+  about: str = ""
+  media: str
+  size: tuple[int, int]
+  origin: tuple[Finite, Finite]
+  pixelsPerUnit: Size
+
+
+class Styles(Strict):
+  styles: dict[Name, Style] = {}
+
+
+class Marker(Strict):
+  format: int
+
+
+def rounded(value):
+  if isinstance(value, float):
+    value = round(value, 4)
+    return int(value) if value == int(value) else value
+  if isinstance(value, dict):
+    return {key: rounded(member) for key, member in value.items()}
+  if isinstance(value, (list, tuple)):
+    return [rounded(member) for member in value]
+  return value
+
+
+def laidOut(value, indent=""):
+  """JSON with everything that fits on a line on one, so a knot, a mark or a style is a line of its own."""
+  text = json.dumps(value, ensure_ascii=False)
+  if len(indent) + len(text) <= longestLine and not (isinstance(value, dict) and indent == ""):
+    return text
+  if isinstance(value, dict) and value:
+    members = [f"{json.dumps(key, ensure_ascii=False)}: {laidOut(member, indent + ' ')}" for key, member in value.items()]
+    return "{\n" + ",\n".join(f"{indent} {member}" for member in members) + f"\n{indent}}}"
+  if isinstance(value, list) and value:
+    if not any(isinstance(member, (dict, list)) for member in value):
+      lines, line = [], ""
+      for member in value:
+        piece = json.dumps(member, ensure_ascii=False)
+        if line and len(indent) + len(line) + len(piece) + 3 > longestLine:
+          lines.append(line + ",")
+          line = ""
+        line += (", " if line else "") + piece
+      return "[" + f"\n{indent} ".join([*lines, line]) + "]"
+    return "[\n" + ",\n".join(f"{indent} {laidOut(member, indent + ' ')}" for member in value) + f"\n{indent}]"
+  return text
+
+
+def writeJSON(value):
+  return (laidOut(rounded(value)) + "\n").encode()
+
+
+def stated(model):
+  """A model as its file holds it: what differs from the defaults, and what kind of thing it is."""
+  return model.model_dump(mode="json", exclude_defaults=True)

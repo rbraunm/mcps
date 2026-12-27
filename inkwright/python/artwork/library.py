@@ -1,0 +1,211 @@
+"""The files of a project as the things they hold, and the check that all of them stand together."""
+import functools
+import hashlib
+import os
+import re
+
+import cv2
+import numpy
+from pydantic import ValidationError
+
+from artwork import models
+from artwork.curves import DrawingError
+from artwork.evaluation import evaluated, settingsOf
+
+markerFile, stylesFile = "inkwright.json", "styles.json"
+kinds = {"poses": models.Pose, "sheets": models.Sheet, "references": models.Reference}
+filePatterns = (markerFile, stylesFile, "parts/*.json", *(f"{folder}/*.json" for folder in kinds))
+projectFormat = 1
+mediaFolder = "media"
+mediaName = re.compile(r"\A[0-9a-f]{64}\.png\Z")
+checkTolerance = 0.5
+mostModels = 50000
+
+
+def problemsOf(error):
+  return "; ".join(f"{'.'.join(str(part) for part in problem['loc'] if part not in ('stroke', 'fill', 'paint', 'part')) or 'value'}: "
+    f"{problem['msg'].removeprefix('Value error, ')}" for problem in error.errors())
+
+
+def modelOf(path):
+  folder, separator, _ = path.partition("/")
+  if not separator:
+    return {markerFile: models.Marker, stylesFile: models.Styles}[path]
+  return models.Part if folder == "parts" else kinds[folder]
+
+
+def parsed(path, content):
+  try:
+    return modelOf(path).model_validate_json(content)
+  except ValidationError as error:
+    raise DrawingError(f"{path}: {problemsOf(error)}") from error
+
+
+@functools.lru_cache(maxsize=16)
+def readMedia(path):
+  picture = cv2.imdecode(numpy.fromfile(path, numpy.uint8), cv2.IMREAD_UNCHANGED)
+  if picture is None or picture.dtype != numpy.uint8 or picture.ndim != 3:
+    raise DrawingError(f"{path} is not a colour PNG of eight bits a channel")
+  colours = picture[..., 2::-1].astype(numpy.float32) / 255
+  alpha = picture[..., 3:].astype(numpy.float32) / 255 if picture.shape[2] == 4 else numpy.ones_like(colours[..., :1])
+  return numpy.concatenate([colours * alpha, alpha], axis=2)
+
+
+class Library:
+  """The things of one state of a project: what its files hold, each read once when it is first asked for, with a
+  draft's changes, {path: bytes or None}, laid over them."""
+  models = {}
+
+  def __init__(self, view, folder, changes=None):
+    self.view, self.folder, self.changes, self.held = view, folder, changes or {}, {}
+
+  def names(self, folder):
+    paths = {path for path in self.view.names() if path.startswith(folder + "/") and path not in self.changes}
+    paths.update(path for path, content in self.changes.items() if content is not None and path.startswith(folder + "/"))
+    return [path[len(folder) + 1:-5] for path in sorted(paths)]
+
+  def version(self, path):
+    if path in self.changes:
+      content = self.changes[path]
+      return None if content is None else hashlib.sha256(content).hexdigest()
+    return self.view.version(path)
+
+  def model(self, path, what=None):
+    if path not in self.held:
+      if self.view is None:
+        raise DrawingError(f"{path} was not read while the project was held")
+      version = self.version(path)
+      if version is None:
+        raise DrawingError(f"there is no {what or path.removesuffix('.json')}")
+      if (path, version) not in Library.models:
+        content = self.changes[path] if path in self.changes else self.view.read(path)
+        if len(Library.models) > mostModels:
+          Library.models.clear()
+        Library.models[path, version] = parsed(path, content)
+      self.held[path] = Library.models[path, version]
+    return self.held[path]
+
+  def sealed(self, names, poses):
+    """The library with these parts and sheets and all they need read, which goes on without the project."""
+    self.model(stylesFile)
+    for pose in poses:
+      self.pose(pose)
+    for name in names:
+      if name.startswith("references."):
+        self.reference(name.removeprefix("references."))
+        continue
+      if name.startswith("sheets."):
+        self.sheet(name.removeprefix("sheets."))
+      for placed in [name, *self.placedIn(name)]:
+        for mark in self.part(placed).marks:
+          for pose in mark.poses if mark.kind == "part" else ():
+            self.pose(pose)
+    self.view = None
+    return self
+
+  def part(self, name):
+    """A part, or a sheet, which is a part of placed things alone, by the name sheets.<name>."""
+    if name.startswith("sheets."):
+      return models.Part(marks=self.sheet(name.removeprefix("sheets.")).marks)
+    return self.model(f"parts/{name}.json", f"part {name}")
+
+  def sheet(self, name):
+    return self.model(f"sheets/{name}.json", f"sheet {name}")
+
+  def pose(self, name):
+    return self.model(f"poses/{name}.json", f"pose {name}")
+
+  def reference(self, name):
+    return self.model(f"references/{name}.json", f"reference {name}")
+
+  def style(self, name):
+    styles = self.model(stylesFile).styles
+    if name not in styles:
+      raise DrawingError(f"there is no style {name}; the styles are {', '.join(styles) or 'none yet'}")
+    return styles[name]
+
+  def mediaPath(self, media):
+    path = os.path.join(self.folder, mediaFolder, media)
+    if not mediaName.match(media) or not os.path.isfile(path):
+      raise DrawingError(f"the media folder holds no picture {media}")
+    return path
+
+  def mediaPicture(self, media):
+    return readMedia(self.mediaPath(media))
+
+  def mediaSize(self, media):
+    height, width = self.mediaPicture(media).shape[:2]
+    return width, height
+
+  def shapes(self, name, poses, settings, tolerance):
+    return evaluated(self, name, poses, settings, tolerance).shapes()
+
+  def placedIn(self, name):
+    """The parts that a part or a sheet places, those they place too, each once."""
+    found, waiting = [], [name]
+    while waiting:
+      for mark in self.part(waiting.pop()).marks:
+        if mark.kind == "part" and mark.part not in found:
+          found.append(mark.part)
+          waiting.append(mark.part)
+    return found
+
+
+def pathOf(name):
+  return f"sheets/{name.removeprefix('sheets.')}.json" if name.startswith("sheets.") else f"parts/{name}.json"
+
+
+def checkDrawn(library, name):
+  """Works the part out at rest and at each end and key of each control, which finds whatever is not there."""
+  part = library.part(name)
+  if name in library.placedIn(name):
+    raise DrawingError(f"{name} places itself, by {', '.join(library.placedIn(name))}")
+  styles = {mark.style for mark in part.marks if mark.style}
+  for style in styles:
+    library.style(style)
+  for control, stated in part.controls.items():
+    for at, key in stated.keys.items():
+      try:
+        place = float(at)
+      except ValueError:
+        raise DrawingError(f"{name}'s control {control} has a key at {at!r}, which is not a number") from None
+      if not stated.least <= place <= stated.most or place == stated.rest:
+        raise DrawingError(f"{name}'s control {control} has a key at {at}: keys lie within {stated.least:g} to "
+          f"{stated.most:g} and not at rest, {stated.rest:g}")
+      for address in key:
+        checkAddress(library, name, part, address)
+  settings = settingsOf(library, name, [], {})
+  evaluated(library, name, [], {}, checkTolerance).shapes()
+  for control, stated in part.controls.items():
+    if not stated.least <= stated.rest <= stated.most:
+      raise DrawingError(f"{name}'s control {control} rests at {stated.rest:g}, outside {stated.least:g} to "
+        f"{stated.most:g}")
+    for value in {stated.least, stated.most, *map(float, stated.keys)}:
+      evaluated(library, name, [], {**settings, control: value}, checkTolerance).shapes()
+
+
+drivenFields = {"ellipse": ("at", "width", "height", "turn"), "blade": ("at", "turn", "length", "bend", "late",
+  "rootWidth", "pointWidth", "pointLength", "pointRoundness", "tipSide"), "band": ("widths",), "beside": ("by",),
+  "between": ("share",), "stroke": ("widths", "weight", "opacity", "soft"), "fill": ("opacity", "soft"),
+  "paint": ("at", "opacity"), "part": ("at", "scale", "stretch", "turn")}
+
+
+def checkAddress(library, name, part, address):
+  """Whether a control's key names something of the part that a control can drive."""
+  kind, _, rest = address.partition(".")
+  thing, _, field = rest.partition(".")
+  marks = {mark.id: mark for mark in part.marks}
+  if kind == "points" and thing in part.points and not field:
+    return
+  if kind == "paths" and thing in part.paths and (field == "knots" or field.startswith("knots.")):
+    spots = {models.parseKnot(text).name for text in part.paths[thing].knots} - {None}
+    if field == "knots" or field[6:] in spots or field[6:].isdigit() and int(field[6:]) < len(part.paths[thing].knots):
+      return
+  if kind == "constructions" and thing in part.constructions and field in drivenFields[part.constructions[thing].kind]:
+    return
+  if kind == "marks" and thing in marks:
+    if field in drivenFields[marks[thing].kind]:
+      return
+    if marks[thing].kind == "part" and field.startswith("set.") and field[4:] in library.part(marks[thing].part).controls:
+      return
+  raise DrawingError(f"a control of {name} drives {address}, which is not there or is not a thing a control can drive")

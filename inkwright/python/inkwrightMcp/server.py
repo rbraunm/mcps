@@ -1,0 +1,162 @@
+"""The inkwright MCP server: drawing and animation for Claude. A drawing is data in the project's folder."""
+import contextlib
+import json
+import logging
+import os
+from typing import Annotated, Literal
+
+from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from projectHistory import Depended, HistoryError
+from pydantic import Field
+
+from artwork import pictures, reading, studio
+from artwork.curves import DrawingError
+from artwork.edits import Change
+from artwork.pictures import Panel
+from inkwrightMcp.dailyLog import configureLogging
+
+serverName = "inkwright"
+log = logging.getLogger("inkwrightMcp")
+instructions = (
+  "Drawing for Claude. A project is a folder of small JSON files; every tool takes it as projectFolder. A part is a "
+  "drawing with named points, paths, constructions, controls and marks, in units of its own, x to the right and y "
+  "down, angles in degrees clockwise from the right. A path is knots a curve runs through: \"x,y\", \"name=x,y\", a "
+  "landmark \"inner\" or \"inner+2,-1\", a spot on another line \"lid@0.4\"; after it ! makes a corner, >angle the "
+  "direction of travel, ~1.5 a straighter curve. Marks are painted in their order: a stroke runs along pieces of "
+  "lines with a width for shares of its length, a fill lies within pieces of lines joined end to end (\"-lower\" "
+  "runs one backwards, \"upper[inner..peak]\" takes a part of it), a part places another part, paint lays a "
+  "picture. clip keeps a mark inside other marks, soft fades its edge, when shows it only for a range of a control. "
+  "Constructions are shapes made from numbers: ellipse, blade, band, beside, between. A control's keys hold what "
+  "values are when it stands there: {\"0\": {\"paths.upper.knots\": [...], \"marks.iris.opacity\": 0}}. Colours are "
+  "named styles; poses are named settings of a part; sheets place parts in a frame. Addresses: eye, "
+  "eye.marks.upperLine.weight, eye.paths.upper.knots.peak, eye.constructions.iris.width, styles.skin, poses.shout, "
+  "sheets.heads, references.front. edit makes several changes as one entry of the history and reports what each "
+  "touched, what stayed, and where a part is placed; read before it only what the change needs; picture shows "
+  "things and references side by side in one window; history lists, compares, takes back and names points.")
+
+
+@contextlib.contextmanager
+def told():
+  try:
+    yield
+  except (DrawingError, Depended, HistoryError) as error:
+    log.warning("refused: %s", type(error).__name__)
+    raise ToolError(str(error)) from error
+
+
+def buildServer(environment):
+  machine = environment.get("LOCALAPPDATA", "")
+  if not os.path.isabs(machine):
+    raise SystemExit("LOCALAPPDATA is not set, so the folder for this machine's log cannot be found")
+  configureLogging(os.path.join(machine, serverName, "logs"), serverName)
+  server = MCPServer(serverName, instructions=instructions)
+
+  def noted(opened, result):
+    """An answer as one line of JSON, with what opening the project found when it found something."""
+    notes = opened.history.takeNotes()
+    return json.dumps({"found": notes, **result} if notes else result, ensure_ascii=False)
+
+  @server.tool(structured_output=False)
+  def createProject(projectFolder: str) -> str:
+    """Makes a folder a project of drawings, with a history of its own."""
+    with told():
+      studio.createProject(projectFolder)
+    return json.dumps({"project": projectFolder})
+
+  @server.tool(structured_output=False)
+  def importReference(projectFolder: str, name: str, file: str, reason: str,
+      crop: tuple[int, int, int, int] | None = None, origin: tuple[float, float] = (0, 0), pixelsPerUnit: float = 1,
+      about: str = "") -> str:
+    """Copies a picture, or its crop [left, top, width, height] in pixels, into the project to draw from. origin is
+    the pixel of the crop where the drawing's 0,0 lies, and pixelsPerUnit how many of its pixels make a unit."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      report = opened.importReference(name, file, crop, origin, pixelsPerUnit, about, reason)
+      return noted(opened, {"edit": report["edit"], "reference": f"references.{name}"})
+
+  @server.tool(structured_output=False)
+  def read(projectFolder: str, what: list[str] = [], whole: bool = False) -> str:
+    """Reads things by address. Without one, the project's things with a line each; a part gives its outline (names,
+    controls with their ranges, marks in order) and with whole everything in it; an address inside a part gives that
+    value."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      with opened.library() as library:
+        result = {address: reading.readAddress(library, opened.dependencies, address, whole) for address in what} \
+          if what else reading.overview(library, opened.history.last)
+      return noted(opened, result)
+
+  @server.tool(structured_output=False)
+  def edit(projectFolder: str, reason: str, changes: Annotated[list[Change], Field(min_length=1)], dryRun: bool = False,
+      expected: int | None = None, look: list[Panel] = [], width: int = 480) -> list:
+    """Makes changes in order as one step: all of them or none. put makes or replaces a thing whole, set changes one
+    value (to, times or plus), remove, copy, and move takes paths, knots, points, constructions, placed parts or a
+    whole part along (by, turn, scale, about, and reach for a pull that fades with distance). times, plus and move
+    also change the values a control's keys hold, unless keys is leave. look shows each panel before and after.
+    reason is one line, the note this answers. expected is the edit the project was last read at."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      report, before, after = opened.edit(reason, changes, dryRun, expected, pictures.neededBy(look))
+      if not look:
+        return [noted(opened, report)]
+      path, _ = pictures.makeComparison(opened, before, after, look, width)
+      return [Image(path=path), noted(opened, {"picture": path, **report})]
+
+  @server.tool(structured_output=False)
+  def picture(projectFolder: str, panels: Annotated[list[Panel], Field(min_length=1, max_length=40)], columns: int = 4,
+      width: int = 480, window: tuple[float, float, float, float] | None = None) -> list:
+    """One picture of panels side by side, each width pixels wide and showing window, [left, top, width, height] in
+    units; without one, a part shows all of itself, a sheet its frame and a reference its picture. A panel is of a part,
+    sheets.<name> or references.<name>, at a set of controls and poses, as it is or at an edit; its view is plain,
+    lines (paths, knots and landmarks by name), silhouette, grey or mirror; over lays it on another thing (how: mix,
+    difference, under) and grid draws lines at that many units with their numbers."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      path, shown = pictures.makePicture(opened, panels, columns, width, window)
+      return [Image(path=path), noted(opened, {"picture": path, "panels": shown})]
+
+  @server.tool(structured_output=False)
+  def export(projectFolder: str, of: str, width: int, poses: list[str] = [], set: dict[str, float] = {},
+      clear: bool = True) -> str:
+    """The drawing alone as a PNG of a width in pixels, transparent where nothing is drawn if clear."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      return noted(opened, {"picture": pictures.exportPicture(opened, of, poses, set, width, clear)})
+
+  @server.tool(structured_output=False)
+  def history(projectFolder: str, do: Literal["list", "difference", "takeBack", "undo", "namePoint"] = "list",
+      thing: str | None = None, at: int | str | None = None, to: int | str | None = None, edits: list[int] = [],
+      name: str | None = None, reason: str | None = None, limit: int = 20) -> str:
+    """list gives the edits, newest first, all or those of one thing; difference what differs between edit or point at
+    and to; takeBack brings the project, or one thing, back to how it was at an edit or point; undo takes back single
+    edits and leaves later ones standing; namePoint names the state at an edit, or now. Taking back is itself an edit."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      result = historyAnswer(opened, do, thing and studio.thingFile(thing), at, to, edits, name, reason, limit)
+      return noted(opened, result)
+  return server
+
+
+def historyAnswer(opened, do, thing, at, to, edits, name, reason, limit):
+  history = opened.history
+  if do == "list":
+    return {"edits": [{"edit": entry.edit, "reason": entry.reason, "time": entry.time, "touched":
+      [f"{studio.nameOf(path)}{'' if how == 'changed' else ' ' + how}" for path, how in entry.touched.items()],
+      **({"points": entry.points} if entry.points else {})} for entry in history.entries(limit, thing)]}
+  if do == "difference":
+    needed(at=at, to=to)
+    return {"changes": studio.told(history.difference(at, to, thing))}
+  if do == "takeBack":
+    needed(at=at)
+    return {"edit": history.takeBack(at, thing, reason)}
+  if do == "undo":
+    return {"edit": history.undo(edits, reason)}
+  needed(name=name)
+  return {"point": name, "edit": history.namePoint(name, at)}
+
+
+def needed(**given):
+  absent = [name for name, value in given.items() if value is None]
+  if absent:
+    raise DrawingError(f"this needs {', '.join(absent)}")

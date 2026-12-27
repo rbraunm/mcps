@@ -1,0 +1,241 @@
+"""Pictures to judge by: things of a project and references side by side, in the same window at the same size."""
+import math
+import os
+import time
+from typing import Annotated, Literal
+
+import cv2
+import numpy
+from pydantic import Field
+
+from artwork import models
+from artwork.curves import DrawingError, parseKnot
+from artwork.evaluation import evaluated
+from artwork.library import Library
+from artwork.painting import Window, asBytes, painted
+
+reviewFolder = "review"
+paper, labelInk, gridInk = (1.0, 1.0, 1.0), (40, 40, 40), (0.1, 0.45, 0.9)
+labelRows, gap = 18, 6
+margin = 0.06
+lineInk, knotInk, landmarkInk = (220, 30, 30), (0, 90, 220), (0, 140, 60)
+
+
+class Panel(models.Strict):
+  """One picture: a part, sheets.<name> or references.<name>, at a setting, in a window of units."""
+  of: str
+  set: dict[models.Name, models.Finite] = {}
+  poses: list[models.Name] = []
+  edit: int | str | None = None
+  window: tuple[models.Finite, models.Finite, models.Size, models.Size] | None = None
+  width: Annotated[int, Field(ge=16, le=4000)] | None = None
+  view: Literal["plain", "lines", "silhouette", "grey", "mirror"] = "plain"
+  over: str | None = None
+  how: Literal["mix", "difference", "under"] = "mix"
+  grid: models.Size | None = None
+  label: str | None = None
+
+
+def boundsOf(shapes):
+  corners = [ring.reshape(-1, 2) for shape in shapes for ring in shape.rings]
+  if not corners:
+    raise DrawingError("nothing is drawn there")
+  points = numpy.concatenate(corners)
+  low, high = points.min(0), points.max(0)
+  room = margin * float((high - low).max())
+  return low[0] - room, low[1] - room, high[0] - low[0] + 2 * room, high[1] - low[1] + 2 * room
+
+
+def windowOf(panel, library):
+  if panel.window:
+    return panel.window
+  if panel.of.startswith("references."):
+    reference = library.reference(panel.of.removeprefix("references."))
+    return (*(-place / reference.pixelsPerUnit for place in reference.origin),
+      *(length / reference.pixelsPerUnit for length in reference.size))
+  if panel.of.startswith("sheets."):
+    return library.sheet(panel.of.removeprefix("sheets.")).frame
+  return boundsOf(library.shapes(panel.of, panel.poses, panel.set, 0.5))
+
+
+def referencePicture(reference, library, window):
+  picture = library.mediaPicture(reference.media)
+  scale = window.scale / reference.pixelsPerUnit
+  matrix = numpy.array([[scale, 0, (-window.left - reference.origin[0] / reference.pixelsPerUnit) * window.scale + (scale
+    - 1) / 2], [0, scale, (-window.top - reference.origin[1] / reference.pixelsPerUnit) * window.scale + (scale - 1) / 2]])
+  size = window.pixels()
+  way = cv2.INTER_CUBIC
+  if scale < 1:
+    # Shrinking takes every pixel in: the picture is first brought down to near the size it is shown at.
+    small = cv2.resize(picture, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    real = small.shape[1] / picture.shape[1], small.shape[0] / picture.shape[0]
+    matrix = numpy.array([[scale / real[0], 0, matrix[0, 2] - (scale - 1) / 2], [0, scale / real[1], matrix[1, 2]
+      - (scale - 1) / 2]])
+    picture = small
+  return cv2.warpAffine(picture, matrix, size, flags=way, borderMode=cv2.BORDER_CONSTANT, borderValue=(1, 1, 1,
+    1)).clip(0, 1)[..., :3]
+
+
+def onPaper(picture):
+  return picture[..., :3] + (1 - picture[..., 3:]) * numpy.array(paper, numpy.float32)
+
+
+def drawnPicture(panel, library, window):
+  if panel.of.startswith("references."):
+    return referencePicture(library.reference(panel.of.removeprefix("references.")), library, window)
+  if panel.view == "lines":
+    return linesPicture(panel, library, window, numpy.ones((*window.pixels()[::-1], 3), numpy.float32))
+  ground = library.sheet(panel.of.removeprefix("sheets.")).ground if panel.of.startswith("sheets.") else None
+  picture = painted(library.shapes(panel.of, panel.poses, panel.set, 0.05 / window.scale), library, window, ground)
+  if panel.view == "silhouette":
+    return 1 - numpy.repeat(picture[..., 3:], 3, axis=2)
+  return onPaper(picture)
+
+
+def linesPicture(panel, library, window, under):
+  """The lines a drawing is made of, with their knots, the named ones named, and its landmarks, laid over a picture."""
+  picture = (under * 255 + 0.5).astype(numpy.uint8).copy()
+  evaluation = evaluated(library, panel.of, panel.poses, panel.set, 0.05 / window.scale)
+  part = evaluation.part
+
+  def pixel(place):
+    return tuple(int(round(value)) for value in (numpy.asarray(place) - window.origin) * window.scale)
+  names = [*part.paths, *(f"{name}{'.' + own if own else ''}" for name in part.constructions for own in
+    evaluation.constructed(name)[0])]
+  for name in names:
+    points = ((evaluation.line(name).points - window.origin) * window.scale * 16).round().astype(numpy.int32)
+    cv2.polylines(picture, [points], False, lineInk, 1, cv2.LINE_AA, 4)
+  for name, path in part.paths.items():
+    for index, text in enumerate(path.knots):
+      knot = parseKnot(text)
+      if knot.name or len(path.knots) < 40:
+        spot = evaluation.resolve(knot.place)
+        cv2.circle(picture, pixel(spot), 2, knotInk, -1, cv2.LINE_AA)
+        cv2.putText(picture, knot.name or str(index), (pixel(spot)[0] + 3, pixel(spot)[1] - 3), cv2.FONT_HERSHEY_SIMPLEX,
+          0.33, knotInk, 1, cv2.LINE_AA)
+    line = evaluation.line(name)
+    cv2.putText(picture, name, pixel(line.at(0.5)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, lineInk, 1, cv2.LINE_AA)
+  for name in part.points:
+    cv2.drawMarker(picture, pixel(evaluation.landmark(name)), landmarkInk, cv2.MARKER_CROSS, 9, 1)
+    cv2.putText(picture, name, (pixel(evaluation.landmark(name))[0] + 5, pixel(evaluation.landmark(name))[1] + 11),
+      cv2.FONT_HERSHEY_SIMPLEX, 0.38, landmarkInk, 1, cv2.LINE_AA)
+  return picture.astype(numpy.float32) / 255
+
+
+def gridOver(picture, window, step):
+  """Lines at whole steps of the units, each named at the edge."""
+  picture = (picture * 255 + 0.5).astype(numpy.uint8).copy()
+  ink = tuple(int(value * 255) for value in gridInk)
+  for axis, (low, length) in enumerate(((window.left, window.width), (window.top, window.height))):
+    for index in range(math.ceil(low / step), math.floor((low + length) / step) + 1):
+      place = int(round((index * step - low) * window.scale))
+      across = picture[:, max(place, 0):place + 1] if axis == 0 else picture[max(place, 0):place + 1]
+      across[:] = (across * 0.6 + numpy.array(ink) * 0.4).astype(numpy.uint8)
+      spot = (place + 2, 10) if axis == 0 else (1, place - 2)
+      cv2.putText(picture, f"{index * step:g}", spot, cv2.FONT_HERSHEY_SIMPLEX, 0.36, ink, 1, cv2.LINE_AA)
+  return picture.astype(numpy.float32) / 255
+
+
+def panelPicture(panel, library, shared, width):
+  left, top, across, down = panel.window or shared or windowOf(panel, library)
+  window = Window(left, top, across, down, (panel.width or width) / across)
+  picture = drawnPicture(panel, library, window)
+  if panel.over:
+    under = drawnPicture(Panel(of=panel.over), library, window)
+    if panel.view == "lines":
+      picture = linesPicture(panel, library, window, under * 0.6 + 0.4)
+    elif panel.how == "mix":
+      picture = (picture + under) / 2
+    elif panel.how == "difference":
+      picture = 1 - numpy.abs(picture - under)
+    else:
+      drawn = painted(library.shapes(panel.of, panel.poses, panel.set, 0.05 / window.scale), library, window)
+      picture = drawn[..., :3] + (1 - drawn[..., 3:]) * under
+  if panel.view == "grey":
+    picture = numpy.repeat((picture @ numpy.array([0.299, 0.587, 0.114], numpy.float32))[..., None], 3, axis=2)
+  if panel.view == "mirror":
+    picture = picture[:, ::-1].copy()
+  if panel.grid:
+    picture = gridOver(picture, window, panel.grid)
+  return picture, window
+
+
+def labelOf(panel):
+  setting = " ".join([*panel.poses, *(f"{name}={value:g}" for name, value in panel.set.items())])
+  return panel.label or " ".join(filter(None, [panel.of, setting, f"at {panel.edit}" if panel.edit is not None else "",
+    panel.view if panel.view != "plain" else "", f"over {panel.over}" if panel.over else ""]))
+
+
+def neededBy(panels):
+  """The things and poses that panels show."""
+  return ([name for panel in panels for name in (panel.of, panel.over) if name], [pose for panel in panels for pose in
+    panel.poses])
+
+
+def makePicture(studio, panels, columns, width, window):
+  """Lays the panels out in rows and writes one PNG into the review folder."""
+  sides = []
+  for panel in panels:
+    if panel.edit is None:
+      with studio.library() as library:
+        sides.append(library.sealed(*neededBy([panel])))
+    else:
+      with studio.history.past(panel.edit) as past:
+        sides.append(Library(past, studio.folder).sealed(*neededBy([panel])))
+  return laidOut(studio, panels, sides, columns, width, window)
+
+
+def makeComparison(studio, before, after, panels, width):
+  """Each panel before an edit and after it, in one window, side by side."""
+  pairs, sides = [], []
+  for panel in panels:
+    window = panel.window or windowOf(panel, after)
+    for name, library in (("before", before), ("after", after)):
+      pairs.append(panel.model_copy(update={"window": window, "label": f"{name}: {labelOf(panel)}"}))
+      sides.append(library)
+  return laidOut(studio, pairs, sides, 2 if len(panels) > 2 else 2 * len(panels), width, None)
+
+
+def laidOut(studio, panels, sides, columns, width, window):
+  cells, shown = [], []
+  for panel, library in zip(panels, sides):
+    picture, where = panelPicture(panel, library, window, width)
+    cell = numpy.full((picture.shape[0] + labelRows, picture.shape[1], 3), 255, numpy.uint8)
+    cell[labelRows:] = (picture.clip(0, 1) * 255 + 0.5).astype(numpy.uint8)
+    cv2.putText(cell, labelOf(panel), (2, 13), cv2.FONT_HERSHEY_SIMPLEX, 0.42, labelInk, 1, cv2.LINE_AA)
+    cells.append(cell)
+    shown.append({"of": labelOf(panel), "window": [round(value, 2) for value in (where.left, where.top, where.width,
+      where.height)], "pixelsPerUnit": round(where.scale, 3)})
+  rows = [cells[start:start + columns] for start in range(0, len(cells), columns)]
+  whole = numpy.full((sum(max(cell.shape[0] for cell in row) + gap for row in rows),
+    max(sum(cell.shape[1] + gap for cell in row) for row in rows), 3), 200, numpy.uint8)
+  top = 0
+  for row in rows:
+    left = 0
+    for cell in row:
+      whole[top:top + cell.shape[0], left:left + cell.shape[1]] = cell
+      left += cell.shape[1] + gap
+    top += max(cell.shape[0] for cell in row) + gap
+  return writePNG(studio.folder, whole[:-gap, :-gap], "review"), shown
+
+
+def writePNG(folder, picture, name):
+  os.makedirs(os.path.join(folder, reviewFolder), exist_ok=True)
+  path = os.path.join(folder, reviewFolder, f"{name}-{time.time_ns() // 1_000_000}.png")
+  colours = picture[..., 2::-1] if picture.shape[2] == 3 else picture[..., [2, 1, 0, 3]]
+  content = cv2.imencode(".png", colours)[1]
+  with open(path, "xb") as file:
+    file.write(content.tobytes())
+  return path
+
+
+def exportPicture(studio, of, poses, settings, width, clear):
+  """The drawing alone at a size, for use elsewhere; clear leaves what is not drawn transparent."""
+  with studio.library() as library:
+    library.sealed([of], poses)
+  left, top, across, down = windowOf(Panel(of=of, poses=poses, set=settings), library)
+  window = Window(left, top, across, down, width / across)
+  ground = library.sheet(of.removeprefix("sheets.")).ground if of.startswith("sheets.") and not clear else None
+  return writePNG(studio.folder, asBytes(painted(library.shapes(of, poses, settings, 0.05 / window.scale), library, window,
+    ground)), of.replace(".", "-"))
+

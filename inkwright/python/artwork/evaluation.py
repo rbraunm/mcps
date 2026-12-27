@@ -1,0 +1,289 @@
+"""A part at one setting of its controls, worked out into the shapes that are painted, in the order they are painted."""
+import dataclasses
+import math
+
+import numpy
+
+from artwork import constructions
+from artwork.curves import DrawingError, Line, joined, lineThrough, parseKnot, parsePiece, parsePlace, steadyInterpolation
+from artwork.strokes import sweptOutline
+
+
+@dataclasses.dataclass(frozen=True)
+class Shape:
+  """One mark, ready to paint: rings that hold it, areas it stays inside of, and areas cut out of it."""
+  mark: str
+  kind: str
+  style: str
+  rings: list
+  inside: list
+  outside: list
+  opacity: float
+  soft: float
+  matrix: numpy.ndarray
+  media: str = None
+
+
+def placing(at, scale, stretch, turn, flip):
+  """The matrix of a placed thing: flipped, then stretched along its own height, scaled, turned and moved."""
+  cosine, sine = math.cos(math.radians(turn)) * scale, math.sin(math.radians(turn)) * scale
+  across = -1 if flip else 1
+  return numpy.array([[cosine * across, -sine * stretch, at[0]], [sine * across, cosine * stretch, at[1]]])
+
+
+def combined(outer, inner):
+  return numpy.array([[*(outer[row, :2] @ inner[:, :2]), float(outer[row, :2] @ inner[:, 2] + outer[row, 2])]
+    for row in (0, 1)])
+
+
+def moved(matrix, points):
+  return points @ matrix[:, :2].T + matrix[:, 2]
+
+
+def scaleOf(matrix):
+  return math.sqrt(abs(float(numpy.linalg.det(matrix[:, :2]))))
+
+
+upright = numpy.array([[1.0, 0, 0], [0, 1.0, 0]])
+
+
+def settingsOf(library, partName, poses, settings):
+  """Every control of a part at its value: at rest, then by each pose in turn, then as set."""
+  part = library.part(partName)
+  values = {name: control.rest for name, control in part.controls.items()}
+  for poseName in poses:
+    pose = library.pose(poseName)
+    if pose.part != partName:
+      raise DrawingError(f"the pose {poseName} is one of the part {pose.part}, not of {partName}")
+    values.update(checkedSettings(partName, part, pose.set, f"the pose {poseName}"))
+  values.update(checkedSettings(partName, part, settings, "the setting"))
+  return values
+
+
+def checkedSettings(partName, part, settings, what):
+  for name, value in settings.items():
+    if name not in part.controls:
+      raise DrawingError(f"{what} names the control {name}, and {partName} has {', '.join(part.controls) or 'none'}")
+    control = part.controls[name]
+    if not control.least <= value <= control.most:
+      raise DrawingError(f"{what} puts {partName}'s control {name} at {value:g}, outside {control.least:g} to "
+        f"{control.most:g}")
+  return settings
+
+
+class Evaluation:
+  def __init__(self, library, partName, settings, tolerance):
+    self.library, self.partName, self.part = library, partName, library.part(partName)
+    self.settings, self.tolerance = settings, tolerance
+    self.lines, self.landmarks, self.working = {}, {}, []
+    self.driven = {}
+    for name, control in self.part.controls.items():
+      for share, key in self.keysAt(control, settings[name]):
+        for address, value in key.items():
+          self.driven.setdefault(address, []).append((share, value))
+
+  def keysAt(self, control, value):
+    """The keys on both sides of a control's value, each with its share."""
+    stands = sorted({control.rest: {}, **{float(at): key for at, key in control.keys.items()}}.items())
+    if len(stands) == 1 or value == control.rest:
+      return []
+    places = [at for at, _ in stands]
+    after = min(max(sum(1 for at in places if at < value), 1), len(places) - 1)
+    share = min(max((value - places[after - 1]) / (places[after] - places[after - 1]), 0), 1)
+    return [(part, key) for part, key in ((1 - share, stands[after - 1][1]), (share, stands[after][1])) if part and key]
+
+  def number(self, address, base):
+    return base + sum(share * (value - base) for share, value in self.driven.get(address, ()))
+
+  def profile(self, address, base):
+    """Pairs of a share of the length and a value; every key of a profile has as many pairs."""
+    base = numpy.asarray(base, float)
+    changed = base.copy()
+    for share, value in self.driven.get(address, ()):
+      if len(value) != len(base):
+        raise DrawingError(f"{self.partName}.{address} has {len(base)} pairs, and a control's key gives it {len(value)}")
+      changed += share * (numpy.asarray(value, float) - base)
+    return changed
+
+  def once(self, kind, name, work):
+    """Works out one named thing, which may ask for others, and says so when it comes to need itself."""
+    if (kind, name) in self.working:
+      raise DrawingError(f"in {self.partName}, {' needs '.join(step for _, step in self.working)} needs {name}: a thing "
+        "cannot be placed by itself")
+    self.working.append((kind, name))
+    try:
+      return work()
+    finally:
+      self.working.pop()
+
+  def resolve(self, place):
+    if place.point is not None:
+      return self.landmark(place.point) + place.offset
+    if place.line is not None:
+      return self.line(place.line).at(place.along) + place.offset
+    return numpy.array(place.offset)
+
+  def place(self, address, text):
+    base = self.resolve(parsePlace(text))
+    return base + sum(share * (self.resolve(parsePlace(value)) - base) for share, value in self.driven.get(address, ()))
+
+  def landmark(self, name):
+    if name not in self.landmarks:
+      self.landmarks[name] = self.once("point", name, lambda: self.foundLandmark(name))
+    return self.landmarks[name]
+
+  def foundLandmark(self, name):
+    if name in self.part.points:
+      return self.place(f"points.{name}", self.part.points[name])
+    owner, dot, own = name.partition(".")
+    if dot and owner in self.part.constructions:
+      landmarks = self.constructed(owner)[1]
+      if own in landmarks:
+        return numpy.asarray(landmarks[own], float)
+    for mark in self.part.marks:
+      if dot and mark.id == owner and mark.kind == "part":
+        child, matrix = self.child(mark)
+        return moved(matrix, child.landmark(own))
+    raise DrawingError(f"{self.partName} has no point named {name}")
+
+  def line(self, name):
+    if name not in self.lines:
+      self.lines[name] = self.once("line", name, lambda: self.foundLine(name))
+    return self.lines[name]
+
+  def foundLine(self, name):
+    if name in self.part.paths:
+      return self.pathLine(name, self.part.paths[name])
+    owner, _, own = name.partition(".")
+    if owner in self.part.constructions:
+      lines = self.constructed(owner)[0]
+      if own in lines:
+        return lines[own]
+      raise DrawingError(f"{self.partName}'s construction {owner} has the lines "
+        f"{', '.join(f'{owner}.{line}' if line else owner for line in lines)}, not {name}")
+    raise DrawingError(f"{self.partName} has no line named {name}")
+
+  def pathLine(self, name, path):
+    knots = [parseKnot(text) for text in path.knots]
+    base = [self.resolve(knot.place) for knot in knots]
+    places = [place.copy() for place in base]
+    whole = f"paths.{name}.knots"
+    for share, value in self.driven.get(whole, ()):
+      if len(value) != len(knots):
+        raise DrawingError(f"{self.partName}.{whole} has {len(knots)} knots, and a control's key gives it {len(value)}")
+      for index, text in enumerate(value):
+        places[index] += share * (self.resolve(parseKnot(text).place) - base[index])
+    for index, knot in enumerate(knots):
+      for address in (f"{whole}.{index}", f"{whole}.{knot.name}"):
+        for share, value in self.driven.get(address, ()):
+          places[index] += share * (self.resolve(parseKnot(value).place) - base[index])
+    try:
+      return lineThrough(knots, places, path.closed, self.tolerance)
+    except DrawingError as error:
+      raise DrawingError(f"{self.partName}'s path {name}: {error}") from error
+
+  def piece(self, text):
+    piece = parsePiece(text)
+    line = self.line(piece.line)
+    if piece.first is not None:
+      try:
+        line = line.cut(piece.first, piece.last)
+      except DrawingError as error:
+        raise DrawingError(f"{self.partName}'s {text}: {error}") from error
+    return line.reversed() if piece.back else line
+
+  def pieces(self, texts):
+    lines = [self.piece(text) for text in texts]
+    return lines[0] if len(lines) == 1 else joined(lines)
+
+  def constructed(self, name):
+    return self.once("construction", name, lambda: self.build(name, self.part.constructions[name]))
+
+  def build(self, name, made):
+    address = f"constructions.{name}"
+    numbers = {field: self.number(f"{address}.{field}", value) for field, value in made
+      if isinstance(value, (int, float))}
+    try:
+      if made.kind == "ellipse":
+        return constructions.ellipse(self.place(f"{address}.at", made.at), **numbers, tolerance=self.tolerance)
+      if made.kind == "blade":
+        return constructions.blade(self.place(f"{address}.at", made.at), **numbers, tolerance=self.tolerance)
+      if made.kind == "band":
+        return constructions.band(self.piece(made.along), self.profile(f"{address}.widths", made.widths))
+      if made.kind == "beside":
+        return constructions.beside(self.piece(made.along), self.profile(f"{address}.by", made.by))
+      return constructions.between(self.piece(made.first), self.piece(made.second),
+        self.profile(f"{address}.share", made.share))
+    except DrawingError as error:
+      raise DrawingError(f"{self.partName}'s construction {name}: {error}") from error
+
+  def child(self, mark):
+    address = f"marks.{mark.id}"
+    turn, scale, stretch = (self.number(f"{address}.{field}", getattr(mark, field)) for field in ("turn", "scale",
+      "stretch"))
+    matrix = placing(self.place(f"{address}.at", mark.at), scale, stretch, turn, mark.flip)
+    settings = settingsOf(self.library, mark.part, mark.poses, mark.set)
+    controls = self.library.part(mark.part).controls
+    for control in settings:
+      # Several keys may together drive a control past its ends, where it stops.
+      settings[control] = self.number(f"{address}.set.{control}", settings[control])
+      settings[control] = min(max(settings[control], controls[control].least), controls[control].most)
+    return Evaluation(self.library, mark.part, settings, self.tolerance / scale), matrix
+
+  def shows(self, mark):
+    for name, (first, last) in mark.when.items():
+      if name not in self.settings:
+        raise DrawingError(f"{self.partName}'s mark {mark.id} shows by the control {name}, which is not there")
+      value = self.settings[name]
+      if not (first <= value < last or value == last == self.part.controls[name].most):
+        return False
+    return True
+
+  def rings(self, mark):
+    address = f"marks.{mark.id}"
+    if mark.kind == "stroke":
+      line = self.pieces(mark.along)
+      widths = self.profile(f"{address}.widths", mark.widths)
+      weight = self.number(f"{address}.weight", mark.weight)
+      return sweptOutline(line, steadyInterpolation(widths[:, 0], widths[:, 1], line.shares) * weight / 2, self.tolerance)
+    if mark.kind == "fill":
+      return [self.pieces(mark.within).points]
+    raise DrawingError(f"{self.partName}'s mark {mark.id} is a {mark.kind}, and only strokes and fills hold others "
+      "inside them")
+
+  def shapes(self, matrix=upright, prefix="", inside=()):
+    marks = {mark.id: mark for mark in self.part.marks}
+    shapes = []
+    for mark in self.part.marks:
+      if not self.shows(mark):
+        continue
+      address = f"marks.{mark.id}"
+      held = list(inside)
+      for other in mark.clip:
+        if other not in marks:
+          raise DrawingError(f"{self.partName}'s mark {mark.id} stays inside {other}, which is not there")
+        held.append([moved(matrix, ring) for ring in self.rings(marks[other])])
+      if mark.kind == "part":
+        child, own = self.child(mark)
+        shapes += child.shapes(combined(matrix, own), f"{prefix}{mark.id}/", held)
+        continue
+      if mark.kind == "paint":
+        placed = placing(self.place(f"{address}.at", mark.at), mark.unitsPerPixel, 1, mark.turn, False)
+        width, height = self.library.mediaSize(mark.media)
+        across, down = width / 2, height / 2
+        corners = numpy.array([[-across, -down], [across, -down], [across, down], [-across, down]])
+        own = combined(matrix, placed)
+        shapes.append(Shape(prefix + mark.id, mark.kind, None, [moved(own, corners)], held, [], self.number(
+          f"{address}.opacity", mark.opacity), 0, own, mark.media))
+        continue
+      if mark.style is None:
+        continue
+      cuts = [[moved(matrix, self.pieces(hole).points)] for hole in mark.holes] if mark.kind == "fill" else []
+      shapes.append(Shape(prefix + mark.id, mark.kind, mark.style, [moved(matrix, ring) for ring in self.rings(mark)],
+        held, cuts, self.number(f"{address}.opacity", mark.opacity), self.number(f"{address}.soft", mark.soft)
+        * scaleOf(matrix), matrix))
+    return shapes
+
+
+def evaluated(library, partName, poses, settings, tolerance):
+  return Evaluation(library, partName, settingsOf(library, partName, poses, settings), tolerance)
