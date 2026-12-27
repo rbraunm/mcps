@@ -168,7 +168,8 @@ class Paint(Mark):
 
 class Placed(Mark):
   """Another part, placed by its own origin. One that rides stands on a spot along a line and turns with the line: its
-  turn is then measured from the direction the line runs in there."""
+  turn is then measured from the direction the line runs in there. Its opacity fades each of its marks; a palette
+  gives its styles other colours."""
   kind: Literal["part"]
   part: Name
   at: Place = "0,0"
@@ -180,6 +181,7 @@ class Placed(Mark):
   poses: list[Name] = []
   set: dict[Name, Finite] = {}
   swap: dict[Name, Name] = {}
+  palette: Name | None = None
 
 
 AnyMark = Annotated[Stroke | Fill | Paint | Placed, Field(discriminator="kind")]

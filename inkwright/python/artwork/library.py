@@ -63,7 +63,8 @@ def namedBy(model):
   named |= {f"pens.{mark.pen}" for mark in model.marks if mark.kind == "stroke" and mark.pen}
   for mark in model.marks:
     if mark.kind == "part":
-      named |= {f"parts/{mark.part}.json", *(f"poses/{pose}.json" for pose in mark.poses), *(f"parts/{part}.json" for part
+      named |= {f"parts/{mark.part}.json", *([f"palettes.{mark.palette}"] if mark.palette else []),
+        *(f"poses/{pose}.json" for pose in mark.poses), *(f"parts/{part}.json" for part
         in mark.swap.values())}
   if isinstance(model, models.Sheet) and model.ground:
     named.add(f"styles.{model.ground}")
@@ -237,6 +238,8 @@ def checkDrawn(library, name):
   styles = {mark.style for mark in part.marks if mark.style}
   for style in styles:
     library.style(style)
+  for palette in {mark.palette for mark in part.marks if mark.kind == "part" and mark.palette}:
+    library.style(next(iter(library.model(stylesFile).styles)), palette)
   for control, stated in part.controls.items():
     for at, key in stated.keys.items():
       try:
@@ -258,7 +261,7 @@ def checkDrawn(library, name):
 drivenFields = {"ellipse": ("at", "width", "height", "turn"), "blade": ("at", "turn", "length", "bend", "late", "taperLate",
   "rootWidth", "pointWidth", "pointLength", "pointRoundness", "tipSide"), "band": ("widths",), "beside": ("by",),
   "between": ("share",), "stroke": ("widths", "weight", "opacity", "soft"), "fill": ("opacity", "soft"),
-  "paint": ("at", "opacity"), "part": ("at", "scale", "stretch", "turn")}
+  "paint": ("at", "opacity"), "part": ("at", "scale", "stretch", "turn", "opacity")}
 
 
 def checkAddress(library, name, part, address):

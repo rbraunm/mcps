@@ -337,7 +337,11 @@ class Evaluation:
         held.append([moved(matrix, ring) for ring in self.rings(marks[other])])
       if mark.kind == "part":
         child, placed = self.child(mark)
-        shapes += child.shapes(combined(own, placed), f"{prefix}{mark.id}/", held)
+        under = child.shapes(combined(own, placed), f"{prefix}{mark.id}/", held)
+        opacity = self.number(f"{address}.opacity", mark.opacity)
+        if mark.palette:
+          under = [shape if shape.palette else shape.coloured(mark.palette) for shape in under]
+        shapes += under if opacity == 1 else [shape.faded(opacity) for shape in under]
         continue
       if mark.kind == "paint":
         placed = placing(self.place(f"{address}.at", mark.at), mark.unitsPerPixel, 1, mark.turn, False)
