@@ -10,7 +10,7 @@ from syntheticMedia import (frameHeight, frameWidth, h264, makeFaultyClip, makeV
   tools, watchedTools)
 from videoEdit import sourceAnalysis, sourceLibrary
 from videoEdit.projectFiles import ProjectError
-from videoEdit.sourceLibrary import AnalysisSettings
+from videoEdit.sourceLibrary import AnalysisSettings, Condition
 
 
 def limits(**changes):
@@ -131,7 +131,8 @@ class ShortClipTests(unittest.TestCase):
       entry, frameTimes = sourceAnalysis.analyseSource(tools, roots, project, "two", limits(spikeFloor="60",
         shotChangeScore="60"))
     self.assertEqual((frameTimes.count, entry.analysis.model_dump(mode="json", exclude={"settings"})),
-      (2, {"blackRuns": [], "frozenRuns": [], "spikes": [], "shotChanges": []}))
+      (2, {"blackRuns": [], "frozenRuns": [], "spikes": [], "shotChanges": [],
+        "condition": {"noise": "0", "blocks": "0", "banding": "0", "flicker": "0", "drift": "0"}}))
 
 
 class CleanClipTests(unittest.TestCase):
@@ -169,7 +170,8 @@ class JudgementTests(unittest.TestCase):
 
   def judged(self, planted, length=40, **changes):
     series = [planted.get(index, self.quiet) for index in range(length)]
-    return sourceAnalysis.judged(series, limits(**changes))
+    return sourceAnalysis.judged(series, limits(**changes), Condition(noise=Fraction(0), blocks=Fraction(1),
+      banding=Fraction(0), flicker=Fraction(0), drift=Fraction(0)))
 
   def testTheSurroundingLevelIsTheDifferenceNineInTenOfTheFramesAroundStayAtOrUnder(self):
     # Around frame 20 lie frames 8 to 32, 24 of them without frame 20 itself; with differences 1 to 40 by frame

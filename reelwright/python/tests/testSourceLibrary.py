@@ -108,7 +108,8 @@ class LibraryTests(LibraryTestCase):
     settings = {"blackLevel": 32, "blackShare": "98", "frozenDifference": "0.1", "minimumFrozenFrames": 3,
       "spikeRatio": "4", "spikeFloor": "2", "shotChangeScore": "10"}
     sourceLibrary.changeSource(self.project, "walk", analysis={"settings": settings, "blackRuns": [],
-      "frozenRuns": [{"first": 3, "last": 9}], "spikes": [], "shotChanges": []})
+      "frozenRuns": [{"first": 3, "last": 9}], "spikes": [], "shotChanges": [],
+        "condition": {"noise": "0", "blocks": "1", "banding": "0", "flicker": "0", "drift": "0"}})
     self.log("ntsc.mp4", "walk", replace=True)
     entry = self.entryFile("walk")
     self.assertEqual((entry["file"], entry["measured"]["video"]["frameRate"], entry["analysis"]),
@@ -174,7 +175,8 @@ class LibraryTests(LibraryTestCase):
       "spikeRatio": "4", "spikeFloor": "2", "shotChangeScore": "10"}
     with self.assertRaises(ValidationError) as raised:
       sourceLibrary.changeSource(self.project, "walk", analysis={"settings": settings, "blackRuns": [],
-        "frozenRuns": [{"first": 80, "last": 90}], "spikes": [], "shotChanges": []})
+        "frozenRuns": [{"first": 80, "last": 90}], "spikes": [], "shotChanges": [],
+        "condition": {"noise": "0", "blocks": "1", "banding": "0", "flicker": "0", "drift": "0"}})
     self.assertEqual(problemsOf(raised.exception), "value: Value error, the analysis names a frame outside the clip, "
       "which has frames 0 to 89")
 

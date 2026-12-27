@@ -1316,7 +1316,7 @@ nothing is drawn, so a title hides nothing below it.
 
 ```json
 {"name": "a", "source": null, "timeline": null, "synced": false, "sourceIn": "0", "rejected": false, "note": "",
-  "title": {"text": "SEIZE\nthe Eye of the World", "style": "project",
+  "title": {"text": "EXAMPLE\na second line", "style": "project",
     "font": null, "size": "120", "colour": null, "outline": null, "outlineColour": null,
     "shadowX": null, "shadowY": null, "shadowBlur": null, "shadowOpacity": null, "shadowColour": null,
     "boxPadding": null, "boxOpacity": "0.4", "boxColour": null,
@@ -1703,7 +1703,7 @@ them like any others.
 - **`tone`**: the line of `meanAndSpread` worked out once, from the two pictures' brightness (0.2126 red + 0.7152
   green + 0.0722 blue), and written for red, green and blue alike: the shot gets `toShot`'s lightness and contrast
   and keeps its own colour balance. The match for pictures of different places, as where a painted still meets a
-  clip: a per-channel match there tints what is grey (measured on the Seize cut: the Eye's cavern against the
+  clip: a per-channel match there tints what is grey (measured on a sample cut: a cavern still against the
   hilltop clip turned its stone pink by `meanAndSpread` and stayed grey by `tone`).
 - **`measure`**: writes nothing. Both shots are measured as they render now, `shot` with its own settings, and
   `asItRenders` holds the shot's mean, spread and distance from `toShot`: the look before a match (the `measured`
@@ -1737,7 +1737,7 @@ flash bends nothing and it cannot pulse. It is written as keyframes of `lift` an
 being the gain `a + b` and the lift `b / (a + b)`. A `still` (a style frame) or `toShot` brings the clip's start to that
 picture by one more line, from the brightness alone (`tone`) or per channel. `analyseSource` gives a clip's `drift` in
 levels, from 4 on worth correcting. A drift put into a clip (the contrast down by 18 percent, 14 levels lifted, warmer)
-measured 11.4 levels and 0.4 after the correction; the seven Seize clips measure 1.1 to 3.3 but for one, which a light
+measured 11.4 levels and 0.4 after the correction; seven sample clips measure 1.1 to 3.3 but for one, which a light
 floods and which is refused.
 
 `colourPicture` is the picture to judge by: the shot without and with its own settings between the last frame of
@@ -1801,7 +1801,7 @@ the final's grain, not another grain. Nothing else enters: not where a piece sta
 what was rendered before. A shot with grain is cut into pieces of at most 96 frames, the grain being handed to
 ffmpeg a plane a frame.
 
-The usual amount is a measurement. The old Seize test cuts carry noise that measures 3.0 levels against their
+The usual amount is a measurement. Some earlier test cuts carry noise that measures 3.0 levels against their
 source clips in the stored brightness of the middle of the frame, unrelated between neighbouring pixels (0.05) and
 frames. A final render of the same frames under a grain of 3.7 measures 3.05 the same way (the encoder takes about
 a fifth of a grain off), so 3.7 is what `grain` alone gives. Those cuts' noise is also in their colour planes (2.7
@@ -2447,7 +2447,7 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   picture a moving reframe is timed by**: a window that is empty for some frames, and a thing the shot is about
   that happens outside the window, stand in it frame by frame (`columns` then counts pairs; left out, a row holds
   the pairs that lie within 3840 pixels). The middle of every motion track of the shots on screen is boxed in
-  cyan on the timeline's frame, and a track the window does not hold is named under the tile (`not rand`); each
+  cyan on the timeline's frame, and a track the window does not hold is named under the tile (`not subject`); each
   tile of the result lists them under `tracked` with `inTheWindow`.
 - `cutPointStrip`: the cut at a shot's first frame: the frames before it and the shot's own first frames.
 - `cutPointSheet`: every cut of a stretch, one row each, the frames before the cut on the left and from it on on the
