@@ -97,6 +97,10 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `removeTake`: takes an alternate off a shot
 - `setSongStart`: sets the frame of the timeline on which the song's time 0 plays, below 0 for a cut that starts inside the song
 - `holdPictures`: has a shot hold each of its pictures for step frames, as animation on twos (2) and threes (3) does
+- `planFilm`: lays a whole shot list out on an empty track, each shot a slot
+- `planShot`: makes a shot a slot of the film's plan, or changes what its slot says
+- `standIn`: puts a stand-in into the slot name of the plan
+- `bringDrawn`: brings the real pictures of planned shots in from a folder
 
 **layers** (tracks, transforms, opacity, masks, outputs)
 
@@ -234,6 +238,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 
 **review** (what changed, what is left to look at)
 
+- `filmPlan`: the film as its plan
 - `cuts`: every cut of a stretch as a row, the frames before it on the left and from it on on the right, so the cuts run down the middle
 - `sheet`: the cut as a contact sheet
 - `changes`: only what changed since an edit, the last one of this timeline when left out
@@ -271,6 +276,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 
 **review** (what changed, what is left to look at)
 
+- `film`: how much of the film is there, shot by shot of its plan
 - `changes`: what became of the project since an edit or a named point
 - `unlooked`: what of a cut no picture has shown as it is now
 - `stale`: what was worked out from something that has changed since
@@ -1670,13 +1676,17 @@ In light, the light of `halation`, `rays` and a glow shines out over what lies a
 adjustment's effects work in the frame. `stylize` writes a look of several parts as ordinary colour settings and effects:
 `anime1988`, hand-painted cels on 35 mm film, and `dreamy`.
 
+`lightFrom` has the light of another shot fall on one: what is lit gives it back by its own colour, more the nearer it is, and
+its edges towards the light catch a rim.
+
 ### Links, depth, the camera and the shutter
 
 `linkShot` has a shot's position, scale and rotation, and its parent's, carry another along. `setDepth` stands a shot so many
 pixels behind the frame's plane before the timeline's camera (`setCamera`), and tilts it; at the camera's rest it looks as
 before, and when the camera moves what is near moves more. The camera has a place, a direction, a zoom, a depth that is sharp and
-an aperture, keyframed as `camera.x` and so on. `partPicture` parts a still for it: what lies inside an outline goes onto a
-shot of its own at a depth, and the still is painted over behind it. The order of layers stays that of the tracks, whatever
+an aperture, keyframed as `camera.x` and so on. Depth is for layers that were made as layers: a flat picture cut apart along a rough
+outline (`partPicture`) shows it, for its edges are cut and what was behind them is smeared. Where the camera looks past the edge
+of what is painted, `checkTimeline` names the frames and the edge. The order of layers stays that of the tracks, whatever
 their depths. `setShutter` smears a shot by what its transform, its links and the camera do while the shutter is open, meaned
 over 32 moments. `holdPictures` holds each picture for two or three frames while the rest goes on frame by frame. `sceneSpace.py`
 holds the arithmetic.
@@ -2089,6 +2099,23 @@ A take may show **another timeline of the same project** in place of a source: `
 
 `placeShot` and `addTake` take `nestedTimeline` in place of `source`. The view `nested` shows such a shot's frames over
 the shown timeline's own.
+
+## The plan of a film
+
+A timeline can hold a whole film before its pictures exist. `planFilm` lays a shot list out on a track: every planned shot is a
+slot, a shot with a name in the plan, exact frames, what it is to show, its words, and whether it is approved. It holds its place
+with a card of that text, or with a stand-in (`standIn`): a clip or a still in a timeline of its own, `standIn-<name>`, framed,
+slowed and laid over as need be, so that nothing of that stays on the slot when the real picture comes.
+
+`bringDrawn` brings the real pictures in from a folder, by name: a film or a picture whose file's name begins with the slot's
+(`5.3 the thrust.mov`), or a folder so named that holds layers. Each becomes the active take of its slot, whole and at its own
+speed; the stand-in stays as another take; a file that changed is logged again, one that did not is left alone, one that is
+shorter than its slot is named and not put in. Layers may hold transparency (ProRes 4444, PNG) and are stated from the back to the
+front in `layers.json`, with how far behind the frame's plane each stands, which layer's light falls on it, and a camera
+(`videoEdit/shotPlan.py` has the form); they become a timeline `drawn-<name>`, and a camera that would look past what is painted
+is refused with the frames, the edge and the layer.
+
+The reading `film` tells, slot by slot, what stands there and how much of the film is drawn; the view `filmPlan` shows it.
 
 ## Transitions
 

@@ -113,7 +113,9 @@ def labelFilters(tools, size, labels):
   fontFile = tools.labelFont.replace("\\", "/").replace(":", "\\:")
   filters = []
   for line, label in enumerate(labels):
-    filters.append(f"drawtext=fontfile='{fontFile}':text='{label}':x={labelMargin}:"
+    # Drawn as it is: a colon would end the option, an apostrophe the quoting, and a percent sign start an expansion.
+    written = label.replace("\\", "\\\\").replace("'", "\u2019").replace(":", "\\:")
+    filters.append(f"drawtext=fontfile='{fontFile}':expansion=none:text='{written}':x={labelMargin}:"
       f"y={size[1] + line * labelLineHeight}+({labelLineHeight}-{labelFontSize})/2:fontsize={labelFontSize}:"
       "fontcolor=white")
   return filters

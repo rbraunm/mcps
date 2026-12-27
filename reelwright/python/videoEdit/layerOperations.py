@@ -128,7 +128,7 @@ def partPicture(timeline, shot, points, trackName, away, curved=False, feather=N
   if len(entry.effects) >= 23:
     raise ProjectError(f"shot {shot} has no room for the effect that paints it over behind the part")
   made = timeline.nextShot
-  part = entry.model_copy(deep=True, update={"shot": made, "transition": None, "masks": [timelineEdits.newMask("outline", "add", False, "picture",
+  part = entry.model_copy(deep=True, update={"shot": made, "transition": None, "plan": None, "masks": [timelineEdits.newMask("outline", "add", False, "picture",
     Fraction(timeline.height, 240) if feather is None else feather, None, None, None, [[number(x), number(y)] for x, y in points], curved, None, None)]})
   part.effects = [effect for effect in part.effects if effect.kind != "behind"]
   timeline.nextShot += 1

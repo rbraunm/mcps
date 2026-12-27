@@ -601,6 +601,8 @@ def checkTimeline(context, timeline, first=None, end=None, mostCuts=cutsPerCheck
       "blends": [layers.blend(entry) for entry in piece.entries]} for piece in shownStretches(inStretch)
       if len(piece.layers) > 1],
     "unseen": unseenParts(layers, [entry for _, entry in checked]),
+    "unpainted": [{"frames": [start, stop], "edges": list(edges), "shot": shot} for start, stop, edges, shot in (layers.space.unpainted(first, end)
+      if timeline.length else [])],
     "blendedOntoBlack": blendedOntoBlack(layers, inStretch, first, end),
     "masked": maskedOf(timeline, [entry for _, entry in checked]),
     "titles": titlesOf(context, timeline, [entry for _, entry in checked]),

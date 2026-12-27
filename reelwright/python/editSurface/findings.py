@@ -37,6 +37,8 @@ def found(project, timeline, cut, first, end):
     for output in title.get("outputs", []):
       if output["reachesFrameEdge"]:
         add(faults, "titleCutOff", f"the title {title['text'][:40]!r} reaches the edge of {output['output']}", shot=title["shot"])
+  for part in facts["unpainted"]:
+    add(faults, "unpainted", f"the camera looks past the {' and '.join(part['edges'])} edge of the painting: nothing is painted there", part["frames"], part["shot"])
   for gap in facts["gaps"]:
     add(toLookAt, "gap", f"{gap['frames']} frames without a shot, black", [gap["firstFrame"], gap["lastFrame"]])
   for part in facts["hidden"]:

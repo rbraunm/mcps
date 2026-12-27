@@ -99,7 +99,7 @@ def splitEntry(timeline, track, entry, frame):
       f"frame after its first, got {frame}")
   entry = timeline.mine(track, entry)
   later = entry.model_copy(deep=True)
-  later.shot, later.transition = newShot(timeline), None
+  later.shot, later.transition, later.plan = newShot(timeline), None, None
   moveHead(timeline, later, frame - entry.start)
   entry.length = frame - entry.start
   if entry.sound is not None:
@@ -218,6 +218,7 @@ def freezeFrame(timeline, shot, frame, frames, ripple):
       f"{entry.inBetweens}), and a held frame is a source frame; set its inBetweens to none first")
   place = frame - entry.start
   held = entry.model_copy(deep=True)
+  held.plan = None
   # A held picture has no sound: the shot's sound stops for the frames of the freeze and goes on after them.
   held.shot, held.transition, held.sound = newShot(timeline), None, None
   covered = shotTime.offsets(entry.speed, place, place + 1, timeline.frameRate)[0]
@@ -580,6 +581,7 @@ def matteFromSource(timeline, shot, number, source, channel, inverted, combine):
     raise ProjectError(f"shot {shot} takes a clip as its matte when it shows a logged clip itself, not synced to the "
       "song and not stabilized: the matte is laid on it frame for frame")
   matte = entry.model_copy(deep=True)
+  matte.plan = None
   matte.shot = newShot(timeline)
   matte.takes = [take.model_copy(update={"source": source})]
   matte.opacity, matte.blend, matte.transition, matte.sound, matte.masks = Fraction(0), None, None, None, []
@@ -661,6 +663,7 @@ def patchShot(timeline, shot, mask, takenFrom, heldFrame, trackName, firstFrame=
   below = track
   for side in (1, -1) if mirrored else (1,):
     patch = entry.model_copy(deep=True)
+    patch.plan = None
     # A patch is a piece of the picture: the shot's sound stays the shot's alone.
     patch.shot, patch.transition, patch.sound = newShot(timeline), None, None
     if first > entry.start:

@@ -1393,10 +1393,10 @@ class Entry(StrictModel):
     named = [reframe.output for reframe in self.reframes]
     if len(set(named)) != len(named):
       raise ValueError(f"shot {self.shot} has one reframe an output, got {[output[:100] for output in named]}")
-    if any(take.isTitle or take.isFill or take.drawing is not None for take in self.takes) and (len(self.takes) > 1 or not self.playsAsItIs
+    if any(take.isTitle or take.isFill or take.drawing is not None for take in self.takes) and (not self.playsAsItIs
         or self.inBetweens != "none"):
-      raise ValueError(f"shot {self.shot} shows {self.takes[0].kind if len(self.takes) == 1 else 'a title or a colour'}"
-        ", which has no time of its own: it has one take, the speed 1 and no pictures between frames; what changes "
+      raise ValueError(f"shot {self.shot} has a take that shows a title, a colour or a drawing"
+        ", which has no time of its own: it has the speed 1 and no pictures between frames; what changes "
         "over its frames is keyframed")
     return self
 
@@ -1670,6 +1670,7 @@ class Timeline(StrictModel):
       for track in self.soundTracks], "outputs": copy.deepcopy(self.outputs), "ducking": copy.deepcopy(self.ducking),
       "loudness": copy.deepcopy(self.loudness), "songFilters": copy.deepcopy(self.songFilters), "mixFilters": copy.deepcopy(self.mixFilters), "camera": copy.deepcopy(self.camera)})
     object.__setattr__(cut, "own", {})
+    cut._bound, cut._driven = None, []
     return cut
 
   def located(self, shot):

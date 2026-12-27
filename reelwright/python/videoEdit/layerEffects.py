@@ -58,6 +58,9 @@ kinds = {
     "point, away from the centre", "frame", {"amount": share("0.7", 8), "threshold": share("0.7"), "reach": share("0.5"),
     "angle": number(0, -far, far), "spread": number(360, 0, 360), "centreX": place(True), "centreY": place(False)},
     {"from": ("bright", ("bright", "point")), "seed": (1, whole)}),
+  "lightFrom": Kind("the light of another shot falling on this one, a fire on a wall or a beam on a face: what is lit gives it back by its own "
+    "colour, and its edges towards the light catch a rim", "frame", {"amount": share("1", 16), "threshold": share("0.35"), "reach": length(1 / 6, 1024),
+    "rim": share("1", 16), "rimWidth": length(1 / 90, 256)}, {"shot": (None, whole)}),
   "displace": Kind("every pixel pushed by a map: the brightness of another shot, or a drawn turbulence that wanders", "picture",
     {"across": length(1 / 60), "down": length(1 / 60), "size": length(1 / 6), "evolution": number(0, -far, far)},
     {"map": (None, whole), "seed": (1, whole), "edges": beyond}),
@@ -131,8 +134,8 @@ class Effect(StrictModel):
       if self.options[name] not in allowed if isinstance(allowed, tuple) else not (self.options[name] == usual or type(self.options[name]) is allowed):
         raise ValueError(f"the {name} of a {self.kind} is {f'one of {list(allowed)}' if isinstance(allowed, tuple) else allowed.__name__}, got "
           f"{self.options[name]!r:.40}")
-    if self.kind == "behind" and self.options["shot"] is None:
-      raise ValueError("behind names, as its option shot, the part cut out of the same picture")
+    if self.kind in ("behind", "lightFrom") and self.options["shot"] is None:
+      raise ValueError("behind names, as its option shot, the part cut out of the same picture, and lightFrom the shot that gives the light")
     if self.kind == "trails" and not (1 <= self.options["count"] <= mostEcho and 1 <= self.options["every"] <= 24):
       raise ValueError(f"trails leave 1 to {mostEcho} frames behind, every 1 to 24, got {self.options}")
     if "colour" in self.options and not re.match(r"\A#[0-9A-Fa-f]{6}\Z", self.options["colour"] or ""):

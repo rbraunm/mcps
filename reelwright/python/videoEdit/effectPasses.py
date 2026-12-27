@@ -18,6 +18,8 @@ def ofFrames(rows):
 
 
 bends = {"displace": 0, "turbulence": 1, "wave": 2, "twirl": 3, "bulge": 4, "lens": 5, "aberration": 6}
+# How much brighter than its share of the surroundings a light is taken to be, so that a narrow one lights as well.
+lightGain = 16.0
 # How far, in levels of 255, the kernel `film` sends the middle tones at the amount 1.
 filmDeviation = 0.055 * 255
 # How wide, in shares of the frame's height, what lies round a hole is spread into it, one over another.
@@ -27,7 +29,7 @@ mostSmeared, raySteps, longRaySteps = 512, 96, 64
 
 class EffectPasses:
   def __init__(self, compositor):
-    self.compositor, self.meshes = compositor, {}
+    self.compositor, self.meshes, self.lighting = compositor, {}, []
 
   def applied(self, scene, image, entry, at, perPixel, space, corner=(0, 0), linear=False):
     """An image through the effects of a shot and of its track that work in a space, in their order."""
@@ -85,6 +87,21 @@ class EffectPasses:
     perPixel = image.size[0] / self.compositor.timeline.width
     return scene.run("film", image.size, {"a": image}, size=image.size, frame=ofFrames([[frame, seed] for frame in at]),
       numbers=ofFrames([[deviation / filmDeviation, 2 * float(size) * perPixel, 0] for deviation in deviations]))
+
+  def lightFrom(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
+    number = effect.options["shot"]
+    if number in self.lighting:
+      raise ProjectError(f"shot {entry.shot} takes light from shot {number}, which takes it from shot {entry.shot} again")
+    shot = self.compositor.timeline.located(number)[1]
+    self.lighting.append(entry.shot)
+    try:
+      giving = self.compositor.layer(scene, shot, [min(max(frame, shot.start), shot.end - 1) for frame in at], image.size)
+    finally:
+      self.lighting.remove(entry.shot)
+    given = self.bright(scene, giving, [lightGain if shot.start <= frame < shot.end else 0.0 for frame in at], numbers["threshold"])
+    fallen = self.compositor.softened(scene, given, [max(0.01, level * perPixel) for level in numbers["reach"]])
+    return scene.run("glance", image.size, {"a": image, "b": fallen}, size=image.size, numbers=ofFrames([[amount, rim, width * perPixel] for amount, rim,
+      width in zip(numbers["amount"], numbers["rim"], numbers["rimWidth"])]))
 
   def trails(self, scene, image, effect, numbers, entry, at, perPixel, corner, linear):
     made = image

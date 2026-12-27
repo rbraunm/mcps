@@ -58,6 +58,8 @@ def heights(path):
 
 @functools.lru_cache(maxsize=4096)
 def shapedBy(font, text):
+  if not text:
+    return Line(text, (), 0.0)
   held = uharfbuzz.Buffer()
   held.add_str(text)
   held.guess_segment_properties()

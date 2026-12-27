@@ -6,6 +6,7 @@ modules = (
   "timingOperations",
   "layerOperations",
   "effectOperations",
+  "planOperations",
   "colourOperations",
   "textOperations",
   "soundMeasures",

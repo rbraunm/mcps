@@ -172,6 +172,33 @@ class Space:
       return [Fraction(frame)]
     return [frame + open * (Fraction(2 * moment + 1, 2 * shutterMoments) - Fraction(1, 2)) for moment in range(shutterMoments)]
 
+  def unpainted(self, first, end):
+    """[(first frame, last frame, the edges of the frame, the shot that ends there)]: where shots stand in depth and no picture
+    that is whole covers the frame, so that the camera looks past what is painted."""
+    from videoEdit.cutLayers import runsOf
+    found = []
+    for frame in range(first, end):
+      there = [entry for track in self.timeline.tracks for entry in track.entries if entry.start <= frame < entry.end]
+      if not any(entry.depth is not None for entry in there):
+        found.append(None)
+        continue
+      short = None
+      for entry in there:
+        facts = self.layers.shown(entry)
+        if facts.isAdjustment or facts.hasAlpha or entry.masks or self.layers.blend(entry) != "normal" or keyframes.valueAt(entry.opacity, frame - entry.start) != 1:
+          continue
+        width, height, left, top = facts.box
+        back = numpy.linalg.inv(self.placed(entry, frame)[0]) @ numpy.array([[0, self.size[0], 0, self.size[0]], [0, 0, self.size[1], self.size[1]], [1, 1, 1, 1]])
+        x, y = back[0] / back[2], back[1] / back[2]
+        isIn = (back[2] > 0) & (x > left - 1) & (x < left + width + 1) & (y > top - 1) & (y < top + height + 1)
+        if isIn.all():
+          short = None
+          break
+        short = short or (tuple(side for side, corners in (("left", (0, 2)), ("right", (1, 3)), ("top", (0, 1)), ("bottom", (2, 3))) if not isIn[list(corners)].any())
+          or ("a corner",), entry.shot)
+      found.append(short)
+    return [(start, stop - 1, *held) for start, stop, held in runsOf(found, first) if held is not None]
+
   def scale(self, entry):
     """How many times larger than it lies in the frame a shot's picture is drawn before it is placed: as large as any of
     its frames shows it, at most 8 times and at least once."""
