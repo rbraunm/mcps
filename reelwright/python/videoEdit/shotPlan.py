@@ -14,12 +14,13 @@ named with layers and layers.json, from the back to the front:
 
 away is how many pixels behind the frame's plane a layer stands (sceneSpace.py), lightFrom the layer whose light falls on it,
 and the camera's numbers are one each or keyframes [frame, value]. A folder or several drawings become a
-timeline. Every picture brought in is a take of its own, moving-2 the second moving one; what changed in the folder since is a
+timeline. The files are copied into the project's folder drawn. Every picture brought in is a take of its own, moving-2 the second moving one; what changed in the folder since is a
 new take, and the older ones stay."""
 import hashlib
 import json
 import os
 import re
+import shutil
 from fractions import Fraction
 
 from videoEdit import layerOperations, sourceLibrary, timelineEdits, timelineModel
@@ -29,7 +30,7 @@ from videoEdit.projectFiles import ProjectError, isFile
 
 filmEndings = (".mov", ".mp4", ".mkv", ".webm", ".png", ".tif", ".tiff", ".jpg")
 stillEndings = (".png", ".tif", ".tiff", ".jpg")
-layersFile = "layers.json"
+layersFile, drawnFolder = "layers.json", "drawn"
 standInName, standInKinds, drawnStages = "standIn", ("clip", "concept picture"), ("held", "moving")
 
 
@@ -126,7 +127,12 @@ def layersOf(path):
 
 
 def logged(edit, name, file):
-  sourceLibrary.logSource(edit.tools, edit.roots, edit.folder, file, name, True)
+  """Logs a drawn picture from a copy of it in the project: the folder it came from is drawn into again, and a take has to stay
+  what it was."""
+  copied = os.path.join(edit.folder, drawnFolder, name + os.path.splitext(file)[1].lower())
+  os.makedirs(os.path.dirname(copied), exist_ok=True)
+  shutil.copyfile(file, copied)
+  sourceLibrary.logSource(edit.tools, edit.roots, edit.folder, copied, name, True)
   return edit.project.source(name)
 
 

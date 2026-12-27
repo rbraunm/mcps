@@ -2116,8 +2116,8 @@ something near it.
 and `moving`, the finished shots. A file or a folder of layers belongs to the slot its name begins with (`5.3 the thrust.mov`);
 `5.3a` and `5.3b` are drawings of one slot, shown in turn; what is named for two slots is left out and named. Each new or changed
 picture becomes a take of its own (`held-1`, `held-2`, `moving-1`), whole and at its own speed, and the best there is stands in the
-slot, a moving one before a held one, a later one before an earlier; what stood there before stays as takes. One that is shorter
-than its slot is named and not put in. Layers may hold transparency (ProRes 4444, PNG) and are stated from the back to the front
+slot, a moving one before a held one, a later one before an earlier; what stood there before stays as takes, and the files are
+copied into the project's folder `drawn`, since the folders they come from are drawn into again. One that is shorter than its slot is named and not put in. Layers may hold transparency (ProRes 4444, PNG) and are stated from the back to the front
 in `layers.json`, with how far behind the frame's plane each stands, which layer's light falls on it, and a camera
 (`videoEdit/shotPlan.py` has the form); a camera that would look past what is painted is refused with the frames, the edge and the
 layer.
