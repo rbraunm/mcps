@@ -57,6 +57,8 @@ def namedBy(model):
       for swap in swaps if swap.part), *(f"palettes.{column.palette}" for column in model.columns if column.palette),
       *(f"characters/{character}.json" for character in model.cast), *([f"styles.{model.ground}"] if model.ground else []),
       *([f"landscapes/{model.landscape.of}.json"] if model.landscape else [])}
+  if isinstance(model, Landscape):
+    return {f"references/{name}.json" for name in model.references()}
   if not isinstance(model, (models.Part, models.Sheet)):
     return set()
   named = {f"styles.{style}" for mark in model.marks for style in (mark.style, mark.toward) if style}
@@ -136,13 +138,13 @@ class Library:
       if name.startswith("sheets."):
         self.sheet(name.removeprefix("sheets."))
       if name.startswith("landscapes."):
-        self.landscape(name.removeprefix("landscapes."))
+        self.sealedLandscape(name.removeprefix("landscapes."))
         continue
       if name.startswith("shots."):
         shot = self.shot(name.removeprefix("shots."))
         columns = shot.columns
         if shot.landscape:
-          self.landscape(shot.landscape.of)
+          self.sealedLandscape(shot.landscape.of)
         drawings = [drawing for column in columns for drawing in column.drawings]
         self.sealed({*(drawing.part for drawing in drawings if drawing.part), *(part for drawing in drawings for part in
           drawing.swap.values()), *(swap.part for column in columns for swaps in column.swaps.values() for swap in swaps if
@@ -155,6 +157,10 @@ class Library:
     if closes:
       self.view = None
     return self
+
+  def sealedLandscape(self, name):
+    for reference in self.landscape(name).references():
+      self.reference(reference)
 
   def part(self, name):
     """A part, or a sheet, which is a part of placed things alone, by the name sheets.<name>."""

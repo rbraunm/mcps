@@ -56,8 +56,10 @@ def areaOf(points):
 def wander(random, count, spread, closed=True):
   """Smooth unevenness along a line, about -1 to 1, over that many points."""
   noise = random.standard_normal(count)
-  smooth = ndimage.gaussian_filter1d(noise, max(spread, 0.3), mode="wrap" if closed else "nearest")
-  return smooth / max(smooth.std(), 1e-9) / 1.6
+  # On a short line a wide spread would leave nothing but its mean, and that made as large as any unevenness.
+  smooth = ndimage.gaussian_filter1d(noise, min(max(spread, 0.3), count / 8), mode="wrap" if closed else "nearest")
+  smooth -= smooth.mean()
+  return (smooth / max(smooth.std(), 1e-9) / 1.6).clip(-1.6, 1.6)
 
 
 def torn(points, random, size, turn, closed=True):

@@ -13,7 +13,7 @@ from pydantic import Field
 from scipy import ndimage
 
 from artwork import models
-from artwork.curves import DrawingError, lineThrough, parseKnot, parsePlace
+from artwork.curves import DrawingError, cubicPieces, parseKnot, parsePlace
 from artwork.fitting import widthPairs
 from landscapes.outlines import curvedThrough, outwards
 from landscapes.recipes import Drawn
@@ -254,7 +254,7 @@ def knotsOf(line, detail, closed, grown=0.0):
   if closed and len(knots) < 4:
     knots = numpy.unique(numpy.concatenate([knots, numpy.arange(4) * count // 4]))
   for _ in range(9):
-    off, worst = straying(line, knots, isCorner, closed, detail)
+    off, worst = straying(line, knots, isCorner, closed)
     adding = [spot for far, spot in zip(off, worst) if far > detail]
     if not adding:
       break
@@ -278,22 +278,20 @@ def sharpened(line, corner, arm, closed):
   return meeting if numpy.hypot(*(meeting - line[corner])) < arm else line[corner]
 
 
-def straying(line, knots, isCorner, closed, detail):
+def straying(line, knots, isCorner, closed):
   """For each piece between two knots how far the curve strays from the line, and where it strays most."""
-  parsed = [cornerKnot if isCorner[knot] else plainKnot for knot in knots]
-  curve = lineThrough(parsed, line[knots], closed, detail / 4).points
+  pieces = numpy.array(cubicPieces([cornerKnot if isCorner[knot] else plainKnot for knot in knots], line[knots], closed))
+  share = numpy.linspace(0, 1, 13)[None]
+  rest = 1 - share
+  curves = rest ** 3 * pieces[:, :1] + 3 * rest * rest * share * pieces[:, 1:2] + 3 * rest * share * share * pieces[:, 2:3] + share ** 3 * pieces[:, 3:]
   count, off, worst = len(line), [], []
-  spans = list(zip(knots, [*knots[1:], knots[0] + count] if closed else knots[1:]))
-  marks = [int(((curve - line[knot]) ** 2).sum(axis=1).argmin()) for knot in knots]
-  for place, (one, two) in enumerate(spans):
+  for curve, one, two in zip(curves, knots, [*knots[1:], knots[0] + count] if closed else knots[1:]):
     if two - one < 3:
       off.append(0.0)
       worst.append(one)
       continue
-    first, last = marks[place], marks[(place + 1) % len(knots)]
-    piece = curve[first:last + 1] if last > first else numpy.concatenate([curve[first:], curve[:last + 1]])
     along = numpy.arange(one + 1, two, max(1, (two - one) // 60))
-    away = awayFromLine(line[along % count], piece)
+    away = awayFromLine(line[along % count], numpy.stack([curve.real, curve.imag], axis=1))
     peak = int(away.argmax())
     off.append(float(away[peak]))
     worst.append(int(along[peak]))

@@ -98,7 +98,7 @@ def layStrokes(guide, canvas, depth, tangents, cells, chances, step, radius, car
     first, last = ends
     narrow = radius
     for place in range(first, last + 1):
-      narrow = min(narrow, depth[int(path[place, 1]), int(path[place, 0])] + 0.7)
+      narrow = min(narrow, depth[int(path[place, 1] - 0.5), int(path[place, 0] - 0.5)] + 0.7)
     narrow = max(narrow, 0.7)
     for spot in range(spots):
       share = first + (last - first) * spot / (spots - 1)

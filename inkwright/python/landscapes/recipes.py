@@ -68,7 +68,9 @@ class Area(Mark):
 
 
 class Layer(Strict):
+  """edge gives the outlines another character than they were drawn with, such as streaks torn along the wind."""
   colour: Name
+  edge: Edge | None = None
   outlines: Annotated[list[Outline], Field(min_length=1)]
 
 
@@ -335,6 +337,10 @@ class Landscape(Strict):
   wind: Wind = Wind()
   palette: dict[Name, Colour | Wash] = {}
   parts: list[LandscapePart] = []
+
+  def references(self):
+    """The references its fitted marks are worked out from."""
+    return {mark.reference for part in self.parts for mark in part.marks if mark.kind == "fitted"}
 
   @model_validator(mode="after")
   def standsTogether(self):

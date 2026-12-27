@@ -123,14 +123,23 @@ def planeOf(depth):
   return numpy.linalg.solve(numpy.column_stack([numpy.ones(3), places]), near)
 
 
+def stepFor(edge, plain):
+  return plain if edge is None else max(1.5, min(5, edge.size / 4))
+
+
+def edged(points, edge, random):
+  if edge is None:
+    return points
+  if edge.rule == "torn":
+    return torn(points, random, edge.size, edge.turn)
+  return (broken if edge.rule == "broken" else brushed)(points, random, edge.size)
+
+
 def drawArea(builder, mark):
   outlines = []
   for outline in mark.outlines:
-    points = builder.moved(curvedThrough(outline, True, mark.curved, 4 if mark.edge is None else max(1.5, min(5, mark.edge.size / 4))))
-    if mark.edge is not None:
-      edge = mark.edge
-      points = {"torn": lambda: torn(points, builder.random, edge.size, edge.turn), "broken": lambda: broken(points, builder.random,
-        edge.size), "brushed": lambda: brushed(points, builder.random, edge.size)}[edge.rule]()
+    points = builder.moved(curvedThrough(outline, True, mark.curved, stepFor(mark.edge, 4)))
+    points = edged(points, mark.edge, builder.random)
     outlines.append(points)
   builder.areas[mark.id], builder.areaColours[mark.id] = outlines, mark.colour
   if mark.hidden:
@@ -142,7 +151,8 @@ def drawArea(builder, mark):
 
 def drawDrawn(builder, mark):
   """The lowest layer's outlines are also the area others may be kept within or stand around."""
-  drawn = [(layer.colour, [builder.moved(curvedThrough(outline, True, mark.curved, 24)) for outline in layer.outlines]) for layer in mark.layers]
+  drawn = [(layer.colour, [edged(builder.moved(curvedThrough(outline, True, mark.curved,
+    stepFor(layer.edge, 24))), layer.edge, builder.random) for outline in layer.outlines]) for layer in mark.layers]
   builder.areas[mark.id], builder.areaColours[mark.id] = drawn[0][1], mark.layers[0].colour
   if mark.hidden:
     return
