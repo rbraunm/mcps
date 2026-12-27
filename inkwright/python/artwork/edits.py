@@ -17,6 +17,9 @@ from artwork.inBetweens import partBetween
 from artwork.layers import Draw, Sway, drawnOn, swayed
 from artwork.library import Library, kinds, modelOf, namedBy, problemsOf, stylesFile
 from artwork.taking import Take, takenFrom, takenIntoMark, takenIntoPart
+from people.dressing import dressed
+from people.model import BodyPose, merged
+from people.solving import Body
 
 Address = Annotated[str, Field(min_length=1)]
 
@@ -113,7 +116,21 @@ class InBetween(models.Strict):
   to: models.Name
 
 
-Change = Annotated[Take | Bring | Draw | Sway | Put | Set | Remove | Copy | Move | Fit | InBetween | Register | Warp, Field(discriminator="do")]
+class DrawFigure(models.Strict):
+  """Draws a person in a pose, clothed, as a part of ordinary paths and marks: the pose is one of his by name, or stated here. turn
+  and rise say from where he is seen, light where the light is: right, down and away; rim is the style of the hard edge it puts on
+  him. 0,0 is the ground under his pelvis."""
+  do: Literal["figure"]
+  at: models.Name
+  person: models.Name
+  pose: models.Name | BodyPose
+  turn: models.Finite = 0
+  rise: models.Finite = 0
+  light: tuple[models.Finite, models.Finite, models.Finite] = (-0.75, -0.5, -0.45)
+  rim: models.Name | None = None
+
+
+Change = Annotated[DrawFigure | Take | Bring | Draw | Sway | Put | Set | Remove | Copy | Move | Fit | InBetween | Register | Warp, Field(discriminator="do")]
 
 
 def splitAddress(address):
@@ -194,6 +211,18 @@ class Draft:
 
   def make(self, change):
     getattr(self, change.do + "Thing")(change)
+
+  def figureThing(self, change):
+    person = self.drafted().person(change.person)
+    if person.clothes is None or person.skin is None:
+      raise DrawingError(f"{change.person} has no clothes and skin to be drawn in")
+    known = {pose.id: pose for pose in person.poses}
+    if isinstance(change.pose, str) and change.pose not in known:
+      raise DrawingError(f"{change.person} has no pose {change.pose}; there are {', '.join(known) or 'none'}")
+    pose = merged(known[change.pose] if isinstance(change.pose, str) else change.pose, known)
+    path = f"parts/{change.at}.json"
+    self.values[path] = modelled(path, {"about": f"{change.person}, {pose.id}: {pose.about}",
+      **dressed(Body(person, pose), change.turn, change.rise, change.light, change.rim)}).model_dump(mode="json")
 
   def putThing(self, change):
     path, steps = splitAddress(change.at)

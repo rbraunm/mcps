@@ -2,9 +2,11 @@
 import itertools
 import unittest
 
+import cv2
 import numpy
 
 from people.between import between
+from people.dressing import dressed
 from people.model import BodyPose, Person
 from people.seeing import Seen
 from people.solving import Body, Unreachable
@@ -56,6 +58,22 @@ class People(unittest.TestCase):
     self.assertLess(shown[0], 0.5 * shown[90])
     self.assertRegex(factsOf(body, 0, 0)["leftArm"], "before it$")
     self.assertRegex(factsOf(body, 180, 0)["leftArm"], "behind it$")
+
+  def testAtLeastHalfOfTheClothIsBlackAndItsShapesHaveFewKnots(self):
+    dressedSmith = Person.model_validate({"skin": {"style": "skin", "dark": "shade"}, "drawn": [{"part": "smithHead", "shows": "head"}, {"part": "smithFist", "shows": "fist"}],
+      "clothes": {"coat": {"style": "wool", "beltStyle": "leather"}, "trousers": {"style": "linen"}, "boots": {"style": "hide"}}})
+    (_, body), (_, other) = solved(dressedSmith, [lunge, raised])
+    for drawing in (dressed(body, 0, 0, (-0.7, -0.5, -0.4), None), dressed(other, 40, 0, (0.6, -0.6, -0.5), None)):
+      masks = {True: numpy.zeros((1200, 1200), numpy.uint8), False: numpy.zeros((1200, 1200), numpy.uint8)}
+      for mark in drawing["marks"]:
+        if mark["kind"] == "fill" and mark["style"] in ("ink", "wool", "linen", "hide"):
+          knots = numpy.array([[float(value) for value in knot.rstrip("!").split(",")] for knot in drawing["paths"][mark["id"]]["knots"]])
+          self.assertLess(len(knots), 50)
+          cv2.fillPoly(masks[mark["style"] == "ink"], [(knots + (600, 1100)).astype(numpy.int32)], 1)
+          if mark["style"] == "ink":
+            masks[False][cv2.fillPoly(numpy.zeros((1200, 1200), numpy.uint8), [(knots + (600, 1100)).astype(numpy.int32)], 1) > 0] = 0
+      self.assertLess(masks[False].sum(), 0.5 * masks[True].sum())
+      self.assertGreater(masks[False].sum(), 0.15 * masks[True].sum())
 
   def testLeftAndRightMirrorOneAnother(self):
     sides = {"left": "right", "right": "left"}

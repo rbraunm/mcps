@@ -105,7 +105,7 @@ class BodyPose(Strict):
   """A pose by what is meant. facing is the way of the action, a side of the picture or an angle from the viewer to the
   picture's right; "forward" is that way everywhere below. hips turns the pelvis from it to his left, twist the chest from
   the pelvis. lean is of the trunk, forward and to his left; arch throws the chest out, below 0 it curls in. look is a way or
-  a place of the body; tilt lays the head to his left. like takes everything not said here from another pose."""
+  a place of the body; face are the settings of his drawn head; tilt lays the head to his left. like takes everything not said here from another pose."""
   id: Name
   like: Name | None = None
   about: str = ""
@@ -119,12 +119,73 @@ class BodyPose(Strict):
   look: str | Triple = "forward"
   tilt: Annotated[float, Field(ge=-40, le=40)] = 0
   hands: dict[Side, Hand] = {}
+  face: dict[Name, Finite] = {}
 
   @model_validator(mode="after")
   def staysHimself(self):
     if self.like == self.id:
       raise ValueError("a pose is like another one")
     return self
+
+
+class Skin(Strict):
+  style: Name
+  dark: Name
+
+
+class Coat(Strict):
+  """ease: how far the cloth stands off; belt: at which share of the way from hips to neck it is tied; skirt: how long it hangs
+  below, flaring and torn at its hem; collar: how high. dark is the style of what glimmers in its black."""
+  style: Name
+  dark: Name | None = None
+  beltStyle: Name
+  toggle: Name | None = None
+  ease: NotNegative = 0.07
+  belt: Annotated[float, Field(gt=0, lt=0.6)] = 0.26
+  skirt: Size = 1.5
+  flare: NotNegative = 0.5
+  torn: NotNegative = 0.06
+  collar: NotNegative = 0.2
+
+
+class Trousers(Strict):
+  style: Name
+  ease: NotNegative = 0.07
+
+
+class Boots(Strict):
+  """top: at which share of the shin they begin."""
+  style: Name
+  ease: NotNegative = 0.05
+  top: Annotated[float, Field(ge=0, lt=0.9)] = 0.42
+
+
+class Clothes(Strict):
+  coat: Coat
+  trousers: Trousers
+  boots: Boots
+
+
+class DrawnPart(Strict):
+  """A drawing of a head or a hand, its 0,0 where it is joined. faces: which way it looks, from the viewer to the picture's right.
+  points: for a hand the direction it reaches in, for a head how far it is tilted, as drawn."""
+  part: Name
+  shows: Literal["head", "fist", "open"]
+  faces: Finite = 0
+  points: Finite = 0
+  unitsPerHead: Size = 100
+  set: dict[Name, Finite] = {}
+
+
+class Hung(Strict):
+  """A thing that hangs at the belt, its 0,0 there: at, how far forward of what the trunk measures, how high, and how far to his left
+  of it; along, which way it goes from there, as the pelvis stands; points: the direction it is drawn in."""
+  id: Name
+  part: Name
+  at: Triple
+  along: Triple
+  points: Finite = 0
+  unitsPerHead: Size = 100
 
 
 class Person(Strict):
@@ -134,6 +195,10 @@ class Person(Strict):
   bones: Bones = Bones()
   limits: Limits = Limits()
   volumes: Volumes = Volumes()
+  skin: Skin | None = None
+  clothes: Clothes | None = None
+  drawn: list[DrawnPart] = []
+  hung: list[Hung] = []
   poses: list[BodyPose] = []
 
 

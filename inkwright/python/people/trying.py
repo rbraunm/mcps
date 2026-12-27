@@ -7,7 +7,7 @@ import numpy
 from artwork.curves import DrawingError
 from people.between import between
 from people.model import merged
-from people.seeing import Seen
+from people.seeing import seenFrom
 from people.solving import Body, other, sides, unit
 
 manHeads, smallMan = 7.5, 200
@@ -33,13 +33,6 @@ def solved(person, poses):
     except (DrawingError, ValueError) as error:
       result.append((pose.id, str(error)))
   return result
-
-
-def seenFrom(body, turn, rise):
-  views = body.__dict__.setdefault("views", {})
-  if (turn, rise) not in views:
-    views[turn, rise] = Seen(body, turn, rise)
-  return views[turn, rise]
 
 
 def windowAround(bodies, turn, rise):
@@ -174,6 +167,11 @@ def rowsOf(cells, columns):
   return rows
 
 
+def stacked(rows):
+  width = max(row.shape[1] for row in rows)
+  return numpy.vstack([numpy.hstack([row, numpy.full((row.shape[0], width - row.shape[1], 3), 255, numpy.uint8)]) for row in rows])
+
+
 def tried(person, poses, turns, rise, halfway, man, columns):
   """The picture of all poses and the facts of each, seen from the first direction."""
   bodies = solved(person, poses)
@@ -194,8 +192,7 @@ def tried(person, poses, turns, rise, halfway, man, columns):
       cells = [headed(told(body, size) if isinstance(body, str) else fitted(kind(body, window, scale, turn, rise), size),
         name + (f", from {turn:g}" if len(turns) > 1 and kind is shaded else "")) for name, body in group]
       rows += rowsOf(cells, columns)
-  width = max(row.shape[1] for row in rows)
-  picture = numpy.vstack([numpy.hstack([row, numpy.full((row.shape[0], width - row.shape[1], 3), 255, numpy.uint8)]) for row in rows])
+  picture = stacked(rows)
   facts = {name: {"refused": body} if isinstance(body, str) else factsOf(body, turns[0], rise) for name, body in bodies}
   for name, body in between_:
     found = factsOf(body, turns[0], rise)

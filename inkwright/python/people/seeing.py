@@ -124,6 +124,13 @@ class Seen:
     return owners > 0, depths
 
 
+def seenFrom(body, turn, rise):
+  views = body.__dict__.setdefault("views", {})
+  if (turn, rise) not in views:
+    views[turn, rise] = Seen(body, turn, rise)
+  return views[turn, rise]
+
+
 def turnedToward(first, second, share):
   # Forward, up and left make a left-handed frame, which is no turn until one of them is turned round.
   way = numpy.sign(numpy.linalg.det(first))
