@@ -364,8 +364,8 @@ class Fire:
       cv2.fillPoly(solid, [numpy.round((outline - low) * scale * 16).astype(numpy.int32)], 1, cv2.LINE_8, 4)
       depth = (cv2.distanceTransform(solid, cv2.DIST_L2, 5) - cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5)) / scale
       # Where it tapers to a point, so does what is laid round it.
-      span = 2 * max(1, round(1.2 * thick * scale)) + 1
-      full = (cv2.dilate(depth, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (span, span))) / (0.55 * thick)).clip(0.25, 1) if slender else 1.0
+      span = 2 * max(1, round(2.4 * thick * scale)) + 1
+      full = (cv2.dilate(depth, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (span, span))) / (0.8 * thick)).clip(0.25, 1) if slender else 1.0
       for tone, mask in enumerate(masks):
         way = tone / (len(fire.tones) - 1)
         begins = slender * thick * (0.95 * way - 0.95) * full + (1 - slender) * (thick * 1.25 * way - (0.4 * rough if tone == 0 else 0)) + gone
