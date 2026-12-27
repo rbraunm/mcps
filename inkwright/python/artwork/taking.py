@@ -245,13 +245,13 @@ def knotsOf(line, detail, closed, grown=0.0):
   for corner in corners:
     line[corner] = sharpened(line, corner, arm, closed)
   # A rough outline to begin with, which the curve then strays from less and less.
-  rough = cv2.approxPolyDP(line.astype(numpy.float32), 7 * detail, closed)[:, 0]
+  rough = cv2.approxPolyDP(line.astype(numpy.float32), 14 * detail, closed)[:, 0]
   spots = numpy.array([int(((line - place) ** 2).sum(axis=1).argmin()) for place in rough]) if len(rough) < 1500 else numpy.arange(0, count, arm)
   near = ndimage.maximum_filter1d(isCorner, 2 * arm - 1, mode="wrap" if closed else "nearest")[spots] if len(corners) else numpy.zeros(len(spots), bool)
   knots = numpy.unique(numpy.concatenate([corners, spots[~near], [] if closed else [0, count - 1]])).astype(int)
   if closed and len(knots) < 4:
     knots = numpy.unique(numpy.concatenate([knots, numpy.arange(4) * count // 4]))
-  for _ in range(6):
+  for _ in range(9):
     off, worst = straying(line, knots, isCorner, closed, detail)
     adding = [spot for far, spot in zip(off, worst) if far > detail]
     if not adding:
