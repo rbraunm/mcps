@@ -6,6 +6,7 @@ import numpy
 from artwork.curves import DrawingError
 from artwork.evaluation import checkSwaps, combined, evaluated, placing, settingsOf, swapsOf
 from artwork.library import stylesFile
+from landscapes.shapes import Camera
 
 curves = {"even": (0, 0, 1, 1), "ease": (0.42, 0, 0.58, 1), "in": (0.42, 0, 1, 1), "out": (0, 0, 0.58, 1)}
 tracings = 3
@@ -95,21 +96,41 @@ def cameraAt(shot, frame):
     -seen["y"]]]))
 
 
+def standingAt(shot, frame):
+  """The camera before the shot's landscape."""
+  return Camera(**{name: valueAt(keys, frame) for name, keys in shot.camera.items()})
+
+
 class FrameState:
   """All of a shot on one frame."""
 
   def __init__(self, library, shot, frame):
     if not 0 <= frame < shot.length:
       raise DrawingError(f"the shot has the frames 0 to {shot.length - 1}, not {frame}")
-    self.library, self.camera = library, cameraAt(shot, frame)
+    self.library, self.camera, self.number = library, cameraAt(shot, frame), frame
     self.columns = [(column, ColumnState(library, column, frame)) for column in shot.columns]
     self.key = tuple(state.key for _, state in self.columns), tuple(self.camera.ravel().round(6))
+    if shot.landscape is not None:
+      # The wind and the clouds of a landscape go on from frame to frame.
+      self.key, self.standing = (*self.key, frame), standingAt(shot, frame)
+      self.paperSize = standingAt(shot, 0).zoom
+      left, top, width, height = library.landscape(shot.landscape.of).frame
+      self.middle = numpy.array([left + width / 2, top + height / 2])
+
+  def standsIn(self, column):
+    """Where a camera that moves through the landscape finds what stands at the column's depth."""
+    if column.depth is None:
+      return numpy.eye(2, 3)
+    near = 1 / column.depth
+    size = 1 / (1 - self.standing.forward * near)
+    shift = self.middle - (self.middle + numpy.array([self.standing.aside, self.standing.rise]) * near) * size
+    return numpy.array([[size, 0, shift[0]], [0, size, shift[1]]])
 
   def shapes(self, tolerance):
     shapes = []
     for column, state in self.columns:
       if state.key is not None:
-        state.matrix = combined(self.camera, state.matrix)
+        state.matrix = combined(self.camera, combined(self.standsIn(column), state.matrix))
         shapes += [shape if state.opacity == 1 else shape.faded(state.opacity) for shape in state.shapes(self.library,
           column.id, tolerance)]
     return shapes
@@ -149,6 +170,16 @@ def checkShot(library, name, shot):
     raise DrawingError(f"the shot {name} has two columns of one id")
   if shot.ground:
     library.style(shot.ground)
+  if shot.landscape is None:
+    needing = [*(way for way in ("aside", "rise", "forward") if way in shot.camera), *(f"the depth of {column.id}" for column in
+      shot.columns if column.depth is not None)]
+    if needing:
+      raise DrawingError(f"{name} has no landscape, which {', '.join(needing)} would be of")
+  else:
+    parts = [part.id for part in library.landscape(shot.landscape.of).parts]
+    absent = [part for part in (*shot.landscape.front, *(shot.landscape.soft or ())[:1]) if part not in parts]
+    if absent:
+      raise DrawingError(f"{name}: the landscape {shot.landscape.of} has no part {', '.join(absent)}; it has {', '.join(parts)}")
   moves = [("the camera", way, keys) for way, keys in shot.camera.items()]
   for column in shot.columns:
     if column.palette:

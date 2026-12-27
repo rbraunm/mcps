@@ -13,10 +13,11 @@ from artwork import models
 from artwork.curves import DrawingError
 from artwork.evaluation import evaluated
 from artwork.raster import softened
+from landscapes.recipes import Landscape
 
 markerFile, stylesFile = "inkwright.json", "styles.json"
 kinds = {"poses": models.Pose, "sheets": models.Sheet, "shots": models.Shot, "references": models.Reference,
-  "characters": models.Character}
+  "characters": models.Character, "landscapes": Landscape}
 filePatterns = (markerFile, stylesFile, "parts/*.json", *(f"{folder}/*.json" for folder in kinds))
 projectFormat = 1
 mediaFolder = "media"
@@ -54,7 +55,8 @@ def namedBy(model):
       drawings for pose in drawing.poses), *(f"parts/{part}.json" for drawing in drawings for part in
       drawing.swap.values()), *(f"parts/{swap.part}.json" for column in model.columns for swaps in column.swaps.values()
       for swap in swaps if swap.part), *(f"palettes.{column.palette}" for column in model.columns if column.palette),
-      *(f"characters/{character}.json" for character in model.cast), *([f"styles.{model.ground}"] if model.ground else [])}
+      *(f"characters/{character}.json" for character in model.cast), *([f"styles.{model.ground}"] if model.ground else []),
+      *([f"landscapes/{model.landscape.of}.json"] if model.landscape else [])}
   if not isinstance(model, (models.Part, models.Sheet)):
     return set()
   named = {f"styles.{mark.style}" for mark in model.marks if mark.style}
@@ -132,8 +134,14 @@ class Library:
         continue
       if name.startswith("sheets."):
         self.sheet(name.removeprefix("sheets."))
+      if name.startswith("landscapes."):
+        self.landscape(name.removeprefix("landscapes."))
+        continue
       if name.startswith("shots."):
-        columns = self.shot(name.removeprefix("shots.")).columns
+        shot = self.shot(name.removeprefix("shots."))
+        columns = shot.columns
+        if shot.landscape:
+          self.landscape(shot.landscape.of)
         drawings = [drawing for column in columns for drawing in column.drawings]
         self.sealed({*(drawing.part for drawing in drawings if drawing.part), *(part for drawing in drawings for part in
           drawing.swap.values()), *(swap.part for column in columns for swaps in column.swaps.values() for swap in swaps if
@@ -164,6 +172,9 @@ class Library:
 
   def character(self, name):
     return self.model(f"characters/{name}.json", f"character {name}")
+
+  def landscape(self, name):
+    return self.model(f"landscapes/{name}.json", f"landscape {name}")
 
   def reference(self, name):
     return self.model(f"references/{name}.json", f"reference {name}")

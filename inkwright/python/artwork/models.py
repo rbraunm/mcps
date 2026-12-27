@@ -279,7 +279,7 @@ class Column(Strict):
   or threes. It is turned and scaled about its pivot, a place of the part's own units, which then lies at x, y. swaps
   exchanges drawings inside it at frames of their own, as mouths are; redrawn has its lines drawn anew, a little
   otherwise, every so many frames, which keeps a held drawing alive. A palette gives its styles other colours, for
-  another light."""
+  another light. depth is how far away it stands in the shot's landscape, and moves it as the landscape moves there."""
   id: Name
   drawings: Annotated[list[Drawing], Field(min_length=1)]
   moves: dict[str, Keys] = {}
@@ -289,19 +289,29 @@ class Column(Strict):
   palette: Name | None = None
   pivot: tuple[Finite, Finite] = (0, 0)
   flip: bool = False
+  depth: Size | None = None
+
+
+class Backdrop(Strict):
+  """The landscape of a shot: front names the parts that stand before the columns, soft the part up to which it is out of
+  focus and how softly."""
+  of: Name
+  front: list[Name] = []
+  soft: tuple[Name, Size] | None = None
 
 
 class Shot(Strict):
   """An exposure sheet: columns painted from the first to the last over a number of frames, seen through a camera whose
-  moves are keys of x and y, the middle of what it sees, zoom and turn. cast says which version of each character is
-  in it."""
+  moves are keys of x and y, the middle of what it sees, zoom and turn; before a landscape also aside, rise and forward, the
+  camera's own way through it. cast says which version of each character is in it."""
   about: str = ""
   frame: tuple[Finite, Finite, Size, Size]
   ground: Name | None = None
   rate: Annotated[int, Field(ge=1, le=120)] = 24
   length: Annotated[int, Field(ge=1)]
   cast: dict[Name, Name] = {}
-  camera: dict[Literal["x", "y", "zoom", "turn"], Keys] = {}
+  landscape: Backdrop | None = None
+  camera: dict[Literal["x", "y", "zoom", "turn", "aside", "rise", "forward"], Keys] = {}
   columns: list[Column] = []
 
 

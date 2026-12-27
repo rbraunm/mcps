@@ -22,18 +22,16 @@ class Builder:
   def __init__(self, landscape):
     self.landscape, self.shapes = landscape, ShapeList()
     self.washNames = [name for name, colour in landscape.palette.items() if not isinstance(colour, str)]
-    self.lastGroups, self.clipOutlines = {}, []
+    self.clipOutlines = []
     left, top, width, height = landscape.frame
     self.middle = numpy.array([left + width / 2, top + height / 2])
     for part in landscape.parts:
       if not part.hidden:
         self.buildPart(part)
-        self.lastGroups[part.id] = len(self.shapes.groups) - 1
 
   def buildPart(self, part):
     self.part, self.areas, self.areaColours, self.clipOf = part, {}, {}, {}
     self.plane = planeOf(part.depth)
-    self.shapes.groups.append(Group())
     self.shift, self.scale, self.pivot = numpy.array(part.shift), part.scale, numpy.array(part.pivot)
     for mark in part.marks:
       if mark.hidden and mark.kind != "area":
@@ -41,7 +39,7 @@ class Builder:
       self.random = numpy.random.default_rng([zlib.crc32(f"{part.id}.{mark.id}".encode()), mark.seed])
       self.mark = mark
       clip = self.clipFor(mark.within)
-      group = Group(mark.soft * part.scale, mark.light, mark.opacity, clip if mark.soft else -1)
+      group = Group(mark.soft * part.scale, mark.light, mark.opacity, clip if mark.soft else -1, part.id)
       if group != self.shapes.groups[-1]:
         self.shapes.groups.append(group)
       self.shapes.setting(steps=part.on, drifts=part.drift, paperTone=self.landscape.paper, clips=-1 if mark.soft else clip,

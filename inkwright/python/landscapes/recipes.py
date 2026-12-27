@@ -2,7 +2,7 @@
 by places set by hand. A value left out has the default given here and is not written."""
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, Field, model_validator
 
 from artwork.models import Colour, Finite, Name, NotNegative, Share, Size, Strict, checked
 from landscapes.outlines import parsedOutline
@@ -178,3 +178,25 @@ class Landscape(Strict):
   wind: Wind = Wind()
   palette: dict[Name, Colour | Wash] = {}
   parts: list[LandscapePart] = []
+
+  @model_validator(mode="after")
+  def standsTogether(self):
+    """Every colour is of the palette and every area a mark speaks of comes before it in its part."""
+    if len({part.id for part in self.parts}) != len(self.parts):
+      raise ValueError("two parts have one id")
+    for part in self.parts:
+      known = set()
+      for mark in part.marks:
+        where = f"{part.id}.{mark.id}"
+        if mark.id in {before.id for before in part.marks[:part.marks.index(mark)]}:
+          raise ValueError(f"{part.id} has two marks {mark.id}")
+        named = {getattr(mark, field, None) for field in ("colour", "under", "sheen", "lit", "dark", "shade", "crack", "petal",
+          "heart")} | set(getattr(mark, "colours", ()))
+        if named - {None} - set(self.palette):
+          raise ValueError(f"{where}: the palette has no {', '.join(sorted(named - {None} - set(self.palette)))}")
+        spoken = {getattr(mark, field, None) for field in ("within", "around", "over")} - {None}
+        if spoken - known:
+          raise ValueError(f"{where}: {part.id} has no area {', '.join(sorted(spoken - known))} before it")
+        if mark.kind in ("area", "stone"):
+          known.add(mark.id)
+    return self

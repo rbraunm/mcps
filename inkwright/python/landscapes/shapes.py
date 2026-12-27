@@ -6,8 +6,6 @@ import math
 import numba
 import numpy
 
-from landscapes.paintRaster import paperTexture
-
 # Fields that hold one value for each polygon, with what they are when a rule does not say.
 eachShape = {"colours": (4, 1.0), "sheens": (3, 0.0), "sheenShare": (0, 0.0), "washes": (0, -1), "washMix": (0, 1.0),
   "paperTone": (0, 0.0), "brushTone": (0, 0.0), "brushTurns": (0, 0.0), "brushSizes": (0, 1.0), "clips": (0, -1),
@@ -25,6 +23,7 @@ class Group:
   light: bool = False
   opacity: float = 1.0
   clip: int = -1
+  part: str = ""
 
 
 class ShapeList:
@@ -116,8 +115,9 @@ def seenFrom(x, y, near, middle, aside, rise, forward, lookX, lookY, zoom):
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
 def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, planes, colours, sheens,
-    sheenShare, middle, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale):
-  """The shapes from first to last as the wind and the camera leave them on a frame, in pixels."""
+    sheenShare, middle, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale, offset):
+  """The shapes from first to last as the wind and the camera leave them on a frame, in pixels. offset is where the middle
+  of what the camera sees lies."""
   aside, rise, forward, lookX, lookY, zoom, turn = camera
   strength, speed, gustLength = wind
   cosine, sine = math.cos(turn), math.sin(turn)
@@ -156,7 +156,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
         y = roots[shape, 1] + across * math.sin(angle) + down * math.cos(angle)
       near = a + b * x + c * y
       x, y = seenFrom(x + slidX, y + slidY, near, middle, aside, rise, forward, lookX, lookY, zoom)
-      x, y = (cosine * x - sine * y + middle[0]) * scale, (sine * x + cosine * y + middle[1]) * scale
+      x, y = (cosine * x - sine * y) * scale + offset[0], (sine * x + cosine * y) * scale + offset[1]
       made[corner, 0], made[corner, 1] = x, y
       left, top, right, bottom = min(left, x), min(top, y), max(right, x), max(bottom, y)
     boxes[shape, 0], boxes[shape, 1], boxes[shape, 2], boxes[shape, 3] = left, top, right, bottom
@@ -167,7 +167,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
       x, y = middleX + (50.0 if place == 1 else 0.0), middleY + (50.0 if place == 2 else 0.0)
       near = a + b * x + c * y
       x, y = seenFrom(x + slidX, y + slidY, near, middle, aside, rise, forward, lookX, lookY, zoom)
-      seen[place, 0], seen[place, 1] = (cosine * x - sine * y + middle[0]) * scale, (sine * x + cosine * y + middle[1]) * scale
+      seen[place, 0], seen[place, 1] = (cosine * x - sine * y) * scale + offset[0], (sine * x + cosine * y) * scale + offset[1]
     m00, m10 = (seen[1, 0] - seen[0, 0]) / 50, (seen[1, 1] - seen[0, 1]) / 50
     m01, m11 = (seen[2, 0] - seen[0, 0]) / 50, (seen[2, 1] - seen[0, 1]) / 50
     whole = m00 * m11 - m01 * m10

@@ -8,8 +8,8 @@ import numpy
 
 from artwork.curves import DrawingError
 from artwork.exposure import FrameState
-from artwork.painting import Window, asBytes, painted
-from artwork.pictures import labelInk, labelRows, onPaper, reviewFolder, writePNG
+from artwork.painting import Window, asBytes
+from artwork.pictures import framePicture, labelInk, labelRows, onPaper, reviewFolder, writePNG
 
 mostOnSheet = 40
 
@@ -24,11 +24,14 @@ def framesOf(library, shot):
 
 
 def paintedFrames(library, shot, states, width, clear):
-  """Each different frame once, by its state."""
+  """Each different frame once, by its state, in eight bits a channel: with its alpha if clear, else on paper."""
   left, top, across, down = shot.frame
   window = Window(left, top, across, down, width / across)
-  return {id(state): painted(state.shapes(0.05 / window.scale), library, window, None if clear else shot.ground)
-    for state in {id(state): state for state in states}.values()}
+  pictures = {}
+  for state in {id(state): state for state in states}.values():
+    picture = framePicture(library, shot, state, window, None if clear else shot.ground)
+    pictures[id(state)] = asBytes(picture) if clear else (onPaper(picture) * 255 + 0.5).clip(0, 255).astype(numpy.uint8)
+  return pictures
 
 
 def writeMovie(folder, name, ffmpeg, shot, states, pictures, clear):
@@ -43,11 +46,9 @@ def writeMovie(folder, name, ffmpeg, shot, states, pictures, clear):
     "-r", str(shot.rate), "-i", "-", "-vf", "scale=out_color_matrix=bt709:out_range=tv", *coding, "-colorspace", "bt709",
     "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", path]
   process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
-  contents = {key: asBytes(picture).tobytes() if clear else (onPaper(picture) * 255 + 0.5).clip(0, 255).astype(numpy.uint8)
-    .tobytes() for key, picture in pictures.items()}
   try:
     for state in states:
-      process.stdin.write(contents[id(state)])
+      process.stdin.write(pictures[id(state)].tobytes())
   except OSError:
     pass
   _, errors = process.communicate()
@@ -68,7 +69,9 @@ def drawingSheet(folder, name, states, pictures, columns, width):
   step = max(1, -(-len(changes) // mostOnSheet))
   cells = []
   for frame, stays in changes[::step]:
-    picture = (onPaper(pictures[id(states[frame])]) * 255 + 0.5).clip(0, 255).astype(numpy.uint8)
+    picture = pictures[id(states[frame])]
+    if picture.shape[2] == 4:
+      picture = (picture[..., :3] * (picture[..., 3:] / 255) + 255 - picture[..., 3:]).astype(numpy.uint8)
     picture = cv2.resize(picture, (width, round(picture.shape[0] * width / picture.shape[1])), interpolation=cv2.INTER_AREA)
     cell = numpy.full((picture.shape[0] + labelRows, width, 3), 255, numpy.uint8)
     cell[labelRows:] = picture

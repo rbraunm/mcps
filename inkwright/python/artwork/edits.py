@@ -1,5 +1,5 @@
 """Changes to a project's things, named by address: eye is a part, eye.marks.upper.weight a value of it, styles.skin a
-style, poses.shout, sheets.heads and references.front the things of those kinds."""
+style, poses.shout, sheets.heads, references.front and landscapes.hill the things of those kinds."""
 import json
 import math
 import os
@@ -210,10 +210,10 @@ class Draft:
       return
     if not isinstance(holder, list):
       raise DrawingError(f"{change.at}: {step} cannot be put into a single value")
-    isMark = steps[-2:-1] == ["marks"]
+    isMark = steps[-2:-1] in (["marks"], ["parts"])
     if isMark:
       if not isinstance(value, dict) or value.get("id", step) != step:
-        raise DrawingError(f"{change.at}: a mark is an object, and its id is the one of its address")
+        raise DrawingError(f"{change.at}: a mark or a part of a landscape is an object, and its id is the one of its address")
       value = {"id": step, **value}
     elif isinstance(value, str) and not step.isdigit() and "=" not in value:
       value = f"{step}={value}"

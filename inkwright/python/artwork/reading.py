@@ -35,6 +35,13 @@ def outline(part):
   return {key: value for key, value in result.items() if value}
 
 
+def landscapeOutline(landscape):
+  return {"about": landscape.about, "frame": landscape.frame, "wind": models.stated(landscape.wind), "palette": {name: colour if
+    isinstance(colour, str) else f"wash of {len(colour.rows)} rows" for name, colour in landscape.palette.items()}, "parts":
+    {part.id: line(part.about, f"depth {part.depth}", *(f"{mark.id}: {mark.kind} {getattr(mark, 'colour', '')}".strip() + (" hidden" if
+    mark.hidden else "") for mark in part.marks)) for part in landscape.parts}}
+
+
 def markLine(mark):
   if mark.kind == "part":
     return f"{mark.id}: part {mark.part} at {mark.at}"
@@ -69,4 +76,6 @@ def readAddress(library, dependencies, address, whole):
   if path.startswith("parts/") and not whole:
     users = [nameOf(user) for user in dependencies.usersOf(path)]
     return {**outline(model), **({"placedIn": users} if users else {})}
+  if path.startswith("landscapes/") and not whole:
+    return landscapeOutline(model)
   return models.stated(model)

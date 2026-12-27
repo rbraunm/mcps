@@ -14,6 +14,8 @@ from artwork.evaluation import evaluated
 from artwork.exposure import FrameState
 from artwork.library import Library
 from artwork.painting import Window, asBytes, painted
+from landscapes.backdrops import withLandscape
+from landscapes.painter import painterOf
 
 reviewFolder = "review"
 paper, labelInk, gridInk = (1.0, 1.0, 1.0), (40, 40, 40), (0.1, 0.45, 0.9)
@@ -23,7 +25,7 @@ lineInk, knotInk, landmarkInk = (220, 30, 30), (0, 90, 220), (0, 140, 60)
 
 
 class Panel(models.Strict):
-  """One picture: a part, sheets.<name>, references.<name> or a frame of shots.<name>, in a window of units."""
+  """One picture: a part, sheets.<name>, references.<name>, landscapes.<name> or a frame of shots.<name>, in a window of units."""
   of: str
   set: dict[models.Name, models.Finite] = {}
   poses: list[models.Name] = []
@@ -57,6 +59,8 @@ def windowOf(panel, library):
     reference = library.reference(panel.of.removeprefix("references."))
     return (*(-place / reference.pixelsPerUnit for place in reference.origin),
       *(length / reference.pixelsPerUnit for length in reference.size))
+  if panel.of.startswith("landscapes."):
+    return library.landscape(panel.of.removeprefix("landscapes.")).frame
   if panel.of.startswith("sheets."):
     return library.sheet(panel.of.removeprefix("sheets.")).frame
   if panel.of.startswith("shots."):
@@ -101,7 +105,18 @@ def groundOf(of, library):
   return library.sheet(name).ground if kind == "sheets" else library.shot(name).ground if kind == "shots" else None
 
 
+def framePicture(library, shot, state, window, ground):
+  drawn = painted(state.shapes(0.05 / window.scale), library, window, ground if shot.landscape is None else None)
+  return withLandscape(library, shot, state, drawn, window)
+
+
 def drawnPicture(panel, library, window):
+  if panel.of.startswith("landscapes."):
+    landscape = library.landscape(panel.of.removeprefix("landscapes."))
+    return onPaper(painterOf(landscape).painted(window, panel.frame or 0))
+  if panel.of.startswith("shots.") and panel.view == "plain":
+    shot = library.shot(panel.of.removeprefix("shots."))
+    return onPaper(framePicture(library, shot, FrameState(library, shot, panel.frame or 0), window, shot.ground))
   if panel.of.startswith("references."):
     return referencePicture(library.reference(panel.of.removeprefix("references.")), library, window)
   if panel.view == "lines":
