@@ -1,8 +1,10 @@
 """What the files of a project hold. A value that is left out has the default given here and is not written."""
 import json
+import math
 import re
 from typing import Annotated, Literal
 
+import numpy
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from artwork.curves import DrawingError, parseKnot, parsePiece, parsePlace
@@ -60,8 +62,10 @@ class Strict(BaseModel):
 
 
 class Path(Strict):
+  """Tension pulls the whole line straighter between its knots, as cloth and leather want; a knot's own comes on top."""
   knots: Annotated[list[Knot], Field(min_length=2)]
   closed: bool = False
+  tension: Annotated[float, Field(ge=1, le=20)] = 1
 
 
 class Control(Strict):
@@ -263,13 +267,15 @@ class Column(Strict):
   of x, y, scale, stretch, turn, opacity or set.<control>, looked up anew every on frames, so that a layer moves on ones, twos
   or threes. It is turned and scaled about its pivot, a place of the part's own units, which then lies at x, y. swaps
   exchanges drawings inside it at frames of their own, as mouths are; redrawn has its lines drawn anew, a little
-  otherwise, every so many frames, which keeps a held drawing alive."""
+  otherwise, every so many frames, which keeps a held drawing alive. A palette gives its styles other colours, for
+  another light."""
   id: Name
   drawings: Annotated[list[Drawing], Field(min_length=1)]
   moves: dict[str, Keys] = {}
   swaps: dict[Name, Annotated[list[Swap], Field(min_length=1)]] = {}
   on: Annotated[int, Field(ge=1, le=24)] = 2
   redrawn: Annotated[int, Field(ge=1)] | None = None
+  palette: Name | None = None
   pivot: tuple[Finite, Finite] = (0, 0)
   flip: bool = False
 
@@ -295,17 +301,28 @@ class Pose(Strict):
 
 
 class Reference(Strict):
-  """A picture to draw from: where the drawing's origin lies in it and how many of its pixels make one unit."""
+  """A concept picture to draw from, never to be painted: where the drawing's origin lies in it, how many of its pixels
+  make one unit and by how much it is turned against the drawing; where it came from, and what was drawn from it."""
   about: str = ""
+  source: str = ""
+  drawn: list[Name] = []
   media: str
   size: tuple[int, int]
   origin: tuple[Finite, Finite]
   pixelsPerUnit: Size
+  turn: Finite = 0
+
+  def pixelsOf(self, places):
+    """Where places of the drawing lie in the picture."""
+    cosine, sine = math.cos(math.radians(self.turn)) * self.pixelsPerUnit, math.sin(math.radians(self.turn)) \
+      * self.pixelsPerUnit
+    return numpy.asarray(places) @ numpy.array([[cosine, sine], [-sine, cosine]]) + self.origin
 
 
 class Styles(Strict):
   styles: dict[Name, Style] = {}
   pens: dict[Name, Pen] = {}
+  palettes: dict[Name, dict[Name, Colour]] = {}
 
 
 class Marker(Strict):

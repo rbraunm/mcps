@@ -23,6 +23,10 @@ class Shape:
   soft: float
   matrix: numpy.ndarray
   media: str = None
+  palette: str = None
+
+  def coloured(self, palette):
+    return dataclasses.replace(self, palette=palette)
 
   def faded(self, opacity):
     return dataclasses.replace(self, opacity=self.opacity * opacity)
@@ -184,6 +188,8 @@ class Evaluation:
 
   def pathLine(self, name, path):
     knots = [parseKnot(text) for text in path.knots]
+    if path.tension != 1:
+      knots = [dataclasses.replace(knot, tension=knot.tension * path.tension) for knot in knots]
     base = [self.resolve(knot.place) for knot in knots]
     places = [place.copy() for place in base]
     whole = f"paths.{name}.knots"

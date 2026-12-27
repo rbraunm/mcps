@@ -27,6 +27,7 @@ class Panel(models.Strict):
   of: str
   set: dict[models.Name, models.Finite] = {}
   poses: list[models.Name] = []
+  palette: models.Name | None = None
   swap: dict[models.Name, models.Name] = {}
   edit: int | str | None = None
   window: tuple[models.Finite, models.Finite, models.Size, models.Size] | None = None
@@ -65,20 +66,17 @@ def windowOf(panel, library):
 
 def referencePicture(reference, library, window):
   picture = library.mediaPicture(reference.media)
-  scale = window.scale / reference.pixelsPerUnit
-  matrix = numpy.array([[scale, 0, (-window.left - reference.origin[0] / reference.pixelsPerUnit) * window.scale + (scale
-    - 1) / 2], [0, scale, (-window.top - reference.origin[1] / reference.pixelsPerUnit) * window.scale + (scale - 1) / 2]])
-  size = window.pixels()
-  way = cv2.INTER_CUBIC
-  if scale < 1:
+  scale, size = window.scale / reference.pixelsPerUnit, window.pixels()
+  small = min(scale, 1.0)
+  if small < 1:
     # Shrinking takes every pixel in: the picture is first brought down to near the size it is shown at.
-    small = cv2.resize(picture, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-    real = small.shape[1] / picture.shape[1], small.shape[0] / picture.shape[0]
-    matrix = numpy.array([[scale / real[0], 0, matrix[0, 2] - (scale - 1) / 2], [0, scale / real[1], matrix[1, 2]
-      - (scale - 1) / 2]])
-    picture = small
-  return cv2.warpAffine(picture, matrix, size, flags=way, borderMode=cv2.BORDER_CONSTANT, borderValue=(1, 1, 1,
-    1)).clip(0, 1)[..., :3]
+    picture = cv2.resize(picture, None, fx=small, fy=small, interpolation=cv2.INTER_AREA)
+  # Where the corners of the shown window lie in the picture, both measured at the middles of pixels.
+  shown = numpy.array([[0.5, 0.5], [size[0] - 0.5, 0.5], [0.5, size[1] - 0.5]])
+  there = reference.pixelsOf(shown / window.scale + window.origin) * small - 0.5
+  matrix = cv2.getAffineTransform((shown - 0.5).astype(numpy.float32), there.astype(numpy.float32))
+  return cv2.warpAffine(picture, matrix, size, flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
+    borderMode=cv2.BORDER_CONSTANT, borderValue=(1, 1, 1, 1)).clip(0, 1)[..., :3]
 
 
 def onPaper(picture):
@@ -86,6 +84,11 @@ def onPaper(picture):
 
 
 def shapesOf(panel, library, tolerance):
+  shapes = shapesAsStated(panel, library, tolerance)
+  return [shape.coloured(panel.palette) for shape in shapes] if panel.palette else shapes
+
+
+def shapesAsStated(panel, library, tolerance):
   if panel.of.startswith("shots."):
     return FrameState(library, library.shot(panel.of.removeprefix("shots.")), panel.frame or 0).shapes(tolerance)
   if panel.frame is not None:

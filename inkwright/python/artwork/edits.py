@@ -73,6 +73,24 @@ class Fit(models.Strict):
   widths: models.Name | None = None
 
 
+class Register(models.Strict):
+  """Lays a reference under a part: spots of the part, as places, are said to lie at places of the reference's own
+  pixels, and the reference is scaled, turned and moved to fit them best. What is left over at each spot is where the
+  picture disagrees with the drawing."""
+  do: Literal["register"]
+  at: Address
+  part: models.Name
+  spots: Annotated[dict[models.Place, tuple[models.Finite, models.Finite]], Field(min_length=2)]
+
+
+class Warp(models.Strict):
+  """Draws a part over a reference that lies under it: spots of the part go exactly to the places given, in units, and
+  all between them goes along smoothly. Parts placed in it move and grow with what is around them."""
+  do: Literal["warp"]
+  at: models.Name
+  spots: Annotated[dict[models.Place, tuple[models.Finite, models.Finite]], Field(min_length=3)]
+
+
 class InBetween(models.Strict):
   """Makes a part between two others that are drawn alike, at a share of the way: a breakdown to draw on from. Lines are
   matched by the names of their paths, and along them by the knots that have a name in both."""
@@ -83,14 +101,14 @@ class InBetween(models.Strict):
   to: models.Name
 
 
-Change = Annotated[Put | Set | Remove | Copy | Move | Fit | InBetween, Field(discriminator="do")]
+Change = Annotated[Put | Set | Remove | Copy | Move | Fit | InBetween | Register | Warp, Field(discriminator="do")]
 
 
 def splitAddress(address):
   """The file an address lies in and its steps inside that file. The numbers of a control's keys may hold a dot, and
   what follows one is an address of its own."""
   head, _, rest = address.partition(".")
-  if head in ("styles", "pens"):
+  if head in ("styles", "pens", "palettes"):
     return stylesFile, address.split(".")
   if head in kinds:
     thing, _, rest = rest.partition(".")
@@ -272,6 +290,60 @@ class Draft:
     self.told.append(f"{change.at}: strays {result.strayed:.2f} from the picture's {change.what}, clearness "
       f"{result.clear:.2f} of 1" + (f", widths {result.widths}" if change.widths else ""))
 
+  def registerThing(self, change):
+    path, steps = splitAddress(change.at)
+    if not path.startswith("references/") or steps:
+      raise DrawingError(f"{change.at}: what is registered is a reference, as in references.front")
+    evaluation = evaluated(self.drafted(), change.part, [], {}, 0.05)
+    here = numpy.array([evaluation.resolve(parsePlace(spot)) for spot in change.spots])
+    there = numpy.array(list(change.spots.values()), float)
+    # A turn and a scale are one complex number, which least squares gives at once.
+    first, second = (complexOf(points - points.mean(0)) for points in (here, there))
+    if abs(first).max() < 1e-9:
+      raise DrawingError("the spots of a registration lie apart from one another")
+    ratio = complex((first.conj() @ second) / (first.conj() @ first))
+    value = self.value(path)
+    value["pixelsPerUnit"], value["turn"] = abs(ratio), math.degrees(math.atan2(ratio.imag, ratio.real))
+    middle = complexOf(there.mean(0)) - ratio * complexOf(here.mean(0))
+    value["origin"] = [middle.real, middle.imag]
+    left = (there[:, 0] + 1j * there[:, 1] - middle) / ratio - complexOf(here)
+    self.told.append(f"{change.at}: {abs(ratio):.3f} pixels a unit, turned {value['turn']:.1f}; the picture has "
+      + ", ".join(f"{spot} by {off.real:+.1f},{off.imag:+.1f}" for spot, off in zip(change.spots, left)))
+
+  def warpThing(self, change):
+    path, name = f"parts/{change.at}.json", change.at
+    evaluation, value = evaluated(self.drafted(), name, [], {}, 0.05), self.value(path)
+    here = numpy.array([evaluation.resolve(parsePlace(spot)) for spot in change.spots])
+    bend = smoothBend(here, numpy.array(list(change.spots.values()), float))
+    after = {point: bend(evaluation.landmark(point)) for point in value["points"]}
+
+    def gone(text, parse):
+      place = parse(text).place if parse is parseKnot else parsePlace(text)
+      if place.line is not None or place.point and place.point not in after:
+        return text
+      across, down = bend(evaluation.resolve(place)) - (after[place.point] if place.point else 0)
+      stated = f"{across:.2f},{down:.2f}"
+      return withPlace(text, f"{place.point}+{stated}" if place.point and max(abs(across), abs(down)) > 0.02 else
+        place.point or stated)
+    for point, text in list(value["points"].items()):
+      if parsePlace(text).line is None:
+        value["points"][point] = f"{after[point][0]:.2f},{after[point][1]:.2f}"
+    for line in value["paths"].values():
+      line["knots"] = [gone(text, parseKnot) for text in line["knots"]]
+    for holder in [*value["constructions"].values(), *value["marks"]]:
+      if "at" in holder and parsePlace(holder["at"]).line is None:
+        spot = evaluation.resolve(parsePlace(holder["at"]))
+        slopes = numpy.array([(bend(spot + step) - bend(spot - step)) / 4 for step in ((2, 0), (0, 2))]).T
+        grown = math.sqrt(abs(float(numpy.linalg.det(slopes))))
+        holder["at"] = gone(holder["at"], None)
+        if "scale" in holder:
+          holder["scale"] *= grown
+          holder["turn"] += math.degrees(math.atan2(slopes[1, 0] - slopes[0, 1], slopes[0, 0] + slopes[1, 1]))
+        elif holder["kind"] == "ellipse":
+          holder["width"], holder["height"] = holder["width"] * grown, holder["height"] * grown
+    value["controls"] = {}
+    self.told.append(f"{name}: drawn over; its controls held the old places and are gone")
+
   def betweenThing(self, change):
     drafted = self.drafted()
     self.putThing(Put(do="put", at=change.to, value=partBetween(*(evaluated(drafted, name, [], {}, 0.05) for name in
@@ -286,6 +358,31 @@ class Draft:
       if not path.startswith(("parts/", "sheets/")):
         raise DrawingError(f"{path}: only what lies in a part or a sheet can be moved")
       Mover(self, path, change).run(inside)
+
+
+def complexOf(points):
+  return points[..., 0] + 1j * points[..., 1]
+
+
+def smoothBend(here, there):
+  """The bend of a thin plate that takes each place here to its place there."""
+  count = len(here)
+
+  def pull(distance):
+    return numpy.where(distance > 0, distance ** 2 * numpy.log(numpy.maximum(distance, 1e-12)), 0)
+  flat = numpy.hstack([numpy.ones((count, 1)), here])
+  whole = numpy.zeros((count + 3, count + 3))
+  whole[:count, :count] = pull(numpy.hypot(*(here[:, None] - here[None]).transpose(2, 0, 1)))
+  whole[:count, count:], whole[count:, :count] = flat, flat.T
+  try:
+    weights = numpy.linalg.solve(whole, numpy.vstack([there, numpy.zeros((3, 2))]))
+  except numpy.linalg.LinAlgError:
+    raise DrawingError("the spots lie on one line or on one another, which no bend can be made of") from None
+
+  def bend(place):
+    near = pull(numpy.hypot(*(numpy.asarray(place, float) - here).T))
+    return near @ weights[:count] + weights[count] + place[0] * weights[count + 1] + place[1] * weights[count + 2]
+  return bend
 
 
 def modelled(path, value):

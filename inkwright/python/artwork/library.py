@@ -140,8 +140,14 @@ class Library:
   def reference(self, name):
     return self.model(f"references/{name}.json", f"reference {name}")
 
-  def style(self, name):
-    styles = self.model(stylesFile).styles
+  def style(self, name, palette=None):
+    """A style, in the colour a palette gives it if it names it."""
+    held = self.model(stylesFile)
+    if palette is not None and palette not in held.palettes:
+      raise DrawingError(f"there is no palette {palette}; the palettes are {', '.join(held.palettes) or 'none yet'}")
+    if palette and name in held.palettes[palette]:
+      return held.styles[name].model_copy(update={"colour": held.palettes[palette][name]})
+    styles = held.styles
     if name not in styles:
       raise DrawingError(f"there is no style {name}; the styles are {', '.join(styles) or 'none yet'}")
     return styles[name]

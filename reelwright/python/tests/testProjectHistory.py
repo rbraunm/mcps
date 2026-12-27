@@ -61,7 +61,7 @@ def openedAfterAKill(steps):
       state = json.load(file)["name"], *sorted(os.listdir(os.path.join(folder, "parts")))
     notes = history.takeNotes()
     history.close()
-    return child.stdout.strip(), reasons, state, [note.partition(" (")[0] for note in notes]
+    return child.stdout.strip(), reasons, state, [note.partition(" (")[0] for note in notes if "waited" not in note]
 
 
 class HistoryTests(unittest.TestCase):

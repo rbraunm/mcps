@@ -5,6 +5,7 @@ import numpy
 
 from artwork.curves import DrawingError
 from artwork.evaluation import checkSwaps, combined, evaluated, placing, settingsOf, swapsOf
+from artwork.library import stylesFile
 
 curves = {"even": (0, 0, 1, 1), "ease": (0.42, 0, 0.58, 1), "in": (0.42, 0, 1, 1), "out": (0, 0, 0.58, 1)}
 tracings = 3
@@ -67,17 +68,19 @@ class ColumnState:
       if now and now[-1].part and mark in placed:
         self.swaps[mark] = now[-1].part
     self.tracing = frame // column.redrawn % tracings if column.redrawn else 0
-    place = [moves.get("x", 0.0), moves.get("y", 0.0)]
+    place = [moves.get("x", column.pivot[0]), moves.get("y", column.pivot[1])]
     self.matrix = combined(placing(place, moves.get("scale", 1.0), moves.get("stretch", 1.0), moves.get("turn", 0.0),
       column.flip), numpy.array([[1.0, 0, -column.pivot[0]], [0, 1.0, -column.pivot[1]]]))
     self.key = (column.id, self.drawing.part, tuple(sorted(settings.items())), tuple(sorted(self.swaps.items())),
-      self.tracing, self.opacity, tuple(self.matrix.ravel().round(6)))
+      self.tracing, self.opacity, column.palette, tuple(self.matrix.ravel().round(6)))
+    self.palette = column.palette
 
   def shapes(self, library, columnID, tolerance):
     if self.key is None:
       return []
     evaluation = evaluated(library, self.drawing.part, [], self.settings, tolerance, self.swaps, self.tracing)
-    return evaluation.shapes(self.matrix, f"{columnID}/")
+    shapes = evaluation.shapes(self.matrix, f"{columnID}/")
+    return [shape.coloured(self.palette) for shape in shapes] if self.palette else shapes
 
 
 def cameraAt(shot, frame):
@@ -119,6 +122,8 @@ def checkShot(library, name, shot):
     library.style(shot.ground)
   moves = [("the camera", way, keys) for way, keys in shot.camera.items()]
   for column in shot.columns:
+    if column.palette:
+      library.style(next(iter(library.model(stylesFile).styles)), column.palette)
     frames = [drawing.frame for drawing in column.drawings]
     if frames != sorted(set(frames)) or frames[-1] >= shot.length:
       raise DrawingError(f"the column {column.id} of {name}: its drawings follow one another within the shot's "

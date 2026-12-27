@@ -3,12 +3,14 @@ a sample lies inside a shape or outside it. Marks are laid on one another sample
 at the end, so where two shapes share an edge nothing behind them shows through."""
 import math
 
+import cv2
 import numba
 import numpy
 
 samples = 16
 offsets = (numpy.arange(samples) * 7 % samples + 0.5) / samples
 bandRows = 32
+finestBell = 6
 # Each band of a picture is painted by one thread from beginning to end: on a busy machine threads that meet after
 # every mark wait for the slowest of them each time.
 threads = 8
@@ -95,31 +97,28 @@ def coverageOf(mask):
   return coverage
 
 
-@numba.njit(cache=True, nogil=True)
-def blurredAlong(picture, weights):
-  """The picture spread along its rows; beyond its edge there is nothing."""
-  rows, columns = picture.shape
-  reach = len(weights) - 1
-  result = numpy.zeros((rows, columns), numpy.float32)
-  for row in range(rows):
-    for column in range(columns):
-      total = weights[0] * picture[row, column]
-      for step in range(1, reach + 1):
-        if column >= step:
-          total += weights[step] * picture[row, column - step]
-        if column + step < columns:
-          total += weights[step] * picture[row, column + step]
-      result[row, column] = total
-  return result
+def bell(deviation):
+  """A Gaussian spread over pixels, each one's weight the whole of the bell over it."""
+  reach = max(1, math.ceil(4 * deviation))
+  weights = numpy.array([(math.erf((step + 0.5) / deviation / math.sqrt(2)) - math.erf((step - 0.5) / deviation
+    / math.sqrt(2))) / 2 for step in range(-reach, reach + 1)])
+  return weights / weights.sum()
 
 
 def softened(coverage, deviation):
-  """A Gaussian spread, each pixel's weight the whole of the bell over it."""
-  reach = max(1, math.ceil(4 * deviation))
-  weights = numpy.array([(math.erf((step + 0.5) / deviation / math.sqrt(2)) - math.erf((step - 0.5) / deviation
-    / math.sqrt(2))) / 2 for step in range(reach + 1)])
-  weights /= weights[0] + 2 * weights[1:].sum()
-  return blurredAlong(blurredAlong(coverage, weights).T.copy(), weights).T.copy()
+  """A Gaussian spread with nothing beyond the edge. A wide one is made on a smaller picture, whose shrinking and
+  growing again spread by themselves, by a quarter of a cell squared, which its bell leaves out."""
+  cell = max(1, int(deviation // finestBell))
+  if cell == 1:
+    return cv2.sepFilter2D(coverage, -1, bell(deviation), bell(deviation), borderType=cv2.BORDER_CONSTANT)
+  height, width = coverage.shape
+  rows, columns = -(-height // cell), -(-width // cell)
+  padded = numpy.zeros((rows * cell, columns * cell), numpy.float32)
+  padded[:height, :width] = coverage
+  weights = bell(math.sqrt((deviation / cell) ** 2 - 0.25))
+  small = cv2.sepFilter2D(cv2.resize(padded, (columns, rows), interpolation=cv2.INTER_AREA), -1, weights, weights,
+    borderType=cv2.BORDER_CONSTANT)
+  return cv2.resize(small, (columns * cell, rows * cell), interpolation=cv2.INTER_LINEAR)[:height, :width].clip(0, 1)
 
 
 @numba.njit(cache=True, nogil=True)

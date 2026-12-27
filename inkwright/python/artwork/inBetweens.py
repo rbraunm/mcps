@@ -84,7 +84,8 @@ def pathBetween(first, second, share):
     begins = next(index for index, (_, _, _, isFirst) in enumerate(knots) if isFirst)
     knots = knots[begins:] + knots[:begins]
   texts = [f"{name}={written(place)}" if name else written(place) for name, place, *_ in knots]
-  return {"knots": [text + ("!" if corner else "") for text, (_, _, corner, _) in zip(texts, knots)], "closed": closed}
+  return {"knots": [text + ("!" if corner else "") for text, (_, _, corner, _) in zip(texts, knots)], "closed": closed, "tension": mixed(first.path.tension,
+    second.path.tension, share)}
 
 
 def partBetween(first, second, share):

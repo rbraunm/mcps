@@ -57,7 +57,7 @@ def found(line, picture, reference, reach, what):
   # The profile reaches further than the line may go, to see what lies on both sides of the ink.
   wide = int(numpy.ceil((reach + 4 / reference.pixelsPerUnit) / step))
   offsets = numpy.arange(-wide, wide + 1) * step
-  places = (points[:, None] + normals[:, None] * offsets[None, :, None]) * reference.pixelsPerUnit + reference.origin
+  places = reference.pixelsOf(points[:, None] + normals[:, None] * offsets[None, :, None])
   light = brightnessAt(picture, places)
   allowed = numpy.abs(offsets) <= reach
   if what == "edge":

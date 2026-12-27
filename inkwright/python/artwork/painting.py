@@ -53,7 +53,7 @@ class Prepared:
     self.inside, self.outside = ([raster.edgesOf(rings, window.scale, window.origin) for rings in areas]
       for areas in (shape.inside, shape.outside))
     self.alpha = None
-    self.style = None if shape.kind == "paint" else library.style(shape.style)
+    self.style = None if shape.kind == "paint" else library.style(shape.style, shape.palette)
     if shape.soft * window.scale > 0.1 and shape.kind != "paint":
       self.soften(shape.soft * window.scale / 2, width, height)
     if shape.kind == "paint":

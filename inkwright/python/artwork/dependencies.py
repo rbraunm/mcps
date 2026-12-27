@@ -18,7 +18,7 @@ def namedBy(model):
     return {*(f"parts/{drawing.part}.json" for drawing in drawings if drawing.part), *(f"poses/{pose}.json" for drawing in
       drawings for pose in drawing.poses), *(f"parts/{part}.json" for drawing in drawings for part in
       drawing.swap.values()), *(f"parts/{swap.part}.json" for column in model.columns for swaps in column.swaps.values()
-      for swap in swaps if swap.part), *([f"styles.{model.ground}"] if model.ground else [])}
+      for swap in swaps if swap.part), *(f"palettes.{column.palette}" for column in model.columns if column.palette), *([f"styles.{model.ground}"] if model.ground else [])}
   if not isinstance(model, (models.Part, models.Sheet)):
     return set()
   named = {f"styles.{mark.style}" for mark in model.marks if mark.style}
@@ -35,7 +35,8 @@ def namedBy(model):
 def offered(path, model):
   """What others may ask of a thing by name: while a change keeps all of it, they stand."""
   if isinstance(model, models.Styles):
-    return {*(f"styles.{name}" for name in model.styles), *(f"pens.{name}" for name in model.pens)}
+    return {*(f"styles.{name}" for name in model.styles), *(f"pens.{name}" for name in model.pens),
+      *(f"palettes.{name}" for name in model.palettes)}
   if isinstance(model, models.Part):
     return {*((name, control.least, control.most) for name, control in model.controls.items()), *model.points,
       *model.constructions, *(mark.id for mark in model.marks if mark.kind == "part")}
