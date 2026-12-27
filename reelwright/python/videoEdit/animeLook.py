@@ -4,12 +4,14 @@ anime1988: hand-painted cels shot on 35 mm film and shown on television in the l
 where it is a clip's; its colours are deep and full; the darks go down to a black that is a trace blue, the lights roll off
 into a warm cream; what is bright glows warm, as light shone through the cel from behind does, and is rimmed red where it
 passed through the film; the lines are a little soft; the grain shows; red and blue part a hair at the edges; and the picture
-weaves a little in the gate."""
+weaves a little in the gate.
+dreamy: a soft veil of light. memory: nearly grey, warm and soft, darker towards the corners. moonlit: a day picture taken for
+night, blue and dim. bleached: silver left in the print, little colour, hard darks and lights."""
 from fractions import Fraction
 
 from videoEdit import layerEffects
 from videoEdit.keyframes import Driven, isDriven
-from videoEdit.timelineModel import Curves
+from videoEdit.timelineModel import Curves, Vignette
 
 
 def curveOf(points, blueUp, blueDown):
@@ -52,4 +54,34 @@ def dreamy(timeline, owner, strength):
   owner.colour = owner.colour.model_copy(update={"saturation": 1 - part(0.08), "exposure": part(0.12)})
 
 
-looks = {"anime1988": anime1988, "dreamy": dreamy}
+def withVignette(owner, amount):
+  owner.look = owner.look.model_copy(update={"vignette": Vignette(amount=amount, radius=Fraction(4, 5), softness=Fraction(3, 5))})
+
+
+def memory(timeline, owner, strength):
+  size, k = (timeline.width, timeline.height), float(strength)
+  part = lambda level: Fraction(round(1000 * level * k), 1000)
+  owner.colour = owner.colour.model_copy(update={"saturation": 1 - part(0.78), "warmth": part(0.12),
+    "curves": curveOf([(0, round(22 * k)), (128, 128 + round(8 * k)), (255, 255 - round(10 * k))], round(4 * k), round(16 * k))})
+  owner.effects = [effect for effect in owner.effects if effect.kind not in ("softness", "filmGrain")] + [layerEffects.usual("softness", size,
+    {"amount": part(0.55), "radius": Fraction(timeline.height, 40)}), layerEffects.usual("filmGrain", size, {"amount": part(0.3)})]
+  withVignette(owner, part(0.35))
+
+
+def moonlit(timeline, owner, strength):
+  k = float(strength)
+  part = lambda level: Fraction(round(1000 * level * k), 1000)
+  owner.colour = owner.colour.model_copy(update={"saturation": 1 - part(0.45), "warmth": -part(0.9), "exposure": -part(1.1),
+    "curves": curveOf([(0, 0), (128, 128 - round(18 * k)), (255, 255 - round(28 * k))], round(10 * k), 0)})
+  withVignette(owner, part(0.4))
+
+
+def bleached(timeline, owner, strength):
+  size, k = (timeline.width, timeline.height), float(strength)
+  part = lambda level: Fraction(round(1000 * level * k), 1000)
+  owner.colour = owner.colour.model_copy(update={"saturation": 1 - part(0.55), "contrast": 1 + part(0.18),
+    "curves": curveOf([(0, 0), (64, 64 - round(14 * k)), (190, 190 + round(14 * k)), (255, 255)], 0, 0)})
+  owner.effects = [effect for effect in owner.effects if effect.kind != "filmGrain"] + [layerEffects.usual("filmGrain", size, {"amount": part(0.6)})]
+
+
+looks = {"anime1988": anime1988, "dreamy": dreamy, "memory": memory, "moonlit": moonlit, "bleached": bleached}

@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import re
+import shutil
 
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -215,14 +216,24 @@ def buildServer(environment):
 
   @tool
   def renderCut(projectFolder: str, timeline: str = "main", draft: bool = False, firstFrame: int | None = None, lastFrame: int | None = None, output: str | None = None,
-      width: int = 640) -> dict:
+      width: int = 640, into: str | None = None) -> dict:
     """Renders the cut, or firstFrame to lastFrame of it, with its sound, to a file. draft: true: small (width pixels), with every
     shot's number and the time burned in, for the owner to give notes against. Otherwise final: every source read whole and checked
     against what was logged, at the timeline's size, or as output, one of its named outputs, at that output's size, framing, encoding
     and loudness. What an earlier render made and no edit touched comes from the cache. Returns the file, how it was encoded, how
-    much was made anew, and the frames no shot covers."""
-    return inProject("renderCut", projectFolder, lambda folder: cutReview.renderCut(context(folder), timeline, firstFrame, None if lastFrame is None else lastFrame + 1,
-      width if draft else None, output))
+    much was made anew, and the frames no shot covers. into: the full path of an .mp4 the film is also written to, for others to
+    watch, in place of what lay there."""
+    def rendered(folder):
+      if into is not None and (not os.path.isabs(into) or not into.lower().endswith(".mp4")):
+        raise ProjectError(f"into is the full path of an .mp4, got {into!r:.200}")
+      told = cutReview.renderCut(context(folder), timeline, firstFrame, None if lastFrame is None else lastFrame + 1, width if draft else None, output)
+      if into is not None:
+        os.makedirs(os.path.dirname(into), exist_ok=True)
+        shutil.copyfile(told["file"], into + ".partial")
+        os.replace(into + ".partial", into)
+        told["into"] = into
+      return told
+    return inProject("renderCut", projectFolder, rendered)
 
   libraryTools.register(tool, answered, inProject, context, tools, roots, projects.lately, withPictures)
   perceptionTools.register(tool, inProject, context, withPictures, optionalTime)

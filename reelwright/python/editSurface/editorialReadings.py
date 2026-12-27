@@ -242,7 +242,7 @@ def rowOf(project, name, frames, tileWidth, label):
 @view("review", "alternatives versions options side by side choose try compare")
 def variants(project, timeline: str, variants: dict[str, list[dict]], frames: list[int], tileWidth: int = 320):
   """The same frames of the cut as it is and as each variant would make it, a row each: variants is {name: operations}, each a list
-  as edit takes it, all from the cut as it stands. Nothing is kept. Returns every variant's net change; edit with the one chosen."""
+  as edit takes it, all from the cut as it stands. Nothing is kept. Returns every variant's net change, and names those that look the same to the pixel; edit with the one chosen."""
   if not 1 <= len(variants) <= 8 or not frames:
     raise ProjectError("one to eight variants, and the frames to compare them on")
   rows, told = [rowOf(project, timeline, frames, tileWidth, "as it is")], {}
@@ -253,4 +253,10 @@ def variants(project, timeline: str, variants: dict[str, list[dict]], frames: li
   picture = os.path.join(reviewFolder(project.folder, "cut", timeline), "variants.png")
   with open(picture, "wb") as held:
     held.write(cv2.imencode(".png", numpy.concatenate([row if row.shape == rows[0].shape else cv2.resize(row, (width, height)) for row in rows]))[1].tobytes())
-  return {"file": picture, "rows": ["as it is", *variants], "columns": frames, "variants": told}
+  # The pictures alone, without the lines under them, which differ by the variant's name.
+  cut = loadTimeline(project.folder, timeline)
+  names, high = ["as it is", *variants], rows[0].shape[1] // len(frames) * cut.height // cut.width
+  same = {name: names[other] for place, name in enumerate(names) for other in range(place) if rows[place].shape == rows[other].shape and
+    (rows[place][:high] == rows[other][:high]).all()}
+  return {"file": picture, "rows": names, "columns": frames, "variants": told, **({"sameToThePixel": same, "why": "these change nothing that is seen on "
+    "these frames: what they change may lie under something, or on other frames"} if same else {})}

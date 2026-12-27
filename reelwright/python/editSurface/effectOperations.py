@@ -53,13 +53,15 @@ def setDepth(edit, shot: int, away: Exact | None = None, tiltX: Exact | None = N
   """Stands a shot in space before the timeline's camera: away pixels behind the frame's plane (before it, below 0), tilted by
   tiltX (its top going away) and tiltY (its right side going away) degrees. At the camera's rest it looks as before; when the
   camera moves, what is near moves more. The tracks' order stays the order they are laid in. Values depth.away, depth.tiltX,
-  depth.tiltY. A painting parted into layers, each at its depth, is a scene the camera travels through."""
+  depth.tiltY. A painting made in layers, each whole and at its depth, is a scene the camera travels
+  through; one flat picture cut up is not (partPicture)."""
   layerOperations.setDepth(edit.cut, shot, away, tiltX, tiltY, off)
 
 
 @operation("layers", "2.5d parallax cut out layer separate foreground background multiplane clean plate split still")
 def partPicture(edit, shot: int, points: list[Point], track: str, away: Exact, curved: bool = False, feather: Exact | None = None):
-  """Parts a picture for the camera: the part inside points (3 to 64, in pixels of the timeline's frame as the shot lies in it
+  """Parts a flat picture for the camera, roughly. It looks bad where it is looked at: the edges are cut, and what was behind the
+  part is smeared in; a film's depth comes from layers made as layers (bringDrawn takes them with their distances). The part inside points (3 to 64, in pixels of the timeline's frame as the shot lies in it
   untransformed) goes onto a shot of its own on track, a picture track above, standing away pixels behind the frame's plane
   (before it, below 0), and the shot is painted over from around where the part was, so that nothing shows twice when the camera
   moves. Call it once for each part, the nearest last. setDepth sets how far the rest stands. The part's shot is returned."""
@@ -204,7 +206,7 @@ def stylize(edit, look: Literal[tuple(animeLook.looks)], shot: int | None = None
   """Gives a shot or a track a look made of several things at once, written as the ordinary colour settings and effects it is made
   of, each of which can then be changed. anime1988: hand-painted cels on 35 mm film as television showed them in the late 1980s:
   deep full colour, warm lights that glow, grain, soft lines, a weave in the gate, and a clip held on twos. dreamy: a soft veil
-  of light. On an adjustment shot over a
+  of light. memory: nearly grey, warm, soft. moonlit: day for night. bleached: little colour, hard darks and lights. On an adjustment shot over a
   scene it lies on the whole of it, on a track on each of its shots; only a shot or a track of shots weaves in the gate. replace: the colour
   settings and effects there may be changed."""
   owner = edit.cut.track(track) if shot is None and track is not None else edit.cut.located(shot)[1] if shot is not None and track is None else None

@@ -346,6 +346,11 @@ class Title(StrictModel):
     return self
 
 
+# How far a shot of a film's plan is: a stand-in for want of better, a drawing held for its length, the shot as it moves; or
+# nothing said, which is a shot like any other.
+takeStages = ("", "standIn", "held", "moving")
+
+
 class Take(StrictModel):
   name: str
   source: str | None = None
@@ -356,7 +361,7 @@ class Take(StrictModel):
   synced: bool = False
   sourceIn: ExactTime | None = None
   rejected: bool = False
-  standIn: bool = False
+  stage: str = ""
   note: str = ""
 
   @property
@@ -386,6 +391,8 @@ class Take(StrictModel):
   def placeIsStatedOnce(self) -> Self:
     if not isPlainName(self.name):
       raise ValueError(f"a take's name is {plainNameRule}, got {self.name!r}")
+    if self.stage not in takeStages:
+      raise ValueError(f"a take is at one of the stages {list(takeStages)}, got {self.stage!r:.40}")
     if sum(shown is not None for shown in (self.source, self.timeline, self.title, self.fill, self.drawing)) > 1:
       raise ValueError(f"take {self.name} shows a logged source, another timeline of the project, a title, a colour or a drawing, "
         "one of them; one that names none is an adjustment, which has no picture of its own")
@@ -1134,21 +1141,35 @@ class Stabilize(StrictModel):
 
 
 mostEffects = 24
-plannedStates = ("draft", "approved")
+plannedStates = ("firm", "waiting", "draft")
 plannedNames = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9.-]{0,15}\Z")
 
 
+class PlannedPoint(StrictModel):
+  """A frame inside a planned shot, counted from its first, on which something happens."""
+  frame: int
+  says: str
+
+
 class Planned(StrictModel):
-  """What a shot is in the plan of the film: its name there, what it is to show, the words sung or said over it, and whether
-  that is approved. A take that is a standIn holds its place until the real one is there."""
+  """What a shot is in the plan of the film: its name there, what it is to show, the words sung or said over it, how it is
+  staged and animated, what happens on which of its frames, which shots or framings it is made like, whether it is firm, waits for a decision or is a draft, and
+  whether its first frame is still open."""
   name: str
   shows: str
   words: str = ""
+  staging: str = ""
+  animation: str = ""
+  points: list[PlannedPoint] = []
+  like: list[str] = []
   state: str = "draft"
+  isStartOpen: bool = False
 
   @model_validator(mode="after")
   def isStated(self) -> Self:
-    if not plannedNames.match(self.name) or not self.shows.strip() or max(len(self.shows), len(self.words)) > 2000:
+    if not plannedNames.match(self.name) or not self.shows.strip() or (
+        max(map(len, (self.shows, self.words, self.staging, self.animation, *self.like))) > 2000) or len(self.like) > 20 or (
+        any(not 0 <= point.frame <= mostFrames or len(point.says) > 2000 for point in self.points)):
       raise ValueError(f"a planned shot has a name of 1 to 16 letters, digits, dots and dashes, and up to 2000 characters of what it shows; got {self.name!r:.40}")
     if self.state not in plannedStates:
       raise ValueError(f"a planned shot is one of {list(plannedStates)}, got {self.state!r:.40}")
