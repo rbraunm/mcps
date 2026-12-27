@@ -127,9 +127,13 @@ What a mark draws by chance hangs on its own name and seed, so a change to one l
 mark inside another, `soft` spreads it, `magnified` is the range of magnification it is drawn for: a thing drawn anew for the near
 view stands in for the one of the wide view. A part's `grade` puts it in another light. The wind bends what is rooted (`sway`,
 `stir`, blades) in gusts that travel, held on `on` frames; `drift` slides a part, as clouds do.
+A `drawn` thing may `burn`: it licks upwards as fire does, held at its `root`; its `halo` is light spread from its own shapes.
+`built` gives flat faces by their corners in space, `"x,y,z"` seen from the landscape's `eye`, for halls and what a camera passes.
 
 A shot takes a place by `"landscape": {"of": "hill", "front": ["fence"], "soft": ["valley", 4]}`: the parts named in `front` stand
-before its columns, those up to the one in `soft` are out of focus. Its camera then has `aside`, `rise` and `forward`, its own way
+before its columns, those up to the one in `soft` are out of focus. `lights` take the place of the light it was painted in: each has a
+`colour`, keys of `amount` and, for one with a place, of `x`, `y` and `reach`, the parts it falls on (`of`), and falls off softly or in
+torn `steps`; what none reaches is black. Its camera then has `aside`, `rise` and `forward`, its own way
 through the place, and a column with a `depth` moves as what stands there does. `picture` shows `landscapes.<name>`.
 
 ## History

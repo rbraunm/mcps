@@ -1,4 +1,5 @@
 """How each kind of mark becomes shapes."""
+import dataclasses
 import math
 import zlib
 
@@ -189,12 +190,21 @@ def drawDrawn(builder, mark):
   top = min(outline[:, 1].min() for _, outlines in drawn for outline in outlines)
   own = {"planesOfDepth": builder.plane if root is None else builder.standing(root[None])[0], "stirs": mark.stir * builder.scale}
   if root is not None:
-    own |= {"roots": root, "swings": math.radians(mark.sway)}
-  for name, outlines in drawn:
+    own |= {"roots": root, "swings": math.radians(mark.sway), "burns": mark.burn * builder.scale}
+  elif mark.burn:
+    raise DrawingError("what burns has a root, where it is held")
+  layers = [(name, outlines, {}) for name, outlines in drawn]
+  if mark.halo is not None:
+    layers.insert(0, (mark.halo.colour, drawn[0][1], {"clips": -1, "paperTone": 0}))
+    ownGroup = builder.shapes.groups[-1]
+    builder.shapes.groups.append(Group(mark.halo.reach * builder.scale, True, mark.halo.amount, -1, builder.part.id, mark.magnified))
+  for index, (name, outlines, particular) in enumerate(layers):
+    if mark.halo is not None and index == 1:
+      builder.shapes.groups.append(dataclasses.replace(ownGroup))
     colour, paint = builder.colour(name)
     for outline in outlines:
       lifts = None if root is None else (((root[1] - outline[:, 1]) / (root[1] - top)).clip(0, 1) ** 1.4)[None]
-      builder.shapes.add(outline[None], colour, lifts=lifts, **own, **paint)
+      builder.shapes.add(outline[None], colour, lifts=lifts, **own, **paint, **particular)
 
 
 def strewn(builder, outlines, spacing):
