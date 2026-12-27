@@ -113,7 +113,7 @@ class FrameState:
     if shot.landscape is not None:
       # The wind and the clouds of a landscape go on from frame to frame.
       self.key, self.standing = (*self.key, frame), standingAt(shot, frame)
-      self.paperSize = standingAt(shot, 0).zoom
+      self.magnification = standingAt(shot, 0).zoom
       left, top, width, height = library.landscape(shot.landscape.of).frame
       self.middle = numpy.array([left + width / 2, top + height / 2])
 

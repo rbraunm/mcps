@@ -10,7 +10,7 @@ from artwork.curves import DrawingError
 from landscapes import paintRaster
 from landscapes.fits import fittedTo
 from landscapes.rules import Builder, rgbOf
-from landscapes.shapes import Camera, placed
+from landscapes.shapes import Camera, graded, placed
 
 washSide = 33
 
@@ -50,19 +50,21 @@ class Painter:
     self.landscape = landscape
     built = Builder(landscape, lambda mark, outline: fittedTo(library, mark, outline))
     self.shapes, self.middle, self.clipOutlines = built.shapes.finished(), built.middle, built.clipOutlines
-    washes = [landscape.palette[name] for name in built.washNames]
+    washes = [landscape.palette[name] for name, _ in built.washes]
     self.washBoxes = numpy.array([wash.box for wash in washes], float).reshape(-1, 4)
-    self.fields = numpy.array([washField(wash) for wash in washes], numpy.float32).reshape(-1, washSide, washSide, 3)
+    self.fields = numpy.array([field if grade is None else graded(field, grade) for field, (_, grade) in
+      zip(map(washField, washes), built.washes)], numpy.float32).reshape(-1, washSide, washSide, 3)
     ends = numpy.flatnonzero(numpy.diff(self.shapes.groups)) + 1
     self.runs = numpy.split(numpy.arange(len(self.shapes)), ends)
 
-  def runsOf(self, parts):
-    """The runs of some parts, or of all, each with its group."""
+  def runsOf(self, parts, magnification):
+    """The runs of some parts, or of all, drawn for a magnification, each with its group."""
     known = [part.id for part in self.landscape.parts]
     if parts is not None and set(parts) - set(known):
       raise DrawingError(f"the landscape has no part {', '.join(sorted(set(parts) - set(known)))}; it has {', '.join(known)}")
     groups = [(run, self.shapes.groupList[self.shapes.groups[run[0]]]) for run in self.runs]
-    return [(run, group) for run, group in groups if parts is None or group.part in parts]
+    return [(run, group) for run, group in groups if (parts is None or group.part in parts) and (group.magnified is None or
+      group.magnified[0] <= magnification < group.magnified[1])]
 
   def frame(self, number, camera, scale, offset, rate, size):
     shapes, wind = self.shapes, self.landscape.wind
@@ -97,20 +99,20 @@ class Painter:
     list(paintRaster.pool.map(fill, range(len(self.clipOutlines))))
     return planes
 
-  def painted(self, window, number=0, camera=Camera(), rate=24, parts=None, soft=None, paperSize=1.0):
+  def painted(self, window, number=0, camera=Camera(), rate=24, parts=None, soft=None, magnification=1.0):
     """What a window of the frame shows, as colours multiplied by their alpha: all parts or some. soft (a part, how
-    softly) puts the parts up to that one out of focus; paperSize is how many times larger the picture is taken than it
-    was painted, so that its paper is not."""
+    softly) puts the parts up to that one out of focus; magnification is how many times larger the picture is taken than
+    it was painted: its paper is not, and things drawn for that size stand in for others."""
     size, scale = window.pixels(), window.scale
     offset = (self.middle - window.origin) * scale
     shapes = self.frame(number, camera, scale, offset, rate, size)
-    shapes.paperSize = 1 / paperSize
+    shapes.paperSize = 1 / magnification
     canvas = numpy.zeros((size[1], size[0], 4), numpy.float32)
     order = [part.id for part in self.landscape.parts]
     if soft and soft[0] not in order:
       raise DrawingError(f"the landscape has no part {soft[0]}; it has {', '.join(order)}")
     blurred = soft is None
-    for run, group in self.runsOf(parts):
+    for run, group in self.runsOf(parts, magnification):
       if not blurred and order.index(group.part) > order.index(soft[0]):
         canvas, blurred = softly(canvas, soft[1] * scale), True
       softness = group.soft * scale * camera.zoom

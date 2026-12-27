@@ -25,6 +25,7 @@ class Group:
   opacity: float = 1.0
   clip: int = -1
   part: str = ""
+  magnified: tuple | None = None
 
 
 class ShapeList:

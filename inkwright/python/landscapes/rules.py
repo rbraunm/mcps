@@ -23,7 +23,7 @@ class Builder:
 
   def __init__(self, landscape, fits):
     self.landscape, self.shapes, self.fits = landscape, ShapeList(), fits
-    self.washNames = [name for name, colour in landscape.palette.items() if not isinstance(colour, str)]
+    self.washes = []
     self.clipOutlines = []
     left, top, width, height = landscape.frame
     self.middle = numpy.array([left + width / 2, top + height / 2])
@@ -42,7 +42,7 @@ class Builder:
       self.random = numpy.random.default_rng([zlib.crc32(f"{part.id}.{mark.id}".encode()), mark.seed])
       self.mark = mark
       clip = self.clipFor(mark.within)
-      group = Group(mark.soft * part.scale, mark.light, mark.opacity, clip if mark.soft else -1, part.id)
+      group = Group(mark.soft * part.scale, mark.light, mark.opacity, clip if mark.soft else -1, part.id, mark.magnified)
       if group != self.shapes.groups[-1]:
         self.shapes.groups.append(group)
       self.shapes.setting(steps=part.on, drifts=part.drift, paperTone=self.landscape.paper, clips=-1 if mark.soft else clip,
@@ -87,7 +87,14 @@ class Builder:
     value = self.landscape.palette[name]
     if isinstance(value, str):
       return rgbOf(value), {"washes": -1}
-    return numpy.array([rgbOf(colour) for colour in value.rows[0]]).mean(axis=0), {"washes": self.washNames.index(name)}
+    return numpy.array([rgbOf(colour) for colour in value.rows[0]]).mean(axis=0), {"washes": self.washOf(name)}
+
+  def washOf(self, name):
+    """Which of the washes painted with is one of the palette in the light of this part."""
+    wanted = name, self.part.grade
+    if wanted not in self.washes:
+      self.washes.append(wanted)
+    return self.washes.index(wanted)
 
   def colourAt(self, name, places):
     """A colour of the palette for each place."""

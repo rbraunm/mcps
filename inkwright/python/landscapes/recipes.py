@@ -46,7 +46,15 @@ class Brush(Strict):
   size: Size = 1
 
 
+def risen(sizes):
+  if sizes is not None and not sizes[0] < sizes[1]:
+    raise ValueError(f"a range of magnification rises from its first number to its second, got {sizes}")
+  return sizes
+
+
 class Mark(Strict):
+  """magnified is the range of magnification a mark is drawn for, up to but not at its second number: a thing drawn anew for
+  the near view stands in for the one of the wide view there. A shot has the magnification it begins with."""
   id: Name
   seed: Whole = 0
   within: Name | None = None
@@ -55,6 +63,7 @@ class Mark(Strict):
   light: bool = False
   brush: Brush | None = None
   hidden: bool = False
+  magnified: Annotated[tuple[NotNegative, Size] | None, AfterValidator(risen)] = None
   drawnFrom: Source | None = None
 
 

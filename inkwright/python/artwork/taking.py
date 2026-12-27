@@ -38,6 +38,15 @@ def labOf(colours):
   return cv2.cvtColor(numpy.array([colours], numpy.float32).reshape(1, -1, 3), cv2.COLOR_RGB2LAB)[0]
 
 
+def colourAt(picture, place):
+  """The colour of a picture about a place: the middle one of what lies there."""
+  across, down = (int(value) for value in place)
+  if not (0 <= down < picture.shape[0] and 0 <= across < picture.shape[1]):
+    raise DrawingError("a place pointed at for its colour lies outside the reference")
+  near = picture[max(down - 1, 0):down + 2, max(across - 1, 0):across + 2, :3].reshape(-1, 3)
+  return labOf(numpy.median(near, axis=0))[0]
+
+
 class View:
   """A piece of a reference, several times enlarged, with what the artist's outline or window lets in."""
 
@@ -55,13 +64,6 @@ class View:
       mask = numpy.zeros(size[::-1], numpy.uint8)
       cv2.fillPoly(mask, [numpy.round((outline - low) * enlarged * 16).astype(numpy.int32)], 1, shift=4)
       self.within = mask > 0
-
-  def colourAt(self, place):
-    across, down = (int(value) for value in (numpy.asarray(place) - self.low) * enlarged)
-    if not (0 <= down < self.lab.shape[0] and 0 <= across < self.lab.shape[1]):
-      raise DrawingError("a place pointed at for its colour lies outside the window")
-    reach = 2
-    return numpy.median(self.lab[max(down - reach, 0):down + reach + 1, max(across - reach, 0):across + reach + 1].reshape(-1, 3), axis=0)
 
   def awayFrom(self, colours):
     return offColours(self.lab, numpy.array(colours, numpy.float32))
@@ -101,7 +103,7 @@ def nearestIn(mask):
   return row[labels], column[labels]
 
 
-def belonging(view, tones, leaveOut, tolerance, points, bridge, fringe, hidden):
+def belonging(view, tones, leaveOut, tolerance, points, bridge, fringe, hidden, solid):
   """(which tone each pixel is of, -1 for none; the area of the thing), held to the pieces pointed at."""
   away = numpy.stack([*(view.awayFrom(colours) if colours else numpy.full(view.within.shape, numpy.inf, numpy.float32) for colours in
     tones), *(view.awayFrom([colour]) for colour in leaveOut)])
@@ -123,6 +125,10 @@ def belonging(view, tones, leaveOut, tolerance, points, bridge, fringe, hidden):
       onInner, onOutside = (reachedFrom(narrow | piece, piece) & narrow for piece in (inner, outside))
       closedIn |= inner | onInner & ~(onOutside & (depthOf(~outside) <= depthOf(~inner)))
     tone[closedIn] = next(index for index, colours in enumerate(tones) if not colours)
+    belongs |= closedIn
+  if solid:
+    closedIn = view.within & ~belongs & ~reachedFrom(view.within & ~belongs, view.within & ~ndimage.binary_erosion(view.within, iterations=3))
+    tone = numpy.where(closedIn, away[:len(tones)].argmin(axis=0), tone)
     belongs |= closedIn
   belongs = cv2.GaussianBlur(belongs.astype(numpy.float32), (0, 0), 0.32 * enlarged) > 0.5
   tone = numpy.where(belongs, tone, -1)
@@ -158,9 +164,9 @@ def pointedAt(belongs, points, bridge):
   return belongs & grownAlike(held, bridge / 2 + 1) if bridge else held
 
 
-def shapesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden):
+def shapesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden, solid):
   """([outlines of each tone], the thing's area)."""
-  tone, area = belonging(view, tones, leaveOut, tolerance, points, bridge, fringe, hidden)
+  tone, area = belonging(view, tones, leaveOut, tolerance, points, bridge, fringe, hidden, solid)
   shares = numpy.stack([cv2.GaussianBlur((tone == index).astype(numpy.float32), (0, 0), 0.4 * enlarged) for index in range(len(tones))])
   chosen = withoutFringes(numpy.where(area, shares.argmax(axis=0), -1), len(tones), fringe)
   made = []
@@ -314,10 +320,10 @@ def awayFromLine(points, line):
   return result
 
 
-def strokesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden):
+def strokesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden, solid):
   """The ink pointed at as strokes: the way through the middle of each piece, the longest there is, with its widths. Gaps
   in it no longer than bridge are drawn through."""
-  _, area = belonging(view, tones, leaveOut, tolerance, None, 0, fringe, hidden)
+  _, area = belonging(view, tones, leaveOut, tolerance, None, 0, fringe, hidden, solid)
   inked = area
   if bridge:
     joined = grownAlike(area, bridge / 2)
@@ -455,7 +461,8 @@ class Take(models.Strict):
   the picture's pixels it takes to pass from one colour to the next, more where its edges are soft: no tone is made of that. ink
   takes lines instead of areas. open names sides of
   the window where the thing goes on beyond it; elsewhere it is refused when it runs out there. behind names
-  things drawn already that stand before this one: under them it goes on as it is beside them."""
+  things drawn already that stand before this one: under them it goes on as it is beside them. solid fills what it closes
+  in with the nearest of its tones: a stone has no holes."""
   do: Literal["take"]
   at: Annotated[str, Field(min_length=1)]
   reference: models.Name
@@ -472,6 +479,7 @@ class Take(models.Strict):
   ink: bool = False
   open: list[Literal["left", "right", "top", "bottom"]] = []
   behind: list[str] = []
+  solid: bool = False
   most: Annotated[int, Field(ge=1, le=300)] = 40
   before: models.Name | None = None
 
@@ -499,16 +507,17 @@ def takenFrom(library, change):
   if (high - low).min() < 4:
     raise DrawingError(f"{change.at}: the window lies outside the reference {change.reference}")
   # An outline is cut along the picture's own edge a pixel outside it, so that it cuts nothing there.
-  view = View(library.mediaPicture(reference.media), low, high, there if change.outline is not None else None)
+  picture = library.mediaPicture(reference.media)
+  view = View(picture, low, high, there if change.outline is not None else None)
 
   def coloursOf(texts):
     return [labOf([int(text[place:place + 2], 16) / 255 for place in (1, 3, 5)])[0] if text.startswith("#") else
-      view.colourAt(reference.pixelsOf(placed(text))) for text in texts]
+      colourAt(picture, reference.pixelsOf(placed(text))) for text in texts]
   points = numpy.array([(reference.pixelsOf(placed(text)) - low) * enlarged for text in change.points]) if change.points else None
   detail, least = (change.detail * scale if change.detail else 0.4), (change.least * scale ** 2 if change.least is not None else 5)
   take = strokesTaken if change.ink else shapesTaken
   tones, area = take(view, [coloursOf(tone.like) for tone in change.tones], coloursOf(change.leaveOut), change.tolerance, points,
-    change.bridge * scale * enlarged, detail, least, change.fringe, hiddenBy(library, change, reference, view))
+    change.bridge * scale * enlarged, detail, least, change.fringe, hiddenBy(library, change, reference, view), change.solid)
   count = sum(map(len, tones))
   if not count:
     raise DrawingError(f"{change.at}: nothing in the window is of these colours")

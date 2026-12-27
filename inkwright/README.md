@@ -109,12 +109,34 @@ path onto the picture's ink or edge), `register` (a reference laid under a part 
 over to the next key by a few dozen spots), `between` (a drawing between two that are drawn alike), `sway` (controls that
 move hair or cloth as one field), `bring` (things of another project with all they need).
 
+## Landscapes
+
+A painted place is one file, `landscapes/<name>.json`: a `frame`, a `palette` (a colour, or a wash: rows of colours over a box), a
+`wind`, and `parts` from the farthest to the nearest. A part has a `depth`, the ground at the lower edge of the picture being 1 (one
+number, or two or three places `[x, y, depth]` of a plane that leans), and `marks`:
+
+| Marks | What they are for |
+|---|---|
+| `drawn`, `area`, `line` | Things drawn for their place: taken from a reference, or set by hand, with an `edge` (torn, broken, brushed) if wanted |
+| `crowns`, `trees`, `grass`, `strokes`, `litter`, `ripples`, `masonry` | What is far or repeated, made by a rule and a seed |
+| `tree`, `fir`, `bush`, `stone`, `crystals`, `glow` | Single things by a rule, for a rough state |
+| `fitted` | A reference painted over in strokes within an outline: a quick rough state, with the reference's own manner |
+
+What a mark draws by chance hangs on its own name and seed, so a change to one leaves every other as it was. `within` keeps a
+mark inside another, `soft` spreads it, `magnified` is the range of magnification it is drawn for: a thing drawn anew for the near
+view stands in for the one of the wide view. A part's `grade` puts it in another light. The wind bends what is rooted (`sway`,
+`stir`, blades) in gusts that travel, held on `on` frames; `drift` slides a part, as clouds do.
+
+A shot takes a place by `"landscape": {"of": "hill", "front": ["fence"], "soft": ["valley", 4]}`: the parts named in `front` stand
+before its columns, those up to the one in `soft` are out of focus. Its camera then has `aside`, `rise` and `forward`, its own way
+through the place, and a column with a `depth` moves as what stands there does. `picture` shows `landscapes.<name>`.
+
 ## History
 
 The project's history is a private git repository inside it (`history.git`) with a line for each edit; it takes about the
 same few milliseconds however large the project is. A file changed by hand is taken in at the next call as an edit of its
 own, and one that no longer reads is told. `inkwright.json`, `styles.json` and the folders `parts`, `poses`, `sheets`,
-`shots`, `references` and `characters` are the project; `media` holds the pictures by their content, and `review` what
+`shots`, `landscapes`, `references` and `characters` are the project; `media` holds the pictures by their content, `cache` what can be worked out again, and `review` what
 was made to look at.
 
 ## Setup
