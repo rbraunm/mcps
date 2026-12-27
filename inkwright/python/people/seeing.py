@@ -7,7 +7,8 @@ import numba
 import numpy
 from scipy.spatial.transform import Rotation, Slerp
 
-distance = 26
+from artwork.curves import DrawingError
+
 slices = 44
 light = numpy.array([-0.55, -0.7, -0.46])
 
@@ -15,11 +16,16 @@ light = numpy.array([-0.55, -0.7, -0.46])
 class Seen:
   """Each volume as balls (x, y, depth, radius) or as an ellipsoid (middle, three half axes), named by what it is of."""
 
-  def __init__(self, body, turn=0, rise=0):
+  def __init__(self, body, eye):
     self.body = body
     volumes, joints, frames = body.person.volumes, body.joints, body.frames
-    self.matrix = lookingFrom(turn, rise)
-    self.centre = joints["pelvis"] * (1, 0, 1)
+    # The eye stands before the ground under him and looks at the middle of his body.
+    self.centre = joints["pelvis"] * (1, 0, 1) + joints["loin"] * (0, 1, 0)
+    above = eye.height + float(self.centre[1])
+    self.distance = math.hypot(eye.distance, above)
+    self.matrix = lookingFrom(eye.turn, math.degrees(math.atan2(above, eye.distance)))
+    self.ground = 0
+    self.ground = self.seen(joints["pelvis"] * (1, 0, 1))[1]
     self.names, self.balls, self.eggs = [], [], []
     chest, head = frames["chest"], frames["head"]
     self.trunk()
@@ -72,18 +78,23 @@ class Seen:
     self.limb(name, wrist + along * length * 0.3 + across * length * 0.3, wrist + along * length * 0.8 + across * length * 0.95, [(0, 0.07), (1, 0.045)])
 
   def seen(self, point):
-    """x, y, depth and how large things are there."""
+    """x, y from the ground under him, depth and how large things are there."""
     x, y, z = self.matrix @ (point - self.centre)
-    near = distance / (distance + z)
-    return x * near, y * near, z, near
+    near = self.nearness(z)
+    return x * near, y * near - self.ground, z, near
+
+  def nearness(self, depth):
+    if numpy.min(depth) < 0.8 - self.distance:
+      raise DrawingError(f"a part of him is nearer than the eye, which is {self.distance:.1f} heads off")
+    return self.distance / (self.distance + depth)
 
   def limb(self, name, start, end, profile):
     shares, widths = zip(*profile)
     count = max(6, int(numpy.linalg.norm(end - start) / (min(widths) * 0.16)))
     along = numpy.linspace(0, 1, count)
     places = (start + (end - start) * along[:, None] - self.centre) @ self.matrix.T
-    near = distance / (distance + places[:, 2])
-    self.balls.append(numpy.column_stack([places[:, 0] * near, places[:, 1] * near, places[:, 2], near * numpy.interp(along, shares, widths),
+    near = self.nearness(places[:, 2])
+    self.balls.append(numpy.column_stack([places[:, 0] * near, places[:, 1] * near - self.ground, places[:, 2], near * numpy.interp(along, shares, widths),
       numpy.full(count, self.number(name))]))
 
   def egg(self, name, middle, frame, half):
@@ -124,11 +135,11 @@ class Seen:
     return owners > 0, depths
 
 
-def seenFrom(body, turn, rise):
+def seenFrom(body, eye):
   views = body.__dict__.setdefault("views", {})
-  if (turn, rise) not in views:
-    views[turn, rise] = Seen(body, turn, rise)
-  return views[turn, rise]
+  if eye not in views:
+    views[eye] = Seen(body, eye)
+  return views[eye]
 
 
 def turnedToward(first, second, share):

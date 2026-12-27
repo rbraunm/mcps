@@ -90,6 +90,12 @@ pelvis from there to his left, `twist` the chest from the pelvis. A hand reaches
 pelvis is as high as the feet allow, less `sink`. A bone is never stretched and a joint never goes beyond its limit: such a
 pose is refused with what is missing.
 
+`force` says what carries through the whole of him, in a word and how much, and words mix (`{"braced": 1, "wrung": 0.5}`): `braced`, his
+weight dropped and thrown back against what pulls; `driven`, hurled forward off the rear foot; `reared`, the back arched and the head
+thrown back; `ducked`, the head driven down between the shoulders; `wrung`, the chest wound open against the hips; `shrugged`, the
+shoulders up at the jaw. `eye` is from where the pose is meant to be seen: `{"turn": -28, "height": 1.8, "distance": 9}`; near and low, it
+lets a fist come large towards us and the man tower.
+
 `tryPoses` comes before any drawing. Black and small, a pose has to say to a stranger what the person does; `blind` gives
 that picture without names. The facts tell what the eye passes over: how much of an arm is lost in the body's outline, whether the
 head stands clear, where the weight falls, whether an arm passes before the face half way to the next pose.

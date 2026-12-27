@@ -18,7 +18,7 @@ from artwork.layers import Draw, Sway, drawnOn, swayed
 from artwork.library import Library, kinds, modelOf, namedBy, problemsOf, stylesFile
 from artwork.taking import Take, takenFrom, takenIntoMark, takenIntoPart
 from people.dressing import dressed
-from people.model import BodyPose, merged
+from people.model import BodyPose, Eye, merged
 from people.solving import Body
 
 Address = Annotated[str, Field(min_length=1)]
@@ -117,15 +117,14 @@ class InBetween(models.Strict):
 
 
 class DrawFigure(models.Strict):
-  """Draws a person in a pose, clothed, as a part of ordinary paths and marks: the pose is one of his by name, or stated here. turn
-  and rise say from where he is seen, light where the light is: right, down and away; rim is the style of the hard edge it puts on
+  """Draws a person in a pose, clothed, as a part of ordinary paths and marks: the pose is one of his by name, or stated here. eye
+  says from where he is seen, if not from where the pose means it, light where the light is: right, down and away; rim is the style of the hard edge it puts on
   him. 0,0 is the ground under his pelvis."""
   do: Literal["figure"]
   at: models.Name
   person: models.Name
   pose: models.Name | BodyPose
-  turn: models.Finite = 0
-  rise: models.Finite = 0
+  eye: Eye | None = None
   light: tuple[models.Finite, models.Finite, models.Finite] = (-0.75, -0.5, -0.45)
   rim: models.Name | None = None
 
@@ -222,7 +221,7 @@ class Draft:
     pose = merged(known[change.pose] if isinstance(change.pose, str) else change.pose, known)
     path = f"parts/{change.at}.json"
     self.values[path] = modelled(path, {"about": f"{change.person}, {pose.id}: {pose.about}",
-      **dressed(Body(person, pose), change.turn, change.rise, change.light, change.rim)}).model_dump(mode="json")
+      **dressed(Body(person, pose), change.eye or pose.eye, change.light, change.rim)}).model_dump(mode="json")
 
   def putThing(self, change):
     path, steps = splitAddress(change.at)

@@ -63,8 +63,8 @@ class Tube:
 
 
 class Figure:
-  def __init__(self, body, turn, rise, light, rim):
-    self.body, self.person, self.seen = body, body.person, seenFrom(body, turn, rise)
+  def __init__(self, body, eye, light, rim):
+    self.body, self.person, self.seen = body, body.person, seenFrom(body, eye)
     self.light, self.rim, self.scale = unit(numpy.array(light, float)), rim, body.person.headLength
     self.clothes = body.person.clothes
     self.paths, self.marks = {}, []
@@ -185,10 +185,11 @@ class Figure:
     part = self.fitting(pose.shape if pose else "open", 0)
     wrist, along = self.body.joints[f"{side}Wrist"], self.body.frames[f"{side}Hand"][0]
     first, second = (numpy.array(self.seen.seen(point)[:2]) for point in (wrist, wrist + along * 0.3))
+    near = self.seen.seen(wrist + along * 0.25)[3]
     way = math.degrees(math.atan2(*(second - first)[::-1]))
     # A drawing is mirrored rather than stood on its head, so that the light stays where it was.
     flip = abs((way - part.points + 180) % 360 - 180) > 100
-    self.placed(f"{side}Hand", part.part, first, way - (180 - part.points if flip else part.points), self.scale / part.unitsPerHead, flip, part.set)
+    self.placed(f"{side}Hand", part.part, first, way - (180 - part.points if flip else part.points), self.scale * near / part.unitsPerHead, flip, part.set)
 
   def fitting(self, shape, faces):
     """Of the drawings of a thing the one that shows it most nearly as it is seen."""
@@ -413,7 +414,7 @@ class Figure:
     way, above = self.seen.matrix @ frame[0], self.seen.matrix @ frame[1]
     part = self.fitting("head", math.degrees(math.atan2(way[0], -way[2])))
     self.placed("head", part.part, self.seen.seen(self.body.joints["skull"])[:2], math.degrees(math.atan2(above[0], -above[1])) - part.points,
-      self.scale / part.unitsPerHead, settings={**part.set, **self.body.pose.face})
+      self.scale * self.seen.seen(self.body.joints["head"])[3] / part.unitsPerHead, settings={**part.set, **self.body.pose.face})
 
   def hung(self):
     frames = self.body.frames
@@ -451,5 +452,5 @@ class Figure:
     return bool((near[shared] < far[shared]).mean() > 0.5) if shared.any() else other == "trunk"
 
 
-def dressed(body, turn, rise, light, rim):
-  return Figure(body, turn, rise, light, rim).drawn()
+def dressed(body, eye, light, rim):
+  return Figure(body, eye, light, rim).drawn()

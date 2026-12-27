@@ -35,11 +35,11 @@ def solved(person, poses):
   return result
 
 
-def windowAround(bodies, turn, rise):
+def windowAround(bodies, eye=None):
   """One window for all of them, in heads, so that every figure stands in the same place at the same size."""
   low, high = numpy.full(2, 1e9), numpy.full(2, -1e9)
   for body in bodies:
-    seen = seenFrom(body, turn, rise)
+    seen = seenFrom(body, eye or body.pose.eye)
     for middles, reach in ((seen.balls[:, :2], seen.balls[:, 3:4]), (seen.eggs[:, :2], seen.eggs[:, 12:14])):
       low, high = numpy.minimum(low, (middles - reach).min(0)), numpy.maximum(high, (middles + reach).max(0))
   low, high = low - 0.3, high + 0.3
@@ -50,14 +50,14 @@ def shrunk(picture):
   return cv2.resize(picture, None, fx=1 / sharper, fy=1 / sharper, interpolation=cv2.INTER_AREA)
 
 
-def black(body, window, scale, turn, rise):
-  owners, _, _ = seenFrom(body, turn, rise).look(window, scale * sharper)
+def black(body, window, scale, eye):
+  owners, _, _ = seenFrom(body, eye).look(window, scale * sharper)
   return shrunk(numpy.where((owners > 0)[..., None], 0, 255).astype(numpy.uint8).repeat(3, axis=2))
 
 
-def shaded(body, window, scale, turn, rise):
+def shaded(body, window, scale, eye):
   """The volumes in three tones, his left side warm and his right side cool, with ink where one ends before another."""
-  seen = seenFrom(body, turn, rise)
+  seen = seenFrom(body, eye)
   owners, depths, lit = seen.look(window, scale * sharper)
   tone = numpy.select([lit > low for low, _ in steps], [share for _, share in steps])
   table = numpy.array([(255, 255, 255), *(colours[name] for name in seen.names)], numpy.float32)
@@ -72,18 +72,17 @@ def shaded(body, window, scale, turn, rise):
   picture[edges > 0] = ink
   face = seen.body.frames["head"]
   for aside in (-0.15, 0.15):
-    eye = seen.body.joints["skull"] + face[1] * 0.42 + face[0] * 0.4 + face[2] * aside
-    x, y, z, near = seen.seen(eye)
+    x, y, z, _ = seen.seen(seen.body.joints["skull"] + face[1] * 0.42 + face[0] * 0.4 + face[2] * aside)
     column, row = int((x - window[0]) * scale * sharper), int((y - window[1]) * scale * sharper)
     if (seen.matrix @ face[0])[2] < 0.3 and 0 <= row < owners.shape[0] and 0 <= column < owners.shape[1] and owners[row, column] == seen.names.index("head") + 1 and z - 0.12 < depths[row, column]:
       cv2.circle(picture, (column, row), round(0.05 * scale * sharper), ink, -1, cv2.LINE_AA)
   return shrunk(picture.clip(0, 255).astype(numpy.uint8))
 
 
-def factsOf(body, turn, rise):
+def factsOf(body, eye):
   """What the eye asks of a pose, measured in the outline seen from there."""
-  window = windowAround([body], turn, rise)
-  seen = seenFrom(body, turn, rise)
+  window = windowAround([body], eye)
+  seen = seenFrom(body, eye)
   owners, _, _ = seen.look(window, factScale)
   area = lambda *names: seen.outline(window, factScale, names)
   joints, stage, facts = body.joints, body.frames["stage"], {}
@@ -172,8 +171,8 @@ def stacked(rows):
   return numpy.vstack([numpy.hstack([row, numpy.full((row.shape[0], width - row.shape[1], 3), 255, numpy.uint8)]) for row in rows])
 
 
-def tried(person, poses, turns, rise, halfway, man, columns):
-  """The picture of all poses and the facts of each, seen from the first direction."""
+def tried(person, poses, eyes, halfway, man, columns):
+  """The picture of all poses and the facts of each, from its own eye or from each of those given."""
   bodies = solved(person, poses)
   standing = [body for _, body in bodies if not isinstance(body, str)]
   if not poses:
@@ -185,27 +184,26 @@ def tried(person, poses, turns, rise, halfway, man, columns):
   columns = min(columns, len(bodies))
   rows = []
   small, large = smallMan / manHeads, man / manHeads
-  for index, turn in enumerate(turns):
-    window = windowAround(standing + [body for _, body in between_], turn, rise)
+  for index, eye in enumerate(eyes or [None]):
+    window = windowAround(standing + [body for _, body in between_], eye)
     for kind, scale, group in [*([(black, small, bodies)] if index == 0 else []), (shaded, large, bodies), *([(shaded, large * 0.6, between_)] if index == 0 and between_ else [])]:
       size = round(window[3] * scale), round(window[2] * large)
-      cells = [headed(told(body, size) if isinstance(body, str) else fitted(kind(body, window, scale, turn, rise), size),
-        name + (f", from {turn:g}" if len(turns) > 1 and kind is shaded else "")) for name, body in group]
-      rows += rowsOf(cells, columns)
-  picture = stacked(rows)
-  facts = {name: {"refused": body} if isinstance(body, str) else factsOf(body, turns[0], rise) for name, body in bodies}
+      rows += rowsOf([headed(told(body, size) if isinstance(body, str) else fitted(kind(body, window, scale, eye or body.pose.eye), size),
+        name + (f", from {eye.turn:g}" if len(eyes) > 1 and kind is shaded else "")) for name, body in group], columns)
+  first = eyes[0] if eyes else None
+  facts = {name: {"refused": body} if isinstance(body, str) else factsOf(body, first or body.pose.eye) for name, body in bodies}
   for name, body in between_:
-    found = factsOf(body, turns[0], rise)
+    found = factsOf(body, first or body.pose.eye)
     if "armsBeforeFace" in found:
       facts.setdefault("halfway", {})[name] = f"arms before {found['armsBeforeFace']} of the face"
-  return picture, facts, blindSheet(bodies, turns[0], rise)
+  return stacked(rows), facts, blindSheet(bodies, first)
 
 
-def blindSheet(bodies, turn, rise):
+def blindSheet(bodies, eye):
   """The black figures numbered in another order, for a reader who is told nothing, and which is which."""
   known = [(name, body) for name, body in bodies if not isinstance(body, str)]
   random.Random("".join(name for name, _ in known)).shuffle(known)
-  window = windowAround([body for _, body in known], turn, rise)
+  window = windowAround([body for _, body in known], eye)
   scale = 2 * smallMan / manHeads
-  cells = [headed(black(body, window, scale, turn, rise), str(number)) for number, (_, body) in enumerate(known, 1)]
+  cells = [headed(black(body, window, scale, eye or body.pose.eye), str(number)) for number, (_, body) in enumerate(known, 1)]
   return numpy.vstack(rowsOf(cells, min(3, len(cells)))), {str(number): name for number, (name, _) in enumerate(known, 1)}

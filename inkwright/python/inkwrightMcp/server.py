@@ -21,7 +21,7 @@ from artwork.exposure import unseenOf
 from artwork.pictures import Panel
 from inkwrightMcp.dailyLog import configureLogging
 from people import trying
-from people.model import BodyPose
+from people.model import BodyPose, Eye
 
 serverName = "inkwright"
 ffmpegVariable = "ffmpegFolder"
@@ -136,20 +136,19 @@ def buildServer(environment):
 
   @server.tool(structured_output=False)
   def tryPoses(projectFolder: str, person: str, poses: list[BodyPose] = [],
-      turns: Annotated[list[float], Field(min_length=1, max_length=8)] = [0], rise: float = 0, halfway: Annotated[int, Field(ge=0, le=5)] = 0,
+      eyes: Annotated[list[Eye], Field(max_length=8)] = [], halfway: Annotated[int, Field(ge=0, le=5)] = 0,
       blind: bool = False, height: Annotated[int, Field(ge=60, le=1400)] = 330,
       columns: Annotated[int, Field(ge=1, le=12)] = 6, beside: list[Panel] = []) -> list:
     """Puts a person into poses and shows them together: small and black, as a stranger would have to read them, and as
-    bodies, his left side warm and his right cool, a standing man height pixels tall, seen from each of turns (degrees the
-    viewer has gone round to the right) and from rise degrees above. Lengths are heads. With each pose come facts, measured
-    from the first of turns. halfway adds so many bodies on the way from each pose to the next, by the way its hands name; blind a picture of the black figures
+    bodies, his left side warm and his right cool, a standing man height pixels tall, seen from the eye each pose names, or from
+    each of eyes. Lengths are heads. With each pose come facts, measured as it is seen first. halfway adds so many bodies on the way from each pose to the next, by the way its hands name; blind a picture of the black figures
     alone, shuffled, and which is which; beside lays other pictures, such as references, in a row above them. Without poses, those the person has. A pose out of reach is refused alone and says
     by how much."""
     with told():
       opened = studio.openProject(projectFolder)
       with opened.library() as library:
         known = library.person(person)
-      picture, facts, sheet = trying.tried(known, poses or known.poses, turns, rise, halfway, height, columns)
+      picture, facts, sheet = trying.tried(known, poses or known.poses, eyes, halfway, height, columns)
       if beside:
         above = cv2.imdecode(numpy.fromfile(pictures.makePicture(opened, beside, columns, round(picture.shape[1] / columns) - pictures.gap, None)[0], numpy.uint8), cv2.IMREAD_COLOR)[..., ::-1]
         picture = trying.stacked([above, picture])

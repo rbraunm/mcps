@@ -19,7 +19,7 @@ def swung(first, second, share):
 def between(first, second, share):
   body = Body.__new__(Body)
   body.person, body.pose = first.person, types.SimpleNamespace(hands=(first if share < 0.5 else second).pose.hands,
-    id=f"{first.pose.id} > {second.pose.id}", feet=(first if share < 0.5 else second).pose.feet)
+    id=f"{first.pose.id} > {second.pose.id}", feet=(first if share < 0.5 else second).pose.feet, eye=first.pose.eye)
   bones = body.person.bones
   frames = body.frames = {name: turnedToward(first.frames[name], second.frames[name], share) for name in first.frames}
   straight = lambda name: first.joints[name] * (1 - share) + second.joints[name] * share

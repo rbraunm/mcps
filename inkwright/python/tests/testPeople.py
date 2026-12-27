@@ -7,7 +7,7 @@ import numpy
 
 from people.between import between
 from people.dressing import dressed
-from people.model import BodyPose, Person
+from people.model import BodyPose, Eye, Person
 from people.seeing import Seen
 from people.solving import Body, Unreachable
 from people.trying import factsOf, solved
@@ -53,17 +53,17 @@ class People(unittest.TestCase):
 
   def testAnArmTowardsTheViewerIsForeshortenedAndLiesBeforeTheBody(self):
     body = Body(smith, BodyPose.model_validate({"id": "points", "hands": {"left": {"toward": [1, 0.1, -0.2]}}}))
-    shown = {turn: numpy.linalg.norm(numpy.subtract(*(Seen(body, turn).seen(body.joints[name])[:2] for name in ("leftShoulder", "leftWrist"))))
+    shown = {turn: numpy.linalg.norm(numpy.subtract(*(Seen(body, Eye(turn=turn)).seen(body.joints[name])[:2] for name in ("leftShoulder", "leftWrist"))))
       for turn in (0, 90)}
     self.assertLess(shown[0], 0.5 * shown[90])
-    self.assertRegex(factsOf(body, 0, 0)["leftArm"], "before it$")
-    self.assertRegex(factsOf(body, 180, 0)["leftArm"], "behind it$")
+    self.assertRegex(factsOf(body, Eye())["leftArm"], "before it$")
+    self.assertRegex(factsOf(body, Eye(turn=180))["leftArm"], "behind it$")
 
   def testAtLeastHalfOfTheClothIsBlackAndItsShapesHaveFewKnots(self):
     dressedSmith = Person.model_validate({"skin": {"style": "skin", "dark": "shade"}, "drawn": [{"part": "smithHead", "shows": "head"}, {"part": "smithFist", "shows": "fist"}],
       "clothes": {"coat": {"style": "wool", "beltStyle": "leather"}, "trousers": {"style": "linen"}, "boots": {"style": "hide"}}})
     (_, body), (_, other) = solved(dressedSmith, [lunge, raised])
-    for drawing in (dressed(body, 0, 0, (-0.7, -0.5, -0.4), None), dressed(other, 40, 0, (0.6, -0.6, -0.5), None)):
+    for drawing in (dressed(body, Eye(), (-0.7, -0.5, -0.4), None), dressed(other, Eye(turn=40), (0.6, -0.6, -0.5), None)):
       masks = {True: numpy.zeros((1200, 1200), numpy.uint8), False: numpy.zeros((1200, 1200), numpy.uint8)}
       for mark in drawing["marks"]:
         if mark["kind"] == "fill" and mark["style"] in ("ink", "wool", "linen", "hide"):

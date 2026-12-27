@@ -1,7 +1,7 @@
 """A person as a body in space, and the poses he is put into. Lengths are in head lengths, angles in degrees."""
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from artwork.models import Finite, Name, NotNegative, Profile, Size, Strict
 
@@ -31,19 +31,22 @@ class Bones(Strict):
 
 class Limits(Strict):
   """How far joints go. A shoulder gives by a length towards what the arm reaches for."""
-  hipTurn: Angle = 90
+  hipTurn: Angle = 100
   twist: Angle = 50
   lean: Angle = 75
   leanAside: Angle = 40
-  arch: Angle = 45
+  arch: Angle = 70
   curl: Angle = 70
+  bend: Angle = 60
+  neckForward: Angle = 60
+  neckBack: Angle = 45
   elbow: Angle = 148
   knee: Angle = 145
   headTurn: Angle = 85
-  headUp: Angle = 65
+  headUp: Angle = 80
   headDown: Angle = 60
   shoulderGives: NotNegative = 0.3
-  armBack: Angle = 55
+  armBack: Angle = 65
   armAcross: Angle = 40
 
 
@@ -101,25 +104,43 @@ class Pelvis(Strict):
   left: Finite = 0
 
 
+class Eye(Strict):
+  """From where he is seen: turn, how far the viewer has gone round him to the right; height, how high above the ground his eye is;
+  distance, how far off. A near eye makes what comes towards it large; a low one lets him tower."""
+  model_config = ConfigDict(extra="forbid", frozen=True)
+
+  turn: Finite = 0
+  height: Finite = 4.5
+  distance: Annotated[float, Field(ge=3)] = 30
+
+
 class BodyPose(Strict):
   """A pose by what is meant. facing is the way of the action, a side of the picture or an angle from the viewer to the
   picture's right; "forward" is that way everywhere below. hips turns the pelvis from it to his left, twist the chest from
-  the pelvis. lean is of the trunk, forward and to his left; arch throws the chest out, below 0 it curls in. look is a way or
-  a place of the body; face are the settings of his drawn head; tilt lays the head to his left. like takes everything not said here from another pose."""
+  the pelvis. lean is of the trunk, forward and to his left; arch throws the chest out, below 0 it curls in; bend bows the spine
+  aside, the chest to his left over hips thrust to his right. neck pushes the head forward and down between the shoulders, below 0 throws
+  it back. force says what carries through the whole of him and how much: braced, his weight dropped and thrown back against what
+  pulls; driven, hurled forward off the rear foot; reared, the back arched, the chest out, the head thrown back; ducked, the head driven
+  down between the shoulders; wrung, the chest wound open against the hips; shrugged, the shoulders up at the jaw. look is a way or
+  a place of the body; face are the settings of his drawn head; eye is from where the pose is meant to be seen; tilt lays the head to his left. like takes everything not said here from another pose."""
   id: Name
   like: Name | None = None
   about: str = ""
   facing: Literal["left", "right", "viewer", "away"] | Finite = "viewer"
   hips: Finite = 0
   twist: Finite = 0
+  bend: Finite = 0
   feet: dict[Side, Foot] = {}
   pelvis: Pelvis = Pelvis()
   lean: Pair = (0, 0)
   arch: Finite = 0
+  neck: Finite = 0
+  force: dict[Literal["braced", "driven", "reared", "ducked", "wrung", "shrugged"], Annotated[float, Field(ge=0, le=1.5)]] = {}
   look: str | Triple = "forward"
   tilt: Annotated[float, Field(ge=-40, le=40)] = 0
   hands: dict[Side, Hand] = {}
   face: dict[Name, Finite] = {}
+  eye: Eye = Eye()
 
   @model_validator(mode="after")
   def staysHimself(self):
@@ -228,3 +249,29 @@ def merged(pose, others):
 def placed(before, now):
   kept = {name: value for name, value in before.items() if name not in ("at", "toward") or not {"at", "toward"} & set(now)}
   return {**kept, **now}
+
+
+# What each word of force adds, at 1, to a pose; twist and hips go the way they go already.
+forces = {
+  "braced": {"sink": 0.55, "forward": -0.55, "lean": -16, "neck": 12, "shrug": 0.5},
+  "driven": {"sink": 0.35, "forward": 0.6, "lean": 18, "neck": 10, "heel": 40, "shrug": 0.35},
+  "reared": {"arch": 42, "neck": -28, "lift": 45, "lean": -6},
+  "ducked": {"neck": 34, "arch": -12, "shrug": 0.6},
+  "wrung": {"twist": 26, "hips": -10},
+  "shrugged": {"shrug": 1.0}}
+
+
+def forced(pose, limits):
+  """The pose with what its words of force do to all of him, as far as his joints go, and how far his shoulders rise and his look lifts."""
+  added = {}
+  for word, much in pose.force.items():
+    for name, value in forces[word].items():
+      added[name] = added.get(name, 0) + value * much
+  within = lambda value, least, most: min(max(value, least), most)
+  way = 1 if pose.twist + pose.hips >= 0 else -1
+  rear = min(pose.feet, key=lambda side: pose.feet[side].at[0] if pose.feet[side].at else 0) if pose.feet else None
+  feet = {side: foot.model_copy(update={"heel": min(80, foot.heel + (added.get("heel", 0) if side == rear else 0))}) for side, foot in pose.feet.items()}
+  return pose.model_copy(update={"feet": feet, "pelvis": pose.pelvis.model_copy(update={"sink": pose.pelvis.sink + added.get("sink", 0), "forward": pose.pelvis.forward + added.get("forward", 0)}),
+    "lean": (within(pose.lean[0] + added.get("lean", 0), -limits.lean, limits.lean), pose.lean[1]), "arch": within(pose.arch + added.get("arch", 0), -limits.curl, limits.arch),
+    "neck": within(pose.neck + added.get("neck", 0), -limits.neckBack, limits.neckForward), "twist": within(pose.twist + way * added.get("twist", 0), -limits.twist, limits.twist),
+    "hips": within(pose.hips + way * added.get("hips", 0), -limits.hipTurn, limits.hipTurn)}), added.get("shrug", 0), added.get("lift", 0)

@@ -6,7 +6,7 @@ import re
 import numpy
 
 from artwork.curves import DrawingError
-from people.model import Hand
+from people.model import Hand, forced
 
 up = numpy.array([0.0, -1.0, 0.0])
 sides = ("left", "right")
@@ -54,7 +54,8 @@ class Body:
   """A person in one pose: joints by name, and the frames (forward, up, left as rows) of stage, pelvis, chest and head."""
 
   def __init__(self, person, pose):
-    self.person, self.pose = person, pose
+    self.person = person
+    self.pose, self.shrug, self.lift = forced(pose, person.limits)
     self.joints, self.frames = {}, {}
     self.stand()
     self.holdTrunk()
@@ -108,6 +109,7 @@ class Body:
     within("the lean of the trunk", abs(pose.lean[0]), 0, limits.lean)
     within("the lean of the trunk aside", abs(pose.lean[1]), 0, limits.leanAside)
     within("the arch of the back", pose.arch, -limits.curl, limits.arch)
+    within("the bend of the back aside", pose.bend, -limits.bend, limits.bend)
     within("the twist of the chest", pose.twist, -limits.twist, limits.twist)
 
     def leaned(forward, aside):
@@ -115,7 +117,7 @@ class Body:
     # An arched back bends where the chest looks, not where the action goes.
     level = frameOf(self.facing + pose.hips + pose.twist)
     whole = leaned(*pose.lean)
-    arch = lambda share: turned(numpy.cross(whole @ up, whole @ level[0]), share * pose.arch)
+    arch = lambda share: turned(numpy.cross(whole @ up, whole @ level[2]), -share * pose.bend) @ turned(numpy.cross(whole @ up, whole @ level[0]), share * pose.arch)
     lower, upper = arch(0.5) @ whole, arch(-0.5) @ whole
     self.joints["loin"] = self.joints["pelvis"] + lower @ up * bones.loin
     self.joints["neck"] = self.joints["loin"] + upper @ up * bones.chest
@@ -128,13 +130,19 @@ class Body:
   def turnHead(self):
     chest, bones, limits = self.frames["chest"], self.person.bones, self.person.limits
     way = unit(self.lookedAt())
+    if self.lift:
+      # A head thrown back takes the look with it.
+      level = unit(way - up * (way @ up))
+      raised = min(85, math.degrees(math.asin(way @ up)) + self.lift)
+      way = level * math.cos(math.radians(raised)) + up * math.sin(math.radians(raised))
     ahead, high, left = chest @ way
     rise = math.degrees(math.asin(numpy.clip(high, -1, 1)))
     turn = math.degrees(math.atan2(left, ahead)) if math.hypot(ahead, left) > 0.05 else 0
     within("the head's turn from the chest", turn, -limits.headTurn, limits.headTurn)
     within("the head's lift from the chest", rise, -limits.headDown, limits.headUp)
     level = turned(chest[1], turn) @ chest[0]
-    neck = turned(numpy.cross(level, chest[1]), rise * 0.45 - 14) @ chest[1]
+    within("the neck", self.pose.neck, -limits.neckBack, limits.neckForward)
+    neck = turned(numpy.cross(level, chest[1]), rise * 0.45 - 14 - self.pose.neck) @ chest[1]
     self.joints["skull"] = self.joints["neck"] + neck * bones.neck
     aside = unit(numpy.cross(turned(numpy.cross(level, chest[1]), rise) @ chest[1], way))
     head = numpy.array([way, numpy.cross(way, aside), aside])
@@ -198,7 +206,8 @@ class Body:
       raised = max(0, high) * max(0.5, min(1, share))
       give = limits.shoulderGives * (chest[1] * 1.4 * raised - chest[2] * outward * 0.35 * raised + chest[0] * numpy.clip(ahead, -0.5, 1)
         * numpy.clip(share * 2 - 1, 0, 1) * 0.8)
-      shoulder = rest + give
+      # Force draws the shoulders up to the jaw.
+      shoulder = rest + give + chest[1] * 0.24 * min(1.4, self.shrug)
       wrist = rest + gap if goal is not None else shoulder + toward * length * min(share, straightest)
       elbow = self.elbowOf(side, shoulder, wrist, hand.elbow)
       along = unit(wrist - elbow)
