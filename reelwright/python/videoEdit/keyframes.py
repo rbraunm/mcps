@@ -18,7 +18,9 @@ v0 + (v1 - v0) * e(x) with x = (f - f0) / (f1 - f0), worked out in exact fractio
              e(x) is the curve's y at the parameter t whose x is x, t being found by halving the range from 0 to 1
              bezierHalvings times and taking the lower end, so it is a multiple of 2 ** -bezierHalvings.
 
-Every e runs from 0 to 1 without leaving that range, so a value never leaves the range between two keyframes."""
+Every e runs from 0 to 1 without leaving that range, so a value never leaves the range between two keyframes.
+
+In place of either an expression may give the value (expressions.py), on top of a number or keyframes as its base."""
 import bisect
 from fractions import Fraction
 from typing import Annotated, Self
@@ -26,6 +28,7 @@ from typing import Annotated, Self
 from pydantic import AfterValidator, Discriminator, Tag, model_validator
 
 from videoEdit.exactTime import ExactRatio, formatTime
+from videoEdit.expressions import Followed
 from videoEdit.projectFiles import ProjectError
 from videoEdit.strictModel import StrictModel
 
@@ -71,8 +74,22 @@ def inOrder(value):
   return value
 
 
-Animated = Annotated[Annotated[ExactRatio, Tag("number")] | Annotated[list[Keyframe], Tag("keyframes")],
+Stated = Annotated[Annotated[ExactRatio, Tag("number")] | Annotated[list[Keyframe], Tag("keyframes")],
   Discriminator(lambda value: "keyframes" if isKeyed(value) else "number"), AfterValidator(inOrder)]
+
+
+class Driven(Followed):
+  """A value an expression gives, on top of what base states."""
+  base: Stated | None = None
+
+
+def isDriven(value):
+  return isinstance(value, Driven)
+
+
+Animated = Annotated[Annotated[ExactRatio, Tag("number")] | Annotated[list[Keyframe], Tag("keyframes")]
+  | Annotated[Driven, Tag("expression")], Discriminator(lambda value: "keyframes" if isKeyed(value) else "expression"
+  if isinstance(value, (dict, Driven)) else "number"), AfterValidator(inOrder)]
 
 
 def bezierShare(curve, share):
@@ -101,8 +118,10 @@ def eased(keyframe, share):
   return easings[keyframe.interpolation](share)
 
 
-def valueAt(value, frame):
-  """The value on a frame, as an exact fraction."""
+def valueAt(value, frame, depth=0):
+  """The value on a frame, or at a place between two, as an exact fraction."""
+  if isDriven(value):
+    return value.at(frame, lambda own: valueAt(value.base, own), depth)
   if not isKeyed(value):
     return value
   place = bisect.bisect_right([keyframe.frame for keyframe in value], frame)
@@ -118,24 +137,33 @@ def valueAt(value, frame):
 
 def valuesOver(value, first, end):
   """The value on each of the frames first to end - 1."""
+  if isDriven(value):
+    return [valueAt(value, frame) for frame in range(first, end)]
   if not isKeyed(value) or end <= value[0].frame or first >= value[-1].frame:
     return [valueAt(value, first)] * (end - first)
   return [valueAt(value, frame) for frame in range(first, end)]
 
 
 def levelsOf(value):
-  """Every number a value is given as: its own, or its keyframes'. On no frame is it outside their range."""
+  """Every number a value is given as: its own, its keyframes', or what its expression gives on each frame of its owner
+  (none before it has one). On no frame is it outside their range."""
+  if isDriven(value):
+    return [valueAt(value, frame) for frame in range(value.length)] if value.isBound else []
   return [keyframe.value for keyframe in value] if isKeyed(value) else [value]
 
 
 def withKeyframe(value, keyframe):
   """The value with a keyframe set: in place of the one on its frame, as one more, or as the first of a value that
-  was a number."""
+  was a number; of a value an expression gives, in the base the expression lies on."""
+  if isDriven(value):
+    return value.model_copy(update={"base": withKeyframe(Fraction(0) if value.base is None else value.base, keyframe)})
   kept = [other for other in value if other.frame != keyframe.frame] if isKeyed(value) else []
   return sorted([*kept, keyframe], key=lambda other: other.frame)
 
 
 def withoutKeyframe(value, frame, what):
+  if isDriven(value):
+    return value.model_copy(update={"base": withoutKeyframe(value.base, frame, what)})
   frames = [keyframe.frame for keyframe in value] if isKeyed(value) else []
   if frame not in frames:
     raise ProjectError(f"{what} has no keyframe on frame {frame}; it has them on {frames}")
@@ -147,6 +175,8 @@ def withoutKeyframe(value, frame, what):
 
 def shifted(value, frames):
   """The value with its keyframes moved by a number of frames."""
+  if isDriven(value):
+    return value.model_copy(update={"base": None if value.base is None else shifted(value.base, frames), "shift": value.shift - frames})
   if not isKeyed(value):
     return value
   return [keyframe.model_copy(update={"frame": keyframe.frame + frames}) for keyframe in value]
@@ -154,13 +184,18 @@ def shifted(value, frames):
 
 def scaled(value, factor):
   """The value times a factor on every frame."""
+  if isDriven(value):
+    return value.model_copy(update={"expression": f"({value.expression}) * {float(factor)!r}"})
   if not isKeyed(value):
     return value * factor
   return [keyframe.model_copy(update={"value": keyframe.value * factor}) for keyframe in value]
 
 
 def described(keyframes):
-  """A value for a result: its number, or its keyframes."""
+  """A value for a result: its number, its keyframes, or its expression with what it lies on."""
+  if isDriven(keyframes):
+    return {"expression": keyframes.expression, **({} if keyframes.base is None else {"base": described(keyframes.base)}),
+      **({} if keyframes.shift == 0 else {"shift": keyframes.shift})}
   if not isKeyed(keyframes):
     return formatTime(keyframes)
   return [{"frame": keyframe.frame, "value": formatTime(keyframe.value), "interpolation": keyframe.interpolation,

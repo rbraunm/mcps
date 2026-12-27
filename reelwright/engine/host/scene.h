@@ -7,14 +7,13 @@
 //   frames <count>                                       frames worked through
 //   buffer <bytes>                                       a buffer of the card, numbered from 0 as they come, zeroed
 //   fill <buffer> <offset> <bytes>                       once: a buffer's first bytes from the data
-//   stream <buffer> <bytes> <every> <path>               a frame's bytes read on every frame or (every 0) on the first
-//                                                        alone, from a file, or as handle:<number> from a pipe the
-//                                                        engine was given
+//   stream <buffer> <bytes> <every> handle:<number>      a frame's bytes read on every frame or (every 0) on the first
+//                                                        alone, from a pipe the engine was given
 //   change <buffer> <offset> <bytes> <stride>            on every frame: the buffer's first bytes from the data at offset +
 //                                                        frame * stride
 //   pass <kernel> <x> <y> <z> <offset> <bytes> <stride> <slot>=<buffer> ...
 //                                                        groups to run, the kernel's numbers in the data, and what is bound
-//   output <buffer> <bytes>                              written to the standard output after a frame's passes; one
+//   output <buffer> <bytes>                              written into the output's pipe after a frame's passes; one
 #pragma once
 #include <cstdint>
 #include <cstdio>
@@ -35,13 +34,8 @@
 static const int sceneVersion = 1;
 static const int slotCount = 10;
 
-[[noreturn]] inline void fail(const std::string& what) {
-  fprintf(stderr, "%s\n", what.c_str());
-  fflush(stderr);
-  // The process ends at once: a destructor that waits for a lost card would hang here.
-  TerminateProcess(GetCurrentProcess(), 1);
-  abort();
-}
+struct Failure { std::string why; };
+[[noreturn]] inline void fail(const std::string& why) { throw Failure{why}; }
 
 struct Fill { uint32_t buffer; uint64_t offset, bytes; };
 struct Stream { uint32_t buffer; uint64_t bytes; bool every; std::string path; HANDLE handle; };
@@ -54,6 +48,11 @@ struct Scene {
   std::vector<uint64_t> buffers;
   std::vector<Fill> fills;
   std::vector<Stream> streams;
+  Scene() = default;
+  Scene(const Scene&) = delete;
+  Scene(Scene&&) = default;
+  // The streams are the scene's own and closed with it, so that whoever sends into one learns that nobody takes it.
+  ~Scene() { for (auto& stream : streams) if (stream.handle && stream.handle != INVALID_HANDLE_VALUE) CloseHandle(stream.handle); }
   std::vector<Change> changes;
   std::vector<Pass> passes;
   std::vector<char> data;
@@ -109,7 +108,9 @@ inline Scene readScene(const std::string& path) {
       if (fill.bytes > scene.buffers[fill.buffer]) wrong("fills more than its buffer holds");
       inside(fill.offset, fill.bytes, 0); scene.fills.push_back(fill);
     } else if (kind == "stream") {
-      Stream stream{buffer(), whole(), whole() != 0, rest(), INVALID_HANDLE_VALUE};
+      Stream stream{buffer(), whole(), whole() != 0, rest(), nullptr};
+      if (stream.path.rfind("handle:", 0) != 0) wrong("names no pipe");
+      stream.handle = (HANDLE)_strtoui64(stream.path.c_str() + 7, nullptr, 10);
       if (stream.bytes > scene.buffers[stream.buffer]) wrong("reads more than its buffer holds");
       scene.streams.push_back(stream);
     } else if (kind == "change") {
@@ -143,18 +144,6 @@ inline Scene readScene(const std::string& path) {
   return scene;
 }
 
-inline void openStreams(Scene& scene) {
-  for (auto& stream : scene.streams) {
-    if (stream.path.rfind("handle:", 0) == 0) {
-      stream.handle = (HANDLE)_strtoui64(stream.path.c_str() + 7, nullptr, 10);
-    } else {
-      stream.handle = CreateFileW(std::filesystem::u8path(stream.path).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    }
-    if (stream.handle == INVALID_HANDLE_VALUE || !stream.handle) fail("the engine cannot open the stream " + stream.path);
-  }
-}
-
 inline void readFrame(const Stream& stream, void* into, uint64_t frame) {
   uint64_t held = 0;
   while (held < stream.bytes) {
@@ -179,10 +168,17 @@ inline uint32_t checksumOf(const void* from, uint64_t bytes) {
   return high << 16 | low;
 }
 
-inline void tellFrame(size_t stream, uint64_t frame, const void* from, uint64_t bytes) {
-  fprintf(stderr, "frame %zu %llu %08X\n", stream, (unsigned long long)frame, checksumOf(from, bytes));
+inline std::string frameTold(size_t stream, uint64_t frame, const void* from, uint64_t bytes) {
+  char told[80];
+  snprintf(told, sizeof told, "frame %zu %llu %08X", stream, (unsigned long long)frame, checksumOf(from, bytes));
+  return told;
 }
 
-inline void writeFrame(const void* from, uint64_t bytes) {
-  if (fwrite(from, 1, size_t(bytes), stdout) != bytes) fail("what the engine puts out was not taken");
+inline void writeFrame(HANDLE into, const void* from, uint64_t bytes) {
+  uint64_t put = 0;
+  while (put < bytes) {
+    DWORD taken = 0, want = DWORD(std::min<uint64_t>(bytes - put, 1 << 26));
+    if (!WriteFile(into, (const char*)from + put, want, &taken, nullptr) || !taken) fail("what the engine puts out was not taken");
+    put += taken;
+  }
 }

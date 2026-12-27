@@ -7,6 +7,9 @@ them. What enters comes from streams, the raw frames of ffmpeg runs, or from arr
 stream of raw frames, for ffmpeg to encode or for a picture. Everything is checked before the engine starts: a kernel's
 numbers against what its compiled file says it takes, and by the engine the whole scene against its version.
 
+One process of the engine runs for as long as this one, opened once and given one scene after another, several at a time
+(Working); when it dies the call that was at work is told why, and the next one starts another.
+
 The engine works on one card, that of this machine with the most memory of its own. Without one, or without having been
 built from the very sources that lie beside it, the server does not start; where the card is lost or full, the call fails
 with the reason. There is no second way of making a picture that takes over. The reference on the processor
@@ -21,6 +24,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 import _winapi
 
 import numpy
@@ -48,9 +52,8 @@ class Engine:
 
   def __init__(self, folder=engineFolder):
     self.built = os.path.join(folder, "built")
-    self.program = os.path.join(self.built, "reelwrightEngine.exe")
     manifest = os.path.join(self.built, "built.json")
-    if not os.path.isfile(manifest) or not os.path.isfile(self.program):
+    if not os.path.isfile(manifest) or not os.path.isfile(os.path.join(self.built, "reelwrightEngine.exe")):
       raise SettingError(f"the compositing engine is not built; {howToBuild}")
     with open(manifest, encoding="ascii") as held:
       builtFrom = json.load(held)
@@ -60,10 +63,12 @@ class Engine:
       raise SettingError(f"the compositing engine was built from other sources than lie beside it "
         f"({', '.join(sorted(name for name in {*lying, *builtFrom['sources']} if lying.get(name) != builtFrom['sources'].get(name)))}); "
         f"{howToBuild}")
-    answer = subprocess.run([self.program, "describe"], capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
-    if answer.returncode:
-      raise SettingError(f"the compositing engine cannot work: {answer.stderr.strip()}")
-    self.card, self.driver, memory = answer.stdout.splitlines()
+    self.working = Working("reelwrightEngine.exe", self.built)
+    self.reference = Working("reelwrightProcessor.exe", self.built)
+    try:
+      self.card, self.driver, memory = self.working.running().facts
+    except MediaError as error:
+      raise SettingError(f"the compositing engine cannot work: {error}") from error
     self.memory = int(memory)
     self.room = Room(memoryShare * self.memory)
     # What decides the pixels the engine puts out: a card and its driver may round another way than the next.
@@ -94,6 +99,94 @@ def builtEngine():
 def hashOfFile(path):
   with open(path, "rb") as held:
     return hashlib.sha256(held.read()).hexdigest()
+
+
+class Job:
+  """A scene at work: what the engine says of it, line by line, and how it ended (over: None while it runs)."""
+
+  def __init__(self):
+    self.lines, self.over, self.heard, self.ended = [], None, time.monotonic(), threading.Event()
+
+  def tell(self, line):
+    self.heard = time.monotonic()
+    if line == "done" or line.startswith("failed "):
+      self.end("" if line == "done" else line[len("failed "):])
+    else:
+      self.lines.append(line)
+
+  def end(self, why):
+    if self.over is None:
+      self.over = why
+      self.ended.set()
+
+
+class Process:
+  """One running process of the engine and the scenes it is at."""
+
+  def __init__(self, program, built):
+    self.jobs, self.guard, self.last, self.why = {}, threading.Lock(), 0, None
+    self.said = tempfile.TemporaryFile()
+    self.process = subprocess.Popen([os.path.join(built, program), built], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.said,
+      creationflags=subprocess.CREATE_NO_WINDOW)
+    self.facts = [self.process.stdout.readline().decode("utf-8", "replace").strip() for _ in range(3)]
+    if not self.facts[2]:
+      self.process.wait()
+      raise MediaError(self.reason())
+    threading.Thread(target=self.listen, daemon=True).start()
+
+  def reason(self):
+    self.said.seek(0)
+    return self.why or self.said.read().decode("utf-8", "replace").strip() or f"it ended with the code {self.process.returncode}"
+
+  def listen(self):
+    for line in self.process.stdout:
+      number, _, told = line.decode("utf-8", "replace").rstrip().partition(" ")
+      if number == "lost":
+        self.why = told
+      elif number in self.jobs:
+        self.jobs[number].tell(told)
+    self.process.wait()
+    with self.guard:
+      for job in self.jobs.values():
+        job.end(f"it is gone and will be started again for the next picture: {self.reason()}")
+
+  def given(self, handle):
+    """A handle of this process made the engine's; this process's own is closed."""
+    try:
+      return _winapi.DuplicateHandle(_winapi.GetCurrentProcess(), handle, int(self.process._handle), 0, False, _winapi.DUPLICATE_SAME_ACCESS)
+    finally:
+      _winapi.CloseHandle(handle)
+
+  def work(self, into, scenePath):
+    with self.guard:
+      if self.process.poll() is not None:
+        raise MediaError(f"the compositing engine is gone and will be started again for the next picture: {self.reason()}")
+      self.last += 1
+      self.jobs = {number: job for number, job in self.jobs.items() if job.over is None}
+      job = self.jobs[str(self.last)] = Job()
+      try:
+        self.process.stdin.write(f"work {self.last} {into} {scenePath}\n".encode("utf-8"))
+        self.process.stdin.flush()
+      except OSError:
+        job.end(f"it is gone and will be started again for the next picture: {self.reason()}")
+    return job
+
+  def kill(self, why):
+    self.why = why
+    self.process.kill()
+
+
+class Working:
+  """A program of the engine, running from its first use on, and started anew when it has died."""
+
+  def __init__(self, program, built):
+    self.program, self.built, self.guard, self.process = program, built, threading.Lock(), None
+
+  def running(self):
+    with self.guard:
+      if self.process is None or self.process.process.poll() is not None:
+        self.process = Process(self.program, self.built)
+      return self.process
 
 
 class Room:
@@ -289,8 +382,8 @@ class Scene:
             raise ValueError(f"a part of a scene has {content.nbytes} bytes where {part.nbytes} were stated: {part.key}")
           data.write(content.data)
           data.write(bytes(-part.nbytes % 16))
-      program = os.path.join(self.engine.built, "reelwrightProcessor.exe") if onProcessor else self.engine.program
-      return Together(tools).work(self, output, folder, dataPath, scenePath, program, encoder)
+      return Together(tools).work(self, output, folder, dataPath, scenePath, self.engine.reference if onProcessor else
+        self.engine.working, encoder)
 
 
 class Together:
@@ -305,15 +398,15 @@ class Together:
     self.running.append((name, process, report, reads))
     return process
 
-  def work(self, scene, output, folder, dataPath, scenePath, program, encoder):
+  def work(self, scene, output, folder, dataPath, scenePath, working, encoder):
     ffmpeg = [self.tools.ffmpeg, "-hide_banner", "-loglevel", "level+info", "-nostdin", "-nostats"]
-    taken, watches, made = [], contextlib.ExitStack(), [stream.made(folder, place) for place, stream in enumerate(scene.decoders)]
+    engine, taken, watches = working.running(), [], contextlib.ExitStack()
+    made = [stream.made(folder, place) for place, stream in enumerate(scene.decoders)]
     with watches:
       try:
         for arguments, reads, _ in made:
           reading, writing = _winapi.CreatePipe(None, pipeBytes)
-          os.set_handle_inheritable(reading, True)
-          taken.append(reading)
+          taken.append(engine.given(reading))
           into = msvcrt.open_osfhandle(writing, os.O_WRONLY | os.O_BINARY)
           try:
             self.started("ffmpeg", [*ffmpeg, *arguments, "-f", "rawvideo", "-"], folder, reads, stdin=subprocess.DEVNULL, stdout=into)
@@ -321,39 +414,31 @@ class Together:
             os.close(into)
         with open(scenePath, "w", encoding="utf-8", newline="\n") as written:
           written.write(scene.written(output, dataPath, [f"handle:{int(handle)}" for handle in taken]))
-        inherited = subprocess.STARTUPINFO(lpAttributeList={"handle_list": taken}) if taken else None
         reading, writing = _winapi.CreatePipe(None, pipeBytes)
-        out, into = msvcrt.open_osfhandle(reading, os.O_RDONLY | os.O_BINARY), msvcrt.open_osfhandle(writing, os.O_WRONLY | os.O_BINARY)
-        try:
-          engine = self.started("the compositing engine", [program, "run", scenePath, scene.engine.built], folder, None,
-            stdin=subprocess.DEVNULL, stdout=into, startupinfo=inherited)
-        finally:
-          os.close(into)
-        for handle in taken:
-          _winapi.CloseHandle(handle)
-        taken = []
+        out = msvcrt.open_osfhandle(reading, os.O_RDONLY | os.O_BINARY)
         if encoder is not None:
           self.started("ffmpeg", [*ffmpeg, *encoder[0]], folder, encoder[1], stdin=out, stdout=subprocess.DEVNULL)
           os.close(out)
+        job = engine.work(engine.given(writing), scenePath)
         for _, process, _, _ in self.running:
           self.watched.append(watches.enter_context(StallWatch(process, self.tools.stallLimit)))
         put = None
         if encoder is None:
-          with open(out, "rb") as reader:
-            put = reader.read()
-        self.finish(engine)
+          put, held = numpy.empty(scene.frames * (output.count if isinstance(output, Data) else output.bytes), dtype=numpy.uint8), 0
+          with open(out, "rb", buffering=0) as reader:
+            while held < len(put) and (count := reader.readinto(memoryview(put)[held:])):
+              held += count
+        self.finish(engine, job)
       finally:
-        for handle in taken:
-          _winapi.CloseHandle(handle)
         for _, process, _, _ in self.running:
           if process.poll() is None:
             process.kill()
             process.wait()
       reports = [self.reportOf(report) for _, _, report, _ in self.running]
-    self.judge(reports, engine)
+    self.judge(reports, job)
     for (_, _, check), report in zip(made, reports):
       check(report)
-    self.proveArrivals(scene, reports, reports[len(made)])
+    self.proveArrivals(scene, reports, "\n".join(job.lines))
     return put
 
   @staticmethod
@@ -370,17 +455,21 @@ class Together:
       if [checksum for _, checksum in taken.get(place, [])] != sent or len(sent) != (scene.frames if every else 1):
         raise MediaError(f"the frames the engine took from stream {place} are not those its decoder put out")
 
-  def finish(self, engine):
+  def finish(self, engine, job):
     """Waits for all to end; once one has failed the others have nothing to wait for."""
-    while any(process.poll() is None for _, process, _, _ in self.running):
-      if any(process.poll() for _, process, _, _ in self.running):
+    while not job.ended.wait(0.02) or any(process.poll() is None for _, process, _, _ in self.running):
+      if any(process.poll() for _, process, _, _ in self.running) or job.over:
         # The one that failed first has said why; the others end by themselves on the pipe that closed.
         for _, process, _, _ in self.running:
           with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(5)
+        if not job.ended.wait(5):
+          engine.kill("it did not let go of a scene whose frames had ended")
         return
-      with contextlib.suppress(subprocess.TimeoutExpired):
-        next(process for _, process, _, _ in self.running if process.poll() is None).wait(0.05)
+      if all(process.poll() is not None for _, process, _, _ in self.running) and time.monotonic() - job.heard > self.tools.stallLimit:
+        engine.kill(f"for {self.tools.stallLimit} seconds it neither took a frame nor put one out")
+      elif job.ended.is_set():
+        time.sleep(0.02)
 
   @staticmethod
   def reportOf(report):
@@ -389,21 +478,21 @@ class Together:
     report.close()
     return text
 
-  def judge(self, reports, engine):
+  def judge(self, reports, job):
     """Raises for the run that failed for a reason of its own: a program whose neighbour ended fails on the pipe between
     them, which says nothing."""
     for (name, *_), watch in zip(self.running, self.watched):
       if watch.stalled or watch.failure is not None:
         raise MediaError(f"{name} was stopped: " + (f"for {self.tools.stallLimit} seconds it read nothing, wrote nothing and used no "
           "processor time" if watch.stalled else f"the watch for a stalled run could not read its activity ({watch.failure})"))
-    said = []
+    said = [] if job.over == "" else [("the stream handle:" in (job.over or "") or "was not taken" in (job.over or ""),
+      f"the compositing engine failed: {job.over or 'it did not answer'}")]
     for (name, process, _, reads), report in zip(self.running, reports):
-      isEngine = process is engine
-      failures = [] if isEngine else judgedErrors(report, reads)[0]
+      failures = judgedErrors(report, reads)[0]
       if process.returncode == 0 and not failures:
         continue
-      lines = [line for line in (failures or report.strip().splitlines()) if "[info] " not in line and not arrived.match(line)][-12:]
-      ofThePipe = (isEngine and "the stream handle:" in report) or any(words in report for words in ("Broken pipe", "Invalid argument"))
-      said.append((ofThePipe, f"{name} exited with {process.returncode}: " + "\n".join(lines)))
+      lines = [line for line in (failures or report.strip().splitlines()) if "[info] " not in line][-12:]
+      said.append((any(words in report for words in ("Broken pipe", "Invalid argument")), f"{name} exited with {process.returncode}: "
+        + "\n".join(lines)))
     if said:
       raise MediaError(min(said, key=lambda found: found[0])[1])

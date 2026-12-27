@@ -193,13 +193,13 @@ class Compositor:
       row[10] = 1
       kept.append(bounds)
     return scene.run("place", layout.size, {"a": image, "table": scene.changing(rows if len(set(placements)) > 1 else rows[:1])},
-      **{"from": image.size}, size=layout.size, how=[linear, part[0], part[1]], kept=ofFrames(kept))
+      **{"from": image.size}, size=layout.size, how=[linear, part[0], part[1], 1], kept=ofFrames(kept))
 
   def set(self, scene, image, size, left, top):
     """An image set on whole pixels into a transparent frame."""
     matrix = numpy.zeros((1, 12), dtype=numpy.float32)
     matrix[0, [0, 5, 10]], matrix[0, 2], matrix[0, 6] = 1, -left, -top
-    return scene.run("place", size, {"a": image, "table": scene.held(matrix)}, **{"from": image.size}, size=size, how=[0],
+    return scene.run("place", size, {"a": image, "table": scene.held(matrix)}, **{"from": image.size}, size=size, how=[0, 0, 0, 1],
       kept=[0, image.size[0] - 1, 0, image.size[1] - 1])
 
   # Planes and small steps

@@ -1,8 +1,10 @@
 // The engine's reference: carries out the same scene (scene.h) on the processor, with the same shaders, which slangc
 // has turned into C++. The tests hold the card to it. It is slow and nothing renders with it.
-//   reelwrightProcessor run <scene> <kernels>     kernels is the folder of the .dll files
+// It is asked and answers as the engine does (engine.cpp), one scene after another.
+//   reelwrightProcessor <kernels>         kernels is the folder of the .dll files
 #include "scene.h"
 #include <atomic>
+#include <iostream>
 #include <thread>
 
 struct View { void* data; size_t count; };
@@ -12,15 +14,15 @@ typedef void (*Kernel)(Range*, void*, void*);
 struct Bound { void* numbers; View slots[slotCount - 1]; };
 static const size_t strides[slotCount - 1] = {16, 16, 16, 16, 16, 4, 4, 4, 4};
 
-int main(int count, char** words) {
-  _setmode(_fileno(stdout), _O_BINARY);
-  if (count != 4 || std::string(words[1]) != "run") fail("usage: reelwrightProcessor run <scene> <kernels>");
-  Scene scene = readScene(words[2]);
-  openStreams(scene);
-  std::map<std::string, Kernel> kernels;
+static std::map<std::string, Kernel> kernels;
+
+static void tell(const std::string& line) { printf("%s\n", line.c_str()); fflush(stdout); }
+
+static void work(const std::string& kernelFolder, const std::string& number, HANDLE into, const std::string& scenePath) {
+  Scene scene = readScene(scenePath);
   for (auto& pass : scene.passes) {
     if (kernels.count(pass.kernel)) continue;
-    HMODULE module = LoadLibraryW((std::filesystem::u8path(words[3]) / (pass.kernel + ".dll")).c_str());
+    HMODULE module = LoadLibraryW((std::filesystem::u8path(kernelFolder) / (pass.kernel + ".dll")).c_str());
     kernels[pass.kernel] = module ? (Kernel)GetProcAddress(module, "work") : nullptr;
     if (!kernels[pass.kernel]) fail("the reference has no kernel " + pass.kernel);
   }
@@ -33,7 +35,7 @@ int main(int count, char** words) {
       auto& stream = scene.streams[place];
       if (frame && !stream.every) continue;
       readFrame(stream, buffers[stream.buffer].data(), frame);
-      tellFrame(place, frame, buffers[stream.buffer].data(), stream.bytes);
+      tell(number + " " + frameTold(place, frame, buffers[stream.buffer].data(), stream.bytes));
     }
     for (auto& change : scene.changes) memcpy(buffers[change.buffer].data(), scene.data.data() + change.offset + frame * change.stride, size_t(change.bytes));
     for (auto& pass : scene.passes) {
@@ -51,7 +53,24 @@ int main(int count, char** words) {
         } });
       for (auto& worker : workers) worker.join();
     }
-    writeFrame(buffers[size_t(scene.output)].data(), scene.outputBytes);
+    writeFrame(into, buffers[size_t(scene.output)].data(), scene.outputBytes);
+    tell(number + " put " + std::to_string(frame));
   }
-  return fflush(stdout) ? 1 : 0;
+}
+
+int main(int count, char** words) {
+  if (count != 2) { fprintf(stderr, "usage: reelwrightProcessor <kernels>\n"); return 1; }
+  tell("the processor\nreference\n0");
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    std::istringstream parts(line);
+    std::string what, number, scenePath; uint64_t into = 0;
+    parts >> what >> number >> into;
+    std::getline(parts >> std::ws, scenePath);
+    std::string answer = " done";
+    try { work(words[1], number, HANDLE(into), scenePath); } catch (const Failure& failure) { answer = " failed " + failure.why; }
+    CloseHandle(HANDLE(into));
+    tell(number + answer);
+  }
+  return 0;
 }

@@ -37,7 +37,7 @@ def imageOf(scene, pixels):
 
 def putOut(scene, image, onProcessor=False):
   """An image of a scene as it is, [frame, row, column, 4], in single precision."""
-  output = scene.carriedOut(tools, image, onProcessor=onProcessor)
+  output = scene.carriedOut(tools, image, onProcessor=onProcessor).tobytes()
   return numpy.frombuffer(output, dtype=numpy.float32).reshape(scene.frames, image.size[1], image.size[0], 4).astype(numpy.float64)
 
 
@@ -60,8 +60,8 @@ class SceneTests(KernelTestCase):
       matrices = numpy.zeros((frames, 12), dtype=numpy.float32)
       matrices[:, [0, 5, 10]], matrices[:, [2, 6]] = 1, start
       image = scene.run("place", size, {"a": imageOf(scene, layer), "table": scene.changing(matrices)}, **{"from": size}, size=size,
-        how=[1], kept=[0, size[0] - 1, 0, size[1] - 1])
-      return scene.carriedOut(tools, scene.pack(image, 0))
+        how=[1, 0, 0, 1], kept=[0, size[0] - 1, 0, size[1] - 1])
+      return scene.carriedOut(tools, scene.pack(image, 0)).tobytes()
     whole = made(0, 9)
     self.assertEqual(made(0, 9), whole)
     frame = len(whole) // 9
@@ -112,13 +112,13 @@ class SceneTests(KernelTestCase):
     stored = scene.stream(4 * 64 * 48, Drawn())
     image = scene.run("unpack", (64, 48), {"bytesIn": stored}, stored=(64, 48), size=(64, 48), planes=[0, 0, 0, -1], chroma=[64, 48, 1, 1],
       kind=[3, 8, 4, 0], turn=[0], levels=[0, 255, 255, 255], matrix=[0, 0, 0, 0])
-    return scene.carriedOut(tools, scene.pack(image, 1), onProcessor=onProcessor)
+    return scene.carriedOut(tools, scene.pack(image, 1), onProcessor=onProcessor).tobytes()
 
   def testFramesFromAPipeArriveAsTheyWereSentAndAStreamThatEndsEarlyOrARunThatFailsIsNamed(self):
     sent = runFFmpeg(["-f", "lavfi", "-i", "testsrc2=s=64x48:r=10,format=rgba", "-frames:v", "4", "-f", "rawvideo", "-"])
     for onProcessor in (False, True):
       self.assertEqual(self.streamed(4, 4, onProcessor=onProcessor), sent)
-    with self.assertRaisesRegex(MediaError, r"the compositing engine exited with 1: the stream handle:\d+ ended on frame 3, 0 bytes into it"):
+    with self.assertRaisesRegex(MediaError, r"the compositing engine failed: the stream handle:\d+ ended on frame 3, 0 bytes into it"):
       self.streamed(5, 3)
 
     def refused(report):
@@ -171,14 +171,14 @@ class PictureKernelTests(KernelTestCase):
     table = numpy.zeros((1, 12), dtype=numpy.float32)
     table[0, :3], table[0, 4:7], table[0, 8:11] = matrix
     self.assertBoth(lambda scene: scene.run("place", size, {"a": imageOf(scene, layer), "table": scene.held(table)}, **{"from": size},
-      size=size, how=[0], kept=[0, size[0] - 1, 0, size[1] - 1]), wanted)
+      size=size, how=[0, 0, 0, 1], kept=[0, size[0] - 1, 0, size[1] - 1]), wanted)
 
   def testAPictureOnWholePixelsIsCopiedBitForBit(self):
     scene = Scene(engine, 1)
     table = numpy.zeros((1, 12), dtype=numpy.float32)
     table[0, [0, 5, 10]], table[0, 2], table[0, 6] = 1, -7, 3
     found = putOut(scene, scene.run("place", size, {"a": imageOf(scene, layer), "table": scene.held(table)}, **{"from": size}, size=size,
-      how=[0], kept=[0, size[0] - 1, 0, size[1] - 1]))[0]
+      how=[0, 0, 0, 1], kept=[0, size[0] - 1, 0, size[1] - 1]))[0]
     self.assertEqual(found[:size[1] - 3, 7:].tolist(), layer.astype(numpy.float32)[3:, :-7].astype(numpy.float64).tolist())
     self.assertEqual((found[:, :7].any(), found[size[1] - 3:].any()), (False, False))
 
@@ -192,7 +192,7 @@ class PictureKernelTests(KernelTestCase):
       wanted[:, 3, :3] = level
       wanted[:, 7] = [0.5, 0.5, 0.5, 0.5]
       self.assertBoth(lambda scene: scene.run("place", (8, 2), {"a": imageOf(scene, halves), "table": scene.held(table)},
-        **{"from": (8, 2)}, size=(8, 2), how=[light], kept=[0, 7, 0, 1]), wanted)
+        **{"from": (8, 2)}, size=(8, 2), how=[light, 0, 0, 1], kept=[0, 7, 0, 1]), wanted)
 
 
 class GradeTests(KernelTestCase):

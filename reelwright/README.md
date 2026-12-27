@@ -733,6 +733,10 @@ which ffmpeg encodes. What a scene says is decided in Python (`compositor.py`), 
 that call it. `engine.py` is all of it another program needs: it puts a scene together, feeds it from any ffmpeg runs and
 arrays, and returns the frames or hands them to an encoder, and knows no timeline, shot or project.
 
+One process of it runs for as long as the server: it is started and its card opened at the server's start, and it is then
+given one scene after another, up to three at a time, by renders, previews and single pictures alike, so that none pays for a
+start (a picture of one still takes 60 ms). When it dies the call that was at work says why, and the next starts another.
+
 **What it needs.** A graphics card with Vulkan 1.2 and a driver of its own (of several cards, the one with the most memory
 is used), and to have been built on this machine:
 
@@ -987,8 +991,7 @@ Scale and position then move by the interpolation given, so every point of the p
 A draft or a picture at a smaller width places everything as the full size does, at its own scale.
 
 **What it costs.** At 1920 by 1080 on a Quadro RTX 4000 the engine takes 8 to 13 ms for a frame of three layers with a blur,
-a glow and an adjustment; decoding the clips and encoding the frame take more than that. Starting the engine takes half a
-second for every piece it makes.
+a glow and an adjustment; decoding the clips and encoding the frame take more than that.
 
 ### Masks
 
