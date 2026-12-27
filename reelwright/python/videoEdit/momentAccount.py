@@ -127,7 +127,7 @@ def hitchMoment(subject, frame, _):
   measures = eyeMeasures.measured(subject, held, first, end)
   shot = next(one for one in eyeFindings.shotsOf(measures) if one.first <= frame < one.end)
   part = measures.over(shot.first, shot.end)
-  cadence = eyeFindings.cadenceOf(measures, shot, [(frame, (0, 0, 100, 100)) for frame in subject.seams()])
+  cadence = eyeFindings.cadenceOf(measures, shot, [(frame, frame + 1, (0, 0, 100, 100)) for frame in subject.seams()])
   hitches = eyeFindings.hitchesOf(measures, shot, cadence)
   activity = eyeCuts.activityOf(part, [shot])
   places = range(1, len(part))

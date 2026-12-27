@@ -113,7 +113,9 @@ def mouthsOf(seen, ear):
     return []
   voice, found, subject = ear.part("voice"), [], seen.subject
   size = subject.scaled(draftWidth)
-  for shot in seen.shots:
+  for shot, told in zip(seen.shots, seen.told):
+    if told["cadence"]["kind"] == "still":
+      continue
     boxes = {}
     for frame, things in seen.things.items():
       if shot.clearFirst <= frame < shot.clearEnd:
@@ -168,13 +170,11 @@ def togetherLines(told):
     size = told["energy"]
     lines.append((f"how much moves goes {'up and down with' if size > 0.5 else 'somewhat with' if size > 0.25 else 'against' if size < -0.4 else 'its own way beside'} how loud it is "
       f"(correlation {size:+.2f})", 4.5))
-  for one in told["mouths"]:
-    if one["likeness"] is None:
-      text = f"in shot {one['shot']} a mouth is seen; " + ("the voice is heard and the mouth hardly moves" if one["voice"] > 0.4 and one["mouth"] < 0.1 else "too little changes to hold it against the voice")
-    else:
-      text = f"in shot {one['shot']} a mouth is seen while the voice is there {100 * one['voice']:.0f}% of the time: " + (f"it moves with the voice (likeness {one['likeness']:.2f}, "
-        f"{abs(one['delay']) * 1000:.0f} ms {'late' if one['delay'] > 0 else 'early'})" if one["likeness"] > 0.55 else f"it does not move with it (likeness {one['likeness']:.2f}); a singer it is not")
-    lines.append((text, 3.6))
+  singing = [one for one in told["mouths"] if one["likeness"] is not None and one["likeness"] > 0.55]
+  for one in singing[:6]:
+    lines.append((f"in shot {one['shot']} the mouth moves with the voice (likeness {one['likeness']:.2f}, {abs(one['delay']) * 1000:.0f} ms {'late' if one['delay'] > 0 else 'early'})", 3.8))
+  if others := [one["shot"] for one in told["mouths"] if one not in singing and one["voice"] > 0.4]:
+    lines.append((f"in shot{'s' if len(others) > 1 else ''} {', '.join(others[:12])} a mouth is seen while the voice sings, and does not go with it: no singer", 3.6))
   return lines
 
 

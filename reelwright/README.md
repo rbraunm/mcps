@@ -2796,7 +2796,7 @@ touched. The folder can be deleted at any time; what was bought from a service i
   could be followed agrees on; what is left is what moves in the picture. On drawn pictures moved by known amounts a pan
   is found within 0.02 pixels a frame, a push of 0.1 percent a frame within 0.006 percent.
 - **Cadence.** Whether there is a new drawing on every frame, on twos or threes with some held longer, on one and then
-  another, or each for as long as it stands, judged on what the camera's move leaves: a figure on threes over a background
+  another, in layers of twos and threes, or each for as long as it stands, judged on what the camera's move leaves: a figure on threes over a background
   that pans on every frame is told as that. All of these are `expected`: drawn animation is timed by hand. The fault is
   even pictures played at another speed than their own, where a new one is due every 1.4 frames, say, and comes after
   one frame and after two in turns: that is told as a stutter with its rate. A frame shown twice or missing is told

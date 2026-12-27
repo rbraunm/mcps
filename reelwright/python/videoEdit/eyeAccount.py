@@ -66,29 +66,27 @@ def sight(subject, first, end, withModels, names=(), withSlides=True):
   kept = Kept(subject.tools)
   measures = eyeMeasures.measured(subject, kept, first, end)
   shots, rate = eyeFindings.shotsOf(measures), float(subject.frameRate)
-  told, seams = [], [(frame, (0, 0, 100, 100)) for frame in subject.seams()]
+  texts = eyeThings.textRuns(subject, kept, first, end) if withModels else None
+  # Half a second round the time a line stands it fades in and out.
+  told, laid = [], [(frame, frame + 1, (0, 0, 100, 100)) for frame in subject.seams()] + [(run.first - 12, run.end + 12, run.box) for run in texts or ()]
   for place, shot in enumerate(shots):
     shot.name = subject.numberOf(place, shot.first, shot.end)
   for shot in shots:
-    cadence = eyeFindings.cadenceOf(measures, shot, seams)
+    cadence = eyeFindings.cadenceOf(measures, shot, laid)
     hitches = eyeFindings.hitchesOf(measures, shot, cadence)
     told.append({"hitches": hitches, "camera": eyeFindings.cameraOf(measures, shot, rate, sum(hitches.values(), [])),
       "cadence": cadence, "movers": eyeFindings.moversOf(measures, shot, rate),
       "sudden": eyeFindings.suddenChanges(measures, shot), "light": eyeFindings.lightOf(measures, shot, rate),
       "wobble": eyeFindings.wobbleOf(measures, shot), "remakes": [],
       "slides": eyeSlides.slidesOf(subject, kept, shot) if withSlides else []})
-  things = texts = None
+  things = None
   if withModels:
     looked = {frame for shot in shots for frame in framesToLookAt(shot, rate)}
     looked |= {frame for before, after in zip(shots, shots[1:]) for frame in eyeCuts.cutFrames(before, after)}
     things = eyeThings.thingsOn(subject, kept, sorted(looked), (*eyeThings.usualThings, *names))
-    texts = eyeThings.textRuns(subject, kept, first, end)
     for one in told:
       one["sudden"] = [change for change in one["sudden"] if not isTextComingOrGoing(change, texts)]
-    laid = seams + [(frame, run.box) for run in texts for frame in (run.first, run.end)]
     for shot, one in zip(shots, told):
-      if one["cadence"]["kind"] == "uneven":
-        one["cadence"] = eyeFindings.cadenceOf(measures, shot, laid)
       one["remakes"] = [remake for remake in eyeRemakes.remakesOf(subject, kept, shot) if not isTextComingOrGoing(remake, texts) and not isLightOverAll(remake, measures)]
   return Sight(subject, kept, measures, shots, told, things, texts, eyeCuts.cutsOf(subject, measures, shots, things, texts))
 
@@ -148,7 +146,7 @@ def cadenceWords(cadence, rate):
   kind = cadence["kind"]
   if kind == "still":
     whole = cadence["whole"]
-    return "nothing is drawn anew but for the camera's move" if whole != "tooShort" and whole["kind"] != "still" else "a still picture"
+    return "nothing in it moves by itself" if whole != "tooShort" and whole["kind"] != "still" else "a still picture"
   if kind == "steps":
     name = {2: "on twos", 3: "on threes", 4: "on fours"}.get(cadence["every"], f"on every {cadence['every']}th frame")
     if holds := cadence.get("holds"):
@@ -157,6 +155,8 @@ def cadenceWords(cadence, rate):
   if kind == "changes":
     name = lambda every: "on every frame" if every == 1 else {2: "on twos", 3: "on threes", 4: "on fours"}.get(every, f"on every {every}th frame")
     return "drawn " + ", then ".join(f"{name(one['every'])} from frame {one['first']}" for one in cadence["stretches"][:4])
+  if cadence.get("layers"):
+    return f"drawn in layers, one on {('', '', 'twos', 'threes', 'fours')[cadence['layers'][0]]} and one on {('', '', 'twos', 'threes', 'fours')[cadence['layers'][1]]}"
   if kind in ("uneven", "varied"):
     gaps = sorted(((length, count) for length, count in enumerate(cadence["gaps"]) if count), key=lambda one: -one[1])
     said = ", ".join(f"{count} times after {length}" for length, count in gaps[:4]) + " frames"

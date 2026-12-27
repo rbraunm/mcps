@@ -14,7 +14,7 @@ from videoEdit.eyeMeasures import gridColumns, gridRows
 from videoEdit.modelRunner import models, runner
 from videoEdit.perceivedMedia import draftWidth
 
-thingRule, textRule, depthRule = 1, 2, 1
+thingRule, textRule, runRule, depthRule = 1, 2, 1, 1
 usualThings = ("person", "human face", "mouth", "hand")
 # The least a detector's own number is for a thing to be told; on drawn footage people came at 0.4 to 0.85.
 leastSureness = 0.35
@@ -134,6 +134,14 @@ def edgesOf(pixels, box):
 
 
 def textRuns(subject, kept, first, end):
+  """[TextRun] of the texts between two frames, found once for one content."""
+  def make():
+    return {}, [[run.text, int(run.first) - first, int(run.end) - first, [float(side) for side in run.box], float(run.sureness), float(run.contrast)] for run in textsRead(subject, kept, first, end)]
+  _, told = kept.get("texts", {"rule": [textRule, runRule], "model": models["read"]["revision"], **subject.keyOf(first, end)}, make)
+  return [TextRun(text, begin + first, stop + first, tuple(box), sureness, contrast) for text, begin, stop, box, sureness, contrast in told]
+
+
+def textsRead(subject, kept, first, end):
   """[TextRun] of the lines of text between two frames. Frames half a second apart are read; a line read alike and in one
   place on several is one run, and the frame it comes and the frame it goes are found by holding its letters' pattern
   against the frames between."""

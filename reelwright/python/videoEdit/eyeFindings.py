@@ -339,15 +339,16 @@ def cadenceOf(measures, shot, laid=()):
   frames a picture usually stands, "share": of how many steps that is so, "drawings": the frames with a new picture}.
   What is judged is what the camera's move leaves (a figure on threes over a background that pans on every frame),
   in the cells of the picture that change most; `whole` says the same of the whole picture, the camera's move and all.
-  laid are (frame, box in percent) of what changes there and is no new drawing: lettering that comes or goes, a draft's seams."""
+  laid are (first, end, box in percent) of what changes there and is no new drawing: lettering, a draft's seams."""
   part = measures.over(shot.clearFirst, shot.clearEnd)
   if len(part) < 7:
     return {"kind": "tooShort", "whole": "tooShort"}
   grid = part["changeGrid"][1:].copy()
-  for frame, box in laid:
-    if shot.clearFirst < frame < shot.clearEnd:
-      rows, columns = grid.shape[1:]
-      grid[frame - shot.clearFirst - 1, max(0, int(box[1] * rows / 100) - 1):int(numpy.ceil(box[3] * rows / 100)) + 1,
+  rows, columns = grid.shape[1:]
+  for first, end, box in laid:
+    begin, stop = max(first, shot.clearFirst + 1), min(end, shot.clearEnd)
+    if begin < stop:
+      grid[begin - shot.clearFirst - 1:stop - shot.clearFirst - 1, max(0, int(box[1] * rows / 100) - 1):int(numpy.ceil(box[3] * rows / 100)) + 1,
         max(0, int(box[0] * columns / 100) - 1):int(numpy.ceil(box[2] * columns / 100)) + 1] = 0
   inside = grid.reshape(len(part) - 1, -1)
   busy = numpy.argsort(-inside.mean(0))[:max(12, inside.shape[1] // 12)]
@@ -382,13 +383,25 @@ def steppingOf(change, first):
     return {**told, "kind": "changes", "stretches": stretches}
   if share >= evenShare or float((gaps != 1).mean()) <= 1 - evenShare:
     return {**told, "kind": "steps" if every > 1 else "everyFrame"}
-  if period := resampled(drawings):
-    return {**told, "kind": "uneven", "period": period}
   # Drawings that all stand a multiple of two frames, or of three, are drawn on twos or threes, some of them held.
   for count in sorted((2, 3), key=lambda one: -int((gaps == one).sum())):
     if (gaps % count == 0).mean() >= evenHolds:
       return {**told, "kind": "steps", "every": count, "share": float((gaps % count == 0).mean()), "holds": sorted({int(gap) for gap in gaps if gap > count and gap % count == 0})}
+  if layers := layered(drawings):
+    return {**told, "kind": "varied", "layers": layers}
+  if period := resampled(drawings):
+    return {**told, "kind": "uneven", "period": period}
   return {**told, "kind": "varied"}
+
+
+def layered(drawings):
+  """The two counts of frames on which the layers of a picture are drawn, such as twos and threes, None where there are no
+  such two: every new picture then falls on the frames of the one or of the other."""
+  for one, other in ((2, 3), (3, 4)):
+    fits = max(float(((drawings % one == first) | (drawings % other == second)).mean()) for first in range(one) for second in range(other))
+    if fits >= 0.92 and len(drawings) >= 12:
+      return [one, other]
+  return None
 
 
 def resampled(drawings):
@@ -401,7 +414,7 @@ def resampled(drawings):
     part = drawings[start:start + span]
     gaps = numpy.diff(part)
     period, begin = numpy.polyfit(numpy.arange(span), part, 1)
-    if gaps.max() - gaps.min() == 1 and abs(period - round(period)) > 0.12 and numpy.abs(part - begin - period * numpy.arange(span)).max() < 0.75:
+    if gaps.max() - gaps.min() == 1 and abs(period - round(period)) > 0.12 and numpy.abs(part - begin - period * numpy.arange(span)).max() < 0.6:
       held[start:start + span] = True
       periods.append(float(period))
   return float(numpy.median(periods)) if held.mean() >= 0.5 else None
@@ -439,7 +452,11 @@ def hitchesOf(measures, shot, cadence):
   camera = numpy.hypot(part["panX"][1:], part["panY"][1:]) + numpy.abs(part["zoom"][1:]) * 0.3 + numpy.abs(numpy.radians(part["roll"][1:])) * 0.3
   moves = numpy.hypot(part["moveXGrid"][1:], part["moveYGrid"][1:]).reshape(len(raw), -1)
   inside = numpy.sort(moves, 1)[:, -max(6, moves.shape[1] // 40):].mean(1)
-  speed = camera if numpy.median(camera) > 0.5 * numpy.median(inside) else inside
+  isCamera = numpy.median(camera) > 0.5 * numpy.median(inside)
+  # The grain over a still picture is no motion that could hitch.
+  if cadence["kind"] == "still" and not isCamera:
+    return none
+  speed = camera if isCamera else inside
   doubled, leaps = set(), set()
   for place in range(len(speed)):
     near = [other for other in range(place - hitchReach, place + hitchReach + 1) if 0 <= other < len(speed) and other not in (place - 1, place, place + 1)]
