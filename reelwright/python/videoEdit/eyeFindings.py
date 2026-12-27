@@ -30,6 +30,7 @@ leastTravel, leastGrowth, leastTurn = 0.8, 0.8, 0.5
 leastShake, leastTremble = 0.08, 0.06
 holdRatio = 3.0
 evenShare = 0.75
+evenHolds = 0.85
 evenDrawings = 5
 # A hitch is a break in a motion that is even over this many frames either side and at least this fast, in shares of the
 # width a frame.
@@ -228,9 +229,10 @@ def cameraOf(measures, shot, rate, hitches=()):
       if size < leastTotal:
         continue
       way = speeds[start:stop]
+      along = steps[start:stop, signed] * numpy.sign(total) if kind != "pan" else steps[start:stop, 0:2] @ (total / max(size, 1e-9))
+      goes, uneven = steppedMove(along, size, shot.clearFirst + 1 + start)
       moves.append({"kind": kind, "first": shot.clearFirst + 1 + start, "last": shot.clearFirst + stop, "total": total, "size": size,
-        "speed": size * rate / (stop - start), "topSpeed": float(way.max()) * rate, "goes": easingOf(way),
-        "uneven": unevenness(steps[start:stop, signed] if kind != "pan" else steps[start:stop, 0:2] @ (total / max(size, 1e-9)))})
+        "speed": size * rate / (stop - start), "topSpeed": float(way.max()) * rate, "goes": goes or easingOf(way), "uneven": uneven})
   pans = numpy.hypot(gentle[:, 0], gentle[:, 1])
   # A move that turns round is two: it is cut where its smoothed speed passes through nothing.
   told("pan", pans, leastPan, leastTravel, [0, 1])
@@ -279,6 +281,33 @@ def partedWhereItTurns(speeds, start, stop):
   return [(start + begin, start + end) for begin, end in parts]
 
 
+def steppedMove(along, size, first):
+  """(how a move that is drawn goes, None for one that glides; its unevenness). A move that is made on some frames alone,
+  as on twos, is judged by its own steps; one that comes nearly all in one step is a snap, and one that then comes
+  back a little went past its end."""
+  busy = numpy.flatnonzero(numpy.abs(along) > 0.08 * numpy.abs(along).max())
+  top = int(along.argmax())
+  if along[top] >= 0.6 * size and len(busy) <= 6:
+    back = -sum(float(along[place]) for place in busy if place > top and along[place] < 0)
+    return f"a snap at frame {first + top}" + (f" that goes {back:.1f} too far and comes back" if back > 0.1 * along[top] else ""), 0.0
+  return None, unevenness(along[busy] if len(busy) < 0.7 * len(along) else along)
+
+
+def betweenDrawings(measures, shot, cadence, change):
+  """For how many frames a sudden change stands before the same place changes as much again, None where it lasts: a drawing
+  between two others, stretched, smeared or drawn back, that is on for two or three frames."""
+  drawings = [*cadence.get("drawings", ()), shot.clearEnd]
+  if change["frame"] not in drawings[:-1]:
+    return None
+  following = drawings[drawings.index(change["frame"]) + 1]
+  if not 2 <= following - change["frame"] <= 3 or following >= shot.clearEnd:
+    return None
+  left, top, right, bottom = change["box"]
+  place = numpy.s_[int(top * gridRows / 100):int(numpy.ceil(bottom * gridRows / 100)), int(left * gridColumns / 100):int(numpy.ceil(right * gridColumns / 100))]
+  once, again = (float(measures["rawGrid"][frame - measures.first][place].mean()) for frame in (change["frame"], following))
+  return following - change["frame"] if again >= 0.5 * once else None
+
+
 def unevenness(steps):
   """How far a move's steps from frame to frame lie from even ones: the root mean square of what a smooth speed does not
   explain, as a share of the mean speed. An eye takes under 0.1 for smooth."""
@@ -306,7 +335,7 @@ def otsu(values):
 def cadenceOf(measures, shot, laid=()):
   """On which frames of a shot there is a new picture. {"kind": "still" where nothing changes from first to last,
   "everyFrame", "steps" where new pictures and repeats of the one before are two kinds of frame, "changes" where a shot goes
-  from one such cadence to another ("stretches"), or "uneven" where a picture stands now one number of frames and now another, "every": how many
+  from one such cadence to another ("stretches"), or "uneven" where even pictures were spread over frames they do not fit, "varied" where each stands as long as it does, "every": how many
   frames a picture usually stands, "share": of how many steps that is so, "drawings": the frames with a new picture}.
   What is judged is what the camera's move leaves (a figure on threes over a background that pans on every frame),
   in the cells of the picture that change most; `whole` says the same of the whole picture, the camera's move and all.
@@ -351,9 +380,31 @@ def steppingOf(change, first):
   stretches = evenStretches(gaps, drawings, first)
   if len(stretches) > 1 and sum(one["frames"] for one in stretches) > evenShare * gaps.sum():
     return {**told, "kind": "changes", "stretches": stretches}
-  # Pictures that stand now one frame and now two or three are neither: the eye sees them stutter.
-  mixed = share < evenShare and float((gaps != 1).mean()) > 1 - evenShare
-  return {**told, "kind": "uneven" if mixed else "steps" if every > 1 else "everyFrame"}
+  if share >= evenShare or float((gaps != 1).mean()) <= 1 - evenShare:
+    return {**told, "kind": "steps" if every > 1 else "everyFrame"}
+  if period := resampled(drawings):
+    return {**told, "kind": "uneven", "period": period}
+  # Drawings that all stand a multiple of two frames, or of three, are drawn on twos or threes, some of them held.
+  for count in sorted((2, 3), key=lambda one: -int((gaps == one).sum())):
+    if (gaps % count == 0).mean() >= evenHolds:
+      return {**told, "kind": "steps", "every": count, "share": float((gaps % count == 0).mean()), "holds": sorted({int(gap) for gap in gaps if gap > count and gap % count == 0})}
+  return {**told, "kind": "varied"}
+
+
+def resampled(drawings):
+  """The frames between two pictures where they were even once and the clip was played at another speed since: new pictures
+  then come after one count of frames and after one more, in turns that keep a rate no whole number of frames has. None
+  where they do so for less than half of the time: what is drawn by hand stands as long as the drawing needs."""
+  span, held = 8, numpy.zeros(len(drawings), dtype=bool)
+  periods = []
+  for start in range(len(drawings) - span + 1):
+    part = drawings[start:start + span]
+    gaps = numpy.diff(part)
+    period, begin = numpy.polyfit(numpy.arange(span), part, 1)
+    if gaps.max() - gaps.min() == 1 and abs(period - round(period)) > 0.12 and numpy.abs(part - begin - period * numpy.arange(span)).max() < 0.75:
+      held[start:start + span] = True
+      periods.append(float(period))
+  return float(numpy.median(periods)) if held.mean() >= 0.5 else None
 
 
 def evenStretches(gaps, drawings, first):

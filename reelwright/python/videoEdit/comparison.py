@@ -31,7 +31,7 @@ def compareVersions(one, other, start, end):
   asks = whatIsMissing(one.tools) is None
   lines, pictures, findings, changed, used = [], [], [], [], ["flow"] if one.hasPicture and other.hasPicture else []
   if one.hasPicture and other.hasPicture:
-    seen = [eyeAccount.sight(subject, *subject.stretch(start, end), asks) for subject in (one, other)]
+    seen = [eyeAccount.sight(subject, *subject.stretch(start, end), asks, withSlides=False) for subject in (one, other)]
     told, shown = eyeChanges(*seen)
     lines += told
     pictures += shown

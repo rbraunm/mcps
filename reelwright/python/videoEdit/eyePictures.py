@@ -243,3 +243,9 @@ def acrossRemake(remake):
   """What closeUps shows of a remake: five frames from before it to its end."""
   frames = sorted({int(place) for place in numpy.linspace(remake["before"], max(remake["until"], remake["before"] + 4), 5).round()})
   return {"box": remake["box"], "frames": frames, "notes": ["before", *["on the way"] * (len(frames) - 2), "after"]}
+
+
+def alongSlide(one):
+  """What closeUps shows of a part that is moved: five frames over its way."""
+  frames = sorted({int(place) for place in numpy.linspace(one["first"], one["last"], 5).round()})
+  return {"box": one["box"], "frames": frames, "notes": ["before", *["on the way"] * (len(frames) - 2), "after"]}

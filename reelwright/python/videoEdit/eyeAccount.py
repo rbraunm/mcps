@@ -4,9 +4,9 @@ import dataclasses
 
 import numpy
 
-from videoEdit import eyeCuts, eyeFindings, eyeMeasures, eyePictures, eyeRemakes, eyeThings
+from videoEdit import eyeCuts, eyeFindings, eyeMeasures, eyePictures, eyeRemakes, eyeSlides, eyeThings
 from videoEdit.drawing import series, warning
-from videoEdit.evidence import Finding, Line, act, answered, certain, clock, expected, likely, seconds, taste, toLookAt
+from videoEdit.evidence import Finding, Line, act, answered, certain, clock, expected, fact, likely, seconds, taste, toLookAt
 from videoEdit.eyeFindings import directionOf, placeOf
 from videoEdit.modelRunner import modelOf, requireModels, whatIsMissing
 from videoEdit.perceivedMedia import Kept
@@ -19,6 +19,7 @@ shotsAtOnce = 12
 mostNames, longestName = 12, 60
 ways = {
   "flow": "OpenCV DIS optical flow between every two frames, 480 pixels wide; tried on drawn pictures moved by known amounts",
+  "slides": f"parts that go as one piece, found every {eyeSlides.slideStep:.2f} s and held against their first look; told of two drawn puppets, and of no walking figure on nine drawn clips",
   "corners": "corners matched across the cut (OpenCV SIFT)",
   "light": "mean light of 576 places on every frame, flashes counted as the web's guideline counts them",
   "remakes": f"{modelOf('liken')} every {eyeRemakes.remakeStep} s, carried along the movement; tried on generated drawn clips",
@@ -60,7 +61,7 @@ def framesToLookAt(shot, rate):
   return sorted({first, last, *(first + (last - first) * place // (2 * between) for place in range(1, 2 * between, 2))})
 
 
-def sight(subject, first, end, withModels, names=()):
+def sight(subject, first, end, withModels, names=(), withSlides=True):
   """The Sight of a subject's frames first to end - 1."""
   kept = Kept(subject.tools)
   measures = eyeMeasures.measured(subject, kept, first, end)
@@ -74,7 +75,8 @@ def sight(subject, first, end, withModels, names=()):
     told.append({"hitches": hitches, "camera": eyeFindings.cameraOf(measures, shot, rate, sum(hitches.values(), [])),
       "cadence": cadence, "movers": eyeFindings.moversOf(measures, shot, rate),
       "sudden": eyeFindings.suddenChanges(measures, shot), "light": eyeFindings.lightOf(measures, shot, rate),
-      "wobble": eyeFindings.wobbleOf(measures, shot), "remakes": []})
+      "wobble": eyeFindings.wobbleOf(measures, shot), "remakes": [],
+      "slides": eyeSlides.slidesOf(subject, kept, shot) if withSlides else []})
   things = texts = None
   if withModels:
     looked = {frame for shot in shots for frame in framesToLookAt(shot, rate)}
@@ -128,7 +130,9 @@ def cameraWords(camera, rate):
         f"{' degrees' if kind == 'roll' else '%'} (frames {ones[0]['first']} to {ones[-1]['last']})")
     else:
       moves += [f"{moveWords(move)} ({move['goes']}, {move['speed']:.1f}{' degrees' if kind == 'roll' else '%'}/s, frames {move['first']} to {move['last']})" for move in ones]
-  told = "the camera " + (" and ".join(moves) if moves else "stands still")
+  # Over a ground with nothing to hold on to, a figure that fills the middle is all there is to follow.
+  what = "the camera " if camera["reach"] >= leastReach or not moves else "what fills the picture (or the camera: the picture's rim holds nothing to tell them apart by) "
+  told = what + (" and ".join(moves) if moves else "stands still")
   if camera["shake"]:
     shake = camera["shake"]
     told += f"; it shakes by {shake['size']:.2f}% of the width" + (f" and {shake['turn']:.2f} degrees" if shake["turn"] > 0.05 else "") + f", some {shake['rate']:.0f} times a second"
@@ -147,13 +151,16 @@ def cadenceWords(cadence, rate):
     return "nothing is drawn anew but for the camera's move" if whole != "tooShort" and whole["kind"] != "still" else "a still picture"
   if kind == "steps":
     name = {2: "on twos", 3: "on threes", 4: "on fours"}.get(cadence["every"], f"on every {cadence['every']}th frame")
+    if holds := cadence.get("holds"):
+      return f"drawn {name}, some drawings held for {', '.join(map(str, holds[:5]))} frames"
     return f"drawn {name} ({rate / cadence['every']:.0f} new pictures a second" + (")" if cadence["share"] > 0.95 else f", {100 * cadence['share']:.0f}% of the time)")
   if kind == "changes":
     name = lambda every: "on every frame" if every == 1 else {2: "on twos", 3: "on threes", 4: "on fours"}.get(every, f"on every {every}th frame")
     return "drawn " + ", then ".join(f"{name(one['every'])} from frame {one['first']}" for one in cadence["stretches"][:4])
-  if kind == "uneven":
+  if kind in ("uneven", "varied"):
     gaps = sorted(((length, count) for length, count in enumerate(cadence["gaps"]) if count), key=lambda one: -one[1])
-    return "new pictures come unevenly: " + ", ".join(f"{count} times after {length}" for length, count in gaps[:4]) + " frames"
+    said = ", ".join(f"{count} times after {length}" for length, count in gaps[:4]) + " frames"
+    return f"new pictures come unevenly, one every {cadence['period']:.2f} frames: {said}" if kind == "uneven" else f"each drawing stands as long as it does: a new one {said}"
   return "a new picture on every frame" if kind == "everyFrame" else "too short to tell its cadence"
 
 
@@ -163,6 +170,17 @@ def nameOf(mover, things):
     for frame, found in things.items() if mover["first"] <= frame <= mover["last"] for thing in found if thing.name not in ("mouth", "hand")]
   share, name = max(fits, default=(0, None))
   return f"the {name.removeprefix('human ')}" if share > 0.3 else "something"
+
+
+def slideWords(one):
+  """How far a part went, in words."""
+  way = float(numpy.hypot(one["right"], one["down"]))
+  parts = [f"it goes {directionOf(one['right'], one['down'])} {way:.1f}% of the width"] if way >= 0.5 else []
+  if abs(one["scale"]) >= 1:
+    parts.append(f"{'grows' if one['scale'] > 0 else 'shrinks'} by {abs(one['scale']):.0f}%")
+  if abs(one["turn"]) >= 0.7:
+    parts.append(f"turns by {abs(one['turn']):.1f} degrees")
+  return " and ".join(parts)
 
 
 def moverWords(mover, things):
@@ -221,6 +239,7 @@ def shotLines(seen, shot, told):
   return lines
 
 
+leastReach = 0.3
 hitchTexts = {"late": "the frame before is shown again and the motion then leaps to catch up",
   "doubled": "the frame before is shown again in the middle of a motion",
   "missing": "the motion leaps twice as far as round it: a frame seems to be missing"}
@@ -235,18 +254,30 @@ def shotFindings(seen, shot, told):
       yield point(found=f"{name}Frame", text=f"{hitchTexts[name]} (frame {', '.join(map(str, frames[:8]))})", weight=60 + len(frames), first=frames[0],
         end=frames[-1] + 1, isA=act, kind=likely, sureness="likely, in a motion that is even round it", shownBy=tuple(frames[:4]))
   if cadence["kind"] == "uneven":
-    yield point(found="unevenDrawings", text=f"in shot {shot.name} {cadenceWords(cadence, rate)}: drawings held evenly go smoothly, these stutter",
+    yield point(found="unevenDrawings", text=f"in shot {shot.name} {cadenceWords(cadence, rate)}: even pictures played at another speed than their own, which stutter",
       weight=55 + 20 * (1 - cadence["share"]), isA=act, kind=likely, sureness="the cadence is measured; whether it disturbs is for a viewer",
       shownBy=tuple(cadence["drawings"][:4]), **whole)
-  elif cadence["kind"] in ("steps", "changes"):
-    yield point(found="heldDrawings", text=f"shot {shot.name} is {cadenceWords(cadence, rate)}: held drawings, not a stutter", weight=4, isA=expected, **whole)
+  elif cadence["kind"] in ("steps", "changes", "varied"):
+    yield point(found="heldDrawings", text=f"in shot {shot.name} {cadenceWords(cadence, rate).replace('drawn', 'it is drawn', 1)}: held drawings, not a stutter", weight=4, isA=expected, **whole)
+  passing = {change["frame"]: (change, stands) for change in told["sudden"] if (stands := eyeFindings.betweenDrawings(seen.measures, shot, cadence, change))}
+  for change, stands in passing.values():
+    yield point(found="passingDrawing", text=f"at {placeOf(change['box'])} a drawing of its own stands for {stands} frames between two others: a stretch, "
+      "a smear or a wind-up, as drawn animation has them", weight=15, first=change["frame"], end=change["frame"] + stands, region=change["box"], isA=fact,
+      sureness="by how short it stands; a flash of a frame or two looks the same", shownBy=(change["frame"],))
+  for one in told["slides"]:
+    yield point(found="oneDrawingMoved", text=f"the part at {placeOf(one['box'])} is one drawing that is moved, not drawn anew: {slideWords(one)}, in {one['positions']} places over "
+      f"{(one['last'] - one['first']) / rate:.1f} s. On a figure that is the look of cut-out animation", weight=24 + min(30.0, 3 * eyeSlides.wayOf(one)), first=one["first"], end=one["last"] + 1,
+      region=one["box"], isA=act, kind=toLookAt, method="slides", sureness=f"measured: its lines lie on its first look by {one['same']:.2f} to the end; a cloud, a cart or a held pose "
+      "that is meant to glide looks the same", shownBy=(one["first"], one["last"]))
   for change in told["sudden"]:
-    if change["strength"] >= 2.5:
+    if change["strength"] >= 2.5 and change["frame"] not in passing:
       yield point(found="suddenChange", text=f"something at {placeOf(change['box'])} is there, gone or another from one frame to the next, by no movement",
         weight=20 + min(40, change["strength"]), first=change["frame"], end=change["frame"] + 1, region=change["box"], isA=act, kind=toLookAt,
         sureness=f"a candidate of strength {change['strength']:.0f}: a flash, or a thing meant to pop up, looks the same",
         shownBy=tuple(frame for frame in (change["frame"] - 1, change["frame"], change["frame"] + 1) if frame < seen.subject.count))
   for remake in told["remakes"]:
+    if any(remake["before"] < change["frame"] <= remake["until"] and eyeThings.overlap(change["box"], remake["box"]) > 0.05 for change, _ in passing.values()):
+      continue
     yield point(found="becomesAnother", text=f"something at {placeOf(remake['box'])} becomes something else between frames {remake['before']} and {remake['until']}, "
       "without a cut", weight=22 + min(45, 3 * remake["strength"]), first=remake["before"], end=remake["until"] + 1, region=remake["box"], isA=act, kind=toLookAt,
       method="remakes", sureness=f"a candidate of strength {remake['strength']:.1f}: a change that is meant, or a thing uncovered, looks the same",
@@ -254,7 +285,7 @@ def shotFindings(seen, shot, told):
   if camera["shake"]:
     yield point(found="shake", text=f"in shot {shot.name} the camera shakes by {camera['shake']['size']:.2f}% of the width", weight=20 + 30 * min(1, camera["shake"]["size"]), **whole)
   for move in camera["moves"]:
-    if move["uneven"] > 0.25 and move["size"] > 2 and move["last"] - move["first"] > 10 and not camera["shake"]:
+    if move["uneven"] > 0.25 and move["size"] > 2 and move["last"] - move["first"] > 10 and not camera["shake"] and camera["reach"] >= leastReach:
       yield point(found="unevenMove", text=f"the camera's {move['kind']} in shot {shot.name} goes unevenly: its steps stray by {100 * move['uneven']:.0f}% of their mean",
         weight=30 + 20 * min(1, move["uneven"]), first=move["first"], end=move["last"] + 1, isA=act, kind=likely)
   if light["pulse"] and light["pulse"]["size"] >= leastPulse:
@@ -337,7 +368,7 @@ def watch(subject, start, end, detail, names=(), cursor=None):
   """The answer of the tool watch."""
   first, stop = subject.stretch(cursor if cursor is not None else start, end)
   names = requireAsked(subject, first, stop, detail, names)
-  seen = sight(subject, first, stop, whatIsMissing(subject.tools) is None, names)
+  seen = sight(subject, first, stop, whatIsMissing(subject.tools) is None, names, detail != "whole")
   span = f"{clock(subject.timeOf(first))} to {clock(subject.endOf(stop - 1))}"
   shots, following = list(zip(seen.shots, seen.told)), None
   if detail == "close" and len(shots) > shotsAtOnce:
@@ -355,7 +386,7 @@ def watch(subject, start, end, detail, names=(), cursor=None):
   if detail == "moment":
     lines += frameLines(seen)
   return answered(subject, detail, lines, eyeFindingsOf(seen), watchPictures(seen, shots, detail, span, f"{first:06d}-{stop:06d}"), limitsOf(seen),
-    {name: ways[name] for name in ("flow", *(() if seen.things is None else ("found", "read", "remakes")))}, cursor=following,
+    {name: ways[name] for name in ("flow", *(("slides",) if any(told["slides"] for told in seen.told) else ()), *(() if seen.things is None else ("found", "read", "remakes")))}, cursor=following,
     stretch={"start": seconds(subject.timeOf(first)), "endExclusive": seconds(subject.endOf(stop - 1)), "frames": {"start": first, "endExclusive": stop}})
 
 
@@ -384,6 +415,10 @@ def watchPictures(seen, shots, detail, span, tag):
   if strongest:
     pictures.append({**eyePictures.closeUps(context, subject, [eyePictures.roundSudden(subject, change) for change in strongest], f"sudden-{tag}",
       "the strongest sudden changes, close up"), "why": "to tell a fault from a thing meant to appear"})
+  slid = sorted((one for told in seen.told for one in told["slides"]), key=lambda one: -eyeSlides.wayOf(one))[:4]
+  if slid:
+    pictures.append({**eyePictures.closeUps(context, subject, [eyePictures.alongSlide(one) for one in slid], f"slid-{tag}",
+      "one drawing moved, close up: the place stays, the drawing goes through it"), "why": "to tell a part that is only moved from one that is drawn anew"})
   remade = sorted((remake for told in seen.told for remake in told["remakes"]), key=lambda one: -one["strength"])[:5]
   if remade:
     pictures.append({**eyePictures.closeUps(context, subject, [eyePictures.acrossRemake(remake) for remake in remade], f"remade-{tag}",

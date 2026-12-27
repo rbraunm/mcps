@@ -249,7 +249,7 @@ def cutMoment(subject, frame, _):
   """The cut nearest to a moment: three frames either side with where the eye is likely to be, and its line of words."""
   rate = float(subject.frameRate)
   first, end = around(subject, frame, int(2 * rate))
-  seen = eyeAccount.sight(subject, first, end, whatIsMissing(subject.tools) is None)
+  seen = eyeAccount.sight(subject, first, end, whatIsMissing(subject.tools) is None, withSlides=False)
   if not seen.cuts:
     raise ProjectError(f"no change of picture was found within two seconds of frame {frame}")
   cut = min(seen.cuts, key=lambda one: abs(one["frame"] - frame))
