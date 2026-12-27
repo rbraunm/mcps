@@ -122,7 +122,8 @@ any glow round it: that is made in the finish, and the light it throws is a ligh
 What burns is `shapes`, the outline of a part (`"of": "blade"`), or one narrow `flame` (`at`, `height`, `width`). `size` is how high the
 tallest tongues shoot, `broad` how broad they are of that, `density` how many, `towards` which way, `rise` how many times its size
 it climbs in a second, `sway` how far tongues bend. `tones` go from the outermost to the heart. A drawing is a twelfth of a
-second, and after `cycle` of them the fire begins again. What is slender keeps its shape, its tones laid round it. The column
+second, and after `cycle` of them the fire begins again. What is slender keeps its shape, its tones laid round it: at rest a torn edge and few tongues, most of them near the
+place `most` names, and a torn sail behind it when it is swung. The column
 moves it as anything else; what has risen from it stays where it was then, so a swung blade drags its fire behind it. The
 move `left`, 1 to 0, puts it out.
 
@@ -146,7 +147,7 @@ view stands in for the one of the wide view. A part's `grade` puts it in another
 `built` gives flat faces by their corners in space, `"x,y,z"` seen from the landscape's `eye`, for halls and what a camera passes.
 
 A shot takes a place by `"landscape": {"of": "hill", "front": ["fence"], "soft": ["valley", 4]}`: the parts named in `front` stand
-before its columns, those up to the one in `soft` are out of focus. `lights` take the place of the light it was painted in: each has a
+before its columns, those up to the one in `soft` are out of focus; a column with `behind` stands next behind the part it names. `lights` take the place of the light it was painted in: each has a
 `colour`, keys of `amount` and, for one with a place, of `x`, `y` and `reach`, the parts it falls on (`of`), and falls off softly or in
 torn `steps`; what none reaches is black. Its camera then has `aside`, `rise` and `forward`, its own way
 through the place, and a column with a `depth` moves as what stands there does. `picture` shows `landscapes.<name>`.

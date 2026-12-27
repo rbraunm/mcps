@@ -116,8 +116,9 @@ def groundOf(of, library):
 
 
 def framePicture(library, shot, state, window, ground):
-  drawn = painted(state.shapes(0.05 / window.scale), library, window, ground if shot.landscape is None else None)
-  return withLandscape(library, shot, state, drawn, window)
+  if shot.landscape is None:
+    return painted(state.shapes(0.05 / window.scale), library, window, ground)
+  return withLandscape(library, shot, state, window, lambda columns: painted(state.shapes(0.05 / window.scale, columns), library, window))
 
 
 def drawnPicture(panel, library, window):

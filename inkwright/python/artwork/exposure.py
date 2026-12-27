@@ -169,10 +169,10 @@ class FrameState:
     return None if state.key is None else combined(self.camera, combined(self.standsIn(column), state.matrix))
 
   def shapes(self, tolerance, only=None):
-    """The shapes of all columns, or of only one."""
+    """The shapes of all columns, or of only some."""
     shapes = []
     for index, (column, state) in enumerate(self.columns):
-      if state.key is not None and only in (None, column.id):
+      if state.key is not None and (only is None or column.id in only):
         shapes += [shape if state.opacity == 1 else shape.faded(state.opacity) for shape in state.shapes(self.library,
           column.id, tolerance, self.matrixOf(index))]
     return shapes
@@ -214,12 +214,13 @@ def checkShot(library, name, shot):
     library.style(shot.ground)
   if shot.landscape is None:
     needing = [*(way for way in ("aside", "rise", "forward") if way in shot.camera), *(f"the depth of {column.id}" for column in
-      shot.columns if column.depth is not None)]
+      shot.columns if column.depth is not None), *(f"what {column.id} is behind" for column in shot.columns if column.behind)]
     if needing:
       raise DrawingError(f"{name} has no landscape, which {', '.join(needing)} would be of")
   else:
     parts = [part.id for part in library.landscape(shot.landscape.of).parts]
-    absent = [part for part in (*shot.landscape.front, *(shot.landscape.soft or ())[:1]) if part not in parts]
+    absent = [part for part in (*shot.landscape.front, *(shot.landscape.soft or ())[:1], *(column.behind for column in shot.columns if
+      column.behind)) if part not in parts]
     if absent:
       raise DrawingError(f"{name}: the landscape {shot.landscape.of} has no part {', '.join(absent)}; it has {', '.join(parts)}")
   moves = [("the camera", way, keys) for way, keys in shot.camera.items()]

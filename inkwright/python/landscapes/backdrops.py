@@ -2,19 +2,34 @@
 from landscapes.painter import painterOf
 
 
-def withLandscape(library, shot, state, picture, window):
-  """The columns' picture between the parts of the landscape behind them and those before them."""
-  if shot.landscape is None:
-    return picture
-  backdrop = shot.landscape
-  landscape = library.landscape(backdrop.of)
-  behind = [part.id for part in landscape.parts if part.id not in backdrop.front]
+def orderOf(landscape, shot):
+  """What a shot shows from the back to the front, as runs of columns, (True, their ids), and of parts, (False, their ids)."""
+  front, runs = shot.landscape.front, []
 
-  def laid(parts, soft):
-    return painterOf(library, backdrop.of).painted(window, state.number, state.standing, shot.rate, parts, soft, state.magnification, state.lights)
-  whole = laid(behind, backdrop.soft)
-  whole = whole * (1 - picture[..., 3:]) + picture
-  if backdrop.front:
-    front = laid(backdrop.front, None)
-    whole = whole * (1 - front[..., 3:]) + front
+  def follow(isColumn, name, begins=False):
+    if not runs or runs[-1][0] != isColumn or begins:
+      runs.append((isColumn, []))
+    runs[-1][1].append(name)
+  parts = [part.id for part in landscape.parts]
+  for nearer in (False, True):
+    for part in parts:
+      if (part in front) == nearer:
+        for column in shot.columns:
+          if column.behind == part:
+            follow(True, column.id)
+        follow(False, part, part == next((name for name in parts if name in front), None))
+    if not nearer:
+      for column in shot.columns:
+        if column.behind is None:
+          follow(True, column.id)
+  return runs
+
+
+def withLandscape(library, shot, state, window, drawn):
+  """The columns between the parts of the landscape; drawn makes the picture of some of them."""
+  backdrop, whole = shot.landscape, None
+  for isColumn, names in orderOf(library.landscape(backdrop.of), shot):
+    picture = drawn(names) if isColumn else painterOf(library, backdrop.of).painted(window, state.number, state.standing, shot.rate, names,
+      None if names[0] in backdrop.front else backdrop.soft, state.magnification, state.lights)
+    whole = picture if whole is None else whole * (1 - picture[..., 3:]) + picture
   return whole

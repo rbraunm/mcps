@@ -11,6 +11,7 @@ import cv2
 from artwork.curves import DrawingError
 from artwork.movies import encoded
 from artwork.painting import Window, asBytes, painted
+from landscapes.backdrops import orderOf
 from landscapes.painter import painterOf
 
 listing = "layers.json"
@@ -29,13 +30,14 @@ class Layer:
 
 def layersOf(library, shot):
   """A shot's layers from the back to the front."""
-  columns = [Layer(column.id, column.id, isLight=column.isLight or any(drawing.fire for drawing in column.drawings)) for column in shot.columns]
+  columns = {column.id: Layer(column.id, column.id, isLight=column.isLight or any(drawing.fire for drawing in column.drawings)) for column in
+    shot.columns}
   if shot.landscape is None:
-    return columns
-  backdrop, taken = shot.landscape, {column.id for column in shot.columns}
+    return list(columns.values())
+  backdrop, landscape, layers = shot.landscape, library.landscape(shot.landscape.of), []
 
-  def placed(parts, name, soft):
-    layers, together = [], []
+  def place(parts, name, soft):
+    together = []
 
     def close():
       if together:
@@ -46,15 +48,16 @@ def layersOf(library, shot):
       isLight, isHaze = any(getattr(mark, "halo", None) for mark in part.marks), all(mark.light for mark in part.marks)
       if isLight or isHaze:
         close()
-        layers.append(Layer(part.id if part.id not in taken else f"{part.id}OfPlace", parts=(part.id,), isLight=isLight, isHaze=isHaze and not isLight, soft=soft))
+        layers.append(Layer(part.id if part.id not in columns else f"{part.id}OfPlace", parts=(part.id,), isLight=isLight, isHaze=isHaze and not isLight, soft=soft))
       else:
         together.append(part.id)
     close()
-    return layers
-  parts = library.landscape(backdrop.of).parts
-  layers = [*placed([part for part in parts if part.id not in backdrop.front], "placeBehind", backdrop.soft),
-    *columns,
-    *placed([part for part in parts if part.id in backdrop.front], "placeBefore", None)]
+  for isColumn, names in orderOf(landscape, shot):
+    if isColumn:
+      layers += [columns[name] for name in names]
+    else:
+      isFront = names[0] in backdrop.front
+      place([part for part in landscape.parts if part.id in names], "placeBefore" if isFront else "placeBehind", None if isFront else backdrop.soft)
   names = [layer.name for layer in layers]
   if len(set(names)) != len(names):
     raise DrawingError(f"two layers of the shot have one name: {', '.join(sorted({name for name in names if names.count(name) > 1}))}")
@@ -73,7 +76,7 @@ def keyOf(shot, state, layer):
 def pictureOf(library, shot, state, layer, window):
   """A layer alone on a frame, its colours multiplied by their alpha."""
   if layer.column is not None:
-    return painted(state.shapes(0.05 / window.scale, layer.column), library, window)
+    return painted(state.shapes(0.05 / window.scale, [layer.column]), library, window)
   picture = painterOf(library, shot.landscape.of).painted(window, state.number, state.standing, shot.rate, layer.parts, layer.soft,
     state.magnification, state.lights, halos=not layer.isLight)
   if layer.isHaze:

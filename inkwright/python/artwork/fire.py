@@ -363,12 +363,15 @@ class Fire:
       solid = numpy.zeros(size[::-1], numpy.uint8)
       cv2.fillPoly(solid, [numpy.round((outline - low) * scale * 16).astype(numpy.int32)], 1, cv2.LINE_8, 4)
       depth = (cv2.distanceTransform(solid, cv2.DIST_L2, 5) - cv2.distanceTransform(1 - solid, cv2.DIST_L2, 5)) / scale
+      # Where it tapers to a point, so does what is laid round it.
+      span = 2 * max(1, round(1.2 * thick * scale)) + 1
+      full = (cv2.dilate(depth, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (span, span))) / (0.55 * thick)).clip(0.25, 1) if slender else 1.0
       for tone, mask in enumerate(masks):
         way = tone / (len(fire.tones) - 1)
-        begins = slender * thick * (0.95 * way - 0.95) + (1 - slender) * (thick * 1.25 * way - (0.4 * rough if tone == 0 else 0)) + gone
+        begins = slender * thick * (0.95 * way - 0.95) * full + (1 - slender) * (thick * 1.25 * way - (0.4 * rough if tone == 0 else 0)) + gone
         edge = depth + field * rough * (0.6 + 0.3 * min(tone, 1)) * (1 - 0.75 * slender * way)
         if slender:
-          edge = edge + slender * thick * ((1 - way) * (0.85 * points - 0.2) + way * (0.32 * heart - 0.02))
+          edge = edge + slender * thick * full * ((1 - way) * (0.85 * points - 0.2) + way * (0.32 * heart - 0.02))
         if index and tone and slender:
           # Where one slender thing lies on another its rim is drawn, or the two would be one.
           mask[(edge <= begins) & (edge > begins - 0.55 * thick)] = 0
