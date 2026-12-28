@@ -155,6 +155,19 @@ light a stage file says:
 | `line` | `["jones", "smith"]`, who is left and who right; where that is broken is told |
 | `things` | also `flame`, `sword`, `staff`, `statue`, `leaf`, `cord`, `beam`, `stream`, `ring`, `light`, `cloudsPass`, `box`, `column`, with `moves` `[[frame, [x, y, z]], ...]`, `grows` `[from, until]`, `glows` yes, no or from a frame on, and `along` a way or `[{"at": 0, "along": [1, 0, 0]}, ...]`, between which a blade turns the shortest way |
 
+**A drawn head** hangs on somebody in place of his head in space, sized, leaning and as deep as that is, covered by what is nearer, in the light of
+the shot and in all that changes. The stage says which one from which frame on, `"heads": {"smith": [{"at": 0, "drawing": "smithCalm"}, {"at": 30,
+"drawing": "smithShouts", "over": 4}, {"at": 60, "drawing": null}]}` (`over` lets it come out of the one before, `null` gives him his own again; `tilt`, `size`,
+`mirrored`), and `heads/smithCalm.json` in the stage's folder what it is:
+
+```json
+{"who": "smith", "picture": "smithCalm.png", "shadow": "smithCalm, shadow.png", "neck": [412, 980], "perHead": 760, "side": -45, "rise": 0, "tilt": 0}
+```
+
+`picture` is clear where nothing is drawn and has no shadow in it but the black; `shadow`, as large, is white where the drawn shadow lies, which the shot's light darkens. `neck` is
+the pixel where the head sits on the neck, `perHead` how many pixels make a head length, `side` which way he looks in the picture (0 at us, 90 to the
+right), `rise` how many degrees we stand above his eyes. Seen more than 25 degrees off that, it is refused.
+
 A field, a name or a word that is not known is refused with those that are: the shot shows a red board that says so. A place, `places/<name>.json`, is flat faces in plain colours:
 
 ```json

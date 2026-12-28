@@ -505,7 +505,7 @@ def placesOf(name, body, place):
   at = lambda joint: body.joints[joint] * flip + place
   head = body.frames["head"] * flip
   result = {f"{name}.head": at("head"), f"{name}.eyes": at("skull") + head[1] * 0.4 + head[0] * 0.4, f"{name}.chest": at("neck") - body.frames["chest"][1] * flip * 0.8,
-    f"{name}.hips": at("pelvis"), f"{name}.feet": place + (0, 0, 0), f"{name}.ahead": head[0], f"{name}.facing": numpy.array([body.facing, 0, 0], float), f"{name}.mouth": at("skull") + head[1] * 0.1 + head[0] * 0.45}
+    f"{name}.hips": at("pelvis"), f"{name}.feet": place + (0, 0, 0), f"{name}.ahead": head[0], f"{name}.headUp": head[1], f"{name}.neck": at("skull"), f"{name}.facing": numpy.array([body.facing, 0, 0], float), f"{name}.mouth": at("skull") + head[1] * 0.1 + head[0] * 0.45}
   for side in ("left", "right"):
     hand = body.frames[f"{side}Hand"] * flip
     result |= {f"{name}.{side}Hand": at(f"{side}Wrist") + hand[0] * body.person.bones.hand * 0.55, f"{name}.{side}Shoulder": at(f"{side}Shoulder"),

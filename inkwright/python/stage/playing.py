@@ -13,6 +13,7 @@ from artwork.movies import encoded
 from people.solving import unit
 from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
+from stage.hanging import hang, hungAt, readDrawing, refuseWrongSide, withoutHeads
 from stage.scenery import Scene, View, finished, rgbOf, triangles, viewed
 from stage.shots import Lit, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased
@@ -46,6 +47,13 @@ class Shot:
     self.steps, self.aparts, self.cracks = stepsOf(self.round.goes, kinds, next(iter(self.played.somebodies), ""))
     for each in self.steps:
       requireSpot(each.comes)
+    self.folder, strangers = folder, sorted(set(self.round.heads) - set(self.played.somebodies))
+    if strangers:
+      raise DrawingError(f"heads: {', '.join(strangers)} is not in this shot; there are {', '.join(self.played.somebodies)}")
+    for keys in self.round.heads.values():
+      for key in keys:
+        if key.drawing is not None:
+          readDrawing(folder, key.drawing)
     self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark)]
 
   def lightAt(self, frame):
@@ -106,7 +114,16 @@ class Shot:
     people = {name: (share, fromBelow, spots[f"{name}.hips"]) for names, fromBelow, share in flying for name in names if name in self.played.somebodies}
     if style or people:
       peopleStyled(solids, self.played, style, people)
+    hung = {name: keys for name, keys in self.round.heads.items() if style.get(name) != "gone" and name not in people and any(key.drawing for key, _ in hungAt(keys, frame))}
+    if hung:
+      withoutHeads(solids, list(self.played.somebodies), [name for name, keys in hung.items() if all(key.drawing for key, _ in hungAt(keys, frame))])
     pictured, away = solids.picture(eye, width, height, toward, colour * 255, dark)
+    # The farthest first, so that whoever stands before another covers him.
+    for name in sorted(hung, key=lambda name: -numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)):
+      for key, _ in hungAt(hung[name], frame):
+        if key.drawing is not None:
+          refuseWrongSide(self.folder, name, key, eye, spots, frame)
+      pictured, away = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, colour, dark, style.get(name))
     place = [held for at, held in self.places if at <= frame][-1]
     states = tuple(([names for at, names in self.round.states if at <= frame] or [[]])[-1])
     scene = self.ground(place, states, style, [(names, share) for names, _, share in flying])

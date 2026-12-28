@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 
+import cv2
 import numpy
 
 from artwork.curves import DrawingError
@@ -61,6 +62,20 @@ class Placed(unittest.TestCase):
       with self.assertRaises(DrawingError) as refused:
         self.shot(**said)
       self.assertIn(told, str(refused.exception))
+
+  def testADrawnHeadHangsOnHisNeckIsCoveredByWhatIsNearerAndRefusedFromAnotherSide(self):
+    picture = numpy.zeros((100, 60, 4), numpy.uint8)
+    picture[10:90, 10:50] = (0, 255, 0, 255)
+    os.makedirs(os.path.join(self.folder, "heads"))
+    cv2.imencode(".png", picture)[1].tofile(os.path.join(self.folder, "heads", "calm.png"))
+    self.write("heads/calm", {"who": "smith", "picture": "calm.png", "neck": [30, 85], "perHead": 80, "side": 0})
+    hung = lambda **more: self.shot(heads={"smith": [{"at": 10, "drawing": "calm"}]}, eye=[{"on": "smith", "shows": "bust", "side": "front", "height": "eye"}], **more)
+    shot = hung(states=[{"at": 0, "are": []}, {"at": 20, "are": ["slab"]}])
+    (x, y, _), = shot.seen(12)[2].seen(shot.seen(12)[1]["smith.head"], 160, 90)
+    self.assertEqual([shot.picture(frame, 160)[int(y), int(x)].tolist() == [0, 255, 0] for frame in (0, 12, 22)], [False, True, False])
+    self.assertEqual(shot.picture(22, 160)[int(y), int(x)].tolist(), [255, 255, 255])
+    with self.assertRaisesRegex(DrawingError, "smith is seen .* degrees off the side the head calm"):
+      hung(people=[{"who": "smith", "faces": "right"}]).picture(12, 160)
 
   def testANameThatIsAPartOfThePlaceAndAThingIsRefusedUntilTheThingHasAnID(self):
     self.write("places/room", {**place, "parts": {**place["parts"], "sword": place["parts"]["slab"]}})

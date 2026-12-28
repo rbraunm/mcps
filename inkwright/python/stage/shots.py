@@ -86,6 +86,17 @@ class Lit(Strict):
   over: Annotated[float, Field(ge=1)] = 6
 
 
+class Hung(Strict):
+  """From a frame on this drawing, heads/<drawing>.json of the stage's folder, or his own head again without one; over: so many frames in which it comes out of the one before; tilt,
+  degrees clockwise, and size on top of how his head stands and how large it is there; mirrored: turned over."""
+  at: Frame = 0
+  drawing: str | None = None
+  over: Frame = 0
+  tilt: Finite = 0
+  size: Size = 1
+  mirrored: bool = False
+
+
 class Flood(Strict):
   """The whole picture goes over to a colour and stays there; much 0 brings it back."""
   at: Frame
@@ -106,7 +117,7 @@ class Go(Strict):
 
 class Round(Strict):
   """What is round the people of a shot. places: another place from a frame on; states: in which
-  of its states the place is from a frame on; line: who is at the left of the picture and who at the right."""
+  of its states the place is from a frame on; heads: what drawings hang on whom; line: who is at the left of the picture and who at the right."""
   place: Name | None = None
   places: list[tuple[Frame, Name]] = []
   states: list[tuple[Frame, list[str]]] = []
@@ -114,6 +125,7 @@ class Round(Strict):
   lights: list[Lit] = []
   floods: list[Flood] = []
   goes: list[Go] = []
+  heads: dict[Name, Annotated[list[Hung], Field(min_length=1)]] = {}
   line: tuple[Name, Name] | None = None
 
 
@@ -163,7 +175,7 @@ def readStage(path, sung):
   for part in [*given.get("eye", []), *(does for one in given.get("people", []) for does in one.get("does", []))]:
     if "at" in part:
       part["at"] = moment(part["at"])
-  own = {name: given.pop(name) for name in ("place", "places", "states", "floods", "goes", "line", "lights") if name in given}
+  own = {name: given.pop(name) for name in ("place", "places", "states", "floods", "goes", "heads", "line", "lights") if name in given}
   if isinstance(given.get("light"), list):
     own["lights"] = given.pop("light")
   states = own.get("states", [])
@@ -173,6 +185,7 @@ def readStage(path, sung):
     own[name] = [{("colour" if field == "color" else field): moment(value) if field == "at" else value for field, value in each.items()} for each in own.get(name, [])]
   if isinstance(given.get("light"), dict) and "color" in given["light"]:
     given["light"]["colour"] = given["light"].pop("color")
+  own["heads"] = {name: [{**key, "at": moment(key.get("at", 0))} for key in keys] for name, keys in own.get("heads", {}).items()}
   things, own["things"] = given.get("things", []), []
   strange = [str(thing.get("what")) for thing in things if thing.get("what") not in (*drawnHere, "ribbon", "ball", "rod", "bow")]
   if strange:

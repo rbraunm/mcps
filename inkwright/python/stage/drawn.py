@@ -47,15 +47,19 @@ def stroke(points, widths):
   return numpy.concatenate([points + across, (points - across)[::-1]])
 
 
+def tonesOf(tint, dim):
+  """Skin keeps its warmth in any light: a blue one cools it only by a part, and its shadow is a darker, redder brown."""
+  shade = min(0.66, 0.42 + 0.9 * dim)
+  return 0.45 + 0.55 * tint, shade, shade * numpy.array([1, 0.8, 0.74], numpy.float32) * (0.75 + 0.25 * tint)
+
+
 class Drawn:
   """The heads of one picture, painted at its samples: colours, and where they hold."""
 
   def __init__(self, eye, seen, which, depths, shine, owners, colours, glows, tint, dim):
     self.eye, self.seen, self.which, self.depths, self.shine = eye, seen, which, depths, shine
     self.owners, self.colours, self.glows, self.tint = owners, colours, glows, tint
-    # Skin keeps its warmth in any light: a blue one cools it only by a part, and its shadow is a darker, redder brown.
-    self.light, self.shade = 0.45 + 0.55 * tint, min(0.66, 0.42 + 0.9 * dim)
-    self.shaded = self.shade * numpy.array([1, 0.8, 0.74], numpy.float32) * (0.75 + 0.25 * tint)
+    self.light, self.shade, self.shaded = tonesOf(tint, dim)
     self.high, self.wide = which.shape
     self.paint, self.painted = numpy.zeros((self.high, self.wide, 3), numpy.float32), numpy.zeros((self.high, self.wide), numpy.uint8)
 
