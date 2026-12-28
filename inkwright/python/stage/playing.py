@@ -13,7 +13,7 @@ from artwork.movies import encoded
 from people.solving import unit
 from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
-from stage.hanging import hang, readDrawing, refuseWrongSide, seenFrom, withoutHeads
+from stage.hanging import hang, handsBefore, litOn, readDrawing, refuseWrongSide, seenFrom, withoutHeads, wornBy
 from stage.scenery import Scene, View, finished, rgbOf, triangles, viewed
 from stage.shots import Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased
@@ -116,9 +116,11 @@ class Shot:
     people = {name: (share, fromBelow, spots[f"{name}.hips"]) for names, fromBelow, share in flying for name in names if name in self.played.somebodies}
     if style or people:
       peopleStyled(solids, self.played, style, people)
+    order = list(self.played.somebodies)
     hung = {name: keys for name, keys in self.round.heads.items() if style.get(name) != "gone" and name not in people and any(key.drawing for key, _ in hungAt(keys, frame))}
     if hung:
-      withoutHeads(solids, list(self.played.somebodies), [name for name, keys in hung.items() if all(key.drawing for key, _ in hungAt(keys, frame))])
+      drawings = {name: [key.drawing for key, _ in hungAt(keys, frame)] for name, keys in hung.items()}
+      withoutHeads(solids, order, [name for name, held in drawings.items() if all(held)], [name for name, held in drawings.items() if any(one and readDrawing(self.folder, one)[0].collar for one in held)])
     pictured, away = solids.picture(eye, width, height, toward, colour * 255, dark)
     # The farthest first, so that whoever stands before another covers him.
     drawn = {}
@@ -126,7 +128,9 @@ class Shot:
       for key, _ in hungAt(hung[name], frame):
         if key.drawing is not None:
           refuseWrongSide(self.folder, name, key, eye, spots, frame)
-      pictured, away, lies, shown = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, colour, dark, style.get(name), self.played.stage.wind)
+      worn, unit = wornBy(self.played.personAt(name, frame).look), eye.focal(height) / max(0.3, float(numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)))
+      pictured, away, lies, shown = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, handsBefore(solids, order, name, eye, width, height), colour, dark, style.get(name),
+        self.played.stage.wind, worn, litOn(solids, order, name, eye, pictured, away, worn, unit))
       drawn[name] = lies, shown
     place = [held for at, held in self.places if at <= frame][-1]
     states = tuple(([names for at, names in self.round.states if at <= frame] or [[]])[-1])

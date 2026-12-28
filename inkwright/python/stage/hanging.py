@@ -4,22 +4,26 @@ import functools
 import json
 import math
 import os
+from typing import Literal
 
 import cv2
 import numpy
 
 from artwork.curves import DrawingError
-from artwork.models import Finite, Name, Size, Strict
+from artwork.models import Colour, Finite, Name, Size, Strict
 from people.model import Pair
 from stage.changing import styled
 from stage.drawn import tonesOf
 from stage.figure import parts
+from stage.render import awayAt
 from stage.shots import checked, hungAt
 
 folderName = "heads"
 farthestOff = 25
 # How far before the joint of the neck the drawing lies, so that chin and hair cover the neck and a collar or a hand before them covers the drawing.
 before = 0.3
+collarParts = [parts.index("collar"), parts.index("shirtCollar")]
+clothes = ("coat", "collar", "trim", "shirt", "cloak")
 headParts = [index for index, part in enumerate(parts) if part in ("head", "hair") or part.startswith("lock")]
 
 
@@ -27,7 +31,8 @@ class HeadDrawing(Strict):
   """picture: a file beside this one, clear where nothing is drawn; shadow: another of the same size, white where the drawn shadow lies, which
   the light of a shot then darkens; loose: a third, black where the drawing is firm and the lighter the more it goes with the wind, white at the tips of hair; neck: where in it the head sits on the neck; perHead: how many of its pixels make a head length; side: which way he looks in it,
   0 at us, 90 to the picture's right, -45 half to the left; rise: how many degrees we stand above his eyes; tilt: how far it leans clockwise as drawn;
-  lightFrom: from which side of the picture its shadow is drawn."""
+  lightFrom: from which side of the picture its shadow is drawn; collar: the flat colours in which cloth is drawn in it, each with what of his clothes it is: coat, collar,
+  trim, shirt or cloak. It then takes their colour and the light that lies on them, and his own collar is left out."""
   about: str = ""
   who: Name
   picture: str
@@ -39,10 +44,11 @@ class HeadDrawing(Strict):
   rise: Finite = 0
   tilt: Finite = 0
   lightFrom: str | None = None
+  collar: dict[Colour, Literal[clothes]] = {}
 
 
 @functools.lru_cache(maxsize=64)
-def readDrawing(folder, name):
+def readDrawing(folder, name, worn=()):
   path = os.path.join(folder, folderName, f"{name}.json")
   if not os.path.isfile(path):
     held = os.path.join(folder, folderName)
@@ -73,8 +79,29 @@ def readDrawing(folder, name):
   shadow, loose = greys
   # What is loose is so round the hair too, where a lock comes to lie when it is blown there.
   loose = cv2.GaussianBlur(cv2.dilate(loose, numpy.ones((5, 5), numpy.uint8), iterations=max(1, round(told.perHead / 60))), (0, 0), told.perHead / 40)
+  colours, cloth = clothed(colours, told.collar, dict(worn))
   # Covered colours and the shadow in them, so that shrinking mixes nothing in from what is clear.
-  return told, numpy.dstack([colours[..., :3] * colours[..., 3:], colours[..., 3], shadow * colours[..., 3], loose])
+  return told, numpy.dstack([colours[..., :3] * colours[..., 3:], colours[..., 3], shadow * colours[..., 3], loose, cloth * colours[..., 3]])
+
+
+def clothed(colours, collar, worn):
+  """The drawing with its cloth in the colours of what he wears, and where cloth is. Between cloth and ink a pixel is a darker cloth."""
+  cloth = numpy.zeros(colours.shape[:2], numpy.float32)
+  result = colours.copy()
+  for drawn, part in collar.items():
+    own = numpy.array([int(drawn[place:place + 2], 16) / 255 for place in (1, 3, 5)], numpy.float32)
+    much = (colours[..., :3] @ own / (own @ own)).clip(0, 1)
+    here = (numpy.abs(colours[..., :3] - much[..., None] * own).max(2) < 0.06) & (much > 0.3) & (colours[..., 3] > 0)
+    if part in worn:
+      result[here, :3] = much[here, None] * worn[part]
+    cloth[here] = 1
+  return result, cloth
+
+
+def wornBy(look):
+  """The colours of somebody's clothes, by the names a drawing calls them."""
+  told = {"coat": look.coat.colour, "collar": look.coat.collarColour or look.coat.colour, "trim": look.coat.trim, "shirt": look.coat.shirt, "cloak": look.cloak and look.cloak.colour}
+  return tuple((name, tuple(int(colour[place:place + 2], 16) / 255 for place in (1, 3, 5))) for name, colour in told.items() if colour)
 
 
 def seenFrom(eye, spots, name):
@@ -102,9 +129,9 @@ def refuseWrongSide(folder, name, key, eye, spots, frame):
       f"it is drawn for {side:g} and {told.rise:g}; up to {farthestOff} is let pass")
 
 
-def withoutHeads(solids, order, names):
-  """Takes the heads in space of some away, where drawings hang."""
-  bare = {order.index(name) * len(parts) + part for name in names for part in headParts}
+def withoutHeads(solids, order, names, collared):
+  """Takes the heads in space of some away, where drawings hang, and the collars of those whose drawing brings one."""
+  bare = {order.index(name) * len(parts) + part for name in names for part in [*headParts, *(collarParts if name in collared else ())]}
   kept, necks = [index for index, owners in enumerate(solids.owners) if int(owners[0]) not in bare], {order.index(name) * len(parts) + parts.index("neck") for name in names}
   for index in kept:
     if int(solids.owners[index][0]) in necks:
@@ -114,6 +141,27 @@ def withoutHeads(solids, order, names):
   for name in ("faces", "colours", "owners", "glows"):
     setattr(solids, name, [getattr(solids, name)[index] for index in kept])
   solids.heads = [head for head in solids.heads if head["owner"] not in bare]
+
+
+def handsBefore(solids, order, name, eye, width, height):
+  """How far away is what can lie before a drawing: all but the body that it is drawn onto, whose collar and breast it covers."""
+  own = {order.index(name) * len(parts) + parts.index(part) for part in ("trunk", "skirt", "cloak", "neck")}
+  faces = [held for held, owners in zip(solids.faces, solids.owners) if int(owners[0]) not in own]
+  return awayAt(numpy.concatenate(solids.places), numpy.concatenate(faces), eye, width, height) if faces else numpy.full((height, width), numpy.inf, numpy.float32)
+
+
+def litOn(solids, order, name, eye, pictured, away, worn, unit):
+  """Whether light lies on the breast and shoulders of somebody, carried on to where a drawing covers them: from 0 to 1 for each pixel."""
+  height, width = away.shape
+  own = order.index(name) * len(parts) + parts.index("trunk")
+  faces = [held for held, owners in zip(solids.faces, solids.owners) if int(owners[0]) == own]
+  if not faces:
+    return numpy.ones((height, width), numpy.float32)
+  there = (awayAt(numpy.concatenate(solids.places), numpy.concatenate(faces), eye, width, height) < away + 0.05) & (pictured[..., 3] > 0)
+  bright = pictured[..., :3].astype(numpy.float32).max(2) / 255 > 0.45 * max(dict(worn)["coat"])
+  spread = lambda what: cv2.GaussianBlur((there & what).astype(numpy.float32), (0, 0), max(1.0, unit * 0.16))
+  known = spread(numpy.ones_like(there))
+  return numpy.where(known > 0.01, ((spread(bright) / numpy.maximum(known, 1e-6) - 0.32) / 0.06).clip(0, 1), 1).astype(numpy.float32)
 
 
 def blown(layers, placed, width, height, frame, perHead, wind, isLoose):
@@ -140,9 +188,9 @@ def inTwo(layers, work):
   return numpy.dstack([work(layers[..., :3]), work(layers[..., 3:])])
 
 
-def hang(folder, name, keys, frame, eye, spots, pictured, away, tint, dark, style, wind=(0, 0, 0)):
-  """Lays what hangs on somebody by a frame into the picture of the people, with how far away each pixel is. Also, where it lies and what of that is seen
-  before people."""
+def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, dark, style, wind=(0, 0, 0), worn=(), lit=None):
+  """Lays what hangs on somebody by a frame into the picture of the people, with how far away each pixel is. foremost is how
+  far away what can lie before it is. Also, where it lies and what of that is seen before people."""
   height, width = away.shape
   (x, y, far), = eye.seen(spots[f"{name}.neck"], width, height)
   lies = numpy.zeros((height, width), bool)
@@ -153,7 +201,7 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, tint, dark, styl
   for key, share in hungAt(keys, frame):
     if key.drawing is None:
       continue
-    told, layers = readDrawing(folder, key.drawing)
+    told, layers = readDrawing(folder, key.drawing, worn)
     flip = -1 if key.mirrored else 1
     size = eye.focal(height) / far / told.perHead * key.size
     chance = numpy.random.default_rng(int(frame) // 2)
@@ -173,15 +221,18 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, tint, dark, styl
     colours = laid[..., :3] / numpy.maximum(cover, 1e-4)[..., None]
     shade = (shadow / numpy.maximum(cover, 1e-4))[..., None]
     light, _, shaded = tonesOf(tint, 1 - dark)
-    colours = colours * (light * (1 - shade) + shaded * shade)
+    cloth = (laid[..., 6] / numpy.maximum(cover, 1e-4)).clip(0, 1)[..., None]
+    bright = numpy.minimum(1 - shade, 1.0 if lit is None else lit[..., None])
+    onCloth = tint * bright + (1 - dark) * (1 - bright)
+    colours = colours * ((light * (1 - shade) + shaded * shade) * (1 - cloth) + onCloth * cloth)
     if style in ("black", "grey"):
       colours = styled(colours.reshape(-1, 3), style).reshape(colours.shape)
     elif style == "light":
       colours = numpy.ones_like(colours)
     lies = lies | (cover * share > 0.5)
-    cover = cover * share * (away > far - before)
+    cover = cover * share * (foremost > far - before)
     after = result[..., 3] * (1 - cover) + cover
     result[..., :3] = (result[..., :3] * (result[..., 3] * (1 - cover))[..., None] + colours * cover[..., None]) / numpy.maximum(after, 1e-4)[..., None]
     result[..., 3] = after
-    near = numpy.where(cover > 0.5, numpy.minimum(near, far - before), near)
-  return (result * 255 + 0.5).clip(0, 255).astype(numpy.uint8), near, lies, lies & (away > far - before)
+    near = numpy.where(cover > 0.5, far - before, near)
+  return (result * 255 + 0.5).clip(0, 255).astype(numpy.uint8), near, lies, lies & (foremost > far - before)

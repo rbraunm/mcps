@@ -204,7 +204,7 @@ def drawLines(which, owners, depths, steps, away, matrix, position, focal, middl
         near = min(depths[row, column], depths[row + down, column + aside])
         x, y = (column - middle) / focal * near, (rows / 2 - row) / focal * near
         spot = position + matrix[0] * x + matrix[1] * y + matrix[2] * near
-        thick = 1.55 * usual * (1 + 0.6 * away[row, column]) if index < 0 or other < 0 else 1.05 * usual * (1 if here != there else min(1.0, 0.5 + step - steps[index]))
+        thick = 2.5 * usual * (1 + 0.6 * away[row, column]) if index < 0 or other < 0 else 1.7 * usual * (1 if here != there else min(1.0, 0.5 + step - steps[index]))
         thick *= min(1.9, max(0.6, (focal / near / (rows * 0.11)) ** 0.4)) * (1 + 0.2 * (math.sin(2.3 * spot[0] + 1.1 * spot[1]) + math.sin(2.9 * spot[1] - 1.7 * spot[2] + 1)))
         thick = max(thick, 0.55 * usual)
         for y in range(max(0, int(row - thick)), min(rows, int(row + thick) + 2)):

@@ -74,13 +74,14 @@ class Hand(Strict):
   offset, "head+0,0.2,0.7": forward, up and out to the hand's own side, as the chest stands; or a place of the stage,
   forward, up and to his left of where he stands. toward is a direction of the stage. elbow says which way it points:
   out and in as the chest stands, behind straight behind the hand on the line from the other hand, the others by the way he
-  faces. way names how the hand comes here from the pose before: past the ear and over the shoulder, low past the ribs, or wide round."""
+  faces. way names how the hand comes here from the pose before: past the ear and over the shoulder, low past the ribs, or wide round.
+  shape: loose, as it hangs, a fist, open, round what it holds, or pointing."""
   at: str | Triple | None = None
   toward: Triple | None = None
   stretch: Annotated[float, Field(gt=0.2, le=1)] = 0.99
   elbow: Literal["down", "up", "out", "in", "back", "forward", "behind"] | Triple = "down"
   way: Literal["straight", "pastEar", "low", "wide"] = "straight"
-  shape: Literal["fist", "open"] = "fist"
+  shape: Literal["loose", "fist", "open", "holds", "points"] = "loose"
 
   @model_validator(mode="after")
   def isSomewhere(self):
@@ -100,7 +101,7 @@ class Foot(Strict):
 
 class Pelvis(Strict):
   """sink: how much lower than the legs allow, or height: how high the hips are above the ground, to sit or kneel; forward and left: how far from the middle between the feet."""
-  sink: NotNegative = 0.05
+  sink: NotNegative = 0.012
   height: Size | None = None
   forward: Finite = 0
   left: Finite = 0

@@ -110,7 +110,7 @@ class Drawn:
     far = depths[rows, columns].astype(float)
     x = (columns + self.corner[0] + 0.5 - self.wide * (0.5 + self.eye.aside)) / self.focal * far
     y = (self.high / 2 - rows - self.corner[1] - 0.5) / self.focal * far
-    local = (self.eye.position + numpy.column_stack([x, y, far]) @ self.eye.matrix - root) @ frame.T
+    local = (self.eye.position + numpy.column_stack([x, y, far]) @ self.eye.matrix - root) @ frame.T / head["size"]
     ofFace, faces = skin[rows, columns], which[rows, columns]
     ahead, up, aside = local.T
     soft, wide = head["soft"], head["wide"]
@@ -152,7 +152,7 @@ class Drawn:
       deep |= under_ & (-0.05 + head["jaw"] * numpy.clip(ahead / 0.3, 0.2, 1) - up < 0.09 + 0.45 * far) & (far > 0)
     # The hair throws its own outline on the skin.
     for reach, where in ((0.1, ofFace & (up > 0.3)), (0.2, ~ofFace)):
-      moved = self.eye.seen((local[where] + light * reach) @ frame + root, self.wide, self.high)[:, :2] - self.corner
+      moved = self.eye.seen((local[where] + light * reach) * head["size"] @ frame + root, self.wide, self.high)[:, :2] - self.corner
       column, row = (numpy.clip(moved[:, axis].astype(int), 0, hair.shape[1 - axis] - 1) for axis in (0, 1))
       lit[where] &= ~hair[row, column]
     colour = self.colours[faces]
@@ -178,7 +178,7 @@ class Drawn:
       seen = self.eye.seen(shape["places"], self.wide, self.high)
       points, mask = seen[:, :2] - self.corner, numpy.zeros(skin.shape, numpy.uint8)
       if shape["width"] is not None:
-        widths = shape["width"] * self.focal / float(seen[:, 2].mean())
+        widths = shape["width"] * head["size"] * self.focal / float(seen[:, 2].mean())
         if widths.max() < 0.7:
           continue
         points = stroke(points, numpy.maximum(widths, 0.9 * (widths > 0.25 * widths.max())))

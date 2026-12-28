@@ -168,7 +168,9 @@ the shot and in all that changes. The stage says which one from which frame on, 
 `picture` is clear where nothing is drawn and has no shadow in it but the black; `shadow`, as large, is white where the drawn shadow lies, which the shot's light darkens. `neck` is
 the pixel where the head sits on the neck, `perHead` how many pixels make a head length, `side` which way he looks in the picture (0 at us, 90 to the
 right), `rise` how many degrees we stand above his eyes. `loose`, a third picture, is black
-where the drawing is firm and the lighter the more it waves in the stage's `wind`, white at the tips of hair. Seen more than 25 degrees off its side, it is refused; the eye stays
+where the drawing is firm and the lighter the more it waves in the stage's `wind`, white at the tips of hair. `"collar": {"#8e2030": "collar", "#c79a34": "trim"}` names the flat
+colours in which cloth is drawn and what of his clothes each is (coat, collar, trim, shirt, cloak): it takes their colours and the light and shade of his breast, and his own collar is
+left out. Seen more than 25 degrees off its side, it is refused; the eye stays
 where the stage has it, and the playing tells what covers the drawing.
 
 A field, a name or a word that is not known is refused with those that are: the shot shows a red board that says so. A place, `places/<name>.json`, is flat faces in plain colours:
