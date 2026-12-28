@@ -87,6 +87,7 @@ class Solids:
       flat = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
       flat *= numpy.where((flat * normals[faces].sum(1)).sum(1) < 0, -1, 1)[:, None]
       flat /= numpy.maximum(numpy.linalg.norm(flat, axis=1), 1e-9)[:, None]
+      drawn.hands([hand for head in self.heads for hand in head["hands"]])
       for head in self.heads:
         drawn.head(head, toLight, flat)
     return mixed(which, shine, depths, edges, colours, glows, drawn.paint, drawn.painted, tint, 1 - dark, width, height)

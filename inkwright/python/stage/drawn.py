@@ -53,9 +53,19 @@ class Drawn:
   def __init__(self, eye, seen, which, depths, shine, owners, colours, glows, tint, dim):
     self.eye, self.seen, self.which, self.depths, self.shine = eye, seen, which, depths, shine
     self.owners, self.colours, self.glows, self.tint = owners, colours, glows, tint
-    self.shade = min(0.62, 0.36 + 0.9 * dim)
+    # Skin keeps its warmth in any light: a blue one cools it only by a part, and its shadow is a darker, redder brown.
+    self.light, self.shade = 0.45 + 0.55 * tint, min(0.66, 0.42 + 0.9 * dim)
+    self.shaded = self.shade * numpy.array([1, 0.8, 0.74], numpy.float32) * (0.75 + 0.25 * tint)
     self.high, self.wide = which.shape
     self.paint, self.painted = numpy.zeros((self.high, self.wide, 3), numpy.float32), numpy.zeros((self.high, self.wide), numpy.uint8)
+
+  def hands(self, owners):
+    rows, columns = numpy.nonzero(numpy.isin(numpy.where(self.which >= 0, self.owners[self.which], -1), owners))
+    faces = self.which[rows, columns]
+    shaped = self.glows[faces] < 1
+    rows, columns, faces = rows[shaped], columns[shaped], faces[shaped]
+    self.paint[rows, columns] = self.colours[faces] * numpy.where(self.shine[rows, columns][:, None] > 0.12, self.light, self.shaded)
+    self.painted[rows, columns] = 1
 
   def head(self, head, toLight, faceNormals):
     spots = self.seen[head["from"]:head["to"]]
@@ -124,16 +134,15 @@ class Drawn:
       way = (-0.05 - up) / light[1]
       at, beside = ahead + light[0] * way, aside + light[2] * way
       black |= ~ofFace & (way > 0) & (at > -0.12) & (at < 0.4) & (numpy.abs(beside) < numpy.interp(at, *jawOf.T))
-    black |= ofFace & under & ~onNose | ~ofFace & (up > -0.11)
+    black |= ofFace & under & ~onNose | ~ofFace & (toEye[1] < 0) & (up > -0.12) & (ahead > 0.14 + up)
     # The hair throws its own outline on the skin.
     for reach, where in ((0.1, ofFace & (up > 0.3)), (0.2, ~ofFace)):
       moved = self.eye.seen((local[where] + light * reach) @ frame + root, self.wide, self.high)[:, :2] - self.corner
       column, row = (numpy.clip(moved[:, axis].astype(int), 0, hair.shape[1 - axis] - 1) for axis in (0, 1))
       lit[where] &= ~hair[row, column]
-    shadeOf = numpy.array([self.shade, self.shade * 0.86, self.shade * 0.86], numpy.float32)
     colour = self.colours[faces]
-    shaded, dark = colour * shadeOf * (0.4 + 0.6 * self.tint), colour * 0.1
-    paint[rows, columns] = numpy.where(black[:, None], dark, numpy.where(lit[:, None], colour * self.tint, shaded))
+    shaded, dark = colour * self.shaded, colour * 0.1
+    paint[rows, columns] = numpy.where(black[:, None], dark, numpy.where(lit[:, None], colour * self.light, shaded))
     painted[rows, columns] = 1
     tone = numpy.zeros(skin.shape, numpy.float32)
     tone[rows, columns] = numpy.where(black, 0.1, numpy.where(lit, 1, self.shade + 0.15))
@@ -175,4 +184,4 @@ class Drawn:
       elif shape["glows"]:
         paint[here] = colour
       else:
-        paint[here] = colour * (0.35 + 0.65 * tone[here])[:, None] * (0.4 + 0.6 * self.tint)
+        paint[here] = colour * (0.35 + 0.65 * tone[here])[:, None] * self.light

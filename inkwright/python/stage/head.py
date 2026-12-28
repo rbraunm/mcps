@@ -12,8 +12,8 @@ from stage.render import coloured, gridFaces, shaped, tube
 # and the back corner to the middle of the back, as forward and left.
 heights = numpy.array([-0.115, -0.1, -0.06, 0.0, 0.06, 0.105, 0.17, 0.235, 0.33, 0.415, 0.47, 0.51, 0.6, 0.74, 0.86, 0.94, 0.97])
 rings = numpy.array([
-  [(0.3, 0), (0.29, 0.03), (0.25, 0.05), (0.15, 0.05), (0.08, 0.03), (0.06, 0)], [(0.37, 0), (0.35, 0.075), (0.27, 0.11), (0.12, 0.1), (0.02, 0.06), (0.0, 0)],
-  [(0.412, 0), (0.39, 0.09), (0.29, 0.148), (0.1, 0.18), (-0.04, 0.11), (-0.07, 0)], [(0.42, 0), (0.392, 0.105), (0.29, 0.178), (0.07, 0.225), (-0.11, 0.165), (-0.15, 0)],
+  [(0.3, 0), (0.29, 0.03), (0.25, 0.05), (0.15, 0.05), (0.08, 0.03), (0.06, 0)], [(0.375, 0), (0.36, 0.088), (0.275, 0.125), (0.12, 0.11), (0.02, 0.06), (0.0, 0)],
+  [(0.415, 0), (0.392, 0.102), (0.29, 0.162), (0.1, 0.188), (-0.04, 0.11), (-0.07, 0)], [(0.42, 0), (0.392, 0.105), (0.29, 0.192), (0.07, 0.24), (-0.11, 0.165), (-0.15, 0)],
   [(0.402, 0), (0.375, 0.115), (0.285, 0.206), (0.06, 0.258), (-0.18, 0.2), (-0.23, 0)], [(0.425, 0), (0.385, 0.112), (0.285, 0.224), (0.055, 0.276), (-0.23, 0.225), (-0.28, 0)],
   [(0.42, 0), (0.375, 0.118), (0.288, 0.258), (0.05, 0.293), (-0.28, 0.24), (-0.33, 0)], [(0.412, 0), (0.37, 0.135), (0.298, 0.28), (0.05, 0.3), (-0.3, 0.25), (-0.37, 0)],
   [(0.408, 0), (0.362, 0.165), (0.3, 0.3), (0.05, 0.312), (-0.33, 0.26), (-0.4, 0)], [(0.402, 0), (0.346, 0.165), (0.283, 0.287), (0.05, 0.318), (-0.35, 0.27), (-0.42, 0)],
@@ -26,9 +26,9 @@ around = numpy.array([0, 0.13, 0.3, 0.52, 0.8, 1.0])
 # one is raised, the mouth's half breadth, how far it is open, its corners, how much of the teeth shows, and tears.
 amounts = ("inner", "outer", "brow", "furrow", "lid", "lower", "breadth", "open", "corner", "teeth", "tears")
 faces = {name: dict(zip(amounts, row)) for name, row in {
-  "calm": (0, 0, 0, 0, 0.82, 0, 0.082, 0, 0, 0, 0), "afraid": (0.034, -0.006, 0.026, 0.45, 1.3, -0.1, 0.075, 0.034, -0.014, 0.6, 0), "rage": (-0.034, 0.016, -0.008, 1, 0.8, 0.25, 0.108, 0.07, -0.016, 1, 0),
-  "grief": (0.04, -0.018, 0.002, 0.6, 0.52, 0.3, 0.09, 0.02, -0.028, 0.7, 0.6), "laughing": (0.006, 0.0, 0.02, 0, 0.05, 0.9, 0.125, 0.085, 0.04, 1, 0), "smile": (0.006, 0.002, 0.008, 0, 0.7, 0.35, 0.1, 0, 0.018, 0, 0),
-  "cold": (-0.014, 0.006, -0.008, 0.25, 0.6, 0.05, 0.078, 0, -0.006, 0, 0), "awe": (0.02, 0.012, 0.036, 0, 1.22, -0.08, 0.06, 0.03, 0, 0.2, 0), "cry": (0.018, -0.004, 0.0, 0.9, 0.42, 0.5, 0.098, 0.135, -0.012, 1, 0.2),
+  "calm": (0, 0, 0, 0, 0.72, 0, 0.07, 0, 0, 0, 0), "afraid": (0.034, -0.006, 0.026, 0.45, 1.12, -0.05, 0.068, 0.034, -0.014, 0.6, 0), "rage": (-0.034, 0.016, -0.008, 1, 0.8, 0.25, 0.108, 0.07, -0.016, 1, 0),
+  "grief": (0.04, -0.018, 0.002, 0.6, 0.52, 0.3, 0.08, 0.02, -0.028, 0.7, 0.6), "laughing": (0.006, 0.0, 0.02, 0, 0.05, 0.9, 0.125, 0.085, 0.04, 1, 0), "smile": (0.006, 0.002, 0.008, 0, 0.7, 0.35, 0.1, 0, 0.018, 0, 0),
+  "cold": (-0.014, 0.006, -0.008, 0.25, 0.6, 0.05, 0.078, 0, -0.006, 0, 0), "awe": (0.02, 0.012, 0.036, 0, 1.02, -0.04, 0.05, 0.03, 0, 0.2, 0), "cry": (0.018, -0.004, 0.0, 0.9, 0.42, 0.5, 0.098, 0.135, -0.012, 1, 0.2),
   "pain": (0.014, -0.014, -0.016, 1, 0.1, 0.55, 0.112, 0.03, -0.022, 1, 0), "closed": (0.0, 0, 0, 0, 0.0, 0, 0.074, 0, 0, 0, 0), "greed": (-0.028, 0.018, 0, 0.8, 0.95, 0.2, 0.118, 0.035, 0.024, 1, 0),
   "empty": (0.008, -0.01, 0, 0.1, 0.55, 0, 0.074, 0.006, -0.01, 0, 0)}.items()}
 # Which part of a face goes first when it changes, and until when.
@@ -85,7 +85,7 @@ class Head:
     self.features()
     across = numpy.linspace(self.heights[0], self.heights[-1], 60)
     foremost = self.depthAt(numpy.full(60, 0.05), across)
-    self.solids.heads.append({"from": begun, "to": self.solids.count, "root": self.root, "frame": self.frame, "drawn": self.drawn, "owner": clothed.owner("head"), "neck": clothed.owner("neck"),
+    self.solids.heads.append({"from": begun, "to": self.solids.count, "root": self.root, "frame": self.frame, "drawn": self.drawn, "owner": clothed.owner("head"), "neck": clothed.owner("neck"), "hands": [clothed.owner("leftHand"), clothed.owner("rightHand")],
       "hair": (clothed.owner("hair"), clothed.owner("lock0"), clothed.owner("lock0") + lockCount), "soft": self.shape.soft, "wide": self.shape.wide, "ridge": self.ridge,
       "skinAt": lambda up: numpy.interp(up, across, foremost)})
 
@@ -98,15 +98,15 @@ class Head:
     shape, look = self.shape, self.look
     self.rings, self.heights = rings.copy(), heights.copy()
     low = numpy.interp(heights, [-0.115, 0.0, 0.2, 0.3], [1, 1, 0.35, 0])
-    broad = 1 + (0.16 * look.jaw - 0.14 * shape.soft) * numpy.interp(heights, [-0.1, 0.0, 0.17, 0.33], [1, 1, 0.8, 0])
+    broad = 1 + (0.16 * look.jaw - 0.2 * shape.soft) * numpy.interp(heights, [-0.1, 0.0, 0.17, 0.33], [1, 1, 0.8, 0])
     self.rings[:, 1:4, 1] *= broad[:, None]
     self.rings[:, :, 1] *= shape.wide
     cheek = numpy.interp(heights, [0.02, 0.12, 0.22, 0.32], [0, 1, 1, 0]) * (0.05 * look.gaunt + 0.012 * (1 - shape.soft))
     self.rings[:, 2, 1] -= cheek
     self.rings[:, 2, 0] -= cheek * 0.6
     self.rings[:, :2, 0] -= numpy.interp(heights, [0.45, 0.51, 0.58], [0, 1, 0])[:, None] * 0.022 * shape.soft
-    self.rings[:, :2, 0] += numpy.interp(heights, [-0.115, -0.06, 0.03, 0.07], [1, 1, 0.8, 0])[:, None] * 0.03 * (shape.chin - 0.5)
-    self.heights -= low * self.said["open"] * 0.85 + low * 0.05 * (shape.chin - 0.5)
+    self.rings[:, :2, 0] += numpy.interp(heights, [-0.115, -0.06, 0.03, 0.07], [1, 1, 0.8, 0])[:, None] * 0.07 * (shape.chin - 0.45)
+    self.heights -= low * self.said["open"] * 0.85 + low * 0.16 * (shape.chin - 0.4)
 
   def depthAt(self, aside, up):
     """How far forward the skin lies at places of the front half."""
@@ -207,7 +207,7 @@ class Head:
       if lid > 0.2:
         self.shapeOn(None, [spot(-0.05, high * 0.8 + 0.018), spot(0.01, high + 0.02), spot(0.06, high * 0.7 + 0.02)], 0.012, [(0, 0.001), (0.5, 0.005), (1, 0.001)], False, 12)
       # The brow lies close over the eye.
-      base = 0.062 + said["brow"] + 0.012 * shape.soft
+      base = 0.054 + said["brow"] + 0.02 * shape.soft
       thick = 0.03 * shape.brow
       brow = [(-0.092, base + said["inner"] - thick * 0.45), (-0.09, base + said["inner"] + thick * 0.5), (0.0, base + (said["inner"] + said["outer"]) * 0.5 + 0.012 + thick * 0.62), (0.07, base + said["outer"] + 0.012 + thick * 0.4),
         (0.13, base + said["outer"] - 0.006), (0.06, base + said["outer"] + 0.004 - thick * 0.25), (-0.01, base + (said["inner"] + said["outer"]) * 0.5 - thick * 0.4)]
@@ -243,15 +243,16 @@ class Head:
     if opened > 0.008:
       top = [line(share, 0.22 * opened * (1 - share * share)) for share in (-1, -0.6, -0.2, 0.2, 0.6, 1)]
       under = [line(share, -0.95 * opened * (1 - abs(share) ** 2.6)) for share in (0.72, 0.3, -0.3, -0.72)]
-      self.shapeOn(coloured(look.burns) if look.burns else numpy.array([46.0, 14, 18]), top + under, 0.012, glows=bool(look.burns), called=(0, "mouth"), count=36)
+      self.shapeOn(coloured(look.burns) if look.burns else numpy.array([96.0, 40, 34]) + numpy.array([-50.0, -26, -16]) * min(1, opened / 0.05), top + under, 0.012, glows=bool(look.burns), called=(0, "mouth"), count=36)
       if said["teeth"] > 0.15 and not look.burns:
         deep = min(0.03, 0.6 * opened) * said["teeth"]
         self.shapeOn(numpy.array([236.0, 230, 220]), [line(share * 0.9, 0.24 * opened * (1 - share * share)) for share in (-1, -0.5, 0, 0.5, 1)] + [line(share * 0.86, 0.2 * opened * (1 - share * share) - deep) for share in
           (1, 0.4, -0.4, -1)], 0.013, within=(0, "mouth"), count=30)
         if opened > 0.05:
           self.shapeOn(numpy.array([150.0, 74, 70]), [line(share, -0.62 * opened) for share in (-0.5, 0.5)] + [line(share, -1.1 * opened) for share in (0.6, -0.6)], 0.013, within=(0, "mouth"), count=20)
-      self.shapeOn(ink, top, 0.015, [(0, 0.004), (0.5, 0.009), (1, 0.004)], False, 20)
-      self.shapeOn(ink, [line(1)] + under + [line(-1)], 0.015, [(0, 0.003), (0.5, 0.005), (1, 0.003)], False, 20)
+      self.shapeOn(ink, top, 0.015, [(0, 0.004), (0.5, 0.008), (1, 0.004)], False, 20)
+      if opened > 0.04:
+        self.shapeOn(ink, [line(1)] + under + [line(-1)], 0.015, [(0, 0.003), (0.5, 0.005), (1, 0.003)], False, 20)
     else:
       self.shapeOn(ink, [line(share, 0.004 * (1 - share * share) - 0.0012 * math.cos(share * 9)) for share in (-1, -0.66, -0.33, 0, 0.33, 0.66, 1)], 0.015, [(0, 0.004), (0.2, 0.008), (0.8, 0.008), (1, 0.004)], False, 24)
     below = level - 0.95 * opened - 0.042
@@ -293,8 +294,8 @@ class Head:
         continue
       way = 1 if turn >= 0 else -1
       long = max(0, hair.length - 0.25)
-      ends, sideways, lift = {"top": (0.66, 14 + 10 * way, 1.0), "fringe": (0.74 - 1.75 * hair.fringe, 9, 0.35), "side": (0.42 - 1.7 * long, 24 * way, 0.35), "back": (0.4 - 0.5 * hair.length, 8 * way, 0.8),
-        "nape": (0.16 - 1.25 * hair.length, 5 * way, 0.3)}[mass]
+      ends, sideways, lift = {"top": (0.66, 14 + 10 * way, 1.0), "fringe": (0.74 - 1.75 * hair.fringe, 9, 0.35), "side": (0.42 - 1.7 * long, 24 * way, 0.35), "back": (0.36 - 0.5 * hair.length, 8 * way, 0.55),
+        "nape": (0.15 - 1.1 * hair.length + 0.2 * max(0, 1 - 4 * hair.length) * (abs(turn) < 130), 5 * way, 0.25)}[mass]
       ends += (chance - 0.5) * (0.14 + 0.9 * hair.rough)
       up = begins + (ends - begins) * t[:, 0]
       onSkull = numpy.maximum(up, 0.24)
@@ -341,7 +342,7 @@ class Head:
     if hair.crown > 0.01:
       rows = [up for up in rows if up < 0.93 - hair.crown]
     turns_ = numpy.linspace(-180, 180, count, endpoint=False)
-    line = lambda way: 0.8 if way < 44 else 0.66 if way < 56 else 0.5 if way < 68 else 0.42 if way < 100 else 0.04 - 0.2 * max(0, hair.length)
+    line = lambda way: 0.8 if way < 44 else 0.66 if way < 56 else 0.5 if way < 68 else 0.42 if way < 100 else 0.2 - 0.6 * max(0, hair.length) if way > 118 else 0.42 - 1.2 * max(0, hair.length)
     lowest = numpy.array([line(abs(turn)) for turn in turns_])
     raised = numpy.maximum(numpy.array(rows)[:, None], lowest)
     spots, out = self.scalp(turns_[None], numpy.minimum(raised, 0.968))
