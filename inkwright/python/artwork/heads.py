@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 import cv2
 import numpy
 from pydantic import Field
+from scipy.interpolate import RBFInterpolator
 
 from artwork import models
 from artwork.curves import DrawingError
@@ -21,7 +22,7 @@ from landscapes.outlines import curvedThrough
 mostRise = 50
 # From the middle between the eyes to the middle of the mouth, as a share of a head's length, and how far the joint of the neck lies below and behind the eyes.
 eyesToMouth, eyesToNeck, eyesAhead = 0.337, 0.4, 0.4
-smallHead = 200
+smallHead, fewestShared = 200, 8
 # From the middle of the skull, in head lengths: so far the hair lies firm on it, and from there on it is wholly loose.
 firmTo, looseFrom = 0.45, 0.85
 sides = {"own": 0, "left": 1, "right": 2, "below": 3, "above": 4}
@@ -69,7 +70,8 @@ class DrawHead(models.Strict):
   of what of it is drawn, neck and collar with it. ground, ink and tones say by colours or places what is what; one tone is skin, one may be shade.
   middle lies between the eyes, mouth is the middle of the mouth, where its line would lie if it were shut, side which way he looks, 0 at us and 90 to the right, rise how many degrees we stand above
   his eyes, tilt how far the head leans clockwise as drawn; collar names the tones that are cloth and what of his clothes each is. eyes, brows and loose, which is the mouth, tears or a lock, each by its outline, are taken off the skin. shadows are those of other lights than the picture's.
-  waves names the tones that go with the wind, the hair's, and ink where the hair is all black."""
+  waves names the tones that go with the wind, the hair's, and ink where the hair is all black. points names places that
+  another head has too, crown, chin, corners of eyes: by them one head goes over into the other."""
   do: Literal["head"]
   at: models.Name
   reference: models.Name
@@ -89,6 +91,7 @@ class DrawHead(models.Strict):
   loose: dict[models.Name, list[Line]] = {}
   shadows: dict[Literal["left", "right", "below", "above"], DrawnShadow] = {}
   waves: list[models.Name] = []
+  points: dict[models.Name, models.Place] = {}
   detail: models.Size = 0.22
   least: models.Size = 0.7
 
@@ -238,7 +241,7 @@ class Making:
   def head(self):
     change, mapped = self.change, self.mapped
     bare, count = mapped.bare(), len(mapped.names)
-    head = {"about": f"a head seen from {change.side:g}", "paths": {}, "points": {"middle": change.middle, "mouth": change.mouth}, "controls": {}, "marks": []}
+    head = {"about": f"a head seen from {change.side:g}", "paths": {}, "points": {**change.points, "middle": change.middle, "mouth": change.mouth}, "controls": {}, "marks": []}
     skins = [mapped.index(name) for name in ("skin", "shade") if name in mapped.names]
     self.filled(head, "ink", bare >= 0, self.styleOf("ink"))
     # Each tone goes on a little under the ink beside it, and the skin goes on under its shadow.
@@ -379,8 +382,9 @@ def lightOf(library, name, poses, settings):
   return round(evaluated(library, name, poses, settings, 1).settings.get("light", 0))
 
 
-def handedOver(library, name, poses, settings, who, into, tall, called):
-  """Writes a face of a head for a stage: its picture without shadow, its shadow in white, what of it is loose in the wind, and where it hangs."""
+def forStage(library, name, poses, settings, tall):
+  """A face as a stage has it: ({"": its picture without shadow, " shadow": its shadow in white, " loose": what of it goes with the wind}, what is told of it,
+  the points of the head as pixels of the picture)."""
   neck, long = headFacts(library, name)
   part, light = library.part(name), lightOf(library, name, poses, settings)
   if light < 0:
@@ -404,7 +408,7 @@ def handedOver(library, name, poses, settings, who, into, tall, called):
     cover = painted(list(together), library, window)[..., 3]
     mask = mask * (1 - cover) + (cover if kind == shadow else 0)
     uppermost[cover > 0.5] = min(kind, firm)
-  pictures = {f"{called}.png": cv2.cvtColor(picture, cv2.COLOR_RGBA2BGRA), f"{called} shadow.png": (mask * 255 + 0.5).astype(numpy.uint8)}
+  pictures = {"": picture, " shadow": (mask * 255 + 0.5).astype(numpy.uint8)}
   if part.seen.waves:
     # Black hair and the ink between locks wave as what is nearest to them; from the skull outwards the hair is the looser.
     awayFrom = lambda kind: cv2.distanceTransform((uppermost != kind).astype(numpy.uint8), cv2.DIST_L2, 5) if (uppermost == kind).any() else numpy.full(mask.shape, numpy.inf)
@@ -412,15 +416,104 @@ def handedOver(library, name, poses, settings, who, into, tall, called):
     middle = (placed(part.points["middle"]) - bounds[:2]) * scale - numpy.array([math.sin(math.radians(part.seen.side)) * 0.25, 0.12]) * tall
     rows, columns = numpy.indices(mask.shape)
     loose = ((numpy.hypot(columns - middle[0], rows - middle[1]) / tall - firmTo) / (looseFrom - firmTo)).clip(0, 1) * waves
-    pictures[f"{called} loose.png"] = (loose * 255 + 0.5).astype(numpy.uint8)
+    pictures[" loose"] = (loose * 255 + 0.5).astype(numpy.uint8)
+  told = {"about": part.about, "neck": [float(value) for value in (neck - bounds[:2]) * scale], "perHead": round(tall, 1), "side": part.seen.side, "rise": part.seen.rise, "tilt": part.seen.tilt, **({"collar": {library.style(mark.style).colour: part.seen.collar[mark.id] for mark in part.marks if mark.id in part.seen.collar}} if part.seen.collar else {}), **({"lightFrom": side} if side != "own" else {})}
+  return pictures, told, {point: (placed(at) - bounds[:2]) * scale for point, at in part.points.items()}
+
+
+def written(pictures, told, who, into, called):
   os.makedirs(into, exist_ok=True)
-  for file, image in pictures.items():
-    cv2.imencode(".png", image)[1].tofile(os.path.join(into, file))
-  told = {"about": part.about, "who": who, "picture": f"{called}.png", "shadow": f"{called} shadow.png", **({"loose": f"{called} loose.png"} if part.seen.waves else {}), "neck": [round(float(value), 1) for value in (neck - bounds[:2]) * scale], "perHead": round(tall, 1),
-    "side": part.seen.side, "rise": part.seen.rise, "tilt": part.seen.tilt, **({"collar": {library.style(mark.style).colour: part.seen.collar[mark.id] for mark in part.marks if mark.id in part.seen.collar}} if part.seen.collar else {}), **({"lightFrom": side} if side != "own" else {})}
+  names = {"": "picture", " shadow": "shadow", " loose": "loose"}
+  for ending, image in pictures.items():
+    cv2.imencode(".png", image if ending else cv2.cvtColor(image, cv2.COLOR_RGBA2BGRA))[1].tofile(os.path.join(into, f"{called}{ending}.png"))
+  told = {"about": told["about"], "who": who, **{names[ending]: f"{called}{ending}.png" for ending in pictures}} | told
   with open(os.path.join(into, f"{called}.json"), "w", encoding="utf-8") as file:
     json.dump(told, file, ensure_ascii=False, indent=1)
   return os.path.join(into, f"{called}.json")
+
+
+def handedOver(library, name, poses, settings, who, into, tall, called):
+  """Writes a face of a head for a stage."""
+  pictures, told, _ = forStage(library, name, poses, settings, tall)
+  return written(pictures, told | {"neck": [round(value, 1) for value in told["neck"]]}, who, into, called)
+
+
+def handedOverBetween(library, first, second, count, who, into, tall, called):
+  """Writes the faces between two poses of two heads: what the points of both heads name moves over from one to the other, their colours change, and
+  the second comes over the first in tongues from the crown down, so that every line is of one of them and none is double."""
+  poses = [library.pose(name) for name in (first, second)]
+  faces = [forStage(library, pose.part, [name], {}, tall) for name, pose in zip((first, second), poses)]
+  points = [{name: at - numpy.array(told["neck"]) for name, at in own.items()} for _, told, own in faces]
+  shared = sorted(set(points[0]) & set(points[1]))
+  if len(shared) < fewestShared:
+    raise DrawingError(f"{poses[0].part} and {poses[1].part} share the points {', '.join(shared)}; a change over needs {fewestShared}, the crown among them")
+  if "crown" not in shared:
+    raise DrawingError(f"{poses[0].part} and {poses[1].part} share no point crown, from where the change comes down")
+  places = [numpy.array([[0.0, 0.0], *(own[name] for name in shared)]) for own in points]
+  corners = [numpy.array([-numpy.array(told["neck"]), numpy.array(pictures[""].shape[1::-1]) - told["neck"]]) for pictures, told, _ in faces]
+  low, high = numpy.floor(numpy.min(corners, axis=(0, 1)) - 0.05 * tall), numpy.ceil(numpy.max(corners, axis=(0, 1)) + 0.05 * tall)
+  width, height = (high - low).astype(int)
+  coarse = 8
+  rows, columns = numpy.mgrid[0:height // coarse + 2, 0:width // coarse + 2].astype(float)
+  grid = numpy.stack([columns.ravel(), rows.ravel()], axis=1) * coarse + low
+  tones = [{mark.id: colourOf(library.style(mark.style).colour) for mark in library.part(pose.part).marks if mark.kind == "fill" and mark.id not in library.part(pose.part).seen.collar} for pose, (_, told, _) in zip(poses, faces)]
+  cloth = [set(library.part(pose.part).seen.collar) for pose in poses]
+  alike = [name for name in tones[0] if name in tones[1] and name not in cloth[0] | cloth[1]]
+  files = []
+  for number in range(1, count + 1):
+    share = number / (count + 1)
+    between = places[0] * (1 - share) + places[1] * share
+    laid = []
+    for index, ((pictures, told, _), own) in enumerate(zip(faces, places)):
+      way = RBFInterpolator(between, own - between, smoothing=0.001 * tall, kernel="thin_plate_spline")(grid).reshape(*rows.shape, 2)
+      # Beyond the points the surface would run away; there the way is no longer than it is at one of them.
+      most = numpy.abs(own - between).max(0) * 1.3
+      way = cv2.resize(way.clip(-most, most).astype(numpy.float32), None, fx=coarse, fy=coarse, interpolation=cv2.INTER_LINEAR)[:height, :width]
+      down, across = numpy.mgrid[0:height, 0:width].astype(numpy.float32)
+      where = numpy.dstack([across + way[..., 0] + low[0] + told["neck"][0], down + way[..., 1] + low[1] + told["neck"][1]]).astype(numpy.float32)
+      drawn = {ending: cv2.remap(covered(image) if not ending else image.astype(numpy.float32) / 255, where, None, cv2.INTER_LINEAR) for ending, image in pictures.items()}
+      colours = drawn[""][..., :3] / numpy.maximum(drawn[""][..., 3:], 1e-4)
+      near, moved = numpy.full((height, width), 0.12, numpy.float32), numpy.zeros_like(colours)
+      for name, tone in tones[index].items():
+        off = numpy.abs(colours - tone).max(2)
+        moved[off < near] = (tones[1 - index][name] - tone) * (share if index == 0 else 1 - share) if name in alike else 0
+        near = numpy.minimum(near, off)
+      colours += moved
+      drawn[""] = numpy.dstack([colours.clip(0, 1) * drawn[""][..., 3:], drawn[""][..., 3]])
+      laid.append(drawn)
+    crown = between[1 + shared.index("crown")] - low
+    away, around = numpy.hypot(across - crown[0], down - crown[1]) / tall, numpy.arctan2(down - crown[1], across - crown[0])
+    tongues = 0.1 * numpy.abs((around * 5 / math.pi + 0.3 * numpy.sin(7 * away)) % 2 - 1) + 0.05 * numpy.abs((around * 13 / math.pi) % 2 - 1)
+    present = numpy.maximum(laid[0][""][..., 3], laid[1][""][..., 3]) > 0.5
+    front = away + tongues
+    edge = numpy.quantile(front[present], share)
+    later = ((edge - front) * tall / 2 + 0.5).clip(0, 1)[..., None].astype(numpy.float32)
+    mixed = {}
+    for ending in faces[0][0]:
+      if ending in laid[1]:
+        parts = [drawn[ending].reshape(height, width, -1) for drawn in laid]
+        mixed[ending] = parts[0] * (1 - later) + parts[1] * later
+    # Ends of locks that hang on nothing any more go.
+    found, pieces, sizes, _ = cv2.connectedComponentsWithStats((mixed[""][..., 3] > 0.3).astype(numpy.uint8), connectivity=8)
+    small = [piece for piece in range(1, found) if sizes[piece, cv2.CC_STAT_AREA] < 0.02 * tall * tall]
+    mixed[""] = mixed[""] * (cv2.dilate(numpy.isin(pieces, small).astype(numpy.uint8), numpy.ones((5, 5), numpy.uint8)) == 0)[..., None]
+    picture = numpy.dstack([mixed[""][..., :3] / numpy.maximum(mixed[""][..., 3:], 1e-4), mixed[""][..., 3]])
+    pictures = {ending: ((picture if not ending else image[..., 0]).clip(0, 1) * 255 + 0.5).astype(numpy.uint8) for ending, image in mixed.items()}
+    told = {name: float(faces[0][1][name] * (1 - share) + faces[1][1][name] * share) for name in ("side", "rise", "tilt")}
+    collar = faces[0][1].get("collar", {}) | faces[1][1].get("collar", {})
+    files.append(written(pictures, {"about": f"{first} on its way to {second}, {share:.2f}", "neck": [round(float(value), 1) for value in -low], "perHead": round(tall, 1), **told,
+      **({"collar": collar} if collar else {})}, who, into, f"{called}{number}"))
+  return files
+
+
+def colourOf(text):
+  return numpy.array([int(text[place:place + 2], 16) / 255 for place in (1, 3, 5)], numpy.float32)
+
+
+def covered(picture):
+  """Colours times their cover, so that nothing of what is clear is mixed in."""
+  picture = picture.astype(numpy.float32) / 255
+  return numpy.dstack([picture[..., :3] * picture[..., 3:], picture[..., 3]])
 
 
 def shown(library, name, faces, large):

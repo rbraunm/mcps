@@ -190,6 +190,17 @@ def buildServer(environment):
       return [Image(path=path), noted(opened, {"picture": path, **({"written": written} if written else {})})]
 
   @server.tool(structured_output=False)
+  def headsBetween(projectFolder: str, first: str, second: str, count: Annotated[int, Field(ge=1, le=24)], into: str, who: str, name: str,
+      tall: Annotated[int, Field(ge=60, le=2000)] = 700) -> dict:
+    """Writes count drawings between two faces, poses of two heads, for a stage: somebody grows older or becomes another. The heads are drawn with points of the same
+    names, crown among them: eyes' corners, nose, corners of the mouth, chin, ear, neck. These move over, the colours change, and the second head comes down over the first
+    from the crown. The drawings are name1, name2 and on, as tryHead writes a face."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      with opened.library() as library:
+        return noted(opened, {"written": heads.handedOverBetween(library, first, second, count, who, into, tall, name)})
+
+  @server.tool(structured_output=False)
   def play(projectFolder: str, shot: str, quick: bool = True, width: int | None = None, sheetWidth: int = 300, columns: int = 6,
       movie: bool = True, clear: bool = False, into: str | None = None) -> list:
     """Works a shot out: a movie of it, a sheet of every different picture with its frame and how long it stays, and

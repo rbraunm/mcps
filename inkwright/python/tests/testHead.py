@@ -79,6 +79,23 @@ class Heads(unittest.TestCase):
     self.assertEqual(list(told.collar.values()), ["collar"])
     numpy.testing.assert_allclose(at("shut", 160, 350)[:3], colour(next(iter(told.collar))), atol=0.02)
 
+  def testBetweenTwoHeadsTheSecondComesDownFromTheCrown(self):
+    points = {"crown": "160,48", "chin": "160,310", "left": "80,210", "right": "240,210", "leftEye": "125,200", "rightEye": "195,200", "leftMouth": "140,266", "rightMouth": "180,266"}
+    self.draw(points=points)
+    put = lambda at, value: TypeAdapter(Change).validate_python({"do": "put", "at": at, "value": value})
+    self.project.edit("another", [TypeAdapter(Change).validate_python(self.change | {"at": "jones", "points": points}), put("styles.jonesHair", {"colour": "#208020"}),
+      put("poses.young", {"part": "smith"}), put("poses.old", {"part": "jones", "set": {"lids": 1}})])
+    held = os.path.join(self.folder.name, "heads")
+    with self.project.library() as library:
+      heads.handedOverBetween(library, "young", "old", 3, "smith", held, 200, "ages")
+    long = 66 / heads.eyesToMouth
+    for number, lids in ((1, white), (3, skin)):
+      told, layers = readDrawing(self.folder.name, f"ages{number}")
+      at = lambda x, y: layers[round(told.neck[1] + (y - 200) * 200 / long - 0.4 * 200), round(told.neck[0] + (x - 160) * 200 / long), :3]
+      share = number / 4
+      numpy.testing.assert_allclose(at(160, 70), [(int(hair[place:place + 2], 16) * (1 - share) + int("#208020"[place:place + 2], 16) * share) / 255 for place in (1, 3, 5)], atol=0.05)
+      numpy.testing.assert_allclose(at(109, 200), [int(lids[place:place + 2], 16) / 255 for place in (1, 3, 5)], atol=0.06)
+
   def testWhatIsNotDrawnIsRefused(self):
     self.draw()
     with self.project.library() as library, self.assertRaisesRegex(DrawingError, "no shadow for a light from below; there are own, right"):

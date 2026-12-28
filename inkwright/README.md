@@ -30,6 +30,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
 | `tryPoses` | Many poses of a person in one picture, black and small, as bodies, half way between, from several sides, with facts of each; views of a sheet before his body at the same size, its outline over them |
 | `tryHead` | Faces of a head drawn by the change `head`, large beside the picture it came from and small as in a film; writes them for a stage |
+| `headsBetween` | The drawings between two faces of two heads that share named points: somebody grows young or becomes another |
 | `seeStage` | Frames of a staged shot, complete with its place, light and all that changes |
 | `playStages` | Staged shots as small films on twos, two versions side by side, a sheet of them, and where the line is crossed |
 | `play` | A shot as a movie, a sheet of its different drawings, and its exposure sheet in text: first a quick look, small and on twos at most, whole with `quick` false; with an alpha channel if `clear`; with `into`, handed to an editor in its layers |
@@ -270,6 +271,9 @@ At a landscape's mark (`landscapes.hill.parts.near.marks.stone`) the same change
 ```
 
 - `keep` goes round what of the picture is drawn, neck and collar with it. The ink's fine lines, which `take` loses under their soft edges, stay.
+- `waves` names the tones that go with the wind, the hair's, and `ink` with them where the hair is black; `collar`, `{"cloth": "collar", "gold": "trim"}`, those
+  that are cloth, so that a stage gives them the colours of his clothes; `tilt` says how far the head leans as drawn.
+- `points` (`{"crown": "230,8", "chin": "300,350", ...}`) names places that another head has too, eight at least: `headsBetween` leads one over into the other by them.
 - `skin` and `shade` are named so; the drawn shadow is a part of its own, `smithShadowOwn`, and each entry of `shadows` another, for a light from that side.
 - The part gets the controls `lids` (0 open, 1 shut), `lookX`, `lookY` (-1 to 1), `brows` and `light` (0 the picture's own, 1 left, 2 right, 3 below,
   4 above, -1 none). As the picture has them, the features lie in `smithNearEyeOwn`, `smithMouthOwn` and so on.
