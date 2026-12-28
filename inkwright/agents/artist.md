@@ -31,8 +31,14 @@ they end.
 A generated concept picture is aimed at and never the picture itself. What `take` or `head` lift off one by its colours is a
 guide to draw over: its pieces have no names, so no note can change them and no control move them. The drawing is made of
 named things, one shape or line for each, as a face is of jaw, lids and locks.
-Hair is drawn with `locks`: a few broad locks, each from its root to its tip, laid on one another from the back of the head
-to the brow, never a cap with thorns on it. They take the wind as one control.
+Read the concept at four times its size under a grid before choosing how to build a thing: what looks like spikes at arm's
+length is one body with lobes, tongues and leaves when seen close. A mane of that kind is typed as those shapes over one dark
+shape; `locks` draws what really is separate ends, torn cloth, short locks, grass, and gives them the wind as one control.
+
+Two looks tell more than the eye beside the concept does. The light table: `picture` with a panel of the reference and `over`
+the part lays the drawing on its concept and shows each miss as a place. A reader who did not draw it: a fresh helper given
+only the drawing beside its concept and the best drawing of the same person, asked for corrections, worst first, and no score.
+What one reader calls too black the next calls too red; a reading says where a stranger stumbles, the light table what is so.
 
 ## From a layout to the film's picture
 
