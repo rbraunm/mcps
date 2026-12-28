@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, ValidationError
 from artwork.curves import DrawingError
 from artwork.library import problemsOf
 from artwork.models import Colour, Finite, Name, Share, Size, Strict
+from stage.growing import Blades, Clouds, Courses, Cracks, Peaks, Shades
 from stage.model import Stage
 
 Triple = tuple[Finite, Finite, Finite]
@@ -22,9 +23,17 @@ cuesFile = "cues.json"
 
 class Part(Strict):
   """Faces by their colour, each its corners "x,y,z x,y,z ...". stands: where it stands, x, y, z, and by how much it is turned and how large; only and
-  without: the states of the place it is there in or not; far: it goes with the eye, behind everything; veil: how much it covers, painted last."""
+  without: the states of the place it is there in or not; far: it goes with the eye, behind everything; veil: how much it covers, painted last;
+  gradient: the sky, colours by degrees above the horizon, from one softly into the next; the others are what grows in it (growing.py)."""
   about: str = ""
-  faces: dict[str, list[str]]
+  faces: dict[str, list[str]] = {}
+  gradient: list[tuple[Finite, str]] = []
+  clouds: list[Clouds] = []
+  peaks: list[Peaks] = []
+  blades: list[Blades] = []
+  courses: list[Courses] = []
+  cracks: list[Cracks] = []
+  shades: list[Shades] = []
   stands: list[Annotated[list[Finite], Field(min_length=3, max_length=5)]] = []
   only: list[str] = []
   without: list[str] = []

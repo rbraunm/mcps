@@ -13,6 +13,7 @@ from artwork.movies import encoded
 from people.solving import unit
 from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
+from stage.growing import grown
 from stage.hanging import hang, handsBefore, litOn, readDrawing, refuseWrongSide, seenFrom, withoutHeads, wornBy
 from stage.scenery import Scene, View, finished, rgbOf, triangles, viewed
 from stage.shots import Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
@@ -175,18 +176,21 @@ class Shot:
         whole = numpy.concatenate([each[4] for each in moved])
         middle = whole.mean((0, 1))
         reach = float(numpy.percentile(numpy.linalg.norm((whole.mean(1) - middle)[:, [0, 2]], axis=1), 90)) * 1.6
-        held = [(*each[:4], flownApart(each[4], middle, reach, share)) if each[0] in names else each for each in held]
-    for part, colour, far, veil, corners in held:
+        held = [(*each[:4], flownApart(each[4], middle, reach, share), False) if each[0] in names else each for each in held]
+    for part, colour, far, veil, corners, isLined in held:
       told = style.get(part)
       if told == "gone":
         continue
       if veil is not None:
         scene.veils.append((corners.reshape(-1, 9), styled(rgbOf(place.colours[colour])[None], told)[0], veil))
         continue
-      if (colour, told) not in numbers:
+      if (colour, told, isLined) not in numbers:
         plain = rgbOf(place.colours[colour])
-        numbers[colour, told] = scene.colour("#ffffff", True, False) if told == "light" else scene.colour(styled(plain[None], told)[0], inked=False, flat=True)
-      (scene.far if far else scene.corners).append(numpy.column_stack([corners.reshape(-1, 9), numpy.full(len(corners), numbers[colour, told])]))
+        numbers[colour, told, isLined] = scene.colour("#ffffff", True, False) if told == "light" else scene.colour(styled(plain[None], told)[0], inked=False, flat=True, lined=isLined and told is None)
+      (scene.far if far else scene.corners).append(numpy.column_stack([corners.reshape(-1, 9), numpy.full(len(corners), numbers[colour, told, isLined])]))
+    for name, part in place.parts.items():
+      if part.gradient and style.get(name) != "gone" and not (part.only and not set(part.only) & set(states) or set(part.without) & set(states)):
+        scene.sky = [numpy.radians([above for above, _ in part.gradient]), styled(numpy.array([rgbOf(place.colours[colour]) for _, colour in part.gradient]), style.get(name))]
     if not flying:
       self.grounds[id(place), states, looks] = scene
     return scene.copied()
@@ -239,16 +243,18 @@ def plainGround():
 
 
 def facesOf(place, states):
-  """The faces of a place in a state: part, colour, whether they go with the eye, how much they cover as a veil, triangles."""
+  """The faces of a place in a state: part, colour, whether they go with the eye, how much they cover as a veil, triangles, whether lines are drawn round them."""
   told = []
   for name, part in place.parts.items():
     if part.only and not set(part.only) & set(states) or set(part.without) & set(states):
       continue
     shapes = {colour: numpy.concatenate([triangles(numpy.array([word.split(",") for word in face.split()], float)) for face in faces]) for colour, faces in part.faces.items() if faces}
+    growing = grown(part)
     for x, y, z, turn, size in ((*stand, 0, 1)[:5] if len(stand) == 3 else (*stand, 1)[:5] for stand in part.stands or [[0, 0, 0]]):
       angle = math.radians(turn)
       matrix = numpy.array([[math.cos(angle), 0, math.sin(angle)], [0, 1, 0], [-math.sin(angle), 0, math.cos(angle)]]) * size
-      told += [(name, colour, part.far, part.veil, corners @ matrix.T + (x, y, z)) for colour, corners in shapes.items()]
+      told += [(name, colour, part.far, part.veil, corners @ matrix.T + (x, y, z), not part.far) for colour, corners in shapes.items()]
+      told += [(name, colour, kind == "sky", part.veil, corners if kind == "sky" else corners @ matrix.T + (x, y, z), kind == "peaks") for colour, kind, corners in growing]
   return told
 
 

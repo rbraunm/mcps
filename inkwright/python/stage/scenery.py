@@ -22,13 +22,14 @@ def rgbOf(colour):
 @dataclasses.dataclass
 class Scene:
   """What is there on one frame. Each colour has an own number; flat ones are as they are in any light, shining ones spread it too, inked ones get an
-  outline. far faces go with the eye, veils are painted over what lies behind them: (triangles, colour, how much)."""
+  outline, lined ones a thin line in their own dark where they end or bend. far faces go with the eye, veils are painted over what lies behind them: (triangles, colour, how much)."""
   balls: list = dataclasses.field(default_factory=list)
   corners: list = dataclasses.field(default_factory=list)
   colours: list = dataclasses.field(default_factory=lambda: [numpy.zeros(3, numpy.float32)])
   shining: list = dataclasses.field(default_factory=lambda: [False])
   inked: list = dataclasses.field(default_factory=lambda: [False])
   flat: list = dataclasses.field(default_factory=lambda: [False])
+  lined: list = dataclasses.field(default_factory=lambda: [False])
   far: list = dataclasses.field(default_factory=list)
   veils: list = dataclasses.field(default_factory=list)
   # Soft lights: where, how far they reach, their colour and how strong.
@@ -37,6 +38,8 @@ class Scene:
   beams: list = dataclasses.field(default_factory=list)
   # Hairlines, from where to where.
   strings: list = dataclasses.field(default_factory=list)
+  # The sky as angles above the horizon and their colours.
+  sky: list = dataclasses.field(default_factory=list)
   eye: object = None
   # Which way whoever holds the thing that is laid in stands.
   faces: object = None
@@ -46,7 +49,7 @@ class Scene:
   def copied(self):
     return Scene(*(list(getattr(self, field.name)) for field in dataclasses.fields(self) if field.name not in ("style", "eye", "faces")))
 
-  def colour(self, colour, shines=False, inked=True, flat=False):
+  def colour(self, colour, shines=False, inked=True, flat=False, lined=False):
     colour = rgbOf(colour) if isinstance(colour, str) else numpy.asarray(colour, numpy.float32)
     if self.style == "light":
       colour, shines = colour * 0 + 1, True
@@ -56,6 +59,7 @@ class Scene:
     self.shining.append(shines)
     self.inked.append(inked)
     self.flat.append(flat or shines)
+    self.lined.append(lined)
     return len(self.colours) - 1
 
   def ball(self, places, radii, number):
@@ -120,10 +124,13 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
   rise = (numpy.arange(high) - middle[1]) / scale
   above = ((view.rows[1][1] * rise + view.rows[2][1]) * 2.2).clip(0, 1).astype(numpy.float32)
   compose(picture, owners, depths, cv2.blur(lit, (5, 5)), numpy.stack(scene.colours), numpy.array(scene.flat), tones, sky[1], sky[0], above, air or 0.0)
+  if scene.sky:
+    skyward(picture, owners, scene.sky, view, scale, middle)
   for corners, colour, much in scene.veils:
     where, before = numpy.zeros(owners.shape, numpy.int32), depths.copy()
-    fillFaces(((corners.reshape(-1, 3) - view.spot) @ view.rows.T).reshape(-1, 3, 3), numpy.ones(len(corners), numpy.int32), scale, middle, where, before, lit, direction, nearest)
+    fillFaces(((corners.reshape(-1, 3) - view.spot) @ view.rows.T).reshape(-1, 3, 3), numpy.ones(len(corners), numpy.int32), scale, middle, where, before, lit.copy(), direction, nearest)
     picture += (colour - picture) * (where > 0)[..., None] * much
+  placeLines(picture, owners, depths, lit, numpy.array(scene.lined), high / 540)
   edges = numpy.zeros(owners.shape, numpy.uint8)
   inked = numpy.array(scene.inked)[owners]
   for there, here in (((slice(1, None), slice(None)), (slice(None, -1), slice(None))), ((slice(None), slice(1, None)), (slice(None), slice(None, -1)))):
@@ -154,6 +161,15 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
   for told in scene.beams:
     picture = beamed(picture, view, foremost, *told)
   return picture, cv2.resize(owners, (width, height), interpolation=cv2.INTER_NEAREST) * (cover[..., 0] < 0.5)
+
+
+def skyward(picture, owners, sky, view, scale, middle):
+  """Paints the sky where nothing stands before it, by how far above the horizon each pixel looks."""
+  rows, columns = numpy.nonzero(owners == 0)
+  aside, down = (columns - middle[0]) / scale, (rows - middle[1]) / scale
+  up = (view.rows[0][1] * aside + view.rows[1][1] * down + view.rows[2][1]) / numpy.sqrt(aside ** 2 + down ** 2 + 1)
+  above, (angles, colours) = numpy.arcsin(up.clip(-1, 1)), sky
+  picture[rows, columns] = numpy.column_stack([numpy.interp(above, angles, colours[:, band]) for band in range(3)])
 
 
 def finished(picture, drawing):
@@ -223,6 +239,36 @@ def offBeam(seen, away, off, depth):
         aside = math.hypot(column - x0 - along * (x1 - x0), row - y0 - along * (y1 - y0)) / (r0 + (r1 - r0) * along)
         if aside < off[row, column]:
           off[row, column], depth[row, column] = aside, away[index]
+
+
+@numba.njit(cache=True, nogil=True)
+def placeLines(picture, owners, depths, lit, lined, unit):
+  """Thin lines on what stands round the people: where one thing ends before another and where a wall turns. They fade with the distance, and are no black but
+  the dark of what they lie on, so that the people's own stay the strongest."""
+  rows, columns = owners.shape
+  drawn = numpy.zeros((rows, columns), numpy.float32)
+  for row in range(1, rows - 1):
+    for column in range(1, columns - 1):
+      here = owners[row, column]
+      for down, aside in ((1, 0), (0, 1)):
+        there = owners[row + down, column + aside]
+        if not (lined[here] or lined[there]):
+          continue
+        one, two = depths[row, column], depths[row + down, column + aside]
+        near = min(one, two)
+        if near > 400 or not lined[here if one <= two else there]:
+          continue
+        if abs(one - two) > 0.5 + 0.03 * near or lined[here] and lined[there] and abs(lit[row, column] - lit[row + down, column + aside]) > 0.12:
+          much = min(0.72, 1.05 - near / 380)
+          thick = unit * (1.1 if near < 60 else 0.7)
+          for y in range(max(0, int(row - thick + 0.5)), min(rows, int(row + thick + 0.5) + 1)):
+            for x in range(max(0, int(column - thick + 0.5)), min(columns, int(column + thick + 0.5) + 1)):
+              drawn[y, x] = max(drawn[y, x], much)
+  for row in range(rows):
+    for column in range(columns):
+      if drawn[row, column] > 0:
+        for band in range(3):
+          picture[row, column, band] *= 1 - drawn[row, column]
 
 
 @numba.njit(cache=True, nogil=True)
