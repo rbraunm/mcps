@@ -354,6 +354,13 @@ class Key(Strict):
 Keys = Annotated[list[Key], Field(min_length=1)]
 
 
+class ColourKey(Strict):
+  """A colour at a frame and how it goes on to the next, as a Key does."""
+  frame: Annotated[int, Field(ge=0)]
+  value: Colour
+  way: Way = "ease"
+
+
 class Column(Strict):
   """One layer of a shot: its drawings with the frames they are exposed from, and what moves meanwhile. Moves are keys
   of x, y, scale, stretch, turn, opacity, left (how much of a fire there is, 1 to 0), passed (how far its colours have gone to
@@ -384,10 +391,11 @@ class Light(Strict):
   is brightest there and gone at its reach, over the share of it that soft names. of are the parts, or <part>.<mark>, it falls
   on, all when left out; amount 1 shows their colours as they are, more floods them towards the light's own colour. depth is
   how far away it stands, flat makes it lower than broad, flicker lets it breathe as fire does. steps lets it
-  fall off in so many flat steps with torn edges instead of softly. Marks of the landscape that name its id are shown by it alone."""
+  fall off in so many flat steps with torn edges instead of softly. Marks of the landscape that name its id are shown by it alone.
+  colour is one colour, or keys of colours for a light that changes its colour."""
   id: Name | None = None
   of: list[str] = []
-  colour: Colour = "#ffffff"
+  colour: Colour | Annotated[list[ColourKey], Field(min_length=1)] = "#ffffff"
   amount: Keys
   x: Keys | None = None
   y: Keys | None = None

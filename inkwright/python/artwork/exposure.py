@@ -32,17 +32,30 @@ def curved(curve, way):
   return at(y1, y2, (low + high) / 2)
 
 
-def valueAt(keys, frame):
-  """A move's value on a frame: before its first key the first, after its last the last."""
+def keysAbout(keys, frame):
+  """The two keys a frame lies between and how far it has gone from the first to the second: before the first key and after the last, that key twice."""
   after = bisect.bisect_right([key.frame for key in keys], frame)
   if after == 0 or after == len(keys):
-    return keys[0 if after == 0 else -1].value
+    return keys[0 if after == 0 else -1], keys[0 if after == 0 else -1], 0.0
   first, second = keys[after - 1], keys[after]
   if first.way == "hold":
-    return first.value
+    return first, first, 0.0
   way = (frame - first.frame) / (second.frame - first.frame)
-  return first.value + (second.value - first.value) * curved(curves.get(first.way, first.way) if isinstance(first.way, str)
-    else first.way, way)
+  return first, second, curved(curves.get(first.way, first.way) if isinstance(first.way, str) else first.way, way)
+
+
+def valueAt(keys, frame):
+  """A move's value on a frame: before its first key the first, after its last the last."""
+  first, second, gone = keysAbout(keys, frame)
+  return first.value + (second.value - first.value) * gone
+
+
+def colourAt(colour, frame):
+  """A light's colour on a frame: the one it has, or the one its keys have come to."""
+  if isinstance(colour, str):
+    return rgbOf(colour)
+  first, second, gone = keysAbout(colour, frame)
+  return rgbOf(first.value) + (rgbOf(second.value) - rgbOf(first.value)) * gone
 
 
 def matrixBy(column, moves):
@@ -133,7 +146,7 @@ def shiningOf(light, frame, rate):
   held = frame // 2 * 2 / rate
   breath = 1 + light.flicker * 0.5 * (math.sin(held * 21) * 0.5 + math.sin(held * 34 + 1.7) * 0.5 - 0.4)
   placed = {} if light.x is None else {"at": (valueAt(light.x, frame), valueAt(light.y, frame)), "reach": valueAt(light.reach, frame)}
-  return Shining(tuple(light.of), rgbOf(light.colour) * max(valueAt(light.amount, frame), 0) * breath, soft=light.soft, flat=light.flat,
+  return Shining(tuple(light.of), colourAt(light.colour, frame) * max(valueAt(light.amount, frame), 0) * breath, soft=light.soft, flat=light.flat,
     depth=light.depth, steps=light.steps, name=light.id, **placed)
 
 

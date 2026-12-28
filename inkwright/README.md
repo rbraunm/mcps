@@ -432,7 +432,8 @@ bulges.
 A shot takes a place by `"landscape": {"of": "hill", "front": ["fence"], "soft": ["valley", 4]}`: the parts named in `front` stand
 before its columns, those up to the one in `soft` are out of focus; a column with `behind` stands next behind the part it names. `lights` take the place of the light it was painted in: each has a
 `colour`, keys of `amount` and, for one with a place, of `x`, `y` and `reach`, the parts it falls on (`of`), and falls off softly or in
-torn `steps`; what none reaches is black. A mark that is `shownBy` a light is there only as far as that light reaches: with
+torn `steps`; what none reaches is black. Its `colour` may be keys too, `[{"frame": 12, "value": "#262834"}, {"frame": 44, "value": "#2b2b2d"}]`,
+for a room whose colour drains. A mark that is `shownBy` a light is there only as far as that light reaches: with
 `steps` of 1 and a `reach` that grows, a sky is torn open over a storm painted beneath it, and a second light a little farther
 out shows a white edge that runs before the tear. Such a light names the part it shows in `of`, or it also floods everything
 it passes over. `during`, `{"wall": [0, 40], "rubble": [40, null]}`, says from

@@ -10,7 +10,8 @@ import numpy
 from artwork import handingOver, movies, pictures, studio
 from artwork.curves import DrawingError
 from artwork.edits import Change
-from artwork.exposure import FrameState
+from artwork.exposure import FrameState, shiningOf
+from artwork.models import Light
 from artwork.painting import Window, painted
 from pydantic import TypeAdapter
 
@@ -246,6 +247,10 @@ class DrawingTests(unittest.TestCase):
       shown = [pictures.framePicture(library, shot, FrameState(library, shot, frame), Window(0, 0, 40, 40, 1), None) for frame in (1, 2)]
     self.assertEqual([[round(float(value) * 255) for value in picture[20, 20, :3]] for picture in (alone, *shown)],
       [[128, 128, 128], [128, 128, 128], [192, 0, 0]])
+
+  def testALightWithKeysOfColourGoesFromOneToTheNextAndHoldsTheLast(self):
+    light = Light(colour=[{"frame": 0, "value": "#ff0000", "way": "even"}, {"frame": 10, "value": "#0000ff"}], amount=[{"frame": 0, "value": 0.5}])
+    self.assertEqual([shiningOf(light, frame, 24).colour.round(3).tolist() for frame in (0, 5, 10, 14)], [[0.5, 0, 0], [0.25, 0, 0.25], [0, 0, 0.5], [0, 0, 0.5]])
 
   def testAPartOfAPlaceWheelsAboutItsPivotFlatAsItIsSeen(self):
     self.edit({"do": "put", "at": "landscapes.sky", "value": {"frame": [0, 0, 80, 80], "paper": 0, "palette": {"grey": "#808080", "red": "#c00000"}, "parts": [
