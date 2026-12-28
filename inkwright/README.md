@@ -29,6 +29,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
 | `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
 | `tryPoses` | Many poses of a person in one picture, black and small, as bodies, half way between, from several sides, with facts of each |
+| `tryHead` | Faces of a head drawn by the change `head`, large beside the picture it came from and small as in a film; writes them for a stage |
 | `seeStage` | Frames of a staged shot, complete with its place, light and all that changes |
 | `playStages` | Staged shots as small films on twos, two versions side by side, a sheet of them, and where the line is crossed |
 | `play` | A shot as a movie, a sheet of its different drawings, and its exposure sheet in text: first a quick look, small and on twos at most, whole with `quick` false; with an alpha channel if `clear`; with `into`, handed to an editor in its layers |
@@ -222,6 +223,25 @@ next, or with `ink` single strokes with their widths. Everything after that is o
   more than `most` pieces: one thing at a time, never a whole picture.
 
 At a landscape's mark (`landscapes.hill.parts.near.marks.stone`) the same change draws that mark.
+
+**A head from a picture.** `head` draws the whole head at once, with every tone, and takes off the skin what a face moves:
+
+```json
+{"do": "head", "at": "smith", "reference": "smithSheet", "window": [0, 0, 440, 455], "keep": "0,0! 440,0! 440,220! 318,345! ...",
+ "ground": ["#1c2433"], "ink": ["#08080a"], "tones": [{"id": "hair", "like": ["#7a111c"]}, {"id": "skin", "like": ["#d6a080"]},
+  {"id": "shade", "like": ["#634840"]}, {"id": "white", "like": ["#e0dcd8"], "within": ["nearEye"]}, {"id": "iris", "like": ["#6a7488"], "within": ["nearEye"]}],
+ "middle": "320,186", "mouth": "314,269", "side": 38, "eyes": {"nearEye": {"off": "238,164! 262,167! ...", "upper": "244,170 256,171 270,172 286,176 300,188",
+  "lower": "248,173 258,182 272,188 286,191 300,190", "iris": "280,180", "size": 15}},
+ "loose": {"mouth": ["284,262! 346,262! 346,298! 304,298!"]}, "shadows": {"below": {"within": ["200,100! 400,100! ..."]}}}
+```
+
+- `keep` goes round what of the picture is drawn, neck and collar with it. The ink's fine lines, which `take` loses under their soft edges, stay.
+- `skin` and `shade` are named so; the drawn shadow is a part of its own, `smithShadowOwn`, and each entry of `shadows` another, for a light from that side.
+- The part gets the controls `lids` (0 open, 1 shut), `lookX`, `lookY` (-1 to 1), `brows` and `light` (0 the picture's own, 1 left, 2 right, 3 below,
+  4 above, -1 none). As the picture has them, the features lie in `smithNearEyeOwn`, `smithMouthOwn` and so on.
+- Another mouth or tears are parts drawn with `draw`, and a face is a pose: `{"do": "put", "at": "poses.smithShouts", "value": {"part": "smith",
+  "set": {"lids": 0.2, "lookX": -0.5}, "swap": {"mouth": "smithMouthWide"}}}`. A lock, a lid's line or a colour is changed like anything drawn, by `set`.
+- `tryHead` shows faces and, with `into`, writes them with neck, size and side for a stage, where a drawn head hangs on somebody.
 
 The other changes: `put`, `set` (to, times, plus), `remove`, `copy`, `sway` (controls that
 move hair or cloth as one field), `bring` (things of another project with all they need).

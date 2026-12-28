@@ -12,11 +12,12 @@ from mcp.server.mcpserver.exceptions import ToolError
 from projectHistory import Depended, HistoryError
 from pydantic import Field
 
-from artwork import handingOver, movies, pictures, reading, studio
+from artwork import handingOver, heads, movies, pictures, reading, studio
 from artwork.crew import crew
 from artwork.curves import DrawingError
 from artwork.edits import Change
 from artwork.exposure import unseenOf
+from artwork.heads import Face
 from artwork.pictures import Panel
 from inkwrightMcp.dailyLog import configureLogging
 from people import trying
@@ -45,7 +46,8 @@ instructions = (
   "touched, what stayed, and where a part is placed; read before it only what the change needs; picture shows "
   "things and references side by side in one window. The quick way to a drawing: importReference a concept picture, "
   "picture it with a grid, and draw all layers in one change with seen, the knots read off that picture in its pixels; "
-  "then picture both side by side. take draws one thing as it lies in the reference: point at it, name its tones and "
+  "then picture both side by side. head draws a head from a reference with its eyes, brows and mouth taken off the skin, so that tryHead can give it "
+    "other faces and other light and hand them to a stage. take draws one thing as it lies in the reference: point at it, name its tones and "
   "what lies beside it. sway gives hair and "
   "cloth to the wind. Before a shot is drawn it is staged and played: seeStage, playStages. A person (people.smith) is a body in space: bones of fixed length, joints with limits, volumes; "
   "tryPoses puts it into poses said by what is meant and measures them, before anything is drawn on it. A character has versions; a shot's cast refuses drawings of another; history lists, compares, takes back and names points.")
@@ -157,6 +159,23 @@ def buildServer(environment):
       if blind:
         result["blind"] = {"picture": pictures.writePNG(opened.folder, sheet[0], "blind"), "order": sheet[1]}
       return [Image(path=path), noted(opened, result)]
+
+  @server.tool(structured_output=False)
+  def tryHead(projectFolder: str, head: str, faces: Annotated[list[Face], Field(min_length=1, max_length=8)], large: Annotated[int, Field(ge=120, le=1200)] = 420,
+      into: str | None = None, who: str | None = None, tall: Annotated[int, Field(ge=60, le=2000)] = 700) -> list:
+    """Shows faces of a head drawn by the change head: in a row after the picture it was drawn from, large pixels high, and below as small as in a film 240 wide,
+    where a stranger has to read them. A face is poses of the head, or controls set. into, the folder heads of a stage, writes each face, which then needs a name, for the
+    stage: <name>.png clear and without its shadow, <name> shadow.png, and <name>.json with who he is, where in it the head sits on the neck, how many pixels make a head
+    and from where it is seen; tall is how many that are."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      if into is not None and (who is None or any(face.name is None for face in faces)):
+        raise DrawingError("what is handed to a stage needs who he is and a name for each face")
+      with opened.library() as library:
+        picture = heads.shown(library, head, [(face.poses, face.set) for face in faces], large)
+        written = [heads.handedOver(library, head, face.poses, face.set, who, into, tall, face.name) for face in faces] if into is not None else []
+      path = pictures.writePNG(opened.folder, picture, head)
+      return [Image(path=path), noted(opened, {"picture": path, **({"written": written} if written else {})})]
 
   @server.tool(structured_output=False)
   def play(projectFolder: str, shot: str, quick: bool = True, width: int | None = None, sheetWidth: int = 300, columns: int = 6,

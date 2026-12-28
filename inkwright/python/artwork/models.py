@@ -198,6 +198,12 @@ class Source(Strict):
   window: tuple[Finite, Finite, Size, Size]
 
 
+class Seen(Strict):
+  """From where a head is drawn: side is which way it looks, 0 at us and 90 to the picture's right, rise how many degrees we stand above its eyes."""
+  side: Finite
+  rise: Finite = 0
+
+
 class Part(Strict):
   """A drawing. version, as in rand.falme, says that it shows a character as he is in one part of the story alone."""
   about: str = ""
@@ -208,6 +214,7 @@ class Part(Strict):
   constructions: dict[Name, Construction] = {}
   marks: list[AnyMark] = []
   version: Version | None = None
+  seen: Seen | None = None
 
 
 class Texture(Strict):

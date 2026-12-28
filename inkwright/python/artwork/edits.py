@@ -9,6 +9,7 @@ from pydantic import Field, ValidationError
 
 from artwork import models
 from artwork.curves import DrawingError
+from artwork.heads import DrawHead, headFrom
 from artwork.layers import Draw, Sway, drawnOn, swayed
 from artwork.library import Library, kinds, modelOf, namedBy, problemsOf, stylesFile
 from artwork.taking import Take, takenFrom, takenIntoMark, takenIntoPart
@@ -71,7 +72,7 @@ class DrawFigure(models.Strict):
   rim: models.Name | None = None
 
 
-Change = Annotated[DrawFigure | Take | Bring | Draw | Sway | Put | Set | Remove | Copy, Field(discriminator="do")]
+Change = Annotated[DrawFigure | DrawHead | Take | Bring | Draw | Sway | Put | Set | Remove | Copy, Field(discriminator="do")]
 
 
 def splitAddress(address):
@@ -164,6 +165,14 @@ class Draft:
     path = f"parts/{change.at}.json"
     self.values[path] = modelled(path, {"about": f"{change.person}, {pose.id}: {pose.about}",
       **dressed(Body(person, pose), change.eye or pose.eye, change.light, change.rim)}).model_dump(mode="json")
+
+  def headThing(self, change):
+    parts, colours, told = headFrom(self.drafted(), change)
+    styles = self.value(stylesFile)["styles"]
+    styles.update({name: {"colour": colour} for name, colour in colours.items() if name not in styles})
+    for name, part in parts.items():
+      self.values[f"parts/{name}.json"] = modelled(f"parts/{name}.json", part).model_dump(mode="json")
+    self.told += told
 
   def putThing(self, change):
     path, steps = splitAddress(change.at)
