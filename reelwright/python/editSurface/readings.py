@@ -8,7 +8,7 @@ from pydantic import ConfigDict
 
 from editSurface import links
 from editSurface.registry import Exact, Point, reading
-from videoEdit import clipCondition, colourGrades, cutOutputs, cutReview, keyframes, projectHistories, shotTime as shotTimes, shotTitles, sourceLibrary, sourceMotion, textStyles, timelineChecks, timelineEdits as edits
+from videoEdit import clipCondition, colourGrades, cutOutputs, cutReview, keyframes, projectHistories, shotPlan, shotTime as shotTimes, shotTitles, sourceLibrary, sourceMotion, textStyles, timelineChecks, timelineEdits as edits
 from videoEdit.cutLayers import fittedBox
 from videoEdit.exactTime import formatTime
 from videoEdit.mediaTools import MediaError
@@ -69,11 +69,15 @@ def shownBy(project, cut, entry):
 
 @reading("project", "status overview what is there")
 def project(project):
-  """The project in short: its timelines, how many sources, its song, grades and text styles, the edit it stands at."""
+  """The project in short: its timelines, those that are takes of a film's slots only counted by their step (the reading timelines has every one), how many sources,
+  its song, grades and text styles, the edit it stands at."""
   song = project.song()
   names = sourceLibrary.loggedNames(project.folder)
   kinds = [project.source(name).kind for name in names]
-  return {"edit": projectHistories.editOf(project.folder), "light": projectLight(project.folder), "timelines": timelines(project),
+  steps = [name.partition("-")[0] for name in timelineNames(project.folder)]
+  ofSlots = {step: steps.count(step) for step in (shotPlan.standInName, *shotPlan.drawnStages) if step in steps}
+  return {"edit": projectHistories.editOf(project.folder), "light": projectLight(project.folder),
+    "timelines": [told for told in timelines(project) if told["timeline"].partition("-")[0] not in ofSlots], **({"takesOfSlots": ofSlots} if ofSlots else {}),
     "sources": {kind: kinds.count(kind) for kind in dict.fromkeys(kinds)}, "notDescribed": sum(not project.source(name).description for name in names),
     "song": None if song is None else {"file": song.file.model_dump(), "seconds": song.duration, "beatMap": None if song.beatMap is None else
       {"tempos": [stretch.beatsPerMinute for stretch in song.beatMap.tempos], "confirmed": song.beatMap.confirmed}, "sections": len(song.sections),

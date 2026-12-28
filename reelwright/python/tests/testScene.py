@@ -93,9 +93,14 @@ class HandedOverTests(LevelTestCase):
     self.assertGreater(float(picture[0, 32, 22]), 0x20 + 25)
     self.assertLess(float(abs(picture[:, 2, 60] - 0x30).max()), 1.6)
     draw("figure.png", "0x808080", "48:0:16:64")
-    name, picture = brought()
-    self.assertEqual(name, {"1.1": "moving-2"})
-    self.assertLess(float(abs(picture[:, 2, 60] - 0x50).max()), 1.6)
+    shown = lambda: composite(ProjectContext(tools, roots, holder.name), "main")[0]
+    told = run(ProjectContext(tools, roots, holder.name), "main", [{"op": "bringDrawn", "moving": os.path.dirname(folder)}])["made"][-1]
+    self.assertEqual((told.get("brought"), told["waits"]), (None, {"1.1": "moving-2 beside moving-1, which stands"}))
+    self.assertLess(float(abs(shown()[:, 2, 60] - 0x30).max()), 1.6)
+    run(ProjectContext(tools, roots, holder.name), "main", [{"op": "keepTake", "slot": "1.1", "take": "moving-2", "words": "the lighter figure reads"}])
+    first = [entry for entry in loadTimeline(holder.name, "main").tracks[0].entries if entry.plan and entry.plan.name == "1.1"][0]
+    self.assertEqual((first.active, first.activeTake.verdict), ("moving-2", "the lighter figure reads"))
+    self.assertLess(float(abs(shown()[:, 2, 60] - 0x50).max()), 1.6)
 
 
 class MixTests(unittest.TestCase):

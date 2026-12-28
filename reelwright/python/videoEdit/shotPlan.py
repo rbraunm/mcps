@@ -38,8 +38,8 @@ from videoEdit.projectFiles import ProjectError, isFile
 filmEndings = (".mov", ".mp4", ".mkv", ".webm", ".png", ".tif", ".tiff", ".jpg")
 stillEndings = (".png", ".tif", ".tiff", ".jpg")
 layersFile, drawnFolder = "layers.json", "drawn"
-standInName, standInKinds, drawnStages = "standIn", ("clip", "concept picture"), ("held", "moving")
-drawnAs = {"held": "rough drawing", "moving": "moving"}
+standInName, standInKinds, drawnStages = "standIn", ("clip", "concept picture"), ("held", "layout", "moving")
+drawnAs = {"held": "rough drawing", "layout": "layout", "moving": "moving"}
 
 
 class Unpainted(ProjectError):

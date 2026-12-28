@@ -347,9 +347,9 @@ class Title(StrictModel):
     return self
 
 
-# How far a shot of a film's plan is: a stand-in for want of better, a drawing held for its length, the shot as it moves; or
-# nothing said, which is a shot like any other.
-takeStages = ("", "standIn", "held", "moving")
+# How far a shot of a film's plan is: a stand-in for want of better, a rough drawing held for its length, its layout played, the shot drawn
+# as it moves; or nothing said, which is a shot like any other.
+takeStages = ("", "standIn", "held", "layout", "moving")
 
 
 class Take(StrictModel):
@@ -364,6 +364,7 @@ class Take(StrictModel):
   rejected: bool = False
   stage: str = ""
   note: str = ""
+  verdict: str = ""
 
   @property
   def isTitle(self):

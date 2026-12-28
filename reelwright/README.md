@@ -100,7 +100,8 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `holdPictures`: has a shot hold each of its pictures for step frames, as animation on twos (2) and threes (3) does
 - `readPlan`: reads the film's plan, a Markdown file by its full path, and makes the track hold it
 - `numberSlots`: writes every slot's number small into the upper left corner of the picture, on a track of its own, with the word stand-in beside it where what stands there does not show the shot itself (a concept picture)
-- `bringDrawn`: brings the pictures drawn for planned shots in, round after round
+- `bringDrawn`: brings the pictures made for planned shots in, round after round
+- `keepTake`: makes a take of a slot the one that stands, after it was judged beside what stood there
 
 **layers** (tracks, transforms, opacity, masks, outputs)
 
@@ -277,7 +278,7 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 
 **review** (what changed, what is left to look at)
 
-- `film`: how much of the film is there, shot by shot of its plan
+- `film`: the film's board
 - `changes`: what became of the project since an edit or a named point
 - `unlooked`: what of a cut no picture has shown as it is now
 - `stale`: what was worked out from something that has changed since
@@ -2126,21 +2127,23 @@ moment, for every slot how much of it stands still, how long at the longest and 
 happens, and where one flat colour fills the picture for half a second. A film with a refused slot is written as `..., NOT WHOLE.mp4` and
 says so first. `versions` plays a stretch once for each folder of other stagings, one after another.
 
-`bringDrawn` brings the drawn pictures in, round after round, from two folders: `held`, drawings that stand still for their slot,
-and `moving`, the finished shots. A file or a folder of layers belongs to the slot its name begins with (`5.3 the thrust.mov`);
+`bringDrawn` brings the pictures made for the slots in, round after round, from three folders: `held`, rough drawings that stand still for their slot,
+`layout`, the layouts inkwright's `playStages` has played, and `moving`, the shots drawn. A file or a folder of layers belongs to the slot its name begins with (`5.3 the thrust.mov`);
 `5.3a` and `5.3b` are drawings of one slot, shown in turn, changing at the points the plan
 names inside the slot, else on the song's beats; what is named for two slots is left out and named. Each new or changed
-picture becomes a take of its own (`held-1`, `held-2`, `moving-1`), whole and at its own speed, and the best there is stands in the
-slot, a moving one before a held one, a later one before an earlier; what stood there before stays as takes, and the files are
+picture becomes a take of its own (`held-1`, `layout-1`, `moving-1`), whole and at its own speed. It stands in the slot when it is a step
+further than what stands there: a layout before a rough drawing, a drawn shot before a layout. A take of the same step waits beside what stands, and the
+answer names it under `waits`: it is laid beside what stands (the view `variants`), and `keepTake` with a line that says why makes it the one that stands. Newer is
+not better. What stood there before stays as takes, and the files are
 copied into the project's folder `drawn`, since the folders they come from are drawn into again. One that is shorter than its slot is named and not put in. Layers may hold transparency (ProRes 4444, PNG) and are stated from the back to the front
 in `layers.json`, with how far behind the frame's plane each stands, which layer's light falls on it, a camera, and the operations of
 an edit that make the shot out of them, so that a layer drawn anew falls into all of it by one call (`videoEdit/shotPlan.py` has the
 form). inkwright's `play` writes such a folder with `into`; a layer it names as a light gets its glow under it; a camera that would look past what is painted is refused with the frames, the edge and the
 layer.
 
-The reading `film` counts what stands where, slot by slot; the view `filmPlan` shows it, and `alike` lays the slots that are made
+The reading `film` is the board: how many slots stand at which step, and for each slot a line with the take that stands, what was said when it was kept and what waits; the view `filmPlan` shows it, and `alike` lays the slots that are made
 like one another side by side. `numberSlots` writes every slot's number small into the picture, with the word stand-in beside it
-where what is seen is not the shot itself. `renderCut` with `into` writes the film to a place where others watch it.
+where what is seen is not the shot itself, and LAYOUT where it is its layout. `renderCut` with `into` writes the film to a place where others watch it.
 
 ## Transitions
 

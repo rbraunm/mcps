@@ -111,7 +111,7 @@ def numberSlots(edit, track: str, off: bool = False):
   for _, entry in shotPlan.slots(edit.held):
     stands = shotPlan.standing(entry)
     if stands != "card":
-      text = entry.plan.name + ("   stand-in" if stands == "concept picture" else "")
+      text = entry.plan.name + ("   stand-in" if stands == "concept picture" else "   LAYOUT" if stands == "layout" else "")
       title = edits.titleWith(cut, text, timelineModel.TitleFont(family="Segoe UI"), {"size": Fraction(cut.height, 34), "x": Fraction(cut.width, 60),
         "y": Fraction(cut.height, 50), "align": "left", "verticalAlign": "top", "width": 0, "colour": "#FFFFFF", "outline": Fraction(0), "shadowOpacity": Fraction(0),
         "boxOpacity": Fraction(1, 2), "boxColour": "#000000", "boxPadding": Fraction(cut.height, 135)})
@@ -119,19 +119,20 @@ def numberSlots(edit, track: str, off: bool = False):
 
 
 @operation("timing", "deliver final artwork inkwright replace placeholders conform assemble film round")
-def bringDrawn(edit, held: str | None = None, moving: str | None = None, names: list[str] | None = None):
-  """Brings the pictures drawn for planned shots in, round after round: from the folder held those that stand still for their slot
-  (rough or cleaned), from moving the finished shots. A file or a folder of layers belongs to the slot its name begins with; 5.3a,
+def bringDrawn(edit, held: str | None = None, moving: str | None = None, layout: str | None = None, names: list[str] | None = None):
+  """Brings the pictures made for planned shots in, round after round: from the folder held the rough drawings that stand still for their slot,
+  from layout the layouts played (inkwright's playStages), from moving the shots drawn. A file or a folder of layers belongs to the slot its name begins with; 5.3a,
   5.3b are drawings of one slot shown in turn, changing at the points the plan names inside it, else on a beat; a folder with
-  layers.json (videoEdit/shotPlan.py says how) is layers in depth. Each new or changed one becomes a take of its own, held-1, held-2, moving-1, whole and at its own speed, and the best there is stands
-  in the slot: a moving one before a held one, a later one before an earlier. All that stood there before stays as takes, and what
+  layers.json (videoEdit/shotPlan.py says how) is layers in depth. Each new or changed one becomes a take of its own, held-1, layout-1, moving-1, whole and at its own speed.
+  It stands in the slot when it is a step further than what stands there: a layout before a rough drawing, a drawn shot before a layout. One of the same step
+  waits beside what stands (waits) until keepTake says that it was judged the better. All that stood there before stays as takes, and what
   has not changed is left alone. Named and not put in: what is shorter than its slot (tooShort), whose camera looks past the
   painting (unpainted), and what lies there under no slot's name. names: these slots alone."""
-  told = {"brought": {}, "tooShort": [], "unpainted": [], "underNoSlotsName": []}
+  told = {"brought": {}, "waits": {}, "tooShort": [], "unpainted": [], "underNoSlotsName": []}
   slots = {entry.plan.name: (entry.shot, entry.length) for _, entry in shotPlan.slots(edit.held)}
-  if held is None and moving is None:
-    raise ProjectError("name the folder of the held drawings, of the moving shots, or both")
-  for stage, folder in (("held", held), ("moving", moving)):
+  if held is None and moving is None and layout is None:
+    raise ProjectError("name the folder of the held drawings, of the layouts, of the moving shots, or several")
+  for stage, folder in (("held", held), ("layout", layout), ("moving", moving)):
     if folder is None:
       continue
     found, strays = shotPlan.drawnFiles(folder, slots)
@@ -172,21 +173,46 @@ def bringDrawn(edit, held: str | None = None, moving: str | None = None, names: 
       entry = edit.cut.located(shot)[1]
       entry.takes.append(timelineModel.Take(name=f"{stage}-{version}", stage=stage, sourceIn=Fraction(0), note=f"{os.path.basename(paths[0])} {digest}",
         **({"timeline": own} if isTimeline else {"source": own})))
-      best = [take for stage in shotPlan.drawnStages for take in entry.takes if take.stage == stage and not take.rejected]
-      entry.active = best[-1].name
-      told["brought"][name] = f"{stage}-{version}"
+      stands = entry.activeTake
+      if stands.rejected or stands.stage not in shotPlan.drawnStages or shotPlan.drawnStages.index(stands.stage) < shotPlan.drawnStages.index(stage):
+        entry.active = f"{stage}-{version}"
+        told["brought"][name] = f"{stage}-{version}"
+      else:
+        told["waits"][name] = f"{stage}-{version} beside {stands.name}, which stands"
   return {name: kept for name, kept in told.items() if kept} or {"nothing": "everything there was brought in before"}
 
 
-@reading("review", "progress how much of the film is drawn done storyboard shot list missing held moving")
-def film(project, timeline: str, only: Literal["all", "moving", "rough drawing", "clip", "concept picture", "card", "firm", "waiting", "draft"] = "all"):
-  """How much of the film is there, shot by shot of its plan: name, first frame, length, words, staging, animation, whether it is
-  firm, whether its start is open, and what stands in it: moving or a rough drawing, which are drawn; a clip of the shot itself; a concept
-  picture, which shows something near it; a card; or final, a plain colour. With how many shots and frames of all are which."""
+@operation("timing", "keep judged better take stands verdict choose candidate")
+def keepTake(edit, slot: str, take: str, words: str):
+  """Makes a take of a slot the one that stands, after it was judged beside what stood there: words says in a line why it is the better, or whose word it is.
+  What stood stays as a take."""
+  if not words.strip():
+    raise ProjectError("a take is kept with a line that says why it was judged the better")
+  entry = shotPlan.slot(edit.cut, slot)[1]
+  kept = entry.take(take)
+  if kept.rejected:
+    raise ProjectError(f"{take} of {slot} was rejected: {kept.note}")
+  kept.verdict, entry.active = words, kept.name
+
+
+@reading("review", "progress how much of the film is drawn done storyboard shot list missing held moving layout board step")
+def film(project, timeline: str, only: Literal["all", "moving", "layout", "rough drawing", "clip", "concept picture", "card", "firm", "waiting", "draft"] = "all", whole: bool = False):
+  """The film's board: how many shots and frames stand at which step (a card, a concept picture, a rough drawing, a layout, moving, which is drawn), and for every slot of
+  its plan a line: the take that stands, its step, what was said when it was kept, and the newer takes of that step that wait beside it to be judged. whole: instead of the line everything of each slot: first frame,
+  length, words, staging, animation, whether it is firm."""
   cut = project.timeline(timeline)
   slots = [entry for _, entry in shotPlan.slots(cut)]
   if not slots:
     raise ProjectError(f"timeline {timeline} has no plan; readPlan lays one out from its table")
+  if not whole:
+    steps = {}
+    for entry in slots:
+      steps.setdefault(shotPlan.standing(entry), []).append(entry)
+    number = lambda take: int(take.name.rpartition("-")[2]) if take.name.rpartition("-")[2].isdigit() else 0
+    waiting = lambda entry: [take.name for take in entry.takes if not take.rejected and take.stage == entry.activeTake.stage and number(take) > number(entry.activeTake)]
+    return {"shots": len(slots), "steps": {step: {"shots": len(there), "percent": round(100 * sum(entry.length for entry in there) / sum(entry.length for entry in slots), 1)}
+      for step, there in steps.items()}, "slots": {entry.plan.name: "; ".join(filter(None, [f"{entry.active}, {shotPlan.standing(entry)}", entry.activeTake.verdict and f"kept: {entry.activeTake.verdict}",
+      waiting(entry) and f"waits: {', '.join(waiting(entry))}"])) for entry in slots if only in ("all", shotPlan.standing(entry), entry.plan.state)}}
   told = [{"name": entry.plan.name, "shot": entry.shot, "start": entry.start, "time": formatTime(cut.timeOf(entry.start)), "frames": entry.length,
     "state": entry.plan.state, **({"isStartOpen": True} if entry.plan.isStartOpen else {}), "stands": shotPlan.standing(entry),
     **{name: held for name in ("words", "staging", "animation", "like") if (held := getattr(entry.plan, name))},
