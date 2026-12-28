@@ -223,8 +223,8 @@ def buildServer(environment):
   @tool
   def renderCut(projectFolder: str, timeline: str = "main", draft: bool = False, firstFrame: int | None = None, lastFrame: int | None = None, output: str | None = None,
       width: int = 640, into: str | None = None, soundOnly: bool = False) -> dict:
-    """Renders the cut, or firstFrame to lastFrame of it, with its sound, to a file. draft: true: small (width pixels), with every
-    shot's number and the time burned in, for the owner to give notes against. Otherwise final: every source read whole and checked
+    """Renders the cut, or firstFrame to lastFrame of it, with its sound, to a file. draft: true: small (width pixels), with the time and what is shown burned in, for the owner to give notes against:
+    a slot of a film's plan by its name and what stands in it (6.4 layout), any other shot by its number. Otherwise final: every source read whole and checked
     against what was logged, at the timeline's size, or as output, one of its named outputs, at that output's size, framing, encoding
     and loudness. soundOnly: its sound alone, as a WAV file of 24 bits. What an earlier render made and no edit touched comes from
     the cache. Returns the file, how it was encoded, how much was made anew, and the frames no shot covers. into: the full path of an

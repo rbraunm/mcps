@@ -350,6 +350,14 @@ class Title(StrictModel):
 # How far a shot of a film's plan is: a stand-in for want of better, a rough drawing held for its length, its layout played, the shot drawn
 # as it moves; or nothing said, which is a shot like any other.
 takeStages = ("", "standIn", "held", "layout", "moving")
+# What a board calls a take of each step that is made for its slot.
+stageWords = {"held": "rough drawing", "layout": "layout", "moving": "moving"}
+
+
+def standing(entry):
+  """What stands in a slot: moving, a layout, a rough drawing, or what kind of stand-in; final for a take that is neither."""
+  take = entry.activeTake
+  return stageWords[take.stage] if take.stage in stageWords else "final" if take.stage == "" else "card" if take.title is not None else take.note or "stand-in"
 
 
 class Take(StrictModel):

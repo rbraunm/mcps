@@ -38,8 +38,8 @@ from videoEdit.projectFiles import ProjectError, isFile
 filmEndings = (".mov", ".mp4", ".mkv", ".webm", ".png", ".tif", ".tiff", ".jpg")
 stillEndings = (".png", ".tif", ".tiff", ".jpg")
 layersFile, drawnFolder = "layers.json", "drawn"
-standInName, standInKinds, drawnStages = "standIn", ("clip", "concept picture"), ("held", "layout", "moving")
-drawnAs = {"held": "rough drawing", "layout": "layout", "moving": "moving"}
+standInName, standInKinds, drawnStages = "standIn", ("clip", "concept picture"), tuple(timelineModel.stageWords)
+drawnAs, standing = timelineModel.stageWords, timelineModel.standing
 
 
 class Unpainted(ProjectError):
@@ -57,12 +57,6 @@ def slot(timeline, name):
   if not found:
     raise ProjectError(f"the plan has no shot {name!r:.40}; it has {[entry.plan.name for _, entry in slots(timeline)][:80]}")
   return timeline.located(found[0][1].shot)
-
-
-def standing(entry):
-  """What stands in a slot: moving, a rough drawing, or what kind of stand-in; final for a take that is neither."""
-  take = entry.activeTake
-  return drawnAs[take.stage] if take.stage in drawnStages else "final" if take.stage == "" else "card" if take.title is not None else take.note or "stand-in"
 
 
 @dataclasses.dataclass

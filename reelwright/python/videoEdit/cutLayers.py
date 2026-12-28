@@ -48,7 +48,7 @@ from videoEdit.blendModes import normal
 from videoEdit.mediaTools import MediaError
 from videoEdit.projectFiles import ProjectError
 from videoEdit.sceneSpace import Space
-from videoEdit.timelineModel import cropSides
+from videoEdit.timelineModel import cropSides, standing
 
 transformValues = ("positionX", "positionY", "scale", "rotation", "anchorX", "anchorY", *cropSides)
 noTransform = tuple(Fraction(1 if name == "scale" else 0) for name in transformValues)
@@ -331,8 +331,10 @@ class Piece:
 
   @property
   def names(self):
-    """What each layer is called where a frame is labelled: its shot's number, or 3>4 for a transition."""
-    return [">".join(str(entry.shot) for entry in entriesOf(layer)) for layer in self.layers]
+    """What each layer is called where a frame is labelled: its shot's number, or 3>4 for a transition. Where slots of a film's plan are among
+    the layers, those alone, each by its name and what stands in it, as 6.4 layout: that is what notes are given against."""
+    slots = [f"{entry.plan.name} {standing(entry)}" for layer in self.layers for entry in entriesOf(layer) if entry.plan is not None]
+    return slots or [">".join(str(entry.shot) for entry in entriesOf(layer)) for layer in self.layers]
 
 
 def shownStretches(pieces):
