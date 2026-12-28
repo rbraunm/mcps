@@ -10,10 +10,10 @@ from stage.render import coloured, gridFaces, shaped, tube
 
 # Rings of the skull from the chin up; each from the middle of the face by the corner of its front, the cheek, the side before the ear
 # and the back corner to the middle of the back, as forward and left.
-heights = numpy.array([-0.115, -0.1, -0.06, 0.0, 0.06, 0.105, 0.17, 0.235, 0.33, 0.415, 0.47, 0.51, 0.6, 0.74, 0.86, 0.94, 0.97])
+heights = numpy.array([-0.117, -0.115, -0.1, -0.06, 0.0, 0.06, 0.105, 0.17, 0.235, 0.33, 0.415, 0.47, 0.51, 0.6, 0.74, 0.86, 0.94, 0.97])
 rings = numpy.array([
-  [(0.3, 0), (0.29, 0.03), (0.25, 0.05), (0.15, 0.05), (0.08, 0.03), (0.06, 0)], [(0.375, 0), (0.36, 0.088), (0.275, 0.125), (0.12, 0.11), (0.02, 0.06), (0.0, 0)],
-  [(0.415, 0), (0.392, 0.102), (0.29, 0.162), (0.1, 0.188), (-0.04, 0.11), (-0.07, 0)], [(0.42, 0), (0.392, 0.105), (0.29, 0.192), (0.07, 0.24), (-0.11, 0.165), (-0.15, 0)],
+  [(0.2, 0.0)] * 6, [(0.3, 0), (0.29, 0.03), (0.25, 0.05), (0.15, 0.05), (0.08, 0.03), (0.06, 0)], [(0.375, 0), (0.355, 0.08), (0.27, 0.11), (0.12, 0.1), (0.02, 0.06), (0.0, 0)],
+  [(0.415, 0), (0.39, 0.096), (0.29, 0.15), (0.1, 0.18), (-0.04, 0.11), (-0.07, 0)], [(0.42, 0), (0.392, 0.105), (0.29, 0.192), (0.07, 0.24), (-0.11, 0.165), (-0.15, 0)],
   [(0.402, 0), (0.375, 0.115), (0.285, 0.206), (0.06, 0.258), (-0.18, 0.2), (-0.23, 0)], [(0.425, 0), (0.385, 0.112), (0.285, 0.224), (0.055, 0.276), (-0.23, 0.225), (-0.28, 0)],
   [(0.42, 0), (0.375, 0.118), (0.288, 0.258), (0.05, 0.293), (-0.28, 0.24), (-0.33, 0)], [(0.412, 0), (0.37, 0.135), (0.298, 0.28), (0.05, 0.3), (-0.3, 0.25), (-0.37, 0)],
   [(0.408, 0), (0.362, 0.165), (0.3, 0.3), (0.05, 0.312), (-0.33, 0.26), (-0.4, 0)], [(0.402, 0), (0.346, 0.165), (0.283, 0.287), (0.05, 0.318), (-0.35, 0.27), (-0.42, 0)],
@@ -119,7 +119,7 @@ class Head:
 
   def skin(self):
     count = 32
-    rows = numpy.interp(numpy.linspace(0, 1, 30), numpy.linspace(0, 1, len(self.heights)), self.heights)
+    rows = numpy.interp(numpy.linspace(0, 1, 32), numpy.linspace(0, 1, len(self.heights)), self.heights)
     half = numpy.linspace(0, 1, count // 2 + 1)
     places = []
     for up in rows:
@@ -135,11 +135,11 @@ class Head:
     self.clothed.add("head", self.look.skin, (self.on(grid), mesh, normals @ self.frame))
     self.nose()
     for outward in (1, -1):
-      low, high = (self.on([(ahead, up, outward * 0.32 * self.shape.wide)])[0] for ahead, up in ((0.075, 0.225), (0.03, 0.4)))
-      self.clothed.add("head", self.look.skin, tube(low, high, [(0, 0.032), (0.6, 0.066), (1, 0.055)], 12, flat=0.62, wide=self.frame[0]))
+      low, high = (self.on([(ahead, up, outward * 0.32 * self.shape.wide)])[0] for ahead, up in ((0.085, 0.2), (0.03, 0.4)))
+      self.clothed.add("head", self.look.skin, tube(low, high, [(0, 0.034), (0.6, 0.074), (1, 0.062)], 12, flat=0.66, wide=self.frame[0]))
       way = outward * self.shape.wide
-      for line, broad in (((0.05, 0.225), (0.01, 0.29), (-0.005, 0.37), (0.03, 0.425), (0.075, 0.4)), 0.007), (((0.07, 0.25), (0.045, 0.31), (0.05, 0.36), (0.075, 0.35)), 0.013):
-        places = numpy.array([(ahead, up, 0.366 * way) for ahead, up in curved(line, 16)])
+      for line, broad in (((0.045, 0.3), (0.02, 0.36), (0.045, 0.415), (0.085, 0.385)), 0.01), (((0.09, 0.225), (0.07, 0.3), (0.06, 0.35), (0.085, 0.36)), 0.022):
+        places = numpy.array([(ahead, up, 0.374 * way) for ahead, up in curved(line, 16)])
         self.drawn.append({"colour": ink, "places": self.on(places), "width": broad * numpy.sin(numpy.linspace(0.25, math.pi - 0.1, 16)), "glows": False, "beside": True})
 
   def nose(self):
@@ -201,24 +201,28 @@ class Head:
           for lean, start in ((0.5, -0.95), (-0.4, 1.0), (0.2, 0.8), (-0.6, -0.8)):
             self.shapeOn(ink, [spot(0.072 * start, 0.01 * lean), spot(0.05 * start, 0.008 * lean + 0.004), spot(0.03 * start, 0.012 * lean)], 0.016, 0.0045, False, 8, within=(side, "white"))
       # The upper lid is the heaviest line of a face, thickest over the outer half.
-      heavy = 0.017 - 0.004 * shape.soft
+      heavy = 0.021 - 0.004 * shape.soft
       self.shapeOn(ink, [spot(*place) for place in upper] + [spot(0.092, -0.004 + slant)], 0.017, [(0, 0.004), (0.35, heavy * 0.8), (0.75, heavy), (1, 0.002)], False, 20)
-      self.shapeOn(ink, [spot(*place) for place in lower[:4]], 0.015, [(0, 0.004), (0.4, 0.006), (1, 0.001)], False, 12)
+      self.shapeOn(ink, [spot(*place) for place in lower[:3]], 0.015, [(0, 0.004), (0.3, 0.004 + 0.004 * said["lower"]), (1, 0.001)], False, 12)
       if lid > 0.2:
         self.shapeOn(None, [spot(-0.05, high * 0.8 + 0.018), spot(0.01, high + 0.02), spot(0.06, high * 0.7 + 0.02)], 0.012, [(0, 0.001), (0.5, 0.005), (1, 0.001)], False, 12)
       # The brow lies close over the eye.
       base = 0.054 + said["brow"] + 0.02 * shape.soft
-      thick = 0.03 * shape.brow
+      thick = 0.034 * shape.brow
       brow = [(-0.092, base + said["inner"] - thick * 0.45), (-0.09, base + said["inner"] + thick * 0.5), (0.0, base + (said["inner"] + said["outer"]) * 0.5 + 0.012 + thick * 0.62), (0.07, base + said["outer"] + 0.012 + thick * 0.4),
         (0.13, base + said["outer"] - 0.006), (0.06, base + said["outer"] + 0.004 - thick * 0.25), (-0.01, base + (said["inner"] + said["outer"]) * 0.5 - thick * 0.4)]
-      self.shapeOn(coloured(look.hair.colour) * 0.3 if look.hair else ink, [(at + side * out * (1 - 0.12 * shape.soft), height + up) for out, up in brow], 0.02, count=30)
+      dark = coloured(look.hair.colour) * 0.12 + 6 if look.hair else ink
+      self.shapeOn(dark, [(at + side * out * (1 - 0.12 * shape.soft), height + up) for out, up in brow], 0.02, count=30)
+      if shape.soft < 0.5 and lid < 0.95:
+        # Brow and lid are one dark shape towards the nose.
+        self.shapeOn(dark, [(at - side * 0.1, height + base + said["inner"]), (at - side * 0.03, height + base + said["inner"] * 0.6), spot(-0.045, high * 0.7), spot(-0.078, -0.012)], 0.02, count=16, hollow=True)
       if said["furrow"] > 0.2:
         much = said["furrow"]
         self.shapeOn(ink, [(0.028 * side, 0.45), (0.034 * side, 0.485), (0.026 * side, 0.45 + 0.09 * much)], 0.014, [(0, 0.002), (0.5, 0.007 * much), (1, 0.001)], False, 10)
       if said["tears"] > 0.05:
         self.shapeOn(numpy.array([226.0, 234, 248]), [spot(-0.04, -0.02), spot(-0.03, -0.022), spot(-0.028, -0.12), spot(-0.022, -0.25 * said["tears"] - 0.06), spot(-0.038, -0.12)], 0.016, glows=True)
       # The nostril, and the fold from it when he is old, strains or laughs.
-      self.shapeOn(ink, [(0.018 * side, 0.219), (0.036 * side, 0.232), (0.05 * side, 0.225), (0.034 * side, 0.213)], 0.055, count=14)
+      self.shapeOn(ink, [(0.014 * side, 0.405), (0.022 * side, 0.33), (0.03 * side, 0.262), (0.058 * side, 0.243), (0.05 * side, 0.215), (0.02 * side, 0.21), (0.012 * side, 0.27), (0.01 * side, 0.34)], 0.05, count=26, shaded=side)
       deep = max(look.lines, 0.75 * abs(said["corner"]) / 0.03, 0.6 * said["furrow"] * (said["open"] > 0.02))
       if deep > 0.12:
         out = said["breadth"] + 0.028
@@ -232,6 +236,11 @@ class Head:
       for up, broad in ((0.585, 0.1), (0.63, 0.13)):
         self.shapeOn(None, [(-broad, up + 0.012), (-0.03, up), (0.03, up + 0.004), (broad, up + 0.01)], 0.012, [(0, 0.001), (0.5, 0.007 * look.lines), (1, 0.001)], False, 14)
     self.mouth(tremble)
+    if look.hair and look.hair.crown < 0.05:
+      for side in (1, -1):
+        low = 0.17 + 0.16 * shape.soft
+        places, _ = self.scalp([side * 66, side * 88, side * 84, side * 77, side * 70, side * 63], [0.52, 0.5, 0.36, low, 0.3, 0.38])
+        self.drawn.append({"colour": coloured(look.hair.colour) * 0.12 + 6, "places": self.on(places + numpy.array([0, 0, 0.012 * side])), "width": None, "glows": False, "beside": True})
     if look.scar:
       self.shapeOn(coloured(look.scar), [(0.24, 0.33), (0.18, 0.25), (0.13, 0.16), (0.17, 0.24)], 0.012, count=12)
       self.shapeOn(coloured(look.scar), [(0.14, 0.29), (0.19, 0.24), (0.225, 0.19), (0.185, 0.235)], 0.012, count=12)
@@ -254,7 +263,7 @@ class Head:
       if opened > 0.04:
         self.shapeOn(ink, [line(1)] + under + [line(-1)], 0.015, [(0, 0.003), (0.5, 0.005), (1, 0.003)], False, 20)
     else:
-      self.shapeOn(ink, [line(share, 0.004 * (1 - share * share) - 0.0012 * math.cos(share * 9)) for share in (-1, -0.66, -0.33, 0, 0.33, 0.66, 1)], 0.015, [(0, 0.004), (0.2, 0.008), (0.8, 0.008), (1, 0.004)], False, 24)
+      self.shapeOn(ink, [line(share, 0.004 * (1 - share * share) - 0.0012 * math.cos(share * 9)) for share in (-1, -0.66, -0.33, 0, 0.33, 0.66, 1)], 0.015, [(0, 0.004), (0.2, 0.01), (0.8, 0.01), (1, 0.004)], False, 24)
     below = level - 0.95 * opened - 0.042
     if shape.soft > 0.5:
       self.shapeOn(numpy.array([150.0, 62, 60]), [line(-0.7, 0.002), line(0, 0.016), line(0.7, 0.002), line(0, -0.022 - 0.95 * opened)] if opened <= 0.008 else [line(-0.6, -0.9 * opened), line(0, -0.95 * opened), line(0.6, -0.9 * opened),
@@ -300,7 +309,7 @@ class Head:
       up = begins + (ends - begins) * t[:, 0]
       onSkull = numpy.maximum(up, 0.24)
       skin, out = self.scalp(turn + sideways * t[:, 0] + (chance - 0.5) * 16 * t[:, 0], onSkull)
-      stands = 0.035 + (hair.thick * 0.75 + 0.02 * (mass == "top")) * numpy.sin(numpy.minimum(t, 0.6) / 0.6 * math.pi / 2) + (hair.rough + 0.06) * lift * (0.5 + chance) * t ** 2.2
+      stands = 0.035 + (hair.thick * (1.15 if mass in ("top", "back") else 0.8) + 0.02 * (mass == "top")) * numpy.sin(numpy.minimum(t, 0.6) / 0.6 * math.pi / 2) + (hair.rough + 0.05) * lift * 0.75 * (0.4 + chance) * t ** 3
       line = skin + out * stands + (up - onSkull)[:, None] * (0, 1, 0)
       size = float(numpy.linalg.norm(numpy.diff(line, axis=0), axis=1).sum())
       if hair.swept and mass in ("fringe", "top") and abs(turn) < 75:
@@ -327,16 +336,18 @@ class Head:
       width = broad * numpy.interp(t, [0, 0.35, 0.6, 1], [0.75, 1, 0.82, 0]) + 0.001
       # A lock is a wedge with a ridge a little beside its middle.
       strip = numpy.stack([line - across * width, line + over * width * 0.4 + across * width * 0.2, line + across * width, line - over * width * 0.3], 1)
-      sides = [(out * 0.8 + over * 0.2 - across * 0.5, (0, 1)), (out * 0.8 + over * 0.2 + across * 0.5, (1, 2)), (-over, (2, 3)), (-over, (3, 0))]
+      # All locks together are one mass: the light takes a lock from its ridge on, so that what is lit of it ends in points, or leaves it black.
+      up_ = (out + out[count // 2]) / 2 * numpy.interp(t, [0, 0.15, 1], [0.6, 1, 0.9]) * (0.82 + 0.36 * (number * 7 % 5) / 4)
+      looks = [up_ * 0.5, up_, up_ * 0.5]
       fade = numpy.round(numpy.clip((t[:-1] - 0.1 - 0.3 * chance) / 0.4, 0, 1))
       streaked = hair.streak and mass == "fringe" and number - firstOf["fringe"] < 7
       first, last = (coloured(hair.streak),) * 2 if streaked else (root, tip)
       rows = numpy.arange(count - 1)
       mesh = numpy.concatenate([numpy.column_stack([rows, rows + 1, rows + count]), numpy.column_stack([rows + 1, rows + count + 1, rows + count])])
       colour = first + (last - first) * fade
-      for normal, (one, two) in sides:
-        normal = normal / numpy.linalg.norm(normal, axis=1)[:, None]
-        self.clothed.add(f"lock{number}", numpy.concatenate([colour, colour]), (self.on(numpy.concatenate([strip[:, one], strip[:, two]])), mesh, numpy.concatenate([normal, normal]) @ self.frame))
+      for one, two in ((0, 1), (1, 2), (2, 3), (3, 0)):
+        normals = numpy.concatenate([-over, -over] if 3 in (one, two) else [looks[one], looks[two]])
+        self.clothed.add(f"lock{number}", numpy.concatenate([colour, colour]), (self.on(numpy.concatenate([strip[:, one], strip[:, two]])), mesh, normals @ self.frame))
 
   def cap(self, hair, colour):
     """What lies under the locks, close to the skull and nearly black."""

@@ -9,7 +9,7 @@ ink = numpy.array([14.0, 12, 18], numpy.float32)
 # By height: where the front of a face turns into its side, and how far the front looks up there.
 edgeOf = numpy.array([(-0.12, 0.07), (-0.06, 0.1), (0.0, 0.125), (0.08, 0.14), (0.17, 0.155), (0.25, 0.2), (0.32, 0.262), (0.37, 0.25), (0.42, 0.222), (0.5, 0.2), (0.62, 0.215), (0.75, 0.2), (0.9, 0.12)])
 risesOf = numpy.array([(-0.1, -0.35), (-0.06, 0.0), (0.0, 0.08), (0.04, -0.1), (0.09, 0.0), (0.2, 0.0), (0.3, 0.06), (0.36, 0.08), (0.41, 0.0), (0.46, -0.2), (0.5, 0.1), (0.6, 0.22), (0.75, 0.5), (0.9, 1.0)])
-jawOf = numpy.array([(-0.1, 0.2), (0.07, 0.24), (0.29, 0.19), (0.36, 0.1), (0.42, 0.0)])
+jawOf = numpy.array([(-0.3, 0.1), (-0.1, 0.2), (0.07, 0.24), (0.29, 0.19), (0.36, 0.1), (0.42, 0.0)])
 litFrom = 0.24
 
 
@@ -50,7 +50,7 @@ def stroke(points, widths):
 def tonesOf(tint, dim):
   """Skin keeps its warmth in any light: a blue one cools it only by a part, and its shadow is a darker, redder brown."""
   shade = min(0.66, 0.42 + 0.9 * dim)
-  return 0.45 + 0.55 * tint, shade, shade * numpy.array([1, 0.8, 0.74], numpy.float32) * (0.75 + 0.25 * tint)
+  return 0.62 + 0.38 * tint, shade, shade * numpy.array([1, 0.8, 0.74], numpy.float32) * (0.75 + 0.25 * tint)
 
 
 class Drawn:
@@ -98,8 +98,10 @@ class Drawn:
   def lay(self, head, which, skin, neck, hair, toLight, faceNormals):
     paint, painted, depths = self.paint[self.box], self.painted[self.box], self.depths[self.box]
     if hair.any():
-      tones = numpy.where(self.shine[self.box][hair] > 0.12, 1.0, 0.1)[:, None] * self.tint
-      paint[hair], painted[hair] = self.colours[which[hair]] * tones, 1
+      # White hair is white wherever a little light comes, dark hair black but for a few pieces.
+      own = self.colours[which[hair]]
+      tones = numpy.where(self.shine[self.box][hair] > 0.3 - 0.5 * (own.mean(1) / 255) ** 2, 1.0, 0.1)[:, None] * self.light
+      paint[hair], painted[hair] = own * tones, 1
     body = skin | neck
     if not body.any():
       return
@@ -119,7 +121,7 @@ class Drawn:
     normals[side] = numpy.column_stack([numpy.full(side.sum(), 0.5), numpy.full(side.sum(), 0.0), numpy.sign(aside[side]) * 0.86])
     normals[onNose & ~side] = (0.98, 0.17, 0)
     # Below a line from the ear to the chin the jaw looks down, and so does what of the neck is right under it.
-    below = numpy.where(ofFace, up - head["jaw"] * numpy.interp(ahead, [0.0, 0.3], [0.2, 1]) < numpy.interp(ahead, [0.0, 0.25, 0.36, 0.42], [0.0, -0.035, -0.075, -0.12]), (up > -0.14 + head["jaw"]) & (ahead > 0.12))
+    below = numpy.where(ofFace, up - head["jaw"] * numpy.interp(ahead, [0.0, 0.3], [0.2, 1]) < numpy.interp(ahead, [0.0, 0.25, 0.36, 0.42], [0.0, -0.035, -0.075, -0.12]), up > head["jaw"] * numpy.interp(ahead, [0.0, 0.3], [0.2, 1]) - numpy.interp(ahead, [-0.12, 0.0, 0.25, 0.42], [-0.05, 0.03, 0.16, 0.24]))
     under = ofFace & below | onNose & (up < 0.226)
     normals[~ofFace] = real[~ofFace]
     normals[under] = (0.2, -0.98, 0)
@@ -127,12 +129,16 @@ class Drawn:
     light = towards(frame @ toLight, toEye, normals[ofFace & ~under][::7], 0.42)
     lit = (normals * light).sum(1) > numpy.where(ofFace, litFrom, 0.12)
     lit &= ~((under | below) & ((frame @ toLight)[1] > 0))
-    deep = numpy.zeros(len(lit), bool)
+    deep = ~ofFace & below & ((frame @ toLight)[1] > 0)
     # What the nose keeps the light from: where the way to the light goes through its ridge or its foot.
     if abs(light[2]) > 0.05:
       way = -aside / light[2]
       at, height = ahead + light[0] * way, up + light[1] * way
       lit &= ~(ofFace & ~onNose & (way > 0) & (numpy.abs(aside) < 0.24) & (height > 0.215) & (height < 0.45) & (at < numpy.interp(height, *head["ridge"].T)) & (at > 0.36))
+    if abs(light[2]) > 0.2 and light[0] > -0.2:
+      # On the side away from the light a triangle of it is left on the cheek.
+      side = -numpy.sign(light[2]) * aside / wide
+      lit |= ofFace & (up < 0.325) & (up > 0.16) & (side > 0.095 + 0.35 * numpy.maximum(0.2 - up, 0)) & (side < 0.205 - 0.45 * (0.325 - up))
     if light[1] > 0.05:
       way = (0.216 - up) / light[1]
       at, beside = ahead + light[0] * way, aside + light[2] * way
@@ -140,8 +146,10 @@ class Drawn:
       # What the jaw keeps from the neck: one shape that falls away from the light and leaves the side it comes from open.
       way = (-0.05 - up) / light[1]
       at, beside = ahead + light[0] * way, aside + light[2] * way
-      open_ = 0.1 / (abs(light[2]) + 0.12) + 1.5 * abs(light[2]) * numpy.minimum(up + 0.05, 0)
-      deep |= ~ofFace & (way > 0) & (at > -0.12) & (at < 0.4) & (numpy.abs(beside) < numpy.interp(at, *jawOf.T)) & (aside * numpy.sign(light[2]) < open_)
+      under_ = ~ofFace & (way > 0) & (at > -0.3) & (at < 0.4) & (numpy.abs(beside) < numpy.interp(at, *jawOf.T))
+      # Right under the jaw it is black, a wedge that ends in a point on the side the light comes from.
+      far = 0.16 / (abs(light[2]) + 0.12) - aside * numpy.sign(light[2])
+      deep |= under_ & (-0.05 + head["jaw"] * numpy.clip(ahead / 0.3, 0.2, 1) - up < 0.09 + 0.45 * far) & (far > 0)
     # The hair throws its own outline on the skin.
     for reach, where in ((0.1, ofFace & (up > 0.3)), (0.2, ~ofFace)):
       moved = self.eye.seen((local[where] + light * reach) @ frame + root, self.wide, self.high)[:, :2] - self.corner
@@ -149,7 +157,7 @@ class Drawn:
       lit[where] &= ~hair[row, column]
     colour = self.colours[faces]
     shaded = colour * self.shaded
-    paint[rows, columns] = numpy.where(deep[:, None], shaded * 0.72, numpy.where(lit[:, None], colour * self.light, shaded))
+    paint[rows, columns] = numpy.where(deep[:, None], colour * 0.09, numpy.where(lit[:, None], colour * self.light, shaded))
     painted[rows, columns] = 1
     tone = numpy.zeros(skin.shape, numpy.float32)
     tone[rows, columns] = numpy.where(lit & ~deep, 1, self.shade + 0.15)
@@ -164,6 +172,8 @@ class Drawn:
     paint, depths, known = self.paint[self.box], self.depths[self.box], {}
     for shape in head["drawn"]:
       if shape.get("hollow") and light[1] < -0.12:
+        continue
+      if shape.get("shaded", 0) * light[2] > 0:
         continue
       seen = self.eye.seen(shape["places"], self.wide, self.high)
       points, mask = seen[:, :2] - self.corner, numpy.zeros(skin.shape, numpy.uint8)

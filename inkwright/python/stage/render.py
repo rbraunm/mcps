@@ -79,6 +79,9 @@ class Solids:
     steps, joined = numpy.full(len(owners), 0.16, numpy.float32), owners.copy()
     for head in self.heads:
       joined[owners == head["neck"]] = head["owner"]
+      cap, first, last = head["hair"]
+      ofHair = (owners == cap) | (owners >= first) & (owners < last)
+      joined[ofHair], steps[ofHair] = cap, 9
       steps[joined == head["owner"]] = max(0.045, 4 * abs(float((head["root"] - eye.position) @ eye.matrix[2])) / eye.focal(high))
     edges = linesOf(which, joined, depths, steps, eye, toLight)
     drawn = Drawn(eye, seen, which, depths, shine, owners, colours, glows, tint, 1 - dark)

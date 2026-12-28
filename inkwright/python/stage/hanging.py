@@ -20,7 +20,7 @@ folderName = "heads"
 farthestOff = 25
 # How far before the joint of the neck the drawing lies, so that chin and hair cover the neck and a collar or a hand before them covers the drawing.
 before = 0.3
-headParts = [index for index, part in enumerate(parts) if part in ("head", "hair", "beard") or part.startswith("lock")]
+headParts = [index for index, part in enumerate(parts) if part in ("head", "hair") or part.startswith("lock")]
 
 
 class HeadDrawing(Strict):
