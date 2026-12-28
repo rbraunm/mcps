@@ -157,9 +157,12 @@ class Stroke(Mark):
 
 
 class Fill(Mark):
+  """torn tears its edge, as cloud, cloth and far trees have theirs: [depth, every], a place every so many units along the edge moved off it by up to
+  depth, alike on every frame."""
   kind: Literal["fill"]
   within: Pieces
   holes: list[Pieces] = []
+  torn: tuple[Size, Size] | None = None
 
 
 class Paint(Mark):

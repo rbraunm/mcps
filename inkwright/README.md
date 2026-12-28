@@ -318,6 +318,10 @@ as many knots as before. `carry` then gives the first drawing a control that car
 
 A path that both drawings have has as many knots in both, or `carry` refuses; what only one has is told and stays as it is.
 
+A sky, a far wood, a rock's edge typed as a few shapes read as cut paper. A fill's `torn`, `[depth, every]`, tears its edge: a
+place every so many units along it is moved off it by up to depth, alike on every frame, so a cloud typed with eight knots has
+the edge of a cloud: `{"id": "bank", "fill": "cloudDark", "torn": [12, 26], "knots": "..."}`.
+
 **Take a thing as it lies in the picture.** `take` names one thing, points at it and says what colours it is of; the picture says
 where exactly it lies. What comes back are closed shapes of few knots with their corners, stacked so that none gapes against the
 next, or with `ink` single strokes with their widths. Everything after that is ordinary: knots, marks and styles to correct.

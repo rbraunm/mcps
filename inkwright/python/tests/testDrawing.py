@@ -136,6 +136,18 @@ class DrawingTests(unittest.TestCase):
       with self.assertRaisesRegex(DrawingError, refusal):
         self.edit(change)
 
+  def testATornFillHasItsEdgeMovedByNoMoreThanItsDepthAndAlikeEachTime(self):
+    self.edit({"do": "draw", "at": "cloud", "layers": [{"id": "body", "fill": "red", "torn": [2, 5], "knots": "0,0! 40,0! 40,20! 0,20!"}]})
+    def edge():
+      with self.project.library() as library:
+        return library.shapes("cloud", [], {}, 0.05)[0].rings[0]
+    first = edge()
+    off = numpy.minimum.reduce([numpy.abs(first[:, 0]), numpy.abs(first[:, 0] - 40), numpy.abs(first[:, 1]), numpy.abs(first[:, 1] - 20)])
+    self.assertEqual(len(first), 24)
+    self.assertLessEqual(float(off.max()), 2.0)
+    self.assertGreater(float(off.max()), 0.5)
+    numpy.testing.assert_array_equal(first, edge())
+
   def testALockArcsToItsTipOverItsDarkAndGoesWithTheWind(self):
     self.edit({"do": "locks", "at": "mane", "dark": "ink", "wind": {"wind": [40, 0]}, "locks": [{"id": "lock", "root": [0, 0], "tip": [0, -100], "bend": 20, "width": 30, "style": "red"}]})
     window = Window(-60, -110, 120, 130, 1)
