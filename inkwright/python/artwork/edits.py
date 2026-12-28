@@ -121,7 +121,12 @@ def splitAddress(address):
   key = re.match(r"\A(controls\.[A-Za-z0-9]+\.keys)\.(-?\d+(?:\.\d+)?)(?:\.(.+))?\Z", rest)
   if key:
     return path, [*key[1].split("."), key[2], *([key[3]] if key[3] else [])]
-  return path, rest.split(".") if rest else []
+  steps = rest.split(".") if rest else []
+  # A move of a control is named set.<control>, one name with a dot in it.
+  for index in range(len(steps) - 2, 0, -1):
+    if steps[index - 1] == "moves" and steps[index] == "set":
+      steps[index:index + 2] = [f"set.{steps[index + 1]}"]
+  return path, steps
 
 
 def placeIn(members, step, address):
@@ -215,6 +220,9 @@ class Draft:
       **dressed(Body(person, pose), change.eye or pose.eye, change.light, change.rim)}).model_dump(mode="json")
 
   def exposeThing(self, change):
+    waiting = sorted(path.removesuffix(".json").replace("/", ".") for path in self.changes() if path.startswith(("stages/", "people/")))
+    if waiting:
+      raise DrawingError(f"expose reads the stage and its people as they are written: change {', '.join(waiting)} in an edit before this one")
     # The stage paints with the studio, which is built on these changes.
     from stage.exposing import exposed
     shot, told = exposed(self.drafted(), self.library.folder, change)

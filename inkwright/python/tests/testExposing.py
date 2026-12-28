@@ -84,6 +84,14 @@ class Exposed(unittest.TestCase):
     self.assertIn("smith: grief from frame 22 is shown as rage", told["fits"])
     self.assertIn("smith: grief from frame 22 is shown as rage.", self.shot().about)
 
+  def testAStageChangedInTheSameEditIsRefusedAndAMoveOfAControlIsNamedByItsAddress(self):
+    with self.assertRaisesRegex(DrawingError, "expose reads the stage and its people as they are written: change stages.one in an edit before this one"):
+      self.edit({"do": "set", "at": "stages.one.length", "to": 40}, {"do": "expose", "at": "one", "stage": "one", "places": os.path.join(self.folder, "places")})
+    self.edit({"do": "put", "at": "calmHead.controls.wind", "value": {"rest": 0, "least": -1, "most": 1, "keys": {}}})
+    self.expose()
+    self.edit({"do": "put", "at": "shots.one.columns.smith.moves.set.wind", "value": [{"frame": 0, "value": -1}, {"frame": 6, "value": 1}]})
+    self.assertEqual([(key.frame, key.value) for key in self.shot().columns[0].moves["set.wind"]], [(0, -1), (6, 1)])
+
   def testWhoHasNoDrawnHeadIsToldAndIsNotInTheShot(self):
     self.edit({"do": "put", "at": "stages.one.people.jones", "value": {"stands": [2, 0]}})
     told = self.expose()
