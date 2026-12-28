@@ -150,7 +150,9 @@ def buildServer(environment):
   def beside(projectFolder: str, of: str, aims: Annotated[list[str], Field(max_length=4)] = [], frame: int | None = None) -> list:
     """A drawing to be judged: of, a part, a sheet or a frame of a shot, as large as the film shows it, 1920 wide; the same as it was when it was last kept, if it
     was; and what it is aimed at side by side, references by name: its concept picture and the look's anchor. The kept one stays unless the new one is clearly nearer to
-    what it is aimed at: a tie is the old one's. To keep the new one, history with do keep and thing; to go back, history with do takeBack, at the point told here, and thing."""
+    what it is aimed at: a tie is the old one's. To keep the new one, history with do keep and thing; to go back, history with do takeBack, at the point told here, and thing.
+    of somebody, people.<who>: the heads of his sheet in one row, each as large as the others, joined to the neck at one height, with level lines across them all: the same
+    man has his eyes, nose, mouth and chin on the same lines in every view that is seen from the same height."""
     with told():
       opened = studio.openProject(projectFolder)
       made, kept = pictures.besideOf(opened, of, frame, aims, filmWidth)

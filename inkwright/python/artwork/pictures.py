@@ -21,6 +21,8 @@ from landscapes.painter import painterOf
 reviewFolder = "review"
 paper, labelInk, gridInk = (1.0, 1.0, 1.0), (40, 40, 40), (0.1, 0.45, 0.9)
 labelRows, gap = 18, 6
+# Of a head on its sheet, in head lengths: how wide and high its panel is, and how far its joint to the neck lies from the panel's left and top; and how many level lines cross a row of heads.
+headPanel, levelLines = (1.6, 1.4, 0.8, 1.05), 14
 margin = 0.06
 lineInk, knotInk, landmarkInk = (220, 30, 30), (0, 90, 220), (0, 140, 60)
 
@@ -268,8 +270,29 @@ def laidOut(studio, panels, sides, columns, width, window):
   return writePNG(studio.folder, whole[:-gap, :-gap], "review"), shown
 
 
+def headsOf(studio, who, width):
+  """The heads of somebody's sheet in one row, each as large as the others and joined to the neck at one place of its panel, with level lines across the row: the
+  same man has eyes, nose, mouth and chin on the same lines in every view that is seen from the same height."""
+  with studio.library() as library:
+    heads = [part for part in library.person(who).drawn if part.shows == "head"]
+  if not heads:
+    raise DrawingError(f"{who} has no drawn head on his sheet (people.{who}.drawn)")
+  reach = lambda head, wide, high, left, above: (head.joint[0] - left * head.unitsPerHead, head.joint[1] - above * head.unitsPerHead, wide * head.unitsPerHead, high * head.unitsPerHead)
+  panels = [Panel(of=head.part, set=head.set, palette=head.palette, window=reach(head, *headPanel), label=f"{head.part}: looks {head.faces:g}, seen from {head.rise:g} above")
+    for head in heads]
+  path = makePicture(studio, panels, len(panels), width // len(panels), None)[0]
+  picture = cv2.imdecode(numpy.fromfile(path, numpy.uint8), cv2.IMREAD_COLOR)
+  for line in range(1, levelLines):
+    row = labelRows + round((picture.shape[0] - labelRows) * line / levelLines)
+    picture[row] = picture[row] // 2 + numpy.array([120, 90, 30], numpy.uint8)
+  return [writePNG(studio.folder, picture[..., ::-1], "heads")]
+
+
 def besideOf(studio, of, frame, aims, width):
-  """A thing at the size it is shown, the same as it was when it was last kept, and what it is aimed at side by side: a picture each, and the point it was kept at."""
+  """A thing at the size it is shown, the same as it was when it was last kept, and what it is aimed at side by side: a picture each, and the point it was kept at.
+  Of somebody, people.<who>, the heads of his sheet on one level."""
+  if of.startswith("people."):
+    return headsOf(studio, of.removeprefix("people."), width), None
   kept = studio.history.kept(of)
   with studio.library() as library:
     window = windowOf(Panel(of=of), library)
