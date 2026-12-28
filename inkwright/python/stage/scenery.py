@@ -6,6 +6,7 @@ import cv2
 import numba
 import numpy
 
+from stage.burning import burn
 from stage.changing import styled
 
 nearest = 0.3
@@ -38,6 +39,10 @@ class Scene:
   beams: list = dataclasses.field(default_factory=list)
   # Hairlines, from where to where.
   strings: list = dataclasses.field(default_factory=list)
+  # Living fires (burning.py), and where what is laid in was so many seconds ago.
+  fires: list = dataclasses.field(default_factory=list)
+  before: object = None
+  frame: int = 0
   # The sky as angles above the horizon and their colours.
   sky: list = dataclasses.field(default_factory=list)
   eye: object = None
@@ -47,7 +52,7 @@ class Scene:
   style: str | None = None
 
   def copied(self):
-    return Scene(*(list(getattr(self, field.name)) for field in dataclasses.fields(self) if field.name not in ("style", "eye", "faces")))
+    return Scene(**{field.name: list(getattr(self, field.name)) for field in dataclasses.fields(self) if field.name not in ("style", "eye", "faces", "before", "frame")})
 
   def colour(self, colour, shines=False, inked=True, flat=False, lined=False):
     colour = rgbOf(colour) if isinstance(colour, str) else numpy.asarray(colour, numpy.float32)
@@ -158,6 +163,8 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
     picture = 1 - (1 - picture) * (1 - cv2.resize(glow, (width, height)).clip(0, 1))
   for start, end in scene.strings:
     picture = hairline(picture, view, foremost, start, end)
+  for fire in scene.fires:
+    picture = burn(picture, fire, view, foremost, scene.frame)
   for told in scene.beams:
     picture = beamed(picture, view, foremost, *told)
   return picture, cv2.resize(owners, (width, height), interpolation=cv2.INTER_NEAREST) * (cover[..., 0] < 0.5)

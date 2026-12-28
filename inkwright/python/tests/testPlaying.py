@@ -12,6 +12,7 @@ from pydantic import TypeAdapter
 from artwork import studio
 from artwork.curves import DrawingError
 from artwork.edits import Change
+from stage.hanging import HeadDrawing, aboveJaw
 from stage.playing import Shot, raisedHeads, seen
 from stage.shots import Sung
 from stage.things import alongAt
@@ -80,6 +81,20 @@ class Placed(unittest.TestCase):
     self.assertEqual(shot.picture(22, 160)[int(y), int(x)].tolist(), [255, 255, 255])
     with self.assertRaisesRegex(DrawingError, "smith is seen .* degrees off the side the head calm"):
       hung(people=[{"who": "smith", "faces": "right"}]).picture(12, 160)
+
+  def testAFireBurnsUpwardFromWhereItStandsAndIsGoneWhenItGoes(self):
+    fire = {"what": "fire", "at": [0, 5, 0], "size": 3, "thick": 1.4, "colours": ["#00ff00", "#00ff00"]}
+    shot = self.shot(people=[], eye=[{"on": [0, 6, 0], "shows": 8, "side": "front", "height": 6}], things=[fire], goes=[{"what": "fire", "at": 20, "over": 2, "how": "fades"}])
+    green = lambda frame: (lambda picture: (picture[..., 1] > 200) & (picture[..., 0] < 90))(shot.picture(frame, 160))
+    rows, foot = numpy.nonzero(numpy.any([green(frame) for frame in range(0, 18, 2)], axis=(0, 2)))[0], 45 + 90 / 8
+    self.assertTrue(rows.max() < foot + 6 and rows.min() < foot - 9, (rows.min(), rows.max()))
+    self.assertFalse((green(4) == green(8)).all())
+    self.assertFalse(green(24).any())
+
+  def testNoClothOfHisOwnComesAboveTheJawOfADrawnHead(self):
+    told = HeadDrawing(who="smith", picture="x.png", neck=[100, 200], perHead=200, side=40)
+    mouth, throat, ear = (145, 200), (100, 262), (70, 170)
+    self.assertEqual([bool(aboveJaw(told, x, y)) for x, y in (mouth, throat, ear)], [True, False, True])
 
   def testTheSkyPassesFromColourToColourAndAWallRightBeforeTheEyeIsTold(self):
     colours = {"low": "#ff0000", "high": "#0000ff", "slab": "#ffffff"}

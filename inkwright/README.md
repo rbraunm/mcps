@@ -173,7 +173,7 @@ light a stage file says:
 | `goes` | `[{"what": "barn", "at": 14, "over": 16, "how": "dark from the edges"}]`: parts of the place, people, things or `"everything"`. `how`: `fades`, `to light`, `black`, `apart`, `apart from below`, or `dark`, `black`, `grey`, `back` with `from the edges`, `left`, `right`, `top`, `bottom`, `the hand` or `from smith.head` |
 | `floods` | `[{"at": 80, "over": 10, "much": 1, "colour": "#ffffff"}]`: the whole picture goes over to a colour; `much` 0 brings it back |
 | `line` | `["jones", "smith"]`, who is left and who right; where that is broken is told |
-| `things` | also `flame`, `sword`, `staff`, `statue`, `leaf`, `cord`, `beam`, `stream`, `ring`, `light`, `cloudsPass`, `box`, `column`, with `moves` `[[frame, [x, y, z]], ...]`, `grows` `[from, until]`, `glows` yes, no or from a frame on, and `along` a way or `[{"at": 0, "along": [1, 0, 0]}, ...]`, between which a blade turns the shortest way |
+| `things` | also `fire` (`size` how high, `thick` how broad, `wick` one narrow flame, `leans`, `to` a blast, `colours`; `burns` on a sword or a staff makes it one of fire), `sword`, `staff`, `statue`, `leaf`, `cord`, `beam`, `stream`, `ring`, `light`, `cloudsPass`, `box`, `column`, with `moves` `[[frame, [x, y, z]], ...]`, `grows` `[from, until]`, `glows` yes, no or from a frame on, and `along` a way or `[{"at": 0, "along": [1, 0, 0]}, ...]`, between which a blade turns the shortest way |
 
 **A drawn head** hangs on somebody in place of his head in space, sized, leaning and as deep as that is, covered by what is nearer, in the light of
 the shot and in all that changes. The stage says which one from which frame on, `"heads": {"smith": [{"at": 0, "drawing": "smithCalm"}, {"at": 30,
@@ -189,7 +189,8 @@ the pixel where the head sits on the neck, `perHead` how many pixels make a head
 right), `rise` how many degrees we stand above his eyes. `loose`, a third picture, is black
 where the drawing is firm and the lighter the more it waves in the stage's `wind`, white at the tips of hair. `"collar": {"#8e2030": "collar", "#c79a34": "trim"}` names the flat
 colours in which cloth is drawn and what of his clothes each is (coat, collar, trim, shirt, cloak): it takes their colours and the light and shade of his breast, and his own collar is
-left out. Seen more than 25 degrees off its side, it is refused; the eye stays
+left out. `jaw`, a line from ear to ear, is needed only where the chin
+is another than a common one: no cloth of his own comes above it. Seen more than 25 degrees off its side, it is refused; the eye stays
 where the stage has it, and the playing tells what covers the drawing.
 
 A field, a name or a word that is not known is refused with those that are: the shot shows a red board that says so. A place, `places/<name>.json`, is flat faces in plain colours:
@@ -210,7 +211,7 @@ What a place has too much of is not said face by face but grows from a few numbe
 ```
 
 `gradient` is the sky by degrees above the horizon; `clouds` torn streaks on it, round a `centre` if they wheel, or flat on a `level` below one; `peaks` jagged mountains; `blades` grass;
-`courses` the joints of stones and boards; `cracks`; `shades` a dark that lies along one edge of a wall and ends in points. The colours are names. Faces of a place get thin lines in
+`fires` living fire on a spot or a wick; `courses` the joints of stones and boards; `cracks`; `shades` a dark that lies along one edge of a wall and ends in points. The colours are names. Faces of a place get thin lines in
 their own dark where they end or bend, weaker with the distance, so that the people's stay the strongest; what grows gets none. A part that fills the picture right before the eye is told.
 
 `far` goes with the eye behind everything, `veil` (0 to 1) is painted over what lies behind it, `stands` are places, turns and sizes, `only` and

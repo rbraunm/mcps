@@ -32,7 +32,8 @@ class HeadDrawing(Strict):
   the light of a shot then darkens; loose: a third, black where the drawing is firm and the lighter the more it goes with the wind, white at the tips of hair; neck: where in it the head sits on the neck; perHead: how many of its pixels make a head length; side: which way he looks in it,
   0 at us, 90 to the picture's right, -45 half to the left; rise: how many degrees we stand above his eyes; tilt: how far it leans clockwise as drawn;
   lightFrom: from which side of the picture its shadow is drawn; collar: the flat colours in which cloth is drawn in it, each with what of his clothes it is: coat, collar,
-  trim, shirt or cloak. It then takes their colour and the light that lies on them, and his own collar is left out."""
+  trim, shirt or cloak. It then takes their colour and the light that lies on them, and his own collar is left out;
+  jaw: the line from ear to ear under the chin, from left to right, above which no cloth of his comes, if it is another than that of a common head seen from there."""
   about: str = ""
   who: Name
   picture: str
@@ -45,6 +46,7 @@ class HeadDrawing(Strict):
   tilt: Finite = 0
   lightFrom: str | None = None
   collar: dict[Colour, Literal[clothes]] = {}
+  jaw: list[Pair] = []
 
 
 @functools.lru_cache(maxsize=64)
@@ -101,7 +103,8 @@ def wornBy(look):
 
 def seenFrom(eye, spots, name):
   """Which way he looks in the picture, how far the eye stands above him, and how far his head leans clockwise."""
-  toEye = eye.position - spots[f"{name}.neck"]
+  # From his eyes: near by, the way from his neck is another.
+  toEye = eye.position - spots[f"{name}.eyes"]
   ahead, up = spots[f"{name}.ahead"], spots[f"{name}.headUp"]
   aside, toward = eye.matrix[0] @ ahead, toEye @ ahead / numpy.linalg.norm(toEye)
   level = math.hypot(aside, toward)
@@ -138,11 +141,34 @@ def withoutHeads(solids, order, names, collared):
   solids.heads = [head for head in solids.heads if head["owner"] not in bare]
 
 
-def handsBefore(solids, order, name, eye, width, height):
-  """How far away is what can lie before a drawing: all but the body that it is drawn onto, whose collar and breast it covers."""
-  own = {order.index(name) * len(parts) + parts.index(part) for part in ("trunk", "skirt", "cloak", "neck")}
-  faces = [held for held, owners in zip(solids.faces, solids.owners) if int(owners[0]) not in own]
-  return awayAt(numpy.concatenate(solids.places), numpy.concatenate(faces), eye, width, height) if faces else numpy.full((height, width), numpy.inf, numpy.float32)
+def beforeHim(solids, order, name, eye, width, height):
+  """How far away is what can lie before a drawing: whatever is not his own cloth, hands above all; what he has round his neck and shoulders; and the coat itself."""
+  first = order.index(name) * len(parts)
+  wraps, coat = ({first + parts.index(part) for part in told} for told in (("cloak", "hood", "shawl", "knot", *("collar", "shirtCollar")), ("trunk", "skirt")))
+
+  def away(isMeant):
+    faces = [held for held, owners in zip(solids.faces, solids.owners) if isMeant(int(owners[0]))]
+    return awayAt(numpy.concatenate(solids.places), numpy.concatenate(faces), eye, width, height) if faces else numpy.full((height, width), numpy.inf, numpy.float32)
+  return away(lambda owner: owner not in wraps | coat | {first + parts.index("neck")}), away(wraps.__contains__), away(coat.__contains__)
+
+
+def aboveJaw(told, x, y):
+  """Whether places of a drawing, told from its own corner, lie above the line that runs from ear to ear under the chin: no cloth of his own comes there."""
+  if told.jaw:
+    spots = numpy.array(told.jaw, float)
+  else:
+    turn, one = math.radians(told.side), told.perHead
+    # As a head is built: the angle of the jaw under each ear, and the chin before it, a little lower for an open mouth.
+    built = [(0.02, 0.24, -0.1), (0.3, 0.1, 0.17), (0.3, -0.1, 0.17), (0.02, -0.24, -0.1)]
+    built = sorted((told.neck[0] + (math.sin(turn) * ahead - math.cos(turn) * left) * one, told.neck[1] + down * one) for ahead, left, down in built)
+    # Only the lower rim of these: the far ear is hidden behind the chin of one who is turned.
+    spots = []
+    for spot in built:
+      while len(spots) > 1 and (spots[-1][0] - spots[-2][0]) * (spot[1] - spots[-2][1]) >= (spots[-1][1] - spots[-2][1]) * (spot[0] - spots[-2][0]):
+        spots.pop()
+      spots.append(spot)
+    spots = numpy.array(spots)
+  return y < numpy.interp(x, spots[:, 0], spots[:, 1])
 
 
 def litOn(solids, order, name, eye, pictured, away, worn, unit):
@@ -185,10 +211,10 @@ def inTwo(layers, work):
 
 def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, dark, style, wind=(0, 0, 0), worn=(), lit=None, large=1.0):
   """Lays what hangs on somebody by a frame into the picture of the people, with how far away each pixel is. foremost is how
-  far away what can lie before it is, large how large his own head is against a head length. Also, where it lies and what of that is seen before people."""
+  far away what can lie before it is (beforeHim), large how large his own head is against a head length. Also, where it lies and what of that is seen before people."""
   height, width = away.shape
   (x, y, far), = eye.seen(spots[f"{name}.neck"], width, height)
-  lies = numpy.zeros((height, width), bool)
+  lies, shown = numpy.zeros((2, height, width), bool)
   if far < 0.3:
     return pictured, away, lies, lies
   _, _, lean = seenFrom(eye, spots, name)
@@ -204,7 +230,7 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, 
     # From the picture's pixels to those of the drawing: its neck lies on his.
     placed = numpy.array([[math.cos(turn) * size * flip, -math.sin(turn) * size, 0], [math.sin(turn) * size * flip, math.cos(turn) * size, 0]])
     placed[:, 2] = (x, y) - placed[:, :2] @ told.neck
-    whole = layers.shape[0]
+    whole, unshrunk = layers.shape[0], placed
     if size < 0.7:
       # Warping alone would pick single pixels out of a large drawing.
       small = max(size, 0.02)
@@ -225,9 +251,21 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, 
     elif style == "light":
       colours = numpy.ones_like(colours)
     lies = lies | (cover * share > 0.5)
-    cover = cover * share * (foremost > far - before)
+    others, wraps, coat = foremost
+    back = cv2.invertAffineTransform(unshrunk)
+    down, across = numpy.mgrid[0:height, 0:width]
+    isFace = aboveJaw(told, *(back[row, 0] * across + back[row, 1] * down + back[row, 2] for row in (0, 1)))
+    # A drawing that brings its collar lies on the coat; one that brings none goes down into it.
+    free = (others > far - before) & (isFace | (wraps > far - before) & (bool(told.collar) | (coat > far - before)))
+    # What cloth has cut off from the face is no throat any more but a patch on his breast; a thread of hair does not join it.
+    firm = cv2.erode((free & (cover > 0.05)).astype(numpy.uint8), numpy.ones((3, 3), numpy.uint8), iterations=max(1, round(height / 270)))
+    _, pieces = cv2.connectedComponents(firm)
+    patches = (firm > 0) & ~numpy.isin(pieces, numpy.unique(pieces[isFace & (firm > 0)]))
+    free &= cv2.dilate(patches.astype(numpy.uint8), numpy.ones((3, 3), numpy.uint8), iterations=max(1, round(height / 270)) + 1) == 0
+    shown = shown | lies & free
+    cover = cover * share * free
     after = result[..., 3] * (1 - cover) + cover
     result[..., :3] = (result[..., :3] * (result[..., 3] * (1 - cover))[..., None] + colours * cover[..., None]) / numpy.maximum(after, 1e-4)[..., None]
     result[..., 3] = after
     near = numpy.where(cover > 0.5, far - before, near)
-  return (result * 255 + 0.5).clip(0, 255).astype(numpy.uint8), near, lies, lies & (foremost > far - before)
+  return (result * 255 + 0.5).clip(0, 255).astype(numpy.uint8), near, lies, shown

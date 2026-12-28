@@ -6,10 +6,11 @@ import numpy
 from artwork.curves import DrawingError
 from people.between import swung
 from people.solving import facings, unit
+from stage.burning import Burning, tones
 
 # Of what colour each is, whether it shines, and how large.
 plain = {"ribbon": ("#fff3c4", True, 0.5), "rod": ("#8a7a60", False, 3), "beam": ("#ffffff", True, 0.6), "stream": ("#fff4d0", True, 8), "ring": ("#c9c4dc", False, 30), "light": ("#ffffff", True, 6),
-  "cloudsPass": ("#8a84b4", False, 1), "cord": ("#0c0a10", False, 0.12), "flame": ("#ffb13d", True, 1.6),
+  "cloudsPass": ("#8a84b4", False, 1), "cord": ("#0c0a10", False, 0.12), "fire": ("#ffb13d", True, 1.6),
   "sword": ("#c9d3dc", False, 4.2), "staff": ("#1a1518", False, 8.5), "statue": ("#8f969e", False, 1.7),
   "leaf": ("#8a5a24", False, 0.35), "ball": ("#d8d8d8", False, 0.3), "box": ("#6b5a48", False, 2), "column": ("#6d2626", False, 12)}
 bounds = numpy.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
@@ -60,6 +61,16 @@ def alongAt(thing, played, spots, frame):
   return swung(way(here.along), way(there.along), share) if share else way(here.along)
 
 
+def axisOf(thing, played, spots, frame):
+  """Where a thing is, where it goes to if it does, and which way it points."""
+  start, end = placeOf(thing, played, spots, frame), None if thing.to is None else played.spot(thing.to, spots)
+  if end is not None and numpy.linalg.norm(end - start) > 1e-6:
+    return start, end, unit(end - start)
+  if thing.along is not None:
+    return start, end, alongAt(thing, played, spots, frame)
+  return start, end, unit(played.handsWay(thing.at, spots)) if isinstance(thing.at, str) and "Hand" in thing.at else upward
+
+
 def lay(scene, thing, played, spots, frame):
   """Puts a thing where it is at a frame."""
   if frame < thing.since or thing.until is not None and frame >= thing.until:
@@ -74,13 +85,7 @@ def lay(scene, thing, played, spots, frame):
   if thing.glows is not None:
     glows = thing.glows if isinstance(thing.glows, bool) else frame >= thing.glows
   number, size = scene.colour(thing.colour or colour, glows, not glows), thing.length or thing.size or usual
-  start, end = placeOf(thing, played, spots, frame), None if thing.to is None else played.spot(thing.to, spots)
-  if thing.along is not None:
-    along = alongAt(thing, played, spots, frame)
-  else:
-    along = unit(played.handsWay(thing.at, spots)) if isinstance(thing.at, str) and "Hand" in thing.at else upward
-  if end is not None and numpy.linalg.norm(end - start) > 1e-6:
-    along = unit(end - start)
+  start, end, along = axisOf(thing, played, spots, frame)
   aside = unit(numpy.cross(along, (0.13, 0.31, 1.0)))
   if thing.faces is not None:
     turn = math.radians(facings.get(thing.faces, thing.faces))
@@ -88,6 +93,15 @@ def lay(scene, thing, played, spots, frame):
   else:
     isHeld = isinstance(thing.at, str) and f"{thing.at.partition('.')[0]}.facing" in spots
     scene.faces = played.wayOf(thing.model_copy(update={"along": "ahead"}), spots) if isHeld else numpy.array([0.0, 0.0, -1.0])
+
+  def before(seconds):
+    # Between two drawings it is on its way, or what it trails would come in steps.
+    then = max(0.0, frame + seconds * 24)
+    low = int(then) - int(then) % 2
+    (one, way), (two, wayAfter) = (axisOf(thing, played, played.spotsAt(at), at)[::2] for at in (low, min(low + 2, frame)))
+    share = (then - low) / 2
+    return one * (1 - share) + two * share, swung(way, wayAfter, share)
+  scene.before = before
   shapes[thing.what](scene, thing, frame, number, size, start, end, along, aside, numpy.cross(along, aside), grown)
 
 
@@ -148,24 +162,44 @@ def hoop(scene, thing, frame, number, size, start, end, along, aside, high, grow
     scene.face([inner[index], inner[index + 1], outer[index + 1], outer[index]], number)
 
 
-def flame(scene, thing, frame, number, size, start, end, along, aside, high, grown):
-  core = scene.colour("#fff2b8", True, False)
-  for tongue in range(7):
-    beat = 0.5 + 0.5 * math.sin(frame * 0.9 + tongue * 2.4)
-    foot = start + (aside * math.sin(tongue * 2.2) + high * math.cos(tongue * 1.7)) * size * 0.16
-    tall = size * grown * (0.5 + 0.5 * beat) * (1.35 if tongue == 0 else 1)
-    for place in numpy.linspace(0, 1, 7):
-      lean = aside * math.sin(frame * 0.5 + tongue + place * 3) * size * 0.1 * place
-      scene.ball(foot + along * tall * place + lean, size * 0.17 * grown * (1 - place * 0.85), core if tongue < 2 and place < 0.5 else number)
+def coloursOf(colours):
+  return tuple(numpy.array([int(colour[place:place + 2], 16) / 255 for place in (1, 3, 5)], numpy.float32) for colour in colours)
+
+
+def fire(scene, thing, frame, number, size, start, end, along, aside, high, grown):
+  isBlast = end is not None or thing.length is not None
+  tip = start + ((start + along * thing.length if end is None else end) - start) * grown if isBlast else start
+  scene.fires.append(Burning(start, tip, thing.thick or size * 0.5, thing.size or size, coloursOf(thing.colours or tones), None if isBlast else onSpot(scene.before), thing.wick, isBlast, thing.leans,
+    sum(map(ord, thing.id or "fire")) % 97, 1.0 if isBlast else grown))
+
+
+def onSpot(before):
+  return lambda seconds: (before(seconds)[0],) * 2
+
+
+def alight(scene, thing, start, along, low, high, thick):
+  """A blade or a staff that is of fire burns along all of it, and its swing draws the fire out."""
+  before = scene.before
+
+  def ends(seconds):
+    spot, way = before(seconds)
+    return spot + way * low, spot + way * high
+  scene.fires.append(Burning(start + along * low, start + along * high, thick, thing.burns, coloursOf(thing.colours or tones), ends, seed=sum(map(ord, thing.id or thing.what)) % 97))
 
 
 def staff(scene, thing, frame, number, size, start, end, along, aside, high, grown):
+  if thing.burns:
+    alight(scene, thing, start, along, -size * 0.4, size * 0.6, 0.3)
   scene.ball(start + along * steps(-0.4, 0.6, 60) * size, thing.thick or 0.11, number)
 
 
 def sword(scene, thing, frame, number, size, start, end, along, aside, high, grown):
   dark, thick, tip = scene.colour("#2c2420"), thing.thick or 0.15, start + along * size * grown
   wide, deep = aside * thick, high * thick * 0.3
+  if thing.burns:
+    # Blade, guard and hilt are all of fire.
+    alight(scene, thing, start, along, -0.5, size * grown, thick * 2.6)
+    dark = number
   for one, two in ((wide, deep), (deep, -wide), (-wide, -deep), (-deep, wide)):
     foot, neck = start + along * 0.3, tip - along * 0.4
     scene.face([foot + one, foot + two, neck + two * 0.8, neck + one * 0.8], number)
@@ -231,9 +265,23 @@ def rgbStone(colour, shines):
 
 
 def leaf(scene, thing, frame, number, size, start, end, along, aside, high, grown):
-  spin = frame * 0.16
-  first, second = aside * math.cos(spin) + high * math.sin(spin), along * math.cos(spin * 0.7) + aside * math.sin(spin * 0.7) * 0.4
-  scene.face([start + first * size, start + second * size * 0.36, start - first * size, start - second * size * 0.36], number)
+  """A pointed oval, bent along its vein and curled at its sides, with a stalk; it tumbles, and is a mere line when it shows its edge."""
+  spin, roll = frame * 0.13, 0.7 * math.sin(frame * 0.09)
+  length = aside * math.cos(spin) + high * math.sin(spin)
+  length = unit(length + along * roll)
+  wide = unit(numpy.cross(length, along * math.cos(spin * 0.8) + high * math.sin(spin * 0.8) + (0.01, 0.02, 0)))
+  out = numpy.cross(length, wide)
+  t = numpy.linspace(-1, 1, 13)
+  half = 0.44 * (1 - t ** 2) ** 0.75 * (1 - 0.3 * t)
+  middle = start + (length * t[:, None] + out * (0.32 * t ** 2 - 0.1)[:, None]) * size
+  dark = scene.colour(scene.colours[number] * 0.68, False, True)
+  for side, shade in ((1, number), (-1, dark)):
+    rim = middle + (wide * (side * half)[:, None] + out * (half ** 2 * 0.9)[:, None]) * size
+    for index in range(12):
+      scene.face([middle[index], middle[index + 1], rim[index + 1], rim[index]], shade)
+  vein = scene.colour(scene.colours[number] * 0.35, False, False)
+  scene.ball(middle + out * size * 0.012, size * 0.016, vein)
+  scene.ball(middle[0] - (length * steps(0, 0.55, 14) + out * steps(0, 0.55, 14) ** 2 * 0.5) * size, size * 0.03, vein)
 
 
 def ball(scene, thing, frame, number, size, start, end, along, aside, high, grown):
@@ -271,5 +319,5 @@ def pillar(scene, thing, frame, number, size, start, end, along, aside, high, gr
   column(scene, start, size * grown, thing.thick or 1.2, thing.thick or 1.2, 12, number)
 
 
-shapes = {"ribbon": streak, "beam": beam, "stream": stream, "ring": hoop, "light": light, "cloudsPass": cloudsPass, "cord": streak, "flame": flame, "sword": sword, "staff": staff, "rod": staff, "statue": statue, "leaf": leaf, "ball": ball,
+shapes = {"ribbon": streak, "beam": beam, "stream": stream, "ring": hoop, "light": light, "cloudsPass": cloudsPass, "cord": streak, "fire": fire, "sword": sword, "staff": staff, "rod": staff, "statue": statue, "leaf": leaf, "ball": ball,
   "box": block, "column": pillar}

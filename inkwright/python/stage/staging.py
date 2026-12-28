@@ -79,7 +79,7 @@ class Played:
       requireLook(who, person)
     self.stamp = tuple(os.stat(os.path.join(folder, "people", f"{name}.json")).st_mtime_ns for name in (everyone, *sorted({one.who for one in self.stage.people})))
     self.keys = {name: self.filled(one) for name, one in self.somebodies.items()}
-    self.eyes, self.freed, self.told, self.loosings = [], False, [], {}
+    self.eyes, self.freed, self.told, self.loosings, self.spotsHeld = [], False, [], {}, {}
     before = EyeKey(on=[one.called for one in self.stage.people] or [0, 4, 0], shows="whole", side="front", height="chest", lens="normal", holds="center", roll=0)
     for key in sorted(self.stage.eye, key=lambda key: key.at):
       before = before.model_copy(update=key.model_dump(exclude_none=True, exclude_unset=True))
@@ -219,6 +219,15 @@ class Played:
     """What the stage says he looks at by then, as it is written there."""
     here, there, share = self.moment(self.keys[name], frame)
     return (there if share > 0.5 else here).looks
+
+  def spotsAt(self, frame):
+    """The places of a frame, held for a while: what trails behind a swing asks for those before it again and again."""
+    frame = int(frame) - int(frame) % 2
+    if frame not in self.spotsHeld:
+      if len(self.spotsHeld) > 60:
+        self.spotsHeld.clear()
+      self.spotsHeld[frame] = self.scene(frame)[1]
+    return self.spotsHeld[frame]
 
   def spot(self, at, spots):
     """A place: three numbers, somebody's rightHand, head, chest, shoulders, feet, with +x,y,z after it, or somebody alone, his chest."""

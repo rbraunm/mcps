@@ -12,9 +12,10 @@ from artwork.curves import DrawingError
 from artwork.movies import encoded
 from people.solving import unit
 from stage import things
+from stage.burning import Burning, tones
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
 from stage.growing import grown
-from stage.hanging import hang, handsBefore, litOn, readDrawing, refuseWrongSide, seenFrom, withoutHeads, wornBy
+from stage.hanging import beforeHim, hang, litOn, readDrawing, refuseWrongSide, seenFrom, withoutHeads, wornBy
 from stage.model import Somewhere
 from stage.scenery import Scene, View, fillFaces, finished, rgbOf, triangles, viewed
 from stage.shots import Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
@@ -134,7 +135,7 @@ class Shot:
           refuseWrongSide(self.folder, name, key, eye, spots, frame)
       look = self.played.personAt(name, frame).look
       worn, unit = wornBy(look), eye.focal(height) / max(0.3, float(numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)))
-      pictured, away, lies, shown = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, handsBefore(solids, order, name, eye, width, height), colour, dark, style.get(name),
+      pictured, away, lies, shown = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, beforeHim(solids, order, name, eye, width, height), colour, dark, style.get(name),
         self.played.stage.wind, worn, litOn(solids, order, name, eye, pictured, away, worn, unit), look.face.size)
       drawn[name] = lies, shown
     place = [held for at, held in self.places if at <= frame][-1]
@@ -144,7 +145,7 @@ class Shot:
     for one in self.played.somebodies:
       if style.get(one) != "gone" and one not in people:
         shadow(scene, spots[f"{one}.hips"], float(spots[f"{one}.feet"][1]), toward, shade)
-    scene.eye, scene.strings = eye, list(solids.strings)
+    scene.eye, scene.strings, scene.frame = eye, list(solids.strings), frame
     numbers = {}
     for thing in self.round.things:
       name = thing.id or thing.what
@@ -161,7 +162,7 @@ class Shot:
       self.covers += [(name, frame, *coverOf(lies, shown, owners, numbers)) for name, (lies, shown) in drawn.items() if lies.any()]
     for names, at, over in self.cracks:
       if at <= frame:
-        picture = cracked(picture, numpy.isin(owners, [number for name in names for number in numbers.get(name, ())]), min((frame - at + step) / max(over, step), 1.0))
+        picture = cracked(picture, numpy.isin(owners, [number for name in names for number in numbers.get(name, ()) if not scene.shining[number]]), min((frame - at + step) / max(over, step), 1.0))
     return picture
 
   def ground(self, place, states, style, flying):
@@ -193,6 +194,12 @@ class Shot:
         numbers[colour, told, isLined] = scene.colour("#ffffff", True, False) if told == "light" else scene.colour(styled(plain[None], told)[0], inked=False, flat=True, lined=isLined and told is None)
       (scene.far if far else scene.corners).append(numpy.column_stack([corners.reshape(-1, 9), numpy.full(len(corners), numbers[colour, told, isLined])]))
     for name, part in place.parts.items():
+      if part.fires and style.get(name) not in ("gone", "black") and not (part.only and not set(part.only) & set(states) or set(part.without) & set(states)):
+        for told in part.fires:
+          for x, y, z, _, size in ((*stand, 0, 1)[:5] if len(stand) == 3 else (*stand, 1)[:5] for stand in part.stands or [[0, 0, 0]]):
+            spot = numpy.array(told.at, float) * size + (x, y, z)
+            colours = things.coloursOf(told.colours and [place.colours[colour] for colour in told.colours] or tones)
+            scene.fires.append(Burning(spot, spot, told.thick * size, told.high * size, colours, None, told.wick, leans=told.leans, seed=told.seed + round(x + 3 * z) % 50))
       if part.gradient and style.get(name) != "gone" and not (part.only and not set(part.only) & set(states) or set(part.without) & set(states)):
         scene.sky = [numpy.radians([above for above, _ in part.gradient]), styled(numpy.array([rgbOf(place.colours[colour]) for _, colour in part.gradient]), style.get(name))]
     if not flying:

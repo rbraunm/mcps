@@ -33,7 +33,8 @@ class Clouds(Strict):
 
 
 class Peaks(Strict):
-  """Jagged mountains in a ring between two ways, from near to far away: at how far off, how high; their lit and dark side, and snow on both above a share of
+  """Jagged mountains in a ring between two ways, from near to far away: at how far off, how high, and how wide
+  against that; their lit and dark side, and snow on both above a share of
   the height."""
   colours: tuple[str, str]
   snow: tuple[str, str] | None = None
@@ -42,6 +43,7 @@ class Peaks(Strict):
   around: Pair = (-180, 180)
   away: Pair = (300, 900)
   high: Pair = (60, 160)
+  wide: Pair = (0.9, 1.5)
   foot: Finite = 0
   light: Finite = 90
   seed: int = 1
@@ -94,6 +96,18 @@ class Shades(Strict):
   reach: Share = 0.4
   points: Annotated[int, Field(ge=2, le=200)] = 12
   seed: int = 1
+
+
+class Fires(Strict):
+  """A living fire that stands in a place: where, how broad what burns is and how high its tongues go; wick: one narrow flame, as on a candle; its colours from the rim to
+  the heart; leans: degrees to the right."""
+  at: Triple
+  thick: Size = 1
+  high: Size = 2
+  wick: bool = False
+  colours: Annotated[list[str], Field(min_length=2, max_length=4)] | None = None
+  leans: Finite = 0
+  seed: int = 0
 
 
 def strip(first, second):
@@ -155,7 +169,7 @@ def peaksOf(peaks):
     around = math.radians(peaks.around[0] + (peaks.around[1] - peaks.around[0]) * (index + chance.uniform(0.2, 0.8)) / peaks.count)
     away, tall = chance.uniform(*peaks.away), chance.uniform(*peaks.high)
     spot = numpy.array([math.sin(around) * away, peaks.foot, math.cos(around) * away])
-    wide, spurs = tall * chance.uniform(0.9, 1.5), 15
+    wide, spurs = tall * chance.uniform(*peaks.wide), 15
     ways = numpy.linspace(0, 2 * math.pi, spurs, endpoint=False) + chance.uniform(0, 1)
     # Ridges run down from the top, broken on their way, and hollows lie between them.
     levels = numpy.array([1, 0.88, 0.74, 0.6, 0.44, 0.26, 0])

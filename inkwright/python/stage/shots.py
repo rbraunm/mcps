@@ -13,12 +13,12 @@ from pydantic import BaseModel, Field, RootModel, ValidationError, model_validat
 
 from artwork.curves import DrawingError
 from artwork.models import Colour, Finite, Name, Share, Size, Strict, problemsOf
-from stage.growing import Blades, Clouds, Courses, Cracks, Peaks, Shades
+from stage.growing import Fires, Blades, Clouds, Courses, Cracks, Peaks, Shades
 from stage.model import Stage
 
 Triple = tuple[Finite, Finite, Finite]
 Frame = Annotated[Finite, Field(ge=0)]
-drawnHere = ("flame", "sword", "staff", "statue", "leaf", "cord", "beam", "stream", "ring", "light", "cloudsPass", "box", "column")
+drawnHere = ("fire", "sword", "staff", "statue", "leaf", "cord", "beam", "stream", "ring", "light", "cloudsPass", "box", "column")
 cuesFile = "cues.json"
 
 
@@ -35,6 +35,7 @@ class Part(Strict):
   courses: list[Courses] = []
   cracks: list[Cracks] = []
   shades: list[Shades] = []
+  fires: list[Fires] = []
   stands: list[Annotated[list[Finite], Field(min_length=3, max_length=5)]] = []
   only: list[str] = []
   without: list[str] = []
@@ -64,7 +65,8 @@ class Turned(Strict):
 class Simple(Strict):
   """A thing as a simple shape. moves: where it is at frames, straight between them; grows: from which frame to which it comes to its full
   length or size, or goes when the later one is said first; along: a direction of the stage or a way of its holder, or what it is at each of some frames, between
-  which it turns the shortest way; glows: yes, no, or from which frame on; faces: which way a statue looks,
+  which it turns the shortest way; fire: thick is how broad what burns is, size how high its tongues go, wick makes it one narrow flame, leans degrees
+  to the right, to makes a blast of it, colours from its rim to its heart; burns: a sword or a staff is of fire, whose tongues go so high; glows: yes, no, or from which frame on; faces: which way a statue looks,
   a side or an angle from the viewer to the right, else as its holder does; ends: how thick a beam is where it arrives. stream: a broad current of light from at to to; ring:
   one that lies level and grows to its size; light: a soft one with nothing hard in it, through which what stands behind is seen; cloudsPass: scraps of cloud
   that tear past the eye as if it flew."""
@@ -79,6 +81,10 @@ class Simple(Strict):
   ends: Size | None = None
   slack: Finite = 0
   colour: Colour | None = None
+  colours: Annotated[list[Colour], Field(min_length=2, max_length=4)] | None = None
+  burns: Size | None = None
+  wick: bool = False
+  leans: Finite = 0
   glows: bool | Frame | None = None
   faces: Literal["left", "right", "viewer", "away"] | Finite | None = None
   since: Frame = 0
