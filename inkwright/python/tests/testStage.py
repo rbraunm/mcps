@@ -48,7 +48,7 @@ class Staged(unittest.TestCase):
     self.assertTrue(stave.max() > 2.5 and stave.min() < -2.5, (stave.min(), stave.max()))
     before, after = of(drawn, True), of(loosed, True)
     way = before[before[:, 0].argmax()] - before[before[:, 0].argmin()]
-    gone = after.mean(0) - before.mean(0)
+    gone = after[after[:, 0].argmax()] - before[before[:, 0].argmax()]
     self.assertGreater(numpy.linalg.norm(gone), 30)
     self.assertGreater(gone @ way / numpy.linalg.norm(gone) / numpy.linalg.norm(way), 0.999)
 

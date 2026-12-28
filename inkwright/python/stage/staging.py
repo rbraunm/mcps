@@ -286,10 +286,12 @@ class Played:
       if goal is not None:
         solids.add(*tube(goal - way * numpy.linalg.norm(tip - nock), goal, arrowShape, 6), coloured(thing.arrow), owner)
       return
-    # In pieces, so that only what is behind the eye is left out when it flies past.
-    line = tip + way * numpy.linspace(max(first - 1, 0), min(last, ends), 60)[:, None]
+    # In pieces, so that only what is behind the eye is left out when it flies past; its trail still hangs in the air for a second drawing.
+    begin, wide = (nock, 1) if drawings == 1 else (nock, 0.35) if drawings == 2 else (tip + way * first, 1)
+    shares = numpy.concatenate([numpy.linspace(0, 0.2, 60)[:-1], numpy.linspace(0.2, 1, 40)])
+    line = begin + (tip + way * min(last, ends) - begin) * shares[:, None]
     for index, (one, two) in enumerate(zip(line, line[1:])):
-      thick = 0.05 * (0.25 + index / 60)
+      thick = wide * (0.03 + 0.2 * min(1, index / 60))
       solids.add(*tube(one, two, [(0, thick), (1, thick)], 6), coloured(thing.arrow), owner, 1.0)
 
   def alongOf(self, thing, spots):
