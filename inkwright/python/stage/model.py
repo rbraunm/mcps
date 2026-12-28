@@ -116,11 +116,16 @@ class EyeKey(Strict):
 
 class Light(Strict):
   """from is where it comes from as seen from the middle of the stage; colour is its colour and dark says how black it is where it does not fall. palette names
-  a palette of the project in their place: its light is the colour of the light, its shade what white becomes on the dark side, and drawn heads stand in it."""
+  a palette of the project in their place: its light is the colour of the light, its shade what white becomes on the dark side, and drawn heads stand in it.
+  reach: so many head lengths the light reaches over the place from where it burns; beyond, the place sinks into its shade. That is its lamp, a mark of the
+  place (candle), somebody's place (smith.rightHand) or three numbers; without lamp the fires of the place and what glows on the stage; where there is neither,
+  the people, or what the eye looks at. Without reach the light is everywhere, as the sun's is."""
   from_: Annotated[tuple[Finite, Finite, Finite], Field(alias="from")] = (-0.7, 0.6, -0.5)
   colour: Colour = "#ffffff"
   dark: Share = 0.75
   palette: Name | None = None
+  reach: Size | None = None
+  lamp: str | tuple[Finite, Finite, Finite] | None = None
 
 
 class Stage(Strict):

@@ -43,12 +43,16 @@ def tonesIn(palette, name):
   return (palette[lightName], palette[shadeName]) if lightName in palette else ()
 
 
+def lit(own, light, shade):
+  """A flat colour in a light, all three as numbers from 0 to 1: a light colour takes the colour of the light, a dark one that of the dark side, those between
+  a share of each. What is drawn or painted dark is its own dark side already, so the shade darkens it only by what it is darker than that."""
+  share = min(max((float(numpy.max(own)) - darkBelow) / (lightAbove - darkBelow), 0.0), 1.0)
+  return own * (share * light + (1 - share) * numpy.minimum(shade / drawnDark, 1))
+
+
 def inLight(colour, light, shade):
-  """A flat colour in a light: a light colour takes the colour of the light, a dark one that of the dark side, those between a share of each. A drawing's
-  dark colours are its own dark side already, so the shade darkens them only by what it is darker than that."""
-  own, lit, dark = (numpy.array([int(text[place:place + 2], 16) / 255 for place in (1, 3, 5)]) for text in (colour, light, shade))
-  share = min(max((own.max() - darkBelow) / (lightAbove - darkBelow), 0.0), 1.0)
-  return "#%02x%02x%02x" % tuple(int(round(value * 255)) for value in own * (share * lit + (1 - share) * numpy.minimum(dark / drawnDark, 1)))
+  own, bright, dark = (numpy.array([int(text[place:place + 2], 16) / 255 for place in (1, 3, 5)]) for text in (colour, light, shade))
+  return "#%02x%02x%02x" % tuple(int(round(value * 255)) for value in lit(own, bright, dark))
 
 
 def modelOf(path):

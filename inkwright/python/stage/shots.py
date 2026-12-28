@@ -129,12 +129,14 @@ class Simple(Strict):
 
 
 class Lit(Strict):
-  """The light from a frame on; over: how long it takes to change to it; palette: a palette of the project in place of colour and dark, as for a stage's light."""
+  """The light from a frame on; over: how long it takes to change to it; palette, in place of colour and dark, reach and lamp as for a stage's light."""
   at: Frame = 0
   from_: Annotated[Triple, Field(alias="from")] = (-0.7, 0.6, -0.5)
   colour: Colour = "#ffffff"
   dark: Share = 0.75
   palette: Name | None = None
+  reach: Size | None = None
+  lamp: str | Triple | None = None
   over: Annotated[float, Field(ge=1)] = 6
 
 

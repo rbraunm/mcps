@@ -12,6 +12,7 @@ from pydantic import TypeAdapter
 from artwork import studio
 from artwork.curves import DrawingError
 from artwork.edits import Change
+from stage import scenery
 from stage.hanging import HeadDrawing, aboveJaw
 from stage.playing import Shot, raisedHeads, seen
 from stage.shots import Sung
@@ -48,18 +49,36 @@ class Placed(unittest.TestCase):
   def corner(self, shot, frame):
     return shot.picture(frame, 160)[4, 4].astype(int).tolist()
 
+  def assertWall(self, pixel):
+    """The red wall, as light or dark as the brush leaves it there."""
+    self.assertEqual(list(pixel[1:]), [0, 0])
+    self.assertGreaterEqual(pixel[0], int(255 * (1 - scenery.grain)) - 1)
+
   def testWhatIsNearerCoversWhoIsFartherOff(self):
     shot = self.shot()
-    self.assertEqual((self.middle(shot, 0), self.corner(shot, 0)), ([0, 0, 255], [255, 0, 0]))
+    self.assertEqual(self.middle(shot, 0), [0, 0, 255])
+    self.assertWall(self.corner(shot, 0))
     self.assertEqual(self.middle(self.shot(states=[{"at": 0, "are": []}, {"at": 10, "are": ["slab"]}]), 12), [255, 255, 255])
 
   def testWhatGoesAtAWordOfTheSongIsThereBeforeAndGoneAfterwards(self):
     shot = self.shot(Sung(length=48, words=[("Now,", 10), ("now!", 20)]), goes=[{"what": "smith", "at": "now 2", "over": 4, "how": "fades"}])
-    self.assertEqual([self.middle(shot, frame) for frame in (18, 26)], [[0, 0, 255], [255, 0, 0]])
+    self.assertEqual(self.middle(shot, 18), [0, 0, 255])
+    self.assertWall(self.middle(shot, 26))
 
   def testBlackRunsOverFromTheLeft(self):
     picture = self.shot(goes=[{"what": "wall", "at": 0, "over": 20, "how": "black from left"}]).picture(8, 160)
-    self.assertEqual((picture[4, 4].tolist(), picture[4, 155].tolist()), ([0, 0, 0], [255, 0, 0]))
+    self.assertEqual(picture[4, 4].tolist(), [0, 0, 0])
+    self.assertWall(picture[4, 155].tolist())
+
+  def testThePlaceIsPaintedInPatchesAndSinksIntoShadeBeyondTheReachOfItsLamp(self):
+    row = self.shot().picture(0, 160)[2, :, 0].astype(int)
+    self.assertGreater(len(set(row.tolist())), 3)
+    self.assertGreaterEqual(int(row.min()), int(255 * (1 - scenery.grain)) - 1)
+    shot = self.shot(light={"from": [0, 0, -1], "dark": 0.8, "reach": 3, "lamp": [-4, 6, 5]})
+    lit = shot.picture(0, 160)[45, :, 0].astype(int)
+    (lamp, _, _), = shot.seen(0)[2].seen([-4, 6, 5], 160, 90)
+    self.assertGreaterEqual(int(lit[round(lamp)]), int(255 * (1 - scenery.grain)) - 1)
+    self.assertLessEqual(int(lit[140]), int(255 * 0.2 * (1 + scenery.grain)) + 1)
 
   def testAnUnknownFieldAThingOrANameIsRefusedWithThoseThereAre(self):
     for said, told in (({"floods": [{"at": 2, "smells": 1}]}, "floods.0.smells is no field; there are at, over, colour, much"),

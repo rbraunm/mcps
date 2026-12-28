@@ -86,7 +86,7 @@ class Shot:
       for key in keys:
         if key.drawing is not None:
           readDrawing(folder, key.drawing)
-    self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark, palette=stage.light.palette)]
+    self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark, palette=stage.light.palette, reach=stage.light.reach, lamp=stage.light.lamp)]
     self.tones = tonesOf(folder, self.lights)
     self.sheets = None
 
@@ -151,6 +151,13 @@ class Shot:
   def paletteAt(self, frame):
     """The palette the light of a frame names for drawn heads."""
     return ([None] + [light.palette for light in self.lights if light.at <= frame])[-1]
+
+  def poolsAt(self, frame, spots, eye):
+    """How far the light of a frame reaches over the place, its lamp if it has one, and where the people in the picture are, or what the eye looks at: (reach, lamp, people)."""
+    light = [light for light in self.lights if light.at <= frame][-1]
+    people = [spots[f"{name}.chest"] for name in self.played.somebodies if self.inPicture(name, spots, eye)]
+    lamp = None if light.lamp is None else self.played.spot(light.lamp if isinstance(light.lamp, str) else list(light.lamp), spots)
+    return light.reach, lamp, numpy.mean(people, axis=0) if people else eye.target
 
   def picture(self, frame, width):
     """The picture of a frame in eight bits, red first."""
@@ -236,7 +243,7 @@ class Shot:
         for share in (share for names, _, share in flying if name in names and counts != (len(scene.balls), len(scene.corners))):
           sceneApart(scene, counts, share, (thing.length or thing.size or 1) * 5)
     view = View(eye.position, eye.matrix * numpy.array([[1], [-1], [1]]), eye.focal(1), (0.5 + eye.aside, 0.5))
-    picture, owners = viewed(scene, view, width, height, (toward, colour, dark, hue), [rgbOf(held) for held in plainSky], 160 if place is None else None, pictured, away)
+    picture, owners = viewed(scene, view, width, height, (toward, colour, dark, hue, self.poolsAt(frame, spots, eye)), [rgbOf(held) for held in plainSky], 160 if place is None else None, pictured, away)
     if self.covers is not None:
       self.covers += [(name, frame, *coverOf(lies, shown, owners, numbers)) for name, (lies, shown) in drawn.items() if lies.any()]
     for names, at, over in self.cracks:
@@ -268,10 +275,11 @@ class Shot:
       if veil is not None:
         scene.veils.append((corners.reshape(-1, 9), styled(rgbOf(place.colours[colour])[None], told)[0], veil))
         continue
-      if (colour, told, isLined) not in numbers:
+      if (colour, told, isLined, far) not in numbers:
         plain = rgbOf(place.colours[colour])
-        numbers[colour, told, isLined] = scene.colour("#ffffff", True, False) if told == "light" else scene.colour(styled(plain[None], told)[0], inked=False, flat=True, lined=isLined and told is None)
-      (scene.far if far else scene.corners).append(numpy.column_stack([corners.reshape(-1, 9), numpy.full(len(corners), numbers[colour, told, isLined])]))
+        numbers[colour, told, isLined, far] = scene.colour("#ffffff", True, False) if told == "light" else scene.colour(styled(plain[None], told)[0], inked=False, flat=True, lined=isLined and told is None,
+          brushed=not far and told is None)
+      (scene.far if far else scene.corners).append(numpy.column_stack([corners.reshape(-1, 9), numpy.full(len(corners), numbers[colour, told, isLined, far])]))
     for name, part in place.parts.items():
       if part.fires and style.get(name) not in ("gone", "black") and not (part.only and not set(part.only) & set(states) or set(part.without) & set(states)):
         for told in part.fires:

@@ -6,6 +6,7 @@ import cv2
 import numba
 import numpy
 
+from artwork.library import lit as inLight
 from stage.burning import burnt
 from stage.changing import styled
 from stage.painted import paint
@@ -17,6 +18,10 @@ stringColour = numpy.array([0.93, 0.9, 0.82], numpy.float32)
 ink = numpy.array([0.055, 0.05, 0.07], numpy.float32)
 
 dimmest, brightest, tonesBehind = 0.04, 0.3, 4
+# A place is painted, not inked: where one of its things ends before another the line is its own colour, so much darker.
+seamDark = 0.55
+# How much the brush leaves a painted face lighter and darker, in patches so many head lengths across, small ones and large ones.
+grain, patches, patchesFrom = 0.11, (1.7, 7.0), 12.0
 
 def rgbOf(colour):
   return numpy.array([int(colour[place:place + 2], 16) / 255 for place in (1, 3, 5)], numpy.float32)
@@ -25,7 +30,8 @@ def rgbOf(colour):
 @dataclasses.dataclass
 class Scene:
   """What is there on one frame. Each colour has an own number; flat ones are as they are in any light, shining ones spread it too, inked ones get an
-  outline, lined ones a thin line in their own dark where they end or bend. far faces go with the eye, veils are painted over what lies behind them: (triangles, colour, how much)."""
+  outline, lined ones a thin line in their own dark where they end or bend, brushed ones are the painted place: in the colour of the light, lighter and darker in
+  patches, sinking into shade where the light does not reach. far faces go with the eye, veils are painted over what lies behind them: (triangles, colour, how much)."""
   balls: list = dataclasses.field(default_factory=list)
   corners: list = dataclasses.field(default_factory=list)
   colours: list = dataclasses.field(default_factory=lambda: [numpy.zeros(3, numpy.float32)])
@@ -33,6 +39,7 @@ class Scene:
   inked: list = dataclasses.field(default_factory=lambda: [False])
   flat: list = dataclasses.field(default_factory=lambda: [False])
   lined: list = dataclasses.field(default_factory=lambda: [False])
+  brushed: list = dataclasses.field(default_factory=lambda: [False])
   far: list = dataclasses.field(default_factory=list)
   veils: list = dataclasses.field(default_factory=list)
   # Soft lights: where, how far they reach, their colour and how strong.
@@ -60,7 +67,7 @@ class Scene:
   def copied(self):
     return Scene(**{field.name: list(getattr(self, field.name)) for field in dataclasses.fields(self) if field.name not in ("style", "eye", "faces", "before", "frame", "painted", "back")})
 
-  def colour(self, colour, shines=False, inked=True, flat=False, lined=False):
+  def colour(self, colour, shines=False, inked=True, flat=False, lined=False, brushed=False):
     colour = rgbOf(colour) if isinstance(colour, str) else numpy.asarray(colour, numpy.float32)
     if self.style == "light":
       colour, shines = colour * 0 + 1, True
@@ -71,6 +78,7 @@ class Scene:
     self.inked.append(inked)
     self.flat.append(flat or shines)
     self.lined.append(lined)
+    self.brushed.append(brushed and not shines and not self.style)
     return len(self.colours) - 1
 
   def ball(self, places, radii, number):
@@ -115,7 +123,7 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
   owners, depths = numpy.zeros((high, wide), numpy.int32), numpy.full((high, wide), 1e12, numpy.float32)
   lit = numpy.zeros((high, wide), numpy.float32)
   scale, middle = view.zoom * high, numpy.array([view.middle[0] * wide, view.middle[1] * high])
-  toward, colour, dark, shade = light
+  toward, colour, dark, shade, pools = light
   direction = view.rows @ (numpy.asarray(toward, float) / numpy.linalg.norm(toward))
   for corners, spot, out in ((scene.far, 0, beyond), (scene.corners, view.spot, 1)):
     if corners:
@@ -134,7 +142,15 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
   # The sky by how high above the horizon a row of the picture looks.
   rise = (numpy.arange(high) - middle[1]) / scale
   above = ((view.rows[1][1] * rise + view.rows[2][1]) * 2.2).clip(0, 1).astype(numpy.float32)
-  compose(picture, owners, depths, cv2.blur(lit, (5, 5)), numpy.stack(scene.colours), numpy.array(scene.flat), tones, sky[1], sky[0], above, air or 0.0)
+  # The painted place stands in the light of the shot as a drawing does: its light colours in the colour of the light, its dark ones in that of the dark side.
+  colours = numpy.stack([inLight(own, colour, shade * (1 - dark)).astype(numpy.float32) if isPainted else own for own, isPainted in zip(scene.colours, scene.brushed)])
+  compose(picture, owners, depths, cv2.blur(lit, (5, 5)), colours, numpy.array(scene.flat), tones, sky[1], sky[0], above, air or 0.0)
+  reach, lamp, among = pools
+  burning = [lamp] if lamp is not None else [*(fire.foot for fire in scene.fires), *(spot for spot, _, _, _ in scene.lights)] or [among]
+  pools = numpy.array([(*spot, reach) for spot in burning] if reach is not None else [], numpy.float32).reshape(-1, 4)
+  brushed(picture, owners, depths, numpy.array(scene.brushed), view.rows.astype(numpy.float32), view.spot.astype(numpy.float32), scale, middle.astype(numpy.float32), pools,
+    (shade * (1 - dark) / numpy.maximum(colour, 1e-3)).clip(0, 1).astype(numpy.float32))
+  placeLines(picture, owners, depths, lit, numpy.array(scene.lined), high / 540)
   if scene.sky:
     skyward(picture, owners, scene.sky, view, scale, middle)
   if scene.painted:
@@ -143,13 +159,16 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
     where, before = numpy.zeros(owners.shape, numpy.int32), depths.copy()
     fillFaces(((corners.reshape(-1, 3) - view.spot) @ view.rows.T).reshape(-1, 3, 3), numpy.ones(len(corners), numpy.int32), scale, middle, where, before, lit.copy(), direction, nearest)
     picture += (colour - picture) * (where > 0)[..., None] * much
-  placeLines(picture, owners, depths, lit, numpy.array(scene.lined), high / 540)
-  edges = numpy.zeros(owners.shape, numpy.uint8)
+  edges, seams = numpy.zeros(owners.shape, numpy.uint8), numpy.zeros(owners.shape, bool)
   inked = numpy.array(scene.inked)[owners]
+  # Things are drawn as the people are, with ink round them; the place itself is paint.
+  drawn = owners >= scene.back[1]
   for there, here in (((slice(1, None), slice(None)), (slice(None, -1), slice(None))), ((slice(None), slice(1, None)), (slice(None), slice(None, -1)))):
-    apart = (owners[there] != owners[here]) | (numpy.abs(depths[there] - depths[here]) > 0.24 + 0.012 * numpy.minimum(depths[there], depths[here]))
-    edges[here] |= apart & (inked[there] | inked[here])
+    apart = ((owners[there] != owners[here]) | (numpy.abs(depths[there] - depths[here]) > 0.24 + 0.012 * numpy.minimum(depths[there], depths[here]))) & (inked[there] | inked[here])
+    edges[here] |= apart & (drawn[there] | drawn[here])
+    seams[here] |= apart & ~(drawn[there] | drawn[here])
   edges = cv2.dilate(edges, numpy.ones((2, 2), numpy.uint8))
+  picture[seams] *= seamDark
   picture[edges > 0] = ink
   if scene.back[0]:
     picture = steppedBack(picture, scene.back[0], owners >= scene.back[1])
@@ -278,8 +297,8 @@ def placeLines(picture, owners, depths, lit, lined, unit):
         if near > 400 or not lined[here if one <= two else there]:
           continue
         if abs(one - two) > 0.5 + 0.03 * near or lined[here] and lined[there] and abs(lit[row, column] - lit[row + down, column + aside]) > 0.12:
-          much = min(0.72, 1.05 - near / 380)
-          thick = unit * (1.1 if near < 60 else 0.7)
+          much = min(1 - seamDark, 1.05 - near / 380)
+          thick = unit * (0.7 if near < 60 else 0.45)
           for y in range(max(0, int(row - thick + 0.5)), min(rows, int(row + thick + 0.5) + 1)):
             for x in range(max(0, int(column - thick + 0.5)), min(columns, int(column + thick + 0.5) + 1)):
               drawn[y, x] = max(drawn[y, x], much)
@@ -306,6 +325,52 @@ def compose(picture, owners, depths, lit, colours, flat, tones, low, top, above,
       for band in range(3):
         value = colours[owner, band] if flat[owner] else colours[owner, band] * tones[tone, band]
         picture[row, column, band] = value + (low[band] - value) * far
+
+
+@numba.njit(cache=True, nogil=True)
+def patchAt(x, y, z):
+  """A number from 0 to 1 for each place in space, changing smoothly from one whole place to the next."""
+  left, low, near = math.floor(x), math.floor(y), math.floor(z)
+  a, b, c = x - left, y - low, z - near
+  a, b, c = a * a * (3 - 2 * a), b * b * (3 - 2 * b), c * c * (3 - 2 * c)
+  told = 0.0
+  for i in range(2):
+    for j in range(2):
+      for k in range(2):
+        held = (int(left + i) * 374761393 + int(low + j) * 668265263 + int(near + k) * 1274126177) & 0x7fffffff
+        held = ((held ^ (held >> 13)) * 1103515245) & 0x7fffffff
+        told += ((held ^ (held >> 16)) & 0xffff) / 65535.0 * (a if i else 1 - a) * (b if j else 1 - b) * (c if k else 1 - c)
+  return told
+
+
+@numba.njit(cache=True, nogil=True)
+def brushed(picture, owners, depths, painted, rows, spot, scale, middle, pools, floor):
+  """The place as paint: each face a little lighter and darker in patches that lie on it and stay there when the eye moves, and, where the light has places it
+  reaches from (pools: x, y, z and how far), sinking to its shade beyond them."""
+  high, wide = owners.shape
+  for row in range(high):
+    for column in range(wide):
+      owner = owners[row, column]
+      if not painted[owner]:
+        continue
+      aside, down, away = (column + 0.5 - middle[0]) / scale * depths[row, column], (row + 0.5 - middle[1]) / scale * depths[row, column], depths[row, column]
+      x = spot[0] + aside * rows[0, 0] + down * rows[1, 0] + away * rows[2, 0]
+      y = spot[1] + aside * rows[0, 1] + down * rows[1, 1] + away * rows[2, 1]
+      z = spot[2] + aside * rows[0, 2] + down * rows[1, 2] + away * rows[2, 2]
+      # Farther off the patches are larger, so that they stay patches of a brush and do not turn to dust; between two sizes one goes over into the other.
+      level = math.log2(max(away / patchesFrom, 1.0))
+      size, share = 2.0 ** math.floor(level), level - math.floor(level)
+      small, large = patches[0] * size, patches[1] * size
+      told = 0.6 * ((1 - share) * patchAt(x / small, y / small, z / small) + share * patchAt(x / small / 2, y / small / 2, z / small / 2))
+      told += 0.4 * ((1 - share) * patchAt(x / large + 31.7, y / large, z / large) + share * patchAt(x / large / 2 + 31.7, y / large / 2, z / large / 2))
+      much = 1 + grain * (told - 0.5) * 2
+      reached = 1.0 if len(pools) == 0 else 0.0
+      for index in range(len(pools)):
+        off = math.sqrt((x - pools[index, 0]) ** 2 + (y - pools[index, 1]) ** 2 + (z - pools[index, 2]) ** 2) / pools[index, 3]
+        share = 1.0 if off < 0.35 else 0.0 if off > 1 else 1 - (off - 0.35) / 0.65
+        reached = max(reached, share * share * (3 - 2 * share))
+      for band in range(3):
+        picture[row, column, band] *= much * (floor[band] + (1 - floor[band]) * reached)
 
 
 @numba.njit(cache=True, nogil=True)
