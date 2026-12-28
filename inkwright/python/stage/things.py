@@ -4,12 +4,13 @@ import math
 import numpy
 
 from artwork.curves import DrawingError
-from people.solving import unit
+from people.between import swung
+from people.solving import facings, unit
 
 # Of what colour each is, whether it shines, and how large.
 plain = {"ribbon": ("#fff3c4", True, 0.5), "rod": ("#8a7a60", False, 3), "beam": ("#ffffff", True, 0.6), "stream": ("#fff4d0", True, 8), "ring": ("#c9c4dc", False, 30), "light": ("#ffffff", True, 6),
   "cloudsPass": ("#8a84b4", False, 1), "cord": ("#0c0a10", False, 0.12), "flame": ("#ffb13d", True, 1.6),
-  "sword": ("#c9d3dc", False, 4.2), "staff": ("#1a1518", False, 8.5), "statue": ("#8f969e", False, 1.1),
+  "sword": ("#c9d3dc", False, 4.2), "staff": ("#1a1518", False, 8.5), "statue": ("#8f969e", False, 1.7),
   "leaf": ("#8a5a24", False, 0.35), "ball": ("#d8d8d8", False, 0.3), "box": ("#6b5a48", False, 2), "column": ("#6d2626", False, 12)}
 bounds = numpy.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)])
 sidesOfBox = ((0, 1, 3, 2), (4, 5, 7, 6), (0, 1, 5, 4), (2, 3, 7, 6), (0, 2, 6, 4), (1, 3, 7, 5))
@@ -49,6 +50,16 @@ def placeOf(thing, played, spots, frame):
   return here * (1 - share) + there * share
 
 
+def alongAt(thing, played, spots, frame):
+  way = lambda along: unit(played.alongOf(thing.model_copy(update={"along": along}), spots))
+  if not isinstance(thing.along, list):
+    return way(thing.along)
+  before = max((index for index, turn in enumerate(thing.along) if turn.at <= frame), default=0)
+  here, there = thing.along[before], thing.along[min(before + 1, len(thing.along) - 1)]
+  share = 0.0 if there.at <= here.at else min(max((frame - here.at) / (there.at - here.at), 0), 1)
+  return swung(way(here.along), way(there.along), share) if share else way(here.along)
+
+
 def lay(scene, thing, played, spots, frame):
   """Puts a thing where it is at a frame."""
   if frame < thing.since or thing.until is not None and frame >= thing.until:
@@ -60,16 +71,23 @@ def lay(scene, thing, played, spots, frame):
     if not grown:
       return
   colour, glows, usual = plain[thing.what]
-  glows = glows if thing.glows is None else thing.glows
+  if thing.glows is not None:
+    glows = thing.glows if isinstance(thing.glows, bool) else frame >= thing.glows
   number, size = scene.colour(thing.colour or colour, glows, not glows), thing.length or thing.size or usual
   start, end = placeOf(thing, played, spots, frame), None if thing.to is None else played.spot(thing.to, spots)
   if thing.along is not None:
-    along = unit(numpy.array(thing.along, float))
+    along = alongAt(thing, played, spots, frame)
   else:
     along = unit(played.handsWay(thing.at, spots)) if isinstance(thing.at, str) and "Hand" in thing.at else upward
   if end is not None and numpy.linalg.norm(end - start) > 1e-6:
     along = unit(end - start)
   aside = unit(numpy.cross(along, (0.13, 0.31, 1.0)))
+  if thing.faces is not None:
+    turn = math.radians(facings.get(thing.faces, thing.faces))
+    scene.faces = numpy.array([math.sin(turn), 0, -math.cos(turn)])
+  else:
+    isHeld = isinstance(thing.at, str) and f"{thing.at.partition('.')[0]}.facing" in spots
+    scene.faces = played.wayOf(thing.model_copy(update={"along": "ahead"}), spots) if isHeld else numpy.array([0.0, 0.0, -1.0])
   shapes[thing.what](scene, thing, frame, number, size, start, end, along, aside, numpy.cross(along, aside), grown)
 
 
@@ -156,14 +174,60 @@ def sword(scene, thing, frame, number, size, start, end, along, aside, high, gro
   scene.ball(start + along * 0.3 + aside * steps(-0.45, 0.45, 10), 0.08, dark)
 
 
+# A robed man of stone, his height from the foot-plate to the top of the sphere 1: at which height, how far to his left and forward a cut through him
+# lies, how wide and deep it is. The hand that holds him goes round his hips.
+robe = [(0.035, 0, 0, 0.074, 0.056), (0.12, 0, 0, 0.066, 0.05), (0.24, 0, 0, 0.074, 0.052), (0.335, 0, 0, 0.062, 0.046), (0.43, 0, 0, 0.088, 0.054), (0.5, 0, 0, 0.1, 0.052),
+  (0.527, 0, 0, 0.05, 0.034)]
+throat = [(0.52, 0, 0, 0.026, 0.026), (0.552, 0, 0.004, 0.026, 0.028)]
+skull = [(0.545, 0, 0.012, 0.024, 0.026), (0.572, 0, 0.008, 0.038, 0.042), (0.61, 0, 0, 0.043, 0.048), (0.642, 0, -0.004, 0.034, 0.038), (0.655, 0, -0.004, 0.012, 0.014)]
+beard = [(0.575, 0, 0.04, 0.034, 0.014), (0.535, 0, 0.054, 0.028, 0.016), (0.47, 0, 0.062, 0.006, 0.006)]
+raised = [((-0.088, 0.495, 0), 0.03), ((-0.138, 0.605, 0.004), 0.024), ((-0.125, 0.735, 0.008), 0.017)]
+bent = [((0.09, 0.495, 0), 0.03), ((0.155, 0.4, 0.01), 0.024), ((0.075, 0.345, 0.05), 0.019)]
+sphere, held, footPlate = ((-0.12, 0.868, 0.008), 0.132), 0.3, (0.115, 0.095, 0.035)
+
+
 def statue(scene, thing, frame, number, size, start, end, along, aside, high, grown):
-  """A small man of stone who holds up a sphere, which shines when he does."""
-  stone, unitOf = scene.colour(thing.colour or plain["statue"][0]), size / 5
-  foot = start - along * size * 0.4
-  scene.ball(foot + along * steps(0, 3.2, 16) * unitOf, numpy.linspace(0.85, 0.6, 16) * unitOf, stone)
-  scene.ball(foot + along * 3.9 * unitOf, 0.55 * unitOf, stone)
-  scene.ball(foot + (along * steps(3, 5.2, 9) + aside * 0.8) * unitOf, 0.28 * unitOf, stone)
-  scene.ball(foot + (along * 5.9 + aside * 0.5) * unitOf, 0.85 * unitOf, scene.colour("#ffffff" if thing.glows else "#b7d3e0", bool(thing.glows), not thing.glows))
+  """He looks where his holder looks, a little turned out; once he glows it is his sphere that shines."""
+  ahead = scene.faces if abs(scene.faces @ along) < 0.9 else high
+  ahead = unit(ahead - along * (ahead @ along))
+  left = numpy.cross(along, ahead)
+  rows, foot = numpy.array([left, along, ahead]) * size, start - along * held * size
+  shines = scene.shining[number]
+  stone = rgbStone(thing.colour or plain["statue"][0], shines)
+  shades = [scene.colour(stone * share) for share in (1, 0.93, 0.86)]
+
+  def cuts(told, shade, sides=10, folds=0.0):
+    around = 2 * math.pi * (numpy.arange(sides) + 0.5) / sides
+    # Every other corner lies further in, which makes the folds of the robe.
+    corners = numpy.where(numpy.arange(sides) % 2, 1 - folds, 1)
+    rings = [foot + numpy.column_stack([x + numpy.cos(around) * wide * corners, numpy.full(sides, up), z + numpy.sin(around) * deep * corners]) @ rows for up, x, z, wide, deep in told]
+    for one, two in zip(rings, rings[1:]):
+      for index in range(sides):
+        after = (index + 1) % sides
+        scene.face([one[index], one[after], two[after], two[index]], shade)
+    scene.face(rings[-1], shade)
+    scene.face(rings[0], shade)
+  half = numpy.array(footPlate)
+  box(scene, foot + numpy.array([0, half[2] / 2, 0]) @ rows, numpy.diag([half[0], half[2] / 2, half[1]]) @ rows, shades[2])
+  cuts(robe, shades[0], 16, 0.2)
+  cuts(throat, shades[1], 6)
+  cuts(skull, shades[0], 8)
+  cuts(beard, shades[2], 6)
+  for limb in (raised, bent):
+    for (one, first), (two, last) in zip(limb, limb[1:]):
+      scene.ball(foot + (numpy.array(one) + (numpy.array(two) - one) * steps(0, 1, 14)) @ rows, numpy.linspace(first, last, 14) * size, shades[1])
+  spot, reach = foot + numpy.array(sphere[0]) @ rows, sphere[1] * size
+  scene.ball(spot, reach, scene.colour("#ffffff" if shines else "#a9d4e8", shines))
+  if shines:
+    scene.lights.append((spot, reach * 4.5 * (1 + 0.04 * math.sin(frame * 1.3)), scene.colours[number] * 0 + 1, 0.6))
+  else:
+    scene.ball(spot + (along * 0.55 - scene.eye.matrix[2] * 0.75 - scene.eye.matrix[0] * 0.35) * reach, reach * 0.24, scene.colour("#f4fcff", False, False))
+
+
+def rgbStone(colour, shines):
+  """Its own light makes the stone paler."""
+  held = numpy.array([int(colour[place:place + 2], 16) / 255 for place in (1, 3, 5)], numpy.float32)
+  return held + (1 - held) * 0.35 if shines else held
 
 
 def leaf(scene, thing, frame, number, size, start, end, along, aside, high, grown):

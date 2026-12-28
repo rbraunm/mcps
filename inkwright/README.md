@@ -153,7 +153,7 @@ light a stage file says:
 | `goes` | `[{"what": "barn", "at": 14, "over": 16, "how": "dark from the edges"}]`: parts of the place, people, things or `"everything"`. `how`: `fades`, `to light`, `black`, `apart`, `apart from below`, or `dark`, `black`, `grey`, `back` with `from the edges`, `left`, `right`, `top`, `bottom`, `the hand` or `from smith.head` |
 | `floods` | `[{"at": 80, "over": 10, "much": 1, "colour": "#ffffff"}]`: the whole picture goes over to a colour; `much` 0 brings it back |
 | `line` | `["jones", "smith"]`, who is left and who right; where that is broken is told |
-| `things` | also `flame`, `sword`, `staff`, `statue`, `leaf`, `cord`, `beam`, `stream`, `ring`, `light`, `cloudsPass`, `box`, `column`, with `moves` `[[frame, [x, y, z]], ...]` and `grows` `[from, until]` |
+| `things` | also `flame`, `sword`, `staff`, `statue`, `leaf`, `cord`, `beam`, `stream`, `ring`, `light`, `cloudsPass`, `box`, `column`, with `moves` `[[frame, [x, y, z]], ...]`, `grows` `[from, until]`, `glows` yes, no or from a frame on, and `along` a way or `[{"at": 0, "along": [1, 0, 0]}, ...]`, between which a blade turns the shortest way |
 
 A field, a name or a word that is not known is refused with those that are: the shot shows a red board that says so. A place, `places/<name>.json`, is flat faces in plain colours:
 

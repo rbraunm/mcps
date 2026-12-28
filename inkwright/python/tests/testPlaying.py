@@ -4,9 +4,12 @@ import os
 import tempfile
 import unittest
 
+import numpy
+
 from artwork.curves import DrawingError
 from stage.playing import Shot
 from stage.shots import Sung
+from stage.things import alongAt
 
 # A red wall five heads away from where people stand, and a white slab that hangs before them.
 place = {"colours": {"wall": "#ff0000", "slab": "#ffffff"}, "parts": {
@@ -58,6 +61,19 @@ class Placed(unittest.TestCase):
       with self.assertRaises(DrawingError) as refused:
         self.shot(**said)
       self.assertIn(told, str(refused.exception))
+
+  def testANameThatIsAPartOfThePlaceAndAThingIsRefusedUntilTheThingHasAnID(self):
+    self.write("places/room", {**place, "parts": {**place["parts"], "sword": place["parts"]["slab"]}})
+    sword, goes = {"what": "sword", "at": "smith.rightHand"}, [{"what": "sword"}]
+    with self.assertRaisesRegex(DrawingError, "sword is a part of the place and a thing on the stage"):
+      self.shot(things=[sword], goes=goes)
+    self.assertEqual(self.shot(things=[{**sword, "id": "his"}], goes=goes).steps[0].names, ("sword",))
+
+  def testASwordTurnsTheShortestWayFromOneFrameToTheNext(self):
+    turns = [{"at": 10, "along": [1, 0, 0]}, {"at": 20, "along": [0, 1, 0]}]
+    shot = self.shot(things=[{"what": "sword", "at": "smith.rightHand", "along": turns}])
+    way = lambda frame: alongAt(shot.round.things[0], shot.played, shot.seen(frame)[1], frame)
+    numpy.testing.assert_allclose([way(frame) for frame in (0, 15, 30)], [[1, 0, 0], [0.5 ** 0.5, 0.5 ** 0.5, 0], [0, 1, 0]], atol=1e-6)
 
 
 if __name__ == "__main__":

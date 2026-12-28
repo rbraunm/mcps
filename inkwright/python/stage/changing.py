@@ -28,15 +28,20 @@ class Step:
     return min(max((frame - self.at + drawn) / max(self.over, drawn), 0.0), 1.0)
 
 
-def stepsOf(goes, known, first):
+def stepsOf(goes, kinds, first):
   """The goes of a shot as steps in the order of their frames, and those in which something flies apart or cracks."""
   steps, aparts, cracks = [], [], []
+  known = list(dict.fromkeys(name for names in kinds.values() for name in names))
   for go in sorted(goes, key=lambda go: go.at):
     asked = [go.what] if isinstance(go.what, str) else go.what
     names = tuple(known) if "everything" in asked else tuple(name for name in asked if name in known)
     strange = [name for name in asked if name not in known and name != "everything"]
     if strange:
       raise DrawingError(f"goes: there is no {', '.join(strange)}; there are everything, {', '.join(known)}")
+    for name in asked:
+      fits = [kind for kind, names in kinds.items() if name in names]
+      if len(fits) > 1:
+        raise DrawingError(f"goes: {name} is {' and '.join(fits)}: give the thing an id, to which alone it then answers")
     word, _, where = go.how.partition(" from ")
     where = where.removeprefix("the ")
     if where == "hand":
@@ -124,9 +129,12 @@ def cracked(picture, mask, share):
     for turn in turns[:round(reached * 9)]:
       spots.append(spots[-1] + numpy.array([math.cos(angle + turn), math.sin(angle + turn)]) * wide * 0.11)
     lines.append((numpy.array(spots) * 16).astype(numpy.int32))
-  thick, result = max(1, round(wide / 45)), picture.astype(numpy.float32).copy()
-  for colour, much in (((0.03, 0.02, 0.05), thick * 2 + 1), ((1, 1, 0.92), thick)):
+  thick, result = max(1, round(wide / 110)), picture.astype(numpy.float32).copy()
+  for colour, much in (((0.03, 0.02, 0.05), thick + 2), ((1, 1, 0.92), thick)):
     drawn = numpy.zeros(mask.shape, numpy.uint8)
+    if colour[0] == 1 and picture[mask].mean() > 0.55:
+      # On stone as pale as its light a line of light would be nothing but a hole in the dark one.
+      break
     cv2.polylines(drawn, [line for line in lines if len(line) > 1], False, 255, much, cv2.LINE_AA, 4)
     result += (numpy.array(colour, numpy.float32) - result) * (drawn / 255 * mask)[..., None].astype(numpy.float32)
   return result

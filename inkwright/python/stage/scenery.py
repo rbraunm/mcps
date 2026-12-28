@@ -38,11 +38,13 @@ class Scene:
   # Hairlines, from where to where.
   strings: list = dataclasses.field(default_factory=list)
   eye: object = None
+  # Which way whoever holds the thing that is laid in stands.
+  faces: object = None
   # While it is set, what is laid in turns out black, light or grey.
   style: str | None = None
 
   def copied(self):
-    return Scene(*(list(getattr(self, field.name)) for field in dataclasses.fields(self) if field.name not in ("style", "eye")))
+    return Scene(*(list(getattr(self, field.name)) for field in dataclasses.fields(self) if field.name not in ("style", "eye", "faces")))
 
   def colour(self, colour, shines=False, inked=True, flat=False):
     colour = rgbOf(colour) if isinstance(colour, str) else numpy.asarray(colour, numpy.float32)

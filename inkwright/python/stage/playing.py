@@ -41,8 +41,9 @@ class Shot:
       if isinstance(key.on, str) and key.on in known and key.on not in {one.called for one in stage.people}:
         key.on = f"{key.on}.chest"
     self.played = Played(folder, stage, marks)
-    known = [part for _, place in self.places if place for part in place.parts] + list(self.played.somebodies) + [thing.id or thing.what for thing in [*self.round.things, *stage.things]]
-    self.steps, self.aparts, self.cracks = stepsOf(self.round.goes, list(dict.fromkeys(known)), next(iter(self.played.somebodies), ""))
+    kinds = {"a part of the place": [part for _, place in self.places if place for part in place.parts], "one of the people": list(self.played.somebodies),
+      "a thing on the stage": [thing.id or thing.what for thing in [*self.round.things, *stage.things]]}
+    self.steps, self.aparts, self.cracks = stepsOf(self.round.goes, kinds, next(iter(self.played.somebodies), ""))
     for each in self.steps:
       requireSpot(each.comes)
     self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark)]

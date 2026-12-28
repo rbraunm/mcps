@@ -43,23 +43,34 @@ class Place(Strict):
   eyes: dict[str, dict] = {}
 
 
+Along = Literal["ahead", "back", "up", "down", "left", "right"] | Triple
+
+
+class Turned(Strict):
+  at: Frame
+  along: Along
+
+
 class Simple(Strict):
   """A thing as a simple shape. moves: where it is at frames, straight between them; grows: from which frame to which it comes to its full
-  length or size, or goes when the later one is said first; ends: how thick a beam is where it arrives. stream: a broad current of light from at to to; ring:
+  length or size, or goes when the later one is said first; along: a direction of the stage or a way of its holder, or what it is at each of some frames, between
+  which it turns the shortest way; glows: yes, no, or from which frame on; faces: which way a statue looks,
+  a side or an angle from the viewer to the right, else as its holder does; ends: how thick a beam is where it arrives. stream: a broad current of light from at to to; ring:
   one that lies level and grows to its size; light: a soft one with nothing hard in it, through which what stands behind is seen; cloudsPass: scraps of cloud
   that tear past the eye as if it flew."""
   what: Literal[("ribbon", "ball", "rod", *drawnHere)]
   id: Name | None = None
   at: str | Triple | None = None
   to: str | Triple | None = None
-  along: Triple | None = None
+  along: Along | Annotated[list[Turned], Field(min_length=1)] | None = None
   length: Size | None = None
   size: Size | None = None
   thick: Size | None = None
   ends: Size | None = None
   slack: Finite = 0
   colour: Colour | None = None
-  glows: bool | None = None
+  glows: bool | Frame | None = None
+  faces: Literal["left", "right", "viewer", "away"] | Finite | None = None
   since: Frame = 0
   until: Frame | None = None
   moves: list[tuple[Frame, Triple]] = []
@@ -137,6 +148,10 @@ def frameOf(moment, sung, length):
   return min(max(frames[which - 1] + more, 0), length)
 
 
+def isTurning(thing):
+  return isinstance(thing.get("along"), list) and all(isinstance(turn, dict) for turn in thing["along"])
+
+
 def readStage(path, sung):
   """The people and the eye of a stage file, and what is round them."""
   with open(path, encoding="utf-8") as file:
@@ -173,12 +188,14 @@ def readStage(path, sung):
         thing[name] = moment(thing[name])
     if "moves" in thing:
       thing["moves"] = [[moment(at), spot] for at, spot in thing["moves"]]
+    if isTurning(thing):
+      thing["along"] = [{**turn, "at": moment(turn.get("at", 0))} for turn in thing["along"]]
     if "grows" in thing:
       thing["grows"] = [moment(at) for at in thing["grows"]]
   for thing in things:
     if thing.get("what") == "cloudsPass":
       thing.setdefault("at", [0, 0, 0])
-  isHere = lambda thing: thing.get("what") in drawnHere or thing.get("what") in ("ribbon", "ball", "rod") and (thing.get("glows") or "moves" in thing or "grows" in thing)
+  isHere = lambda thing: thing.get("what") in drawnHere or thing.get("what") in ("ribbon", "ball", "rod") and (thing.get("glows") or "moves" in thing or "grows" in thing or isTurning(thing))
   own["things"], given["things"] = [thing for thing in things if isHere(thing)], [thing for thing in things if not isHere(thing)]
   return checked(Stage, given, where), checked(Round, own, where)
 
