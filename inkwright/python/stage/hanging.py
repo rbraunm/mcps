@@ -14,7 +14,7 @@ from people.model import Pair
 from stage.changing import styled
 from stage.drawn import tonesOf
 from stage.figure import parts
-from stage.shots import checked
+from stage.shots import checked, hungAt
 
 folderName = "heads"
 farthestOff = 25
@@ -69,15 +69,6 @@ def readDrawing(folder, name):
   return told, numpy.dstack([colours[..., :3] * colours[..., 3:], colours[..., 3], shadow * colours[..., 3]])
 
 
-def hungAt(keys, frame):
-  """What hangs by a frame, back to front: (key, how far it is there)."""
-  past = [key for key in keys if key.at <= frame]
-  if not past:
-    return []
-  share = 1.0 if not past[-1].over else min((frame - past[-1].at + 2) / past[-1].over, 1.0)
-  return [(past[-1], share)] if share >= 1 or len(past) < 2 else [(past[-2], 1.0), (past[-1], share)]
-
-
 def seenFrom(eye, spots, name):
   """Which way he looks in the picture, how far the eye stands above him, and how far his head leans clockwise."""
   toEye = eye.position - spots[f"{name}.neck"]
@@ -123,11 +114,13 @@ def inTwo(layers, work):
 
 
 def hang(folder, name, keys, frame, eye, spots, pictured, away, tint, dark, style):
-  """Lays what hangs on somebody by a frame into the picture of the people, and how far away each pixel is."""
+  """Lays what hangs on somebody by a frame into the picture of the people, with how far away each pixel is. Also, where it lies and what of that is seen
+  before people."""
   height, width = away.shape
   (x, y, far), = eye.seen(spots[f"{name}.neck"], width, height)
+  lies = numpy.zeros((height, width), bool)
   if far < 0.3:
-    return pictured, away
+    return pictured, away, lies, lies
   _, _, lean = seenFrom(eye, spots, name)
   result, near = pictured.astype(numpy.float32) / 255, away.copy()
   for key, share in hungAt(keys, frame):
@@ -156,9 +149,10 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, tint, dark, styl
       colours = styled(colours.reshape(-1, 3), style).reshape(colours.shape)
     elif style == "light":
       colours = numpy.ones_like(colours)
+    lies = lies | (cover * share > 0.5)
     cover = cover * share * (away > far - before)
     after = result[..., 3] * (1 - cover) + cover
     result[..., :3] = (result[..., :3] * (result[..., 3] * (1 - cover))[..., None] + colours * cover[..., None]) / numpy.maximum(after, 1e-4)[..., None]
     result[..., 3] = after
     near = numpy.where(cover > 0.5, numpy.minimum(near, far - before), near)
-  return (result * 255 + 0.5).clip(0, 255).astype(numpy.uint8), near
+  return (result * 255 + 0.5).clip(0, 255).astype(numpy.uint8), near, lies, lies & (away > far - before)

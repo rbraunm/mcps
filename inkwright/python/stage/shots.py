@@ -136,6 +136,15 @@ class Sung(Strict):
   beats: list[int] = []
 
 
+def hungAt(keys, frame):
+  """What hangs by a frame, back to front: (key, how far it is there)."""
+  past = [key for key in keys if key.at <= frame]
+  if not past:
+    return []
+  share = 1.0 if not past[-1].over else min((frame - past[-1].at + 2) / past[-1].over, 1.0)
+  return [(past[-1], share)] if share >= 1 or len(past) < 2 else [(past[-2], 1.0), (past[-1], share)]
+
+
 class Cues(Strict):
   shots: dict[str, Sung] = {}
 

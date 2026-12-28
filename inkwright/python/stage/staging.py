@@ -16,7 +16,7 @@ from stage.figure import Clothed, flip, parts
 from stage.head import onItsWay
 from stage.model import Does, EyeKey, Stage
 from stage.render import Eye, Solids, awayAt, coloured, tube
-from stage.shots import checked
+from stage.shots import checked, hungAt
 
 taken = {"sudden": 4, "steady": 12, "cut": 0}
 extents = {"far": 30, "wide": 16, "whole": 10, "knee": 6.6, "waist": 4.7, "bust": 2.9, "face": 1.55, "eyes": 0.62}
@@ -86,9 +86,9 @@ def eased(share, way):
 class Played:
   """A stage with everything that was left unsaid filled in from what was said before."""
 
-  def __init__(self, folder, stage, marks=()):
+  def __init__(self, folder, stage, marks=(), drawnHeads=None):
     # marks are places of the shot with a name of their own.
-    self.marks = dict(marks)
+    self.marks, self.drawnHeads = dict(marks), drawnHeads or {}
     self.folder, self.stage = folder, stage if isinstance(stage, Stage) else Stage.model_validate(stage)
     self.somebodies = {one.called: one for one in self.stage.people}
     if len(self.somebodies) != len(self.stage.people):
@@ -343,19 +343,20 @@ class Played:
     self.freed = True
     starts = [index for index, key in enumerate(self.eyes) if index == 0 or key.way == "cut"]
     for start, end in zip(starts, [*starts[1:], len(self.eyes)]):
-      asked = []
+      asked, stays = [], False
       for index in range(start, end):
         key = self.eyes[index]
         names, near = self.facesOf(key)
         following = self.eyes[index + 1].at - (self.eyes[index + 1].way == "cut") if index + 1 < len(self.eyes) else self.stage.length - 1
         for frame in sorted({int(key.at), int((key.at + following) / 2)}) if names else ():
           solids, spots = self.scene(frame)
+          stays = stays or any(self.isDrawn(name, frame) for name in names)
           look = self.lookOf(key, spots, wide)
           if abs(sideOf(key.side)[0]) >= 110 and all(spots[f"{name}.ahead"] @ unit(look[0] - spots[f"{name}.eyes"]) < -0.3 for name in names):
             # Who goes round behind somebody means his back.
             break
           asked.append((index, names, near, numpy.concatenate(solids.places), numpy.concatenate(solids.faces), spots))
-      if not asked:
+      if not asked or stays:
         continue
       best = None
       for aside, lifts in sorted(((aside, lifts) for aside in range(-75, 76, 15) for lifts in ((0, 28, -28, 50) if all(near for _, _, near, *_ in asked) else (0,))),
@@ -376,6 +377,10 @@ class Played:
           self.eyes[index] = self.eyes[index].model_copy(update={"aside": best[1], "lifts": best[2]})
         self.told.append(f"eye from {self.eyes[moved[0]].at:g} to {self.eyes[moved[-1]].at:g}: {self.eyes[moved[0]].side} would not show the face; it goes " + ", ".join(filter(None, [
           f"{abs(best[1])} degrees further {'right' if best[1] > 0 else 'left'}" if best[1] else "", f"{abs(best[2])} degrees {'higher' if best[2] > 0 else 'lower'}" if best[2] else ""])))
+
+  def isDrawn(self, name, frame):
+    """Whether a drawing hangs in place of his head, which is of one side: then the eye stays where it is said to be."""
+    return any(key.drawing for key, _ in hungAt(self.drawnHeads.get(name, ()), frame))
 
   def crosses(self, asked, wide, aside, lifts):
     """Whether somebody who goes to one side of the picture would go to the other from there."""

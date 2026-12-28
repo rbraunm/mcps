@@ -13,9 +13,9 @@ from artwork.movies import encoded
 from people.solving import unit
 from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
-from stage.hanging import hang, hungAt, readDrawing, refuseWrongSide, seenFrom, withoutHeads
+from stage.hanging import hang, readDrawing, refuseWrongSide, seenFrom, withoutHeads
 from stage.scenery import Scene, View, finished, rgbOf, triangles, viewed
-from stage.shots import Lit, marksOf, readCues, readPlace, readStage, stageNames
+from stage.shots import Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased
 
 rate, step = 24, 2
@@ -41,12 +41,14 @@ class Shot:
       # One place looked at stands in the middle of the picture; who has a body hangs from his head.
       if isinstance(key.on, str) and key.on in known and key.on not in {one.called for one in stage.people}:
         key.on = f"{key.on}.chest"
-    self.played = Played(folder, stage, marks)
+    self.played = Played(folder, stage, marks, self.round.heads)
     kinds = {"a part of the place": [part for _, place in self.places if place for part in place.parts], "one of the people": list(self.played.somebodies),
       "a thing on the stage": [thing.id or thing.what for thing in [*self.round.things, *stage.things]]}
     self.steps, self.aparts, self.cracks = stepsOf(self.round.goes, kinds, next(iter(self.played.somebodies), ""))
     for each in self.steps:
       requireSpot(each.comes)
+    # While it is a list, what covers drawn heads is put into it.
+    self.covers = None
     self.folder, strangers = folder, sorted(set(self.round.heads) - set(self.played.somebodies))
     if strangers:
       raise DrawingError(f"heads: {', '.join(strangers)} is not in this shot; there are {', '.join(self.played.somebodies)}")
@@ -119,11 +121,13 @@ class Shot:
       withoutHeads(solids, list(self.played.somebodies), [name for name, keys in hung.items() if all(key.drawing for key, _ in hungAt(keys, frame))])
     pictured, away = solids.picture(eye, width, height, toward, colour * 255, dark)
     # The farthest first, so that whoever stands before another covers him.
+    drawn = {}
     for name in sorted(hung, key=lambda name: -numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)):
       for key, _ in hungAt(hung[name], frame):
         if key.drawing is not None:
           refuseWrongSide(self.folder, name, key, eye, spots, frame)
-      pictured, away = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, colour, dark, style.get(name))
+      pictured, away, lies, shown = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, colour, dark, style.get(name))
+      drawn[name] = lies, shown
     place = [held for at, held in self.places if at <= frame][-1]
     states = tuple(([names for at, names in self.round.states if at <= frame] or [[]])[-1])
     scene = self.ground(place, states, style, [(names, share) for names, _, share in flying])
@@ -144,6 +148,8 @@ class Shot:
           sceneApart(scene, counts, share, (thing.length or thing.size or 1) * 5)
     view = View(eye.position, eye.matrix * numpy.array([[1], [-1], [1]]), eye.focal(1), (0.5 + eye.aside, 0.5))
     picture, owners = viewed(scene, view, width, height, (toward, colour, dark), [rgbOf(held) for held in plainSky], 160 if place is None else None, pictured, away)
+    if self.covers is not None:
+      self.covers += [(name, frame, *coverOf(lies, shown, owners, numbers)) for name, (lies, shown) in drawn.items() if lies.any()]
     for names, at, over in self.cracks:
       if at <= frame:
         picture = cracked(picture, numpy.isin(owners, [number for name in names for number in numbers.get(name, ())]), min((frame - at + step) / max(over, step), 1.0))
@@ -382,9 +388,27 @@ def besideOneAnother(into, names, ffmpeg):
   return path
 
 
+def coverOf(lies, shown, owners, numbers):
+  """By how much a drawn head is covered, and by what most: a thing by its name, the place, or people, himself among them."""
+  before = {"people or their hands": (lies & ~shown).sum(), **{name: (shown & numpy.isin(owners, list(held))).sum() for name, held in numbers.items()}}
+  before["the place"] = (shown & (owners > 0)).sum() - sum(before[name] for name in numbers)
+  most = max(before, key=before.get)
+  return float(sum(before.values()) / lies.sum()), most
+
+
 def remarks(shot):
-  """Where the eye went by itself, and where the line is crossed."""
+  """Where the eye went by itself, what covers drawn heads, and where the line is crossed."""
   lines = list(shot.played.told)
+  if shot.round.heads:
+    shot.covers = []
+    for frame in range(0, shot.length, 6):
+      shot.picture(frame, 160)
+    for name in shot.round.heads:
+      found = [(share, frame, what) for who, frame, share, what in shot.covers if who == name and share > 0.08]
+      if found:
+        share, frame, what = max(found)
+        lines.append(f"the drawn head of {name} is covered from frame {found[0][1]} to {found[-1][1]}, most at {frame}: {share:.0%}, by {what}")
+    shot.covers = None
   if shot.round.line is None:
     return lines
   left, right = shot.round.line
