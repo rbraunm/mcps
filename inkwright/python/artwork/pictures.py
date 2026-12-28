@@ -268,6 +268,20 @@ def laidOut(studio, panels, sides, columns, width, window):
   return writePNG(studio.folder, whole[:-gap, :-gap], "review"), shown
 
 
+def besideOf(studio, of, frame, aims, width):
+  """A thing at the size it is shown, the same as it was when it was last kept, and what it is aimed at side by side: a picture each, and the point it was kept at."""
+  kept = studio.history.kept(of)
+  with studio.library() as library:
+    window = windowOf(Panel(of=of), library)
+  shown = lambda label, edit: makePicture(studio, [Panel(of=of, frame=frame, edit=edit, window=window, label=label)], 1, width, None)[0]
+  pictures = [shown(f"new: {of}", None)]
+  if kept is not None:
+    pictures.append(shown(f"kept: {of} at {kept}", kept))
+  if aims:
+    pictures.append(makePicture(studio, [Panel(of=f"references.{name.removeprefix('references.')}") for name in aims], len(aims), width // len(aims), None)[0])
+  return pictures, kept
+
+
 def writePNG(folder, picture, name):
   os.makedirs(os.path.join(folder, reviewFolder), exist_ok=True)
   path = os.path.join(folder, reviewFolder, f"{name}-{time.time_ns() // 1_000_000}.png")

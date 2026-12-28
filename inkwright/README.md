@@ -25,17 +25,18 @@ named parts, and Claude works by reading pictures and writing lines.
 |---|---|
 | `createProject` | Makes a folder a project |
 | `importReference` | Copies a picture or its crop into the project to draw from |
-| `read` | What there is, a line each; one thing by its names; one value; a reference's colour at a place (`references.face@120,40`) |
+| `read` | How many things of each kind there are, and with `like` those of a name, a line each; one thing by its names; one value; a reference's colour at a place (`references.face@120,40`) |
 | `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
-| `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers; on white, or on the `ground` it will stand on |
+| `picture` | Panels side by side in one window, a row 1920 wide unless a width is said: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers; on white, or on the `ground` it will stand on |
+| `beside` | A drawing to be judged, as large as the film shows it: as it is, as it was when it was last kept, and its concept picture and the anchor side by side |
 | `tryPoses` | Many poses of a person in one picture, black and small, as bodies, half way between, from several sides, with facts of each; views of a sheet before his body at the same size, its outline over them |
 | `tryHead` | Faces of a head drawn by the change `head`, large beside the picture it came from and small as in a film; writes them for a stage |
 | `headsBetween` | The drawings between two faces of two heads that share named points: somebody grows young or becomes another |
-| `seeStage` | Frames of a staged shot, complete with its place, light and all that changes |
-| `playStages` | Staged shots as small films on twos, two versions side by side, a sheet of them, and where the line is crossed |
+| `seeStage` | Frames of the layout of a staged shot, with its place, light and all that changes, marked LAYOUT |
+| `playStages` | The layouts of staged shots as small films on twos, marked LAYOUT, two versions side by side, a sheet of them, and where the line is crossed |
 | `play` | A shot as a movie, a sheet of its different drawings, and its exposure sheet in text: first a quick look, small and on twos at most, whole with `quick` false; with an alpha channel if `clear`; with `into`, handed to an editor in its layers |
 | `export` | One thing as a PNG, clear where nothing is drawn |
-| `history` | The edits, what differs between two states, edits taken back, points named |
+| `history` | The edits, what differs between two states, edits taken back, points named, a thing kept as it is now |
 
 ## How things are described
 
@@ -239,6 +240,37 @@ every face. `"becomes": [{"who": "jones", "at": 4,
 "over": 70, "share": 0.5}]` lets somebody go over into another person: every number of his body, hair, face and clothes is on its way from
 frame 4 on, the hair takes its new colour from the roots, and what cannot be between the two changes at half. A face is a word or several and how much of each, `"face": {"grief": 0.6, "calm": 0.4, "trembles": 0.5}`; from one to the next the eyes go first, then the brow, then the mouth. `look` of a person
 has the build of his face (`face`: chin, nose, soft, wide, eyes, brow), his hair as one mass of locks (length, fringe, thick, rough, crown, wave, swept, tips, streak) and his coat with its `collar`. `"threads": true` at one of the people puts black threads into the whites of his eyes.
+
+## From a staged slot to a drawn shot
+
+A stage is a layout: it says who is where, what he does when, and from where it is seen. Its pictures are marked LAYOUT and are never the film's. The
+film's picture of a slot is a shot of drawings, and the change `expose` makes its beginning from the stage:
+
+```json
+{"do": "expose", "at": "slot64", "stage": "6.4", "places": "<the folder of the rough places>", "standIns": {"smith": {"grief": "pain"}}}
+```
+
+For everybody whose sheet has a head the shot gets a column: that head, joined to his neck where the stage sees it, as large and as tilted on every frame,
+and from frame to frame the pose his sheet gives the word of his face, each from half way into the time he takes to come to it. What comes out is an ordinary
+shot: its drawings, keys and camera are changed like any other's, and `play` plays it. `expose` tells what the drawings do not follow: who has no drawn head,
+on which frames he is seen from a side no head of his is drawn for, a face shown as another (`standIns`; without it a word that has no pose is refused), the
+light of the slot. The same stands in the shot's `about`.
+
+**A person's sheet** is `drawn` in `people/<name>.json`: his heads and hands as parts.
+
+```json
+"drawn": [{"part": "smithHead", "shows": "head", "faces": 40, "rise": -8, "points": 5, "unitsPerHead": 1400, "joint": [700, 950], "set": {"longHair": 1},
+  "palette": "storm", "says": {"cold": "smithCold", "pain": "smithPain"}, "said": "this one is great"}]
+```
+
+`faces` is which way he looks in it (0 at us, 90 to the picture's right), `rise` from how far above his eyes it is seen, `points` how far it leans as
+drawn, `joint` the place in it where the head sits on the neck, `unitsPerHead` how many of its units make a head length. `says` names for each word of a face
+(those of a stage: calm, afraid, rage, grief, laughing, smile, cold, awe, cry, pain, closed, greed, empty) the pose that is it; a pose may be of another part, a
+whole head drawn for that face. `said` holds what the owner said of the drawing, in their own words; while it is empty `expose` tells that they have not spoken of it.
+
+**Judged at the size it is shown.** `beside` shows a part, a sheet or a frame of a shot 1920 wide, the same as it was when it was last kept, and its concept
+picture and the look's anchor side by side. The kept one stays unless the new one is clearly nearer to what it is aimed at. `history` with `keep` names the
+state as it is now the one a thing is kept at; with `takeBack`, at the point `beside` names, it goes back.
 
 ## Drawing from a picture
 

@@ -18,6 +18,7 @@ from artwork.taking import Take, takenFrom, takenIntoMark, takenIntoPart
 from people.dressing import dressed
 from people.model import BodyPose, Eye, merged
 from people.solving import Body
+from stage.model import Word
 
 Address = Annotated[str, Field(min_length=1)]
 # A stage is called by numbers with a dot between them, or by a name.
@@ -58,7 +59,7 @@ class Copy(models.Strict):
 
 
 class Bring(models.Strict):
-  """Takes things of another project over with all they need: parts they place, poses, styles, pens. What is here under
+  """Takes things of another project over with all they need: parts they place, poses, styles, pens; a palette by its own name, palettes.dusk. What is here under
   the same name and differs is kept and told, or with anew replaced."""
   do: Literal["bring"]
   origin: str
@@ -79,7 +80,22 @@ class DrawFigure(models.Strict):
   rim: models.Name | None = None
 
 
-Change = Annotated[DrawFigure | DrawHead | Take | Bring | Draw | Sway | Put | Set | Remove | Copy, Field(discriminator="do")]
+class Expose(models.Strict):
+  """Makes the staged slot stage, of this project's stages, the shot at: a column for everybody whose sheet (people.<who>.drawn) has a head, the head that looks
+  most nearly the way the stage sees him, joined to his neck where the stage has it, as large and as tilted, on every frame, and from frame to frame the pose his
+  sheet gives the word of his face. places is the folder of the stage's rough places. A word his sheet has no pose for is refused with those it has, unless
+  standIns says for him which word is shown in its place: {"smith": {"pain": "rage"}}. every: on how many frames the stage is asked where he is. ground is the style
+  behind everything. Who has no drawn head, and what of the staging the drawings do not follow, is told and stands in the shot's about."""
+  do: Literal["expose"]
+  at: models.Name
+  stage: str
+  places: str
+  ground: models.Name | None = None
+  standIns: dict[models.Name, dict[Word, Word]] = {}
+  every: Annotated[int, Field(ge=1, le=12)] = 2
+
+
+Change = Annotated[DrawFigure | DrawHead | Expose | Take | Bring | Draw | Sway | Put | Set | Remove | Copy, Field(discriminator="do")]
 
 
 def splitAddress(address):
@@ -198,6 +214,14 @@ class Draft:
     self.values[path] = modelled(path, {"about": f"{change.person}, {pose.id}: {pose.about}",
       **dressed(Body(person, pose), change.eye or pose.eye, change.light, change.rim)}).model_dump(mode="json")
 
+  def exposeThing(self, change):
+    # The stage paints with the studio, which is built on these changes.
+    from stage.exposing import exposed
+    shot, told = exposed(self.drafted(), self.library.folder, change)
+    path = f"shots/{change.at}.json"
+    self.values[path] = modelled(path, shot).model_dump(mode="json")
+    self.told += told
+
   def headThing(self, change):
     parts, colours, told = headFrom(self.drafted(), change)
     styles = self.value(stylesFile)["styles"]
@@ -287,10 +311,18 @@ class Draft:
     self.putThing(Put(do="put", at=change.to, value=value))
 
   def bringThing(self, change):
-    waiting, taken = [splitAddress(address)[0] for address in change.things], []
+    named, taken = [splitAddress(address) for address in change.things], []
+    waiting = [path for path, _ in named if path != stylesFile]
     if os.path.realpath(change.origin) == os.path.realpath(self.library.folder):
       raise DrawingError("bring takes things from another project; within one, copy does")
     with self.others(change.origin) as other:
+      for path, steps in named:
+        if path == stylesFile:
+          held = other.model(stylesFile).model_dump(mode="json")
+          if len(steps) != 2 or steps[1] not in held[steps[0]]:
+            raise DrawingError(f"{'.'.join(steps)}: of styles, pens and palettes one is brought by its name, as palettes.dusk; there it has "
+              f"{', '.join(held[steps[0]]) or 'none'}")
+          self.bringOne(stylesFile, steps[0], steps[1], held[steps[0]][steps[1]], change.anew)
       while waiting:
         path = waiting.pop()
         if path in taken or path == stylesFile:

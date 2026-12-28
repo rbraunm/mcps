@@ -18,7 +18,7 @@ from stage.growing import grown
 from stage.hanging import beforeHim, hang, litOn, readDrawing, refuseWrongSide, seenFrom, withoutHeads, wornBy
 from stage.model import Somewhere
 from stage.painted import heldPart
-from stage.scenery import Scene, View, fillFaces, finished, rgbOf, triangles, viewed
+from stage.scenery import Scene, View, fillFaces, rgbOf, triangles, viewed
 from stage.shots import Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased, parts as bodyParts
 
@@ -30,6 +30,7 @@ together = 16
 farthest, marksOnGround, tooNearFrom = 3000, 420, 4
 refusals = DrawingError, KeyError, ValueError, numpy.linalg.LinAlgError
 shadowColour = "#0a0a12"
+layoutWord = "LAYOUT"
 plainSky = "#26335c", "#8fa3c4"
 
 
@@ -87,8 +88,8 @@ class Shot:
       spots |= marksOf({thing.id or thing.what: middle})
     return solids, spots, self.played.eyeAt(frame, 16 / 9, spots)
 
-  def picture(self, frame, width, isFinished=False):
-    """The picture of a frame in eight bits, red first; finished: with the grain and the glow of film."""
+  def picture(self, frame, width):
+    """The picture of a frame in eight bits, red first."""
     height, style, waiting = round(width * 9 / 32) * 2, {}, []
     for change in self.steps:
       share = change.share(frame)
@@ -114,8 +115,6 @@ class Shot:
         over = picture if flood is self.round.floods[0] else over
         over = over * (1 - share) + (rgbOf(flood.colour) * flood.much + plain * (1 - flood.much)) * share
         picture = over
-    if isFinished:
-      picture = finished(picture, frame // step)
     return (picture * 255 + 0.5).clip(0, 255).astype(numpy.uint8)
 
   def staged(self, seen, frame, width, height, style):
@@ -330,7 +329,6 @@ class Asked:
   name: str
   frames: tuple = ()
   width: int = 0
-  isFinished: bool = False
 
 
 class Shots:
@@ -348,7 +346,7 @@ class Shots:
   def picture(self, asked):
     """What is asked for: a list of pictures, or the length of a shot, what is wrong with it and how its eye moves."""
     if asked.frames:
-      return [self.painted(asked.name, frame, asked.width, asked.isFinished) for frame in asked.frames]
+      return [self.painted(asked.name, frame, asked.width) for frame in asked.frames]
     try:
       shot = self.shot(asked.name)
       notes = {"eyeMoves": shot.eyeMoves(), "heads": shot.headsSeen()}
@@ -356,12 +354,18 @@ class Shots:
     except refusals as error:
       return None, [f"cannot be played: {type(error).__name__} {error}"], {"eyeMoves": [], "heads": {}}
 
-  def painted(self, name, frame, width, isFinished):
+  def painted(self, name, frame, width):
     try:
-      return self.shot(name).picture(frame, width, isFinished), None
+      return marked(self.shot(name).picture(frame, width), f"{layoutWord} {name}"), None
     except refusals as error:
       refused = f"{type(error).__name__} {error}"
       return card(f"{name}, frame {frame}: {refused}", width), refused
+
+
+def marked(picture, words):
+  """A picture of a layout says that it is one, so that no film cut from layouts passes for the film."""
+  cv2.putText(picture, words, (6, 16), 0, 0.45, (255, 255, 0), 1, cv2.LINE_AA)
+  return picture
 
 
 def card(text, width):
@@ -375,7 +379,7 @@ def card(text, width):
   return picture
 
 
-def playedInto(folder, places, names, into, ffmpeg, width, version="stages", isFinished=False):
+def playedInto(folder, places, names, into, ffmpeg, width, version="stages"):
   """Writes <name>.mp4 for each stage, and tells of each what is wrong with it, all their names, and which were refused in whole or in part."""
   os.makedirs(into, exist_ok=True)
   cues, known = readCues(folder), stageNames(folder, version)
@@ -390,7 +394,7 @@ def playedInto(folder, places, names, into, ffmpeg, width, version="stages", isF
     if length and slot and length != slot:
       lines.append(f"is {length} frames long and its place in the film {slot}")
     notes[name] = noted
-  pictures = crew.done(shots, [Asked(name, tuple(range(0, lengths[name], step)[first:first + together]), width, isFinished) for name in names
+  pictures = crew.done(shots, [Asked(name, tuple(range(0, lengths[name], step)[first:first + together]), width) for name in names
     for first in range(0, -(-lengths[name] // step), together)])
   pictures = (picture for made in pictures for picture in made)
   for name in names:
@@ -416,15 +420,13 @@ def picturesOf(path, every=1):
   film.release()
 
 
-def seen(folder, places, name, frames, width, version="stages", isFinished=False):
+def seen(folder, places, name, frames, width, version="stages"):
   """Frames of one shot as they will be in its film, below one another in pairs, and what is to be told of it."""
   shot = Shot(folder, places, name, readCues(folder).shots.get(name), version)
   beyond = [frame for frame in frames if not 0 <= frame < shot.length]
   if beyond:
     raise DrawingError(f"{name} has the frames 0 to {shot.length - 1}, not {beyond}")
-  pictures = [shot.picture(frame, width, isFinished) for frame in frames]
-  for frame, picture in zip(frames, pictures):
-    cv2.putText(picture, f"{name}: {frame}", (6, 16), 0, 0.45, (255, 255, 0), 1, cv2.LINE_AA)
+  pictures = [marked(shot.picture(frame, width), f"{layoutWord} {name}: {frame}") for frame in frames]
   pictures += [numpy.zeros_like(pictures[0])] * (len(pictures) % 2 if len(pictures) > 1 else 0)
   across = min(2, len(pictures))
   path = os.path.join(folder, "played", f"{name}, seen.jpg")

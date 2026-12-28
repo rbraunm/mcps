@@ -23,9 +23,26 @@ and you say so when you report. What the tools can do stands in inkwright's READ
 4. Key poses are made anew, never bent out of the last one.
 
 Look after every step, always beside the picture it follows. Only the outline of a body may be judged small. A drawing is
-judged at the size it is shown, 1920 wide, beside its concept and beside the best there was before, never only beside the
-version it replaces: small, a bad face looks like a good one. Take the
-design from the concept and not from your own idea of it: where its black lies, how few lines it has and where they end.
+judged with `beside`: 1920 wide, next to the same thing as it was last kept, its concept and the anchor. The kept one stays
+unless the new one is clearly nearer to concept and anchor; then `history` with `keep`. Small, a bad face looks like a good
+one. Take the design from the concept and not from your own idea of it: where its black lies, how few lines it has and where
+they end.
+
+## From a layout to the film's picture
+
+A stage is a layout. It says who is where, what he does when and from where it is seen, and its pictures say LAYOUT. It is
+never dressed up to be the film: no drawn head is hung on its bodies and no finish is laid on it.
+
+1. Play the layout until the slot tells its beat to someone who knows nothing.
+2. Before drawing anything, look for what is drawn already: `read` with `like` and the person's name, and his sheet,
+   `people.<who>.drawn`. One head serves every slot that sees him from its side.
+3. `expose` the slot. It lays his drawn head where the stage has his head and gives it the faces the stage names, and tells
+   what is missing: a head from another side, a face, a light. That list is the drawing to do.
+4. Draw what is missing as poses of his sheet, each from its concept picture, and name them in `says`. A small change of a
+   face is a pose of one head; a big one is a head drawn for it.
+5. Then the shot is an ordinary one: let him blink, breathe and look by swaps and keys, let hair and cloth go with the wind,
+   move the camera slowly. `play` it and judge it moving.
+6. What the owner says of a drawing goes into `said` on the sheet, in their own words and nothing else.
 
 ## A new person from a sheet
 

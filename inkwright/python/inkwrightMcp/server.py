@@ -26,7 +26,7 @@ from stage import playing
 
 serverName = "inkwright"
 ffmpegVariable = "ffmpegFolder"
-quickWidth, quickStep, fullWidth = 480, 2, 960
+quickWidth, quickStep, fullWidth, filmWidth = 480, 2, 960, 1920
 log = logging.getLogger("inkwrightMcp")
 instructions = (
   "Drawing for Claude. A project is a folder of small JSON files; every tool takes it as projectFolder. A part is a "
@@ -106,15 +106,14 @@ def buildServer(environment):
       return noted(opened, {"edit": report["edit"], "reference": f"references.{name}"})
 
   @server.tool(structured_output=False)
-  def read(projectFolder: str, what: list[str] = [], whole: bool = False) -> str:
-    """Reads things by address. Without one, the project's things with a line each; a part gives its outline (names,
-    controls with their ranges, marks in order) and with whole everything in it; an address inside a part gives that
-    value."""
+  def read(projectFolder: str, what: list[str] = [], whole: bool = False, like: str | None = None) -> str:
+    """Reads things by address. Without one, how many things of each kind the project has, and with like those whose name holds it, a line each; a part gives
+    its outline (names, controls with their ranges, marks in order) and with whole everything in it; an address inside a part gives that value."""
     with told():
       opened = studio.openProject(projectFolder)
       with opened.library() as library:
         result = {address: reading.readAddress(library, opened.dependencies, address, whole) for address in what} \
-          if what else reading.overview(library, opened.history.last)
+          if what else reading.overview(library, opened.history.last, like)
       return noted(opened, result)
 
   @server.tool(structured_output=False)
@@ -135,8 +134,8 @@ def buildServer(environment):
 
   @server.tool(structured_output=False)
   def picture(projectFolder: str, panels: Annotated[list[Panel], Field(min_length=1, max_length=40)], columns: int = 4,
-      width: int = 480, window: tuple[float, float, float, float] | None = None) -> list:
-    """One picture of panels side by side, each width pixels wide and showing window, [left, top, width, height] in
+      width: int | None = None, window: tuple[float, float, float, float] | None = None) -> list:
+    """One picture of panels side by side, each width pixels wide, 1920 across all of a row when left out, and showing window, [left, top, width, height] in
     units; without one, a part shows all of itself, a sheet its frame and a reference its picture. A panel is of a part,
     sheets.<name> or references.<name>, at a set of controls and poses, as it is or at an edit; its view is plain,
     lines (paths, knots and landmarks by name), silhouette, grey or mirror; over lays it on another thing (how: mix,
@@ -144,8 +143,18 @@ def buildServer(environment):
     drawn, white unless said: a dark drawing is judged on dark."""
     with told():
       opened = studio.openProject(projectFolder)
-      path, shown = pictures.makePicture(opened, panels, columns, width, window)
+      path, shown = pictures.makePicture(opened, panels, columns, width or filmWidth // min(columns, len(panels)), window)
       return [Image(path=path), noted(opened, {"picture": path, "panels": shown})]
+
+  @server.tool(structured_output=False)
+  def beside(projectFolder: str, of: str, aims: Annotated[list[str], Field(max_length=4)] = [], frame: int | None = None) -> list:
+    """A drawing to be judged: of, a part, a sheet or a frame of a shot, as large as the film shows it, 1920 wide; the same as it was when it was last kept, if it
+    was; and what it is aimed at side by side, references by name: its concept picture and the look's anchor. The kept one stays unless the new one is clearly nearer to
+    what it is aimed at: a tie is the old one's. To keep the new one, history with do keep and thing; to go back, history with do takeBack, at the point told here, and thing."""
+    with told():
+      opened = studio.openProject(projectFolder)
+      made, kept = pictures.besideOf(opened, of, frame, aims, filmWidth)
+      return [*(Image(path=path) for path in made), noted(opened, {"pictures": made, "kept": kept or "never kept yet"})]
 
   @server.tool(structured_output=False)
   def tryPoses(projectFolder: str, person: str, poses: list[BodyPose] = [],
@@ -234,28 +243,29 @@ def buildServer(environment):
       return [Image(path=path), noted(opened, result)]
 
   @server.tool(structured_output=False)
-  def seeStage(folder: str, places: str, name: str, frames: list[int], width: int = 640, version: str = "stages", finish: bool = False) -> list:
-    """Frames of one staged shot, folder/stages/<name>.json, complete as its film will show them: people, place, things, light and all that changes by
-    then. For work on a stage: change its file and look again. version: the folder in folder with the stage files; finish: with the grain and glow of film. places: the folder of the places. Tells what playStages tells of it."""
+  def seeStage(folder: str, places: str, name: str, frames: list[int], width: int = 640, version: str = "stages") -> list:
+    """Frames of the layout of one staged shot, folder/stages/<name>.json: people in plain figures, place, things, light and all that changes by then. A layout says
+    who is where, what he does and from where it is seen; it is never the film's picture. For work on a stage: change its file and look again. version: the folder
+    in folder with the stage files; places: the folder of the places. Tells what playStages tells of it."""
     with told():
       if not 1 <= len(frames) <= 12:
         raise DrawingError("one to twelve frames are seen at once")
-      path, lines = playing.seen(folder, places, name, frames, width, version, finish)
+      path, lines = playing.seen(folder, places, name, frames, width, version)
       return [Image(path=path), json.dumps({"picture": path, "told": lines}, ensure_ascii=False)]
 
   @server.tool(structured_output=False)
   def playStages(folder: str, places: str, names: list[str] | None = None, sideBySide: bool = False, width: int = 640,
-      version: str = "stages", finish: bool = False) -> list:
-    """Plays staged shots: folder/stages/<name>.json, with the people of folder/people and the places <place>.json in the folder places. Each
+      version: str = "stages") -> list:
+    """Plays the layouts of staged shots: folder/stages/<name>.json, with the people of folder/people and the places <place>.json in the folder places. Each
     becomes a small film on twos, folder/played/<name>.mp4, with <name>.json beside it: how far the eye goes from drawing to drawing, and for drawing heads who is seen how large and from which side; without names all
     are played. A stage that cannot be played is a red card that says why. Returns by name where the line between two people is
     crossed and where the eye had to go elsewhere, and for up to six shots a sheet of them a third of a second
     apart. sideBySide: also one film with the named ones beside each other, for unlike stagings of a shot (6.4 and 6.4b).
-    version: another folder of stage files in folder, played into played/<version>; finish: with the grain and glow of film."""
+    version: another folder of stage files in folder, played into played/<version>."""
     with told():
       crew.gather()
       into = os.path.join(folder, "played") if version == "stages" else os.path.join(folder, "played", version)
-      lines, played, refused = playing.playedInto(folder, places, names, into, ffmpeg, width, version, finish)
+      lines, played, refused = playing.playedInto(folder, places, names, into, ffmpeg, width, version)
       result = {**({"NOT WHOLE, refused": refused} if refused else {}), "played": len(played), "into": into, "told": lines}
       if sideBySide:
         if len(played) not in (2, 3):
@@ -277,14 +287,18 @@ def buildServer(environment):
       return noted(opened, {"picture": pictures.exportPicture(opened, of, poses, set, width, clear)})
 
   @server.tool(structured_output=False)
-  def history(projectFolder: str, do: Literal["list", "difference", "takeBack", "undo", "namePoint"] = "list",
+  def history(projectFolder: str, do: Literal["list", "difference", "takeBack", "undo", "namePoint", "keep"] = "list",
       thing: str | None = None, at: int | str | None = None, to: int | str | None = None, edits: list[int] = [],
       name: str | None = None, reason: str | None = None, limit: int = 20) -> str:
     """list gives the edits, newest first, all or those of one thing; difference what differs between edit or point at
     and to; takeBack brings the project, or one thing, back to how it was at an edit or point; undo takes back single
-    edits and leaves later ones standing; namePoint names the state at an edit, or now. Taking back is itself an edit."""
+    edits and leaves later ones standing; namePoint names the state at an edit, or now; keep names the state as it is now the one thing is kept at, which beside
+    then shows next to what comes after. Taking back is itself an edit."""
     with told():
       opened = studio.openProject(projectFolder)
+      if do == "keep":
+        needed(thing=thing)
+        return noted(opened, {"kept": opened.history.keep(thing)})
       result = historyAnswer(opened, do, thing and studio.thingFile(thing), at, to, edits, name, reason, limit)
       return noted(opened, result)
   return server

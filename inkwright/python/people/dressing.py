@@ -7,6 +7,7 @@ import cv2
 import numpy
 
 from artwork.curves import DrawingError
+from artwork.evaluation import placing
 from people.seeing import seenFrom, turnedToward
 from people.solving import sides, unit
 
@@ -83,8 +84,8 @@ class Figure:
     self.marks.append({"id": name, "kind": "stroke", "along": [name], "widths": [[share, round(width * self.scale, 2)] for share, width in widths],
       "style": style})
 
-  def placed(self, name, part, spot, turn, scale, flip=False, settings=None):
-    x, y = numpy.asarray(spot, float) * self.scale
+  def placed(self, name, part, spot, turn, scale, flip=False, settings=None, joint=(0, 0)):
+    x, y = numpy.asarray(spot, float) * self.scale - placing((0, 0), scale, 1, turn, flip)[:, :2] @ numpy.asarray(joint, float)
     self.marks.append({"id": name, "kind": "part", "part": part, "at": f"{x:.1f},{y:.1f}", "turn": round(float(turn), 1), "scale": round(scale, 3),
       "flip": flip, "set": settings or {}})
 
@@ -189,7 +190,7 @@ class Figure:
     way = math.degrees(math.atan2(*(second - first)[::-1]))
     # A drawing is mirrored rather than stood on its head, so that the light stays where it was.
     flip = abs((way - part.points + 180) % 360 - 180) > 100
-    self.placed(f"{side}Hand", part.part, first, way - (180 - part.points if flip else part.points), self.scale * near / part.unitsPerHead, flip, part.set)
+    self.placed(f"{side}Hand", part.part, first, way - (180 - part.points if flip else part.points), self.scale * near / part.unitsPerHead, flip, part.set, part.joint)
 
   def fitting(self, shape, faces):
     """Of the drawings of a thing the one that shows it most nearly as it is seen."""
@@ -414,7 +415,7 @@ class Figure:
     way, above = self.seen.matrix @ frame[0], self.seen.matrix @ frame[1]
     part = self.fitting("head", math.degrees(math.atan2(way[0], -way[2])))
     self.placed("head", part.part, self.seen.seen(self.body.joints["skull"])[:2], math.degrees(math.atan2(above[0], -above[1])) - part.points,
-      self.scale * self.seen.seen(self.body.joints["head"])[3] / part.unitsPerHead, settings={**part.set, **self.body.pose.face})
+      self.scale * self.seen.seen(self.body.joints["head"])[3] / part.unitsPerHead, settings={**part.set, **self.body.pose.face}, joint=part.joint)
 
   def hung(self):
     frames = self.body.frames

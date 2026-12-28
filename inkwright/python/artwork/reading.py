@@ -8,16 +8,29 @@ from artwork.library import kinds
 from artwork.studio import nameOf
 
 
-def overview(library, edit):
-  parts = {name: library.part(name) for name in library.names("parts")}
-  return {"edit": edit, "styles": {name: style.colour for name, style in
-    library.model("styles.json").styles.items()}, "pens": list(library.model("styles.json").pens),
-    "parts": {name: line(part.about, f"{len(part.marks)} marks", f"controls {', '.join(part.controls)}" if part.controls
-      else "", f"places {', '.join(library.placedIn(name))}" if library.placedIn(name) else "") for name, part in
-      parts.items()},
-    **{kind: {name: line(getattr(thing := library.model(f"{kind}/{name}.json"), "about"),
-      f"of {thing.part}" if kind == "poses" else "") for name in library.names(kind)} for kind in kinds
-      if library.names(kind)}}
+def overview(library, edit, like):
+  """How many things of each kind there are, and those whose name holds like with a line each; of a kind of at most few things all, without like."""
+  held = library.model("styles.json")
+  names = {"styles": list(held.styles), "pens": list(held.pens), "palettes": list(held.palettes), "parts": library.names("parts"),
+    **{kind: library.names(kind) for kind in kinds}}
+  found = {kind: [name for name in there if like.lower() in name.lower()] if like else there if len(there) <= fewThings else None for kind, there in names.items()}
+  said = lambda kind, name: held.styles[name].colour if kind == "styles" else "" if kind in ("pens", "palettes") else thingLine(library, kind, name)
+  return {"edit": edit, "counts": {kind: len(there) for kind, there in names.items() if there},
+    **{kind: {name: said(kind, name) for name in there} for kind, there in found.items() if there},
+    **({} if like else {"notListed": f"{', '.join(kind for kind, there in found.items() if there is None)}: more than {fewThings} each; name them with like, a part of their names"}
+      if any(there is None for there in found.values()) else {})}
+
+
+def thingLine(library, kind, name):
+  if kind == "parts":
+    part = library.part(name)
+    return line(part.about, f"{len(part.marks)} marks", f"controls {', '.join(part.controls)}" if part.controls else "",
+      f"places {', '.join(library.placedIn(name))}" if library.placedIn(name) else "")
+  thing = library.model(f"{kind}/{name}.json")
+  return line(getattr(thing, "about", ""), f"of {thing.part}" if kind == "poses" else "")
+
+
+fewThings = 40
 
 
 def line(*pieces):

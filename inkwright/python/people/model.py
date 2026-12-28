@@ -195,14 +195,20 @@ class Clothes(Strict):
 
 
 class DrawnPart(Strict):
-  """A drawing of a head or a hand, its 0,0 where it is joined. faces: which way it looks, from the viewer to the picture's right.
-  points: for a hand the direction it reaches in, for a head how far it is tilted, as drawn."""
+  """A drawing of a head or a hand, joined at joint, a place in it. faces: which way it looks, from the viewer to the picture's right; rise: from how many
+  degrees above his eyes it is seen. points: for a hand the direction it reaches in, for a head how far it is tilted, as drawn. For a head, says names the pose
+  of the project that is each word of a face, palette the light it stands in, and said what the owner said of it, in their own words, nothing while they have not."""
   part: Name
   shows: Literal["head", "fist", "open"]
   faces: Finite = 0
+  rise: Finite = 0
   points: Finite = 0
   unitsPerHead: Size = 100
   set: dict[Name, Finite] = {}
+  joint: Pair = (0, 0)
+  palette: Name | None = None
+  says: dict[Name, Name] = {}
+  said: str = ""
 
 
 class Hung(Strict):

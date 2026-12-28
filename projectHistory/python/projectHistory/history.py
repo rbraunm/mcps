@@ -116,6 +116,10 @@ class Standing:
     return self.history.keepEdit(changes, reason, self)
 
 
+def keptName(thing):
+  return "kept-" + "".join(letter if letter.isalnum() else "-" for letter in thing)
+
+
 class Past:
   """The project's files as they were at a commit, each read when it is asked for."""
 
@@ -709,6 +713,18 @@ class History:
 
   def tell(self, entries):
     return "; ".join(f"edit {entry.edit}, {entry.reason}" for entry in entries)
+
+  def kept(self, thing):
+    """The newest point a thing was kept at, or None."""
+    held = [name for name in self.store.points() if name.rpartition("-")[0] == keptName(thing)]
+    return max(held, key=lambda name: int(name.rpartition("-")[2]), default=None)
+
+  def keep(self, thing):
+    """Names the state as it is now the one a thing is kept at, after those it was kept at before."""
+    before = self.kept(thing)
+    name = f"{keptName(thing)}-{int(before.rpartition('-')[2]) + 1 if before else 1}"
+    self.namePoint(name)
+    return name
 
   def namePoint(self, name, where=None):
     if not pointName.match(name):
