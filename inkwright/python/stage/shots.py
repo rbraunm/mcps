@@ -1,5 +1,6 @@
 """What a stage file says beside its people and its eye: the place they are in, simple things, light that changes, the whole picture
 going over to a colour, who stands left and who right; and moments said as words of the song."""
+import functools
 import json
 import os
 import re
@@ -258,6 +259,11 @@ def fieldsAt(model, place):
 
 def readPlace(places, name):
   path = os.path.join(places, f"{name}.json")
+  return placeAt(path, places, name, os.stat(path).st_mtime_ns if os.path.isfile(path) else None)
+
+
+@functools.lru_cache(maxsize=64)
+def placeAt(path, places, name, changed):
   if not os.path.isfile(path):
     raise DrawingError(f"there is no place {name}; there are {', '.join(sorted(file[:-5] for file in os.listdir(places) if file.endswith('.json')))}")
   with open(path, encoding="utf-8") as file:

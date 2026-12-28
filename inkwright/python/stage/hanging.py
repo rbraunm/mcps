@@ -188,9 +188,9 @@ def inTwo(layers, work):
   return numpy.dstack([work(layers[..., :3]), work(layers[..., 3:])])
 
 
-def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, dark, style, wind=(0, 0, 0), worn=(), lit=None):
+def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, dark, style, wind=(0, 0, 0), worn=(), lit=None, large=1.0):
   """Lays what hangs on somebody by a frame into the picture of the people, with how far away each pixel is. foremost is how
-  far away what can lie before it is. Also, where it lies and what of that is seen before people."""
+  far away what can lie before it is, large how large his own head is against a head length. Also, where it lies and what of that is seen before people."""
   height, width = away.shape
   (x, y, far), = eye.seen(spots[f"{name}.neck"], width, height)
   lies = numpy.zeros((height, width), bool)
@@ -203,7 +203,7 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, 
       continue
     told, layers = readDrawing(folder, key.drawing, worn)
     flip = -1 if key.mirrored else 1
-    size = eye.focal(height) / far / told.perHead * key.size
+    size = eye.focal(height) / far / told.perHead * key.size * large
     chance = numpy.random.default_rng(int(frame) // 2)
     turn = math.radians(lean - told.tilt * flip + key.tilt + key.trembles * chance.normal(0, 0.45))
     # From the picture's pixels to those of the drawing: its neck lies on his.

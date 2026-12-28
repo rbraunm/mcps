@@ -181,6 +181,19 @@ A field, a name or a word that is not known is refused with those that are: the 
   "tree": {"stands": [[3, 0, 8, 40, 1.2]], "without": ["burned"], "faces": {"wall": ["0,0,0 1,0,0 0.5,4,0"]}}}}
 ```
 
+What a place has too much of is not said face by face but grows from a few numbers and a seed, in any part (fields and what they mean in `stage/growing.py`):
+
+```json
+"sky": {"gradient": [[-90, "ground"], [0, "glow"], [8, "blue"], [90, "night"]]},
+"clouds": {"clouds": [{"colour": "cloud", "lit": "cloudLit", "count": 40, "band": [6, 50], "long": 30, "high": 4, "slant": 12, "torn": 0.8}]},
+"tower": {"courses": [{"joint": "black", "stones": ["stoneWarm"], "corner": [0, 0, 9], "sides": [[12, 0, 0], [0, 20, 0]]}],
+  "shades": [{"colour": "black", "corner": [0, 0, 9], "sides": [[12, 0, 0], [0, 20, 0]], "edge": "left", "reach": 0.4}]}
+```
+
+`gradient` is the sky by degrees above the horizon; `clouds` torn streaks on it, round a `centre` if they wheel, or flat on a `level` below one; `peaks` jagged mountains; `blades` grass;
+`courses` the joints of stones and boards; `cracks`; `shades` a dark that lies along one edge of a wall and ends in points. The colours are names. Faces of a place get thin lines in
+their own dark where they end or bend, weaker with the distance, so that the people's stay the strongest; what grows gets none. A part that fills the picture right before the eye is told.
+
 `far` goes with the eye behind everything, `veil` (0 to 1) is painted over what lies behind it, `stands` are places, turns and sizes, `only` and
 `without` name states.
 

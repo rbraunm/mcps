@@ -15,14 +15,14 @@ from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
 from stage.growing import grown
 from stage.hanging import hang, handsBefore, litOn, readDrawing, refuseWrongSide, seenFrom, withoutHeads, wornBy
-from stage.scenery import Scene, View, finished, rgbOf, triangles, viewed
+from stage.scenery import Scene, View, fillFaces, finished, rgbOf, triangles, viewed
 from stage.shots import Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased
 
 rate, step = 24, 2
 # Putting a shot together costs more than a picture of it, so a process gets some at once.
 together = 16
-farthest, marksOnGround = 3000, 420
+farthest, marksOnGround, tooNearFrom = 3000, 420, 4
 refusals = DrawingError, KeyError, ValueError, numpy.linalg.LinAlgError
 shadowColour = "#0a0a12"
 plainSky = "#26335c", "#8fa3c4"
@@ -129,9 +129,10 @@ class Shot:
       for key, _ in hungAt(hung[name], frame):
         if key.drawing is not None:
           refuseWrongSide(self.folder, name, key, eye, spots, frame)
-      worn, unit = wornBy(self.played.personAt(name, frame).look), eye.focal(height) / max(0.3, float(numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)))
+      look = self.played.personAt(name, frame).look
+      worn, unit = wornBy(look), eye.focal(height) / max(0.3, float(numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)))
       pictured, away, lies, shown = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, handsBefore(solids, order, name, eye, width, height), colour, dark, style.get(name),
-        self.played.stage.wind, worn, litOn(solids, order, name, eye, pictured, away, worn, unit))
+        self.played.stage.wind, worn, litOn(solids, order, name, eye, pictured, away, worn, unit), look.face.size)
       drawn[name] = lies, shown
     place = [held for at, held in self.places if at <= frame][-1]
     states = tuple(([names for at, names in self.round.states if at <= frame] or [[]])[-1])
@@ -195,6 +196,32 @@ class Shot:
       self.grounds[id(place), states, looks] = scene
     return scene.copied()
 
+  def tooNear(self):
+    """Parts of the place that stand so near before the eye that they fill a good part of the picture as one flat patch: on which frame most, and how much."""
+    found, light = {}, numpy.array([0.0, 0, 1])
+    for frame in range(0, self.length, 6):
+      place = [held for at, held in self.places if at <= frame][-1]
+      if place is None:
+        continue
+      states, eye = tuple(([names for at, names in self.round.states if at <= frame] or [[]])[-1]), self.seen(frame)[2]
+      if (id(place), states) not in self.grounds:
+        self.grounds[id(place), states] = facesOf(place, states)
+      parts, gone = {}, {name for change in self.steps if change.style == "gone" and change.share(frame) >= 1 for name in change.names}
+      for part, _, far, veil, corners, _ in self.grounds[id(place), states]:
+        if not far and veil is None and part not in gone:
+          near = corners[(numpy.linalg.norm(corners - eye.position, axis=2).min(1) < 40)]
+          if len(near):
+            parts.setdefault(part, []).append(near)
+      rows = eye.matrix * numpy.array([[1], [-1], [1]])
+      for part, held in parts.items():
+        corners = (numpy.concatenate(held) - eye.position) @ rows.T
+        owners, depths = numpy.zeros((45, 80), numpy.int32), numpy.full((45, 80), 1e12, numpy.float32)
+        fillFaces(corners, numpy.ones(len(corners), numpy.int32), eye.focal(45), numpy.array([80 * (0.5 + eye.aside), 22.5]), owners, depths, numpy.zeros((45, 80), numpy.float32), light, 0.3)
+        share = float((depths < tooNearFrom).mean())
+        if share > max(0.1, found.get(part, (0, 0))[0]):
+          found[part] = share, frame
+    return [f"{part} of the place stands right before the eye at frame {frame} and fills {share:.0%} of the picture: move it, or the eye" for part, (share, frame) in found.items()]
+
   def eyeMoves(self):
     """How far the eye goes from each drawing to the next: how far what it looked at and what lies round that shift, in picture heights."""
     eyes, told = [self.seen(frame)[2] for frame in range(0, self.length, step)], []
@@ -213,7 +240,7 @@ class Shot:
       _, spots, eye = self.seen(frame)
       for name in self.played.somebodies:
         (x, y, away), = eye.seen(spots[f"{name}.eyes"], 16, 9)
-        large = eye.focal(1) / max(away, 0.1)
+        large = eye.focal(1) / max(away, 0.1) * self.played.people[name].look.face.size
         if away > 0.4 and -1 < x < 17 and -1 < y < 10 and large > 1 / 6:
           told.setdefault(name, []).append((frame, *seenFrom(eye, spots, name), large))
     ranges = lambda rows, column, digits: [round(pick(row[column] for row in rows), digits) for pick in (min, max)]
@@ -242,7 +269,17 @@ def plainGround():
   return scene
 
 
+grownPlaces = {}
+
+
 def facesOf(place, states):
+  """The faces of a place in a state, worked out once in a process: a place read again without a change is the same one (readPlace)."""
+  if (id(place), states) not in grownPlaces:
+    grownPlaces[id(place), states] = workedFaces(place, states)
+  return grownPlaces[id(place), states]
+
+
+def workedFaces(place, states):
   """The faces of a place in a state: part, colour, whether they go with the eye, how much they cover as a veil, triangles, whether lines are drawn round them."""
   told = []
   for name, part in place.parts.items():
@@ -408,7 +445,7 @@ def coverOf(lies, shown, owners, numbers):
 
 def remarks(shot):
   """Where the eye went by itself, what covers drawn heads, and where the line is crossed."""
-  lines = list(shot.played.told)
+  lines = list(shot.played.told) + shot.tooNear()
   if shot.round.heads:
     shot.covers = []
     for frame in range(0, shot.length, 6):

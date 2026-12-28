@@ -77,6 +77,19 @@ class Placed(unittest.TestCase):
     with self.assertRaisesRegex(DrawingError, "smith is seen .* degrees off the side the head calm"):
       hung(people=[{"who": "smith", "faces": "right"}]).picture(12, 160)
 
+  def testTheSkyPassesFromColourToColourAndAWallRightBeforeTheEyeIsTold(self):
+    colours = {"low": "#ff0000", "high": "#0000ff", "slab": "#ffffff"}
+    self.write("places/room", {"colours": colours, "parts": {"sky": {"gradient": [[0, "low"], [20, "high"]]}, "post": {"only": ["post"], "faces": {"slab": ["-9,0,-8 9,0,-8 9,20,-8 -9,20,-8"]}}}})
+    eye = [{"on": [0, 6, 0], "shows": 6, "side": "front", "height": 6, "lens": "wide"}]
+    shot = self.shot(people=[], eye=eye)
+    picture = shot.picture(0, 160)
+    red, blue = picture[43, 80, 0], picture[20, 80, 2]
+    self.assertGreater(int(red), 230)
+    self.assertTrue(int(picture[43, 80, 2]) < int(blue) < 255, blue)
+    self.assertEqual(shot.tooNear(), [])
+    near = self.shot(people=[], states=["post"], eye=[{**eye[0], "on": [0, 6, -6]}])
+    self.assertRegex(near.tooNear()[0], "post of the place stands right before the eye at frame 0 and fills 100%")
+
   def testANameThatIsAPartOfThePlaceAndAThingIsRefusedUntilTheThingHasAnID(self):
     self.write("places/room", {**place, "parts": {**place["parts"], "sword": place["parts"]["slab"]}})
     sword, goes = {"what": "sword", "at": "smith.rightHand"}, [{"what": "sword"}]
