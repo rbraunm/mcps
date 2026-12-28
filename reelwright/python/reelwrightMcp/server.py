@@ -20,7 +20,7 @@ from reelwrightMcp import libraryTools, perceptionTools
 from videoEdit import cutReview, projectFiles
 from videoEdit.dailyLog import configureLogging
 from videoEdit.engine import builtEngine
-from videoEdit.exactTime import TimeError, parseTime
+from videoEdit.exactTime import TimeError, clockTime
 from videoEdit.mediaCache import MediaCache
 from videoEdit.mediaRoots import rootsFromEnvironment
 from videoEdit.mediaTools import MediaError, SettingError, machineFolder, toolsFromEnvironment
@@ -52,7 +52,7 @@ instructions = (
 
 
 def optionalTime(text):
-  return None if text is None else parseTime(text)
+  return None if text is None else clockTime(text)
 
 
 class LatelyWorkedOn:

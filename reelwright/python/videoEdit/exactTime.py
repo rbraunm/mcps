@@ -39,6 +39,17 @@ def parseTime(text):
   return parsedText(text)
 
 
+clockText = re.compile(r"\A(?:([0-9]+):)?([0-9]+):([0-9]{2}(?:\.[0-9]+)?)\Z")
+
+
+def clockTime(text):
+  """A time as a tool is asked with it: seconds as a file holds them, or minutes and seconds as a film's plan writes them, 2:30.62."""
+  found = clockText.match(text) if isinstance(text, str) else None
+  if not found:
+    return parseTime(text)
+  return (int(found[1] or 0) * 60 + int(found[2])) * 60 + Fraction(found[3])
+
+
 @functools.lru_cache(maxsize=keptTimes)
 def formatTime(time):
   """The shortest exact text of a time: a decimal when one is exact, else a fraction."""

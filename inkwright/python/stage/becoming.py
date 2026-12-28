@@ -23,8 +23,13 @@ def mixed(first, second, share):
   if isinstance(first, (list, tuple)) and isinstance(second, (list, tuple)):
     if len(first) == len(second):
       return type(first)(mixed(one, other, share) for one, other in zip(first, second))
-    return profiled(first, second, share)
+    if isProfile(first) and isProfile(second):
+      return profiled(first, second, share)
   return first if share < 0.5 else second
+
+
+def isProfile(rows):
+  return bool(rows) and all(isinstance(row, (list, tuple)) and all(isinstance(value, (int, float)) for value in row) for row in rows)
 
 
 def mixedNumbers(first, second, share):
@@ -40,11 +45,11 @@ def profiled(first, second, share):
 
 
 def become(first, second, share):
-  """The person between two; the new colour of his hair comes from the roots, his poses stay his own."""
+  """The person between two; the new colour of his hair comes from the roots, his poses and what is drawn of him stay his own."""
   person = mixed(first, second, share)
   look = person.look
   if 0 < share < 1 and first.look.hair and second.look.hair:
     root, end = min(1, share * 1.7), max(0, share * 1.7 - 0.7)
     ends = [each.look.hair.tips or each.look.hair.colour for each in (first, second)]
     look = look.model_copy(update={"hair": look.hair.model_copy(update={"colour": mixed(first.look.hair.colour, second.look.hair.colour, root), "tips": mixed(*ends, end)})})
-  return person.model_copy(update={"look": look, "about": first.about, "poses": first.poses})
+  return person.model_copy(update={"look": look, "about": first.about, "poses": first.poses, "drawn": first.drawn, "hung": first.hung})

@@ -92,6 +92,13 @@ class Exposed(unittest.TestCase):
     self.edit({"do": "put", "at": "shots.one.columns.smith.moves.set.wind", "value": [{"frame": 0, "value": -1}, {"frame": 6, "value": 1}]})
     self.assertEqual([(key.frame, key.value) for key in self.shot().columns[0].moves["set.wind"]], [(0, -1), (6, 1)])
 
+  def testWhoBecomesAnotherKeepsHisOwnSheet(self):
+    from people.model import Person
+    from stage.becoming import become
+    smith, jones = (Person.model_validate({"look": {"hair": {"colour": colour}}, "drawn": drawn}) for colour, drawn in (("#000000", sheet), ("#ffffff", [])))
+    self.assertEqual([part.part for part in become(smith, jones, 0.7).drawn], ["calmHead"])
+    self.assertEqual(become(jones, smith, 0.7).drawn, [])
+
   def testWhoHasNoDrawnHeadIsToldAndIsNotInTheShot(self):
     self.edit({"do": "put", "at": "stages.one.people.jones", "value": {"stands": [2, 0]}})
     told = self.expose()

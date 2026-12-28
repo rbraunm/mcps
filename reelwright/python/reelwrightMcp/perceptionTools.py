@@ -5,7 +5,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from editSurface import looks
 from videoEdit import comparison, cutCritique, earAccount, eyeAccount, momentAccount, momentFinder, pictureWork, secondOpinion, soundWork
-from videoEdit.exactTime import parseTime
+from videoEdit.exactTime import clockTime
 from videoEdit.perceivedMedia import subjectOf
 
 mostShown = 8
@@ -69,7 +69,7 @@ def register(tool, inProject, context, withPictures, optionalTime):
     question: what (what is in the frame, what draws the eye, what moves), hitch (does a movement hitch here), seam (does a
     patch or a mask's edge in region show), jump (does a title or a thing in region jump), cut (how the nearest cut
     meets a viewer), sound (what sounds here). region: [left, top, right, bottom] in percent of the picture."""
-    return seen("inspectMoment", projectFolder, showPictures, lambda folder: momentAccount.inspectMoment(subject(folder, source, timeline, output, song), parseTime(time), question, region))
+    return seen("inspectMoment", projectFolder, showPictures, lambda folder: momentAccount.inspectMoment(subject(folder, source, timeline, output, song), clockTime(time), question, region))
 
   @tool
   def compareVersions(projectFolder: str, source: str | None = None, timeline: str | None = None, output: str | None = None, withSource: str | None = None,
@@ -167,4 +167,4 @@ def register(tool, inProject, context, withPictures, optionalTime):
     answer that the two are equal or that it cannot tell. Worth asking about composition, readability, colour,
     consistency and which of two reads better; weak on smoothness, rhythm, sound and faults of a frame or two."""
     return inProject("askOpinion", projectFolder, lambda folder: secondOpinion.askOpinion(subject(folder, source, timeline, output),
-      None if withSource is None and withTimeline is None else subject(folder, withSource, withTimeline, withOutput), [parseTime(time) for time in times], question, suspected, facts))
+      None if withSource is None and withTimeline is None else subject(folder, withSource, withTimeline, withOutput), [clockTime(time) for time in times], question, suspected, facts))
