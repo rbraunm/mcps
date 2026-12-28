@@ -13,7 +13,7 @@ from artwork.movies import encoded
 from people.solving import unit
 from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
-from stage.hanging import hang, hungAt, readDrawing, refuseWrongSide, withoutHeads
+from stage.hanging import hang, hungAt, readDrawing, refuseWrongSide, seenFrom, withoutHeads
 from stage.scenery import Scene, View, finished, rgbOf, triangles, viewed
 from stage.shots import Lit, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased
@@ -191,6 +191,21 @@ class Shot:
       told.append(round(float(numpy.linalg.norm((now.seen(spots, 16, 9) - before.seen(spots, 16, 9))[:, :2], axis=1).mean()) / 9, 4))
     return told
 
+  def headsSeen(self):
+    """For drawing heads: of everybody whose head is a sixth of the picture high or more, on which frames, how large, and which way he looks in it, from how
+    far above he is seen and how far he leans, from the least to the most."""
+    told = {}
+    for frame in range(0, self.length, 2 * step):
+      _, spots, eye = self.seen(frame)
+      for name in self.played.somebodies:
+        (x, y, away), = eye.seen(spots[f"{name}.eyes"], 16, 9)
+        large = eye.focal(1) / max(away, 0.1)
+        if away > 0.4 and -1 < x < 17 and -1 < y < 10 and large > 1 / 6:
+          told.setdefault(name, []).append((frame, *seenFrom(eye, spots, name), large))
+    ranges = lambda rows, column, digits: [round(pick(row[column] for row in rows), digits) for pick in (min, max)]
+    return {name: {"frames": [rows[0][0], rows[-1][0]], "side": ranges(rows, 1, None), "rise": ranges(rows, 2, None), "lean": ranges(rows, 3, None), "large": ranges(rows, 4, 2)}
+      for name, rows in told.items()}
+
   def facesSeen(self, frame):
     """Where across the picture each face is, as a share of its width, and how far he looks to its right, from -1 to 1; only who is in it."""
     solids, spots, eye = self.seen(frame)
@@ -262,10 +277,10 @@ class Shots:
       return [self.painted(asked.name, frame, asked.width, asked.isFinished) for frame in asked.frames]
     try:
       shot = self.shot(asked.name)
-      moves = shot.eyeMoves()
-      return shot.length, remarks(shot), moves
+      notes = {"eyeMoves": shot.eyeMoves(), "heads": shot.headsSeen()}
+      return shot.length, remarks(shot), notes
     except refusals as error:
-      return None, [f"cannot be played: {type(error).__name__} {error}"], []
+      return None, [f"cannot be played: {type(error).__name__} {error}"], {"eyeMoves": [], "heads": {}}
 
   def painted(self, name, frame, width, isFinished):
     try:
@@ -294,13 +309,13 @@ def playedInto(folder, places, names, into, ffmpeg, width, version="stages", isF
   strange = [name for name in names if name not in known]
   if strange:
     raise DrawingError(f"there is no stage {', '.join(strange)}; there are {', '.join(known)}")
-  shots, told, lengths, eyes = Shots(folder, places, cues, version), {}, {}, {}
-  for name, (length, lines, moves) in zip(names, crew.done(shots, [Asked(name) for name in names])):
+  shots, told, lengths, notes = Shots(folder, places, cues, version), {}, {}, {}
+  for name, (length, lines, noted) in zip(names, crew.done(shots, [Asked(name) for name in names])):
     slot = cues.shots[name].length if name in cues.shots else None
     lengths[name], told[name] = length or slot or rate, lines
     if length and slot and length != slot:
       lines.append(f"is {length} frames long and its place in the film {slot}")
-    eyes[name] = moves
+    notes[name] = noted
   pictures = crew.done(shots, [Asked(name, tuple(range(0, lengths[name], step)[first:first + together]), width, isFinished) for name in names
     for first in range(0, -(-lengths[name] // step), together)])
   pictures = (picture for made in pictures for picture in made)
@@ -314,7 +329,7 @@ def playedInto(folder, places, names, into, ffmpeg, width, version="stages", isF
     if refused and not any(line.startswith("cannot") for line in told[name]):
       told[name].append(f"{len(refused)} of its pictures cannot be painted: {refused[0]}")
     with open(os.path.join(into, f"{name}.json"), "w", encoding="utf-8") as file:
-      json.dump({"eyeMoves": eyes[name], "refused": refused[:1]}, file)
+      json.dump({**notes[name], "refused": refused[:1]}, file)
   return {name: lines for name, lines in told.items() if lines}, names, [name for name in names if any(line.startswith("cannot") or "cannot be painted" in line for line in told[name])]
 
 
