@@ -27,7 +27,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `importReference` | Copies a picture or its crop into the project to draw from |
 | `read` | What there is, a line each; one thing by its names; one value; a reference's colour at a place (`references.face@120,40`) |
 | `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
-| `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
+| `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers; on white, or on the `ground` it will stand on |
 | `tryPoses` | Many poses of a person in one picture, black and small, as bodies, half way between, from several sides, with facts of each; views of a sheet before his body at the same size, its outline over them |
 | `tryHead` | Faces of a head drawn by the change `head`, large beside the picture it came from and small as in a film; writes them for a stage |
 | `headsBetween` | The drawings between two faces of two heads that share named points: somebody grows young or becomes another |

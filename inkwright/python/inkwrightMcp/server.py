@@ -140,7 +140,8 @@ def buildServer(environment):
     units; without one, a part shows all of itself, a sheet its frame and a reference its picture. A panel is of a part,
     sheets.<name> or references.<name>, at a set of controls and poses, as it is or at an edit; its view is plain,
     lines (paths, knots and landmarks by name), silhouette, grey or mirror; over lays it on another thing (how: mix,
-    difference, under) and grid draws lines at that many units with their numbers."""
+    difference, under), grid draws lines at that many units with their numbers, and ground is the colour behind what is
+    drawn, white unless said: a dark drawing is judged on dark."""
     with told():
       opened = studio.openProject(projectFolder)
       path, shown = pictures.makePicture(opened, panels, columns, width, window)

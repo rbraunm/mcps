@@ -201,6 +201,13 @@ class DrawingTests(unittest.TestCase):
     self.assertEqual([[round(float(value) * 255) for value in picture[20, 20, :3]] for picture in (alone, *shown)],
       [[128, 128, 128], [128, 128, 128], [192, 0, 0]])
 
+  def testAPanelStandsOnTheGroundItNames(self):
+    with self.project.library() as library:
+      dark, plain = (pictures.drawnPicture(pictures.Panel(of="square", ground=ground), library, Window(0, 0, 20, 10, 1)) for ground in
+        ("#102030", None))
+    self.assertEqual([[round(float(value) * 255) for value in picture[5, column]] for picture, column in ((dark, 5), (dark, 15), (plain, 15))],
+      [[192, 0, 0], [16, 32, 48], [255, 255, 255]])
+
   def testAShotRefusesAnotherVersionOfItsCast(self):
     self.edit({"do": "put", "at": "characters.smith", "value": {"versions": {"young": {"never": ["scar"]}, "old": {}}}},
       {"do": "set", "at": "square.version", "to": "smith.old"})

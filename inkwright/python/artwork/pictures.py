@@ -40,6 +40,7 @@ class Panel(models.Strict):
   over: str | None = None
   how: Literal["mix", "difference", "under"] = "mix"
   grid: models.Size | None = None
+  ground: models.Colour | None = None
   label: str | None = None
 
 
@@ -87,8 +88,9 @@ def referencePicture(reference, library, window):
     borderMode=cv2.BORDER_CONSTANT, borderValue=(1, 1, 1, 1)).clip(0, 1)[..., :3]
 
 
-def onPaper(picture):
-  return picture[..., :3] + (1 - picture[..., 3:]) * numpy.array(paper, numpy.float32)
+def onPaper(picture, ground=None):
+  behind = [int(ground[place:place + 2], 16) / 255 for place in (1, 3, 5)] if ground else paper
+  return picture[..., :3] + (1 - picture[..., 3:]) * numpy.array(behind, numpy.float32)
 
 
 def shapesOf(panel, library, tolerance):
@@ -125,10 +127,10 @@ def drawnPicture(panel, library, window):
   if panel.of.startswith("landscapes."):
     landscape = library.landscape(panel.of.removeprefix("landscapes."))
     return onPaper(painterOf(library, panel.of.removeprefix("landscapes.")).painted(window, panel.frame or 0,
-      magnification=max(1.0, windowOf(Panel(of=panel.of), library)[2] / window.width)))
+      magnification=max(1.0, windowOf(Panel(of=panel.of), library)[2] / window.width)), panel.ground)
   if panel.of.startswith("shots.") and panel.view == "plain":
     shot = library.shot(panel.of.removeprefix("shots."))
-    return onPaper(framePicture(library, shot, FrameState(library, shot, panel.frame or 0), window, shot.ground))
+    return onPaper(framePicture(library, shot, FrameState(library, shot, panel.frame or 0), window, shot.ground), panel.ground)
   if panel.of.startswith("references."):
     return referencePicture(library.reference(panel.of.removeprefix("references.")), library, window)
   if panel.view == "lines":
@@ -136,7 +138,7 @@ def drawnPicture(panel, library, window):
   picture = painted(shapesOf(panel, library, 0.05 / window.scale), library, window, groundOf(panel.of, library))
   if panel.view == "silhouette":
     return 1 - numpy.repeat(picture[..., 3:], 3, axis=2)
-  return onPaper(picture)
+  return onPaper(picture, panel.ground)
 
 
 def linesPicture(panel, library, window, under):
