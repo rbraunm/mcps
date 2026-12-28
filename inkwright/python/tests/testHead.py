@@ -14,6 +14,7 @@ from pydantic import TypeAdapter
 from stage.hanging import readDrawing
 
 hair, skin, shade, white, iris, ink, ground = "#c02020", "#e0b090", "#905040", "#f4f4f4", "#3060c0", "#101010", "#406080"
+scarf = "#20a040"
 
 
 def concept():
@@ -31,6 +32,7 @@ def concept():
     cv2.ellipse(picture, (x, 200), (24, 13), 0, 0, 360, bgr(ink), -1)
     cv2.ellipse(picture, (x, 201), (21, 10), 0, 0, 360, bgr(white), -1)
     cv2.circle(picture, (x, 200), 9, bgr(iris), -1)
+  cv2.rectangle(picture, (120, 304), (200, 380), bgr(scarf), -1)
   cv2.line(picture, (140, 266), (180, 266), bgr(ink), 5)
   return picture
 
@@ -51,7 +53,7 @@ class Heads(unittest.TestCase):
     self.project = studio.openProject(project)
     self.project.importReference("concept", path, None, (0, 0), 1, "", "a concept")
     self.change = {"do": "head", "at": "smith", "reference": "concept", "window": (0, 0, 320, 400), "keep": "2,2! 318,2! 318,398! 2,398!", "ground": [ground], "ink": [ink],
-      "tones": [{"id": "hair", "like": [hair]}, {"id": "skin", "like": [skin]}, {"id": "shade", "like": [shade]},
+      "collar": {"scarf": "collar"}, "tones": [{"id": "scarf", "like": [scarf]}, {"id": "hair", "like": [hair]}, {"id": "skin", "like": [skin]}, {"id": "shade", "like": [shade]},
         {"id": "white", "like": [white], "within": ["leftEye", "rightEye"]}, {"id": "iris", "like": [iris], "within": ["leftEye", "rightEye"]}],
       "middle": "160,200", "mouth": "160,266", "side": 0, "eyes": {"leftEye": eye(125), "rightEye": eye(195)}, "loose": {"mouth": ["132,256! 188,256! 188,276! 132,276!"]},
       "shadows": {"right": {"within": ["60,80! 120,80! 120,330! 60,330!"]}}}
@@ -74,6 +76,8 @@ class Heads(unittest.TestCase):
       numpy.testing.assert_allclose(at(name, x, y)[:4], [*colour(expected), 1], atol=0.06, err_msg=f"{name} at {x},{y}")
     self.assertEqual([round(float(at(name, x, 240)[4])) for name in ("shut", "litRight") for x in (100, 220)], [0, 1, 1, 0])
     self.assertEqual(at("shut", 10, 10)[3], 0)
+    self.assertEqual(list(told.collar.values()), ["collar"])
+    numpy.testing.assert_allclose(at("shut", 160, 350)[:3], colour(next(iter(told.collar))), atol=0.02)
 
   def testWhatIsNotDrawnIsRefused(self):
     self.draw()

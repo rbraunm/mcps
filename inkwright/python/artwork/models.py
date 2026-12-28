@@ -198,10 +198,17 @@ class Source(Strict):
   window: tuple[Finite, Finite, Size, Size]
 
 
+Garment = Literal["coat", "collar", "trim", "shirt", "cloak"]
+
+
 class Seen(Strict):
-  """From where a head is drawn: side is which way it looks, 0 at us and 90 to the picture's right, rise how many degrees we stand above its eyes."""
+  """From where a head is drawn: side is which way it looks, 0 at us and 90 to the picture's right, rise how many degrees we stand above its eyes.
+  tilt how far it leans clockwise as drawn; waves names the marks of it that go with the wind; collar says which of its marks are cloth, and of what of his clothes."""
   side: Finite
   rise: Finite = 0
+  tilt: Finite = 0
+  collar: dict[Name, Garment] = {}
+  waves: list[Name] = []
 
 
 class Part(Strict):

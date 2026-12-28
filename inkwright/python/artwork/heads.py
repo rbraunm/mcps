@@ -1,5 +1,6 @@
 """A head drawn from a picture: its hair, skin, shadow and ink as shapes, and its eyes, brows, mouth and whatever else moves taken off
 the skin and drawn as parts of their own, so that one head has many faces. A face is a pose of it: lids, look, brows, another mouth."""
+import itertools
 import json
 import math
 import os
@@ -21,6 +22,8 @@ mostRise = 50
 # From the middle between the eyes to the middle of the mouth, as a share of a head's length, and how far the joint of the neck lies below and behind the eyes.
 eyesToMouth, eyesToNeck, eyesAhead = 0.337, 0.4, 0.4
 smallHead = 200
+# From the middle of the skull, in head lengths: so far the hair lies firm on it, and from there on it is wholly loose.
+firmTo, looseFrom = 0.45, 0.85
 sides = {"own": 0, "left": 1, "right": 2, "below": 3, "above": 4}
 lookNow, unlit = 240, -1
 Line = Annotated[str, Field(min_length=3)]
@@ -64,8 +67,9 @@ class DrawnShadow(models.Strict):
 class DrawHead(models.Strict):
   """Draws a head from a reference, as a part whose faces are poses. Lengths and places are those of the reference. window holds the head, keep is an outline
   of what of it is drawn, neck and collar with it. ground, ink and tones say by colours or places what is what; one tone is skin, one may be shade.
-  middle lies between the eyes, mouth is the middle of the mouth, side which way he looks, 0 at us and 90 to the right, rise how many degrees we stand above
-  his eyes. eyes, brows and loose, which is the mouth, tears or a lock, each by its outline, are taken off the skin. shadows are those of other lights than the picture's."""
+  middle lies between the eyes, mouth is the middle of the mouth, where its line would lie if it were shut, side which way he looks, 0 at us and 90 to the right, rise how many degrees we stand above
+  his eyes, tilt how far the head leans clockwise as drawn; collar names the tones that are cloth and what of his clothes each is. eyes, brows and loose, which is the mouth, tears or a lock, each by its outline, are taken off the skin. shadows are those of other lights than the picture's.
+  waves names the tones that go with the wind, the hair's, and ink where the hair is all black."""
   do: Literal["head"]
   at: models.Name
   reference: models.Name
@@ -78,10 +82,13 @@ class DrawHead(models.Strict):
   mouth: models.Place
   side: models.Finite
   rise: models.Finite = 0
+  tilt: models.Finite = 0
+  collar: dict[models.Name, models.Garment] = {}
   eyes: dict[models.Name, DrawnEye] = {}
   brows: dict[models.Name, DrawnBrow] = {}
   loose: dict[models.Name, list[Line]] = {}
   shadows: dict[Literal["left", "right", "below", "above"], DrawnShadow] = {}
+  waves: list[models.Name] = []
   detail: models.Size = 0.22
   least: models.Size = 0.7
 
@@ -343,12 +350,16 @@ def headFrom(library, change):
     raise DrawingError(f"{change.at}: a head is drawn from up to {mostRise} degrees above or below, not {change.rise:g}")
   if shared := (set(change.eyes) & set(change.brows)) | (set(change.eyes) | set(change.brows)) & set(change.loose):
     raise DrawingError(f"{change.at}: two features have the name {', '.join(sorted(shared))}")
+  if unknown := set(change.collar) - {tone.id for tone in change.tones}:
+    raise DrawingError(f"{change.at}: cloth of its collar is a tone; not {', '.join(sorted(unknown))}")
+  if unknown := set(change.waves) - {"ink", *(tone.id for tone in change.tones)}:
+    raise DrawingError(f"{change.at}: what waves is a tone or ink; not {', '.join(sorted(unknown))}")
   reference = library.reference(change.reference)
   making = Making(change, Mapped(library.mediaPicture(reference.media), reference, change), {})
   making.head()
   for name, part in making.parts.items():
     part["drawnFrom"] = {"reference": change.reference, "window": change.window}
-  making.parts[change.at]["seen"] = {"side": change.side, "rise": change.rise}
+  making.parts[change.at]["seen"] = {name: getattr(change, name) for name in ("side", "rise", "tilt", "collar", "waves")}
   return making.parts, making.styles, making.told
 
 
@@ -358,9 +369,10 @@ def headFacts(library, name):
   if part.seen is None:
     raise DrawingError(f"{name} is no head drawn by the change head: it does not say from where it is seen")
   middle, mouth = placed(part.points["middle"]), placed(part.points["mouth"])
-  long = float(numpy.hypot(*(mouth - middle))) / eyesToMouth
-  down = (mouth - middle) / numpy.hypot(*(mouth - middle)) if abs(part.seen.side) < 10 else numpy.array([0.0, 1.0])
-  return middle + down * long * eyesToNeck - (math.sin(math.radians(part.seen.side)) * eyesAhead * long, 0), long
+  side, rise, tilt = (math.radians(value) for value in (part.seen.side, part.seen.rise, part.seen.tilt))
+  long = float(numpy.hypot(*(mouth - middle))) / (eyesToMouth * math.cos(rise))
+  aside, down = -math.sin(side) * eyesAhead, eyesToNeck * math.cos(rise) - math.cos(side) * eyesAhead * math.sin(rise)
+  return middle + long * numpy.array([aside * math.cos(tilt) - down * math.sin(tilt), aside * math.sin(tilt) + down * math.cos(tilt)]), long
 
 
 def lightOf(library, name, poses, settings):
@@ -368,7 +380,7 @@ def lightOf(library, name, poses, settings):
 
 
 def handedOver(library, name, poses, settings, who, into, tall, called):
-  """Writes a face of a head for a stage: its picture without shadow, its shadow in white, and where it hangs."""
+  """Writes a face of a head for a stage: its picture without shadow, its shadow in white, what of it is loose in the wind, and where it hangs."""
   neck, long = headFacts(library, name)
   part, light = library.part(name), lightOf(library, name, poses, settings)
   if light < 0:
@@ -385,14 +397,27 @@ def handedOver(library, name, poses, settings, who, into, tall, called):
   picture = asBytes(painted([shape for shape in shapes if not isShadow(shape)], library, window))
   # What lies over the shadow, an eye or a lock, stays out of it.
   mask = numpy.zeros(picture.shape[:2], numpy.float32)
-  for shape in shapes:
-    cover = painted([shape], library, window)[..., 3]
-    mask = mask * (1 - cover) + (cover if isShadow(shape) else 0)
+  uppermost = numpy.zeros(picture.shape[:2], numpy.uint8)
+  waving, ink, firm, shadow = 1, 2, 3, 4
+  kindOf = lambda shape: shadow if isShadow(shape) else ink if shape.mark == "ink" else waving if shape.mark in part.seen.waves else firm
+  for kind, together in itertools.groupby(shapes, kindOf):
+    cover = painted(list(together), library, window)[..., 3]
+    mask = mask * (1 - cover) + (cover if kind == shadow else 0)
+    uppermost[cover > 0.5] = min(kind, firm)
+  pictures = {f"{called}.png": cv2.cvtColor(picture, cv2.COLOR_RGBA2BGRA), f"{called} shadow.png": (mask * 255 + 0.5).astype(numpy.uint8)}
+  if part.seen.waves:
+    # Black hair and the ink between locks wave as what is nearest to them; from the skull outwards the hair is the looser.
+    awayFrom = lambda kind: cv2.distanceTransform((uppermost != kind).astype(numpy.uint8), cv2.DIST_L2, 5) if (uppermost == kind).any() else numpy.full(mask.shape, numpy.inf)
+    waves = (uppermost == waving) | (uppermost == ink) & (awayFrom(firm) > (0.03 * tall if "ink" in part.seen.waves else awayFrom(waving)))
+    middle = (placed(part.points["middle"]) - bounds[:2]) * scale - numpy.array([math.sin(math.radians(part.seen.side)) * 0.25, 0.12]) * tall
+    rows, columns = numpy.indices(mask.shape)
+    loose = ((numpy.hypot(columns - middle[0], rows - middle[1]) / tall - firmTo) / (looseFrom - firmTo)).clip(0, 1) * waves
+    pictures[f"{called} loose.png"] = (loose * 255 + 0.5).astype(numpy.uint8)
   os.makedirs(into, exist_ok=True)
-  for file, image in ((f"{called}.png", cv2.cvtColor(picture, cv2.COLOR_RGBA2BGRA)), (f"{called} shadow.png", (mask * 255 + 0.5).astype(numpy.uint8))):
+  for file, image in pictures.items():
     cv2.imencode(".png", image)[1].tofile(os.path.join(into, file))
-  told = {"about": part.about, "who": who, "picture": f"{called}.png", "shadow": f"{called} shadow.png", "neck": [round(float(value), 1) for value in (neck - bounds[:2]) * scale], "perHead": round(tall, 1),
-    "side": part.seen.side, "rise": part.seen.rise, "tilt": 0, **({"lightFrom": side} if side != "own" else {})}
+  told = {"about": part.about, "who": who, "picture": f"{called}.png", "shadow": f"{called} shadow.png", **({"loose": f"{called} loose.png"} if part.seen.waves else {}), "neck": [round(float(value), 1) for value in (neck - bounds[:2]) * scale], "perHead": round(tall, 1),
+    "side": part.seen.side, "rise": part.seen.rise, "tilt": part.seen.tilt, **({"collar": {library.style(mark.style).colour: part.seen.collar[mark.id] for mark in part.marks if mark.id in part.seen.collar}} if part.seen.collar else {}), **({"lightFrom": side} if side != "own" else {})}
   with open(os.path.join(into, f"{called}.json"), "w", encoding="utf-8") as file:
     json.dump(told, file, ensure_ascii=False, indent=1)
   return os.path.join(into, f"{called}.json")
