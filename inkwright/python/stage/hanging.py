@@ -76,19 +76,23 @@ def readDrawing(folder, name, worn=()):
   shadow, loose = greys
   # What is loose is so round the hair too, where a lock comes to lie when it is blown there.
   loose = cv2.GaussianBlur(cv2.dilate(loose, numpy.ones((5, 5), numpy.uint8), iterations=max(1, round(told.perHead / 60))), (0, 0), told.perHead / 40)
-  colours, cloth = clothed(colours, told.collar, dict(worn))
+  colours, cloth = clothed(colours, told, dict(worn))
   # Covered colours and the shadow in them, so that shrinking mixes nothing in from what is clear.
   return told, numpy.dstack([colours[..., :3] * colours[..., 3:], colours[..., 3], shadow * colours[..., 3], loose, cloth * colours[..., 3]])
 
 
-def clothed(colours, collar, worn):
+def clothed(colours, told, worn):
   """The drawing with its cloth in the colours of what he wears, and where cloth is. Between cloth and ink a pixel is a darker cloth."""
   cloth = numpy.zeros(colours.shape[:2], numpy.float32)
   result = colours.copy()
-  for drawn, part in collar.items():
+  below = ~aboveJaw(told, *numpy.meshgrid(numpy.arange(colours.shape[1]), numpy.arange(colours.shape[0])))
+  for drawn, part in told.collar.items():
     own = numpy.array([int(drawn[place:place + 2], 16) / 255 for place in (1, 3, 5)], numpy.float32)
     much = (colours[..., :3] @ own / (own @ own)).clip(0, 1)
-    here = (numpy.abs(colours[..., :3] - much[..., None] * own).max(2) < 0.06) & (much > 0.3) & (colours[..., 3] > 0)
+    flat = (numpy.abs(colours[..., :3] - own).max(2) < 0.025) & (colours[..., 3] > 0) & below
+    # Hair may be of nearly the same red, and teeth of a shirt's white: cloth lies under the jaw, and darker cloth is only what borders on cloth.
+    beside = cv2.dilate(flat.astype(numpy.uint8), numpy.ones((7, 7), numpy.uint8)) > 0
+    here = flat | beside & (numpy.abs(colours[..., :3] - much[..., None] * own).max(2) < 0.06) & (much > 0.3) & (colours[..., 3] > 0)
     if part in worn:
       result[here, :3] = much[here, None] * worn[part]
     cloth[here] = 1

@@ -154,7 +154,7 @@ def joined(context, name, folder, into, concepts=None, start=None, end=None, ver
   sound = f"[1:a]asplit={len(versions)}{''.join(f'[s{index}]' for index in again)};" + "".join(
     f"[s{index}]atrim={float(first / rate):.4f}:{float(last / rate):.4f},asetpts=PTS-STARTPTS[t{index}];" for index in again) + "".join(f"[t{index}]" for index in again) + f"concat=n={len(versions)}:v=0:a=1[a]"
   writer = subprocess.Popen([context.tools.ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{size[0]}x{size[1]}", "-r", str(rate), "-i", "-", "-i", songFile,
-    "-filter_complex", sound, "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-crf", "20", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+    "-filter_complex", sound, "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-crf", "26", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
     "-movflags", "+faststart", "-shortest", into], stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW)
   black, at = numpy.zeros((size[1], size[0], 3), numpy.uint8), 0
   try:
