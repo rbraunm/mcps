@@ -16,7 +16,7 @@ from videoEdit.cutReview import cutTiles
 from videoEdit.projectFiles import ProjectError, makingDerived, reviewFolder
 from videoEdit.projectHistories import historyOf
 from videoEdit.sourceFrames import inRows, writePicture
-from videoEdit.timelineModel import identityTransform, loadTimeline, neutralColour, neutralLook, timelineNames, tried
+from videoEdit.timelineModel import loadTimeline, timelineNames
 
 usualEntries = 8
 # So many of the changed shots at most are drawn to find those that differ most.
@@ -180,52 +180,6 @@ def changes(project, timeline: str, fromEdit: int | str | None = None, most: int
   told = pairsPicture(project, timeline, (change.before, frames), (change.after, others), notes, ("before", "after"), f"changes{fromEdit}w{tileWidth}.png", tileWidth, most)
   return {**told, "since": fromEdit, "movedAlong": len(change.moved), **({"ofTheWholeCut": list(settings)} if settings else {}),
     **({"notCompared": len(shots) - mostCompared} if len(shots) > mostCompared else {})}
-
-
-def leftOut(opened, shot, omit):
-  """An opened timeline with one decision of a shot taken out of it."""
-  track, own = opened.located(shot)
-  if omit == "colour":
-    own.colour = neutralColour()
-  elif omit == "grade":
-    own.colour.grade = None
-  elif omit == "looks":
-    own.look = neutralLook()
-  elif omit in type(own.look).model_fields:
-    setattr(own.look, omit, getattr(neutralLook(), omit))
-  elif omit.startswith("mask") and omit[4:].isdigit() and 1 <= int(omit[4:]) <= len(own.masks):
-    del own.masks[int(omit[4:]) - 1]
-  elif omit == "transform":
-    own.transform = identityTransform()
-  elif omit in ("transition", "stabilize", "blend"):
-    setattr(own, omit, None)
-  elif omit == "opacity":
-    own.opacity = Fraction(1)
-  elif omit == "trackColour":
-    track.colour = neutralColour()
-  elif omit == "trackLooks":
-    track.look = neutralLook()
-  elif omit == "shot":
-    edits.removeShot(opened, shot, False, "track")
-  else:
-    raise ProjectError(f"shot {shot} has no {omit!r:.60} to leave out")
-  return opened
-
-
-@view("review", "ablation bypass disable effect does it matter with and without")
-def without(project, timeline: str, shot: int, omit: str, frames: list[int] | None = None, tileWidth: int = 320):
-  """A shot as it is and without one decision, everything else alike, with how much of the picture changes: omit is colour, grade,
-  looks, one look by name (blur, glow, grain, vignette, key, clean), mask1, transform, transition, stabilize, blend, opacity,
-  trackColour, trackLooks, or shot itself. frames: which of the timeline's; the shot's first quarter, middle and last quarter
-  when left out. A difference of nothing means that the decision does nothing there."""
-  cut = loadTimeline(project.folder, timeline)
-  _, entry = cut.located(shot)
-  frames = [entry.start + entry.length * part // 4 for part in (1, 2, 3)] if frames is None else frames
-  bare = tried(cut, lambda opened: leftOut(opened, shot, omit))
-  if bare.isNothing:
-    raise ProjectError(f"shot {shot} has no {omit} that does anything, so nothing would differ")
-  return pairsPicture(project, timeline, (bare.after, frames), (cut, frames), [{"frame": frame} for frame in frames], (f"without {omit}", "as it is"),
-    f"without{shot}{omit}w{tileWidth}.png", tileWidth, len(frames))
 
 
 def rowOf(project, name, frames, tileWidth, label):

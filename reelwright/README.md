@@ -126,7 +126,6 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `setExpression`: has a value follow a line of arithmetic on every frame, on top of the number or keyframes it has, which stand in it as value
 - `linkShot`: links a shot to another, whose position, scale and rotation, and its parent's, then carry it along
 - `setDepth`: stands a shot in space before the timeline's camera
-- `partPicture`: parts a flat picture for the camera, roughly
 - `setCamera`: gives the timeline a camera that sees the shots that have a depth, or changes its numbers
 - `setShutter`: smears a shot by what its transform, its links and the camera do while the shutter is open
 - `placeDrawing`: places a shot whose picture is a drawing, sharp at every size and transparent elsewhere
@@ -193,7 +192,6 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `transition`: the transition a shot comes in by, every frame of it, with one before and one after, each with how far it has gone
 - `matchCut`: the last frame before a cut and the first after it, laid over each other half and half, and their difference
 - `join`: the cut at a shot's start as it is, and as mendJoin with these arguments would make it, with how far the picture moves into each frame
-- `nested`: a shot that shows another timeline
 
 **layers** (tracks, transforms, opacity, masks, outputs)
 
@@ -244,7 +242,6 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `cuts`: every cut of a stretch as a row, the frames before it on the left and from it on on the right, so the cuts run down the middle
 - `sheet`: the cut as a contact sheet
 - `changes`: only what changed since an edit, the last one of this timeline when left out
-- `without`: a shot as it is and without one decision, everything else alike, with how much of the picture changes
 - `variants`: the same frames of the cut as it is and as each variant would make it, a row each
 
 ### Readings of `inspect`
@@ -1672,7 +1669,7 @@ that it goes along with the picture, or `frame`, after its colour and looks. The
 | `displace`, `wave`, `twirl`, `bulge`, `lens` | the picture bent, by another shot's brightness or a drawn turbulence, by waves, about a point, as a wide lens bends it; past its edge it goes on as in a mirror, or with `edges` `empty` ends |
 | `corners` | the picture's four corners pinned to four points |
 | `pins` | a still bent a little where it is one flat picture, for hair, cloth, breathing or a tilt of the head: a mesh over what is not transparent, carried by its pins as rigidly as it can be, that holds together loosely across ink lines (`pinnedMesh.py`) |
-| `behind` | the picture painted over from around where a part cut out of it was (`partPicture` sets it) |
+| `behind` | the picture painted over from around where a part cut out of it was |
 
 In light, the light of `halation`, `rays` and a glow shines out over what lies around a title, a drawing or a cut-out layer. An
 adjustment's effects work in the frame. `stylize` writes a look of several parts as ordinary colour settings and effects:
@@ -1688,7 +1685,7 @@ its edges towards the light catch a rim.
 pixels behind the frame's plane before the timeline's camera (`setCamera`), and tilts it; at the camera's rest it looks as
 before, and when the camera moves what is near moves more. The camera has a place, a direction, a zoom, a depth that is sharp and
 an aperture, keyframed as `camera.x` and so on. Depth is for layers that were made as layers: a flat picture cut apart along a rough
-outline (`partPicture`) shows it, for its edges are cut and what was behind them is smeared. Where the camera looks past the edge
+outline shows it, for its edges are cut and what was behind them is smeared. Where the camera looks past the edge
 of what is painted, `checkTimeline` names the frames and the edge. The order of layers stays that of the tracks, whatever
 their depths. `setShutter` smears a shot by what its transform, its links and the camera do while the shutter is open, meaned
 over 32 moments. `holdPictures` holds each picture for two or three frames while the rest goes on frame by frame. `sceneSpace.py`
@@ -2107,8 +2104,7 @@ A take may show **another timeline of the same project** in place of a source: `
 - Not for it: a synced take (a timeline has no measured place against the song), generated in-betweens, and the
   checks that read a clip's analysis and usable ranges.
 
-`placeShot` and `addTake` take `nestedTimeline` in place of `source`. The view `nested` shows such a shot's frames over
-the shown timeline's own.
+`placeShot` and `addTake` take `nestedTimeline` in place of `source`.
 
 ## The plan of a film
 

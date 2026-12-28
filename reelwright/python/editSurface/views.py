@@ -127,12 +127,6 @@ def join(project, timeline: str, shot: int, drop: int | None = None, length: Lit
   return {"droppedFrames": counts[0], **cutJoins.joinPicture(project, timeline, before, change.after, shot, tileWidth)}
 
 
-@view("timing", "nested sequence")
-def nested(project, timeline: str, shot: int, frames: int = 5, tileWidth: int = 320):
-  """A shot that shows another timeline: the frames of the cut, and under each the frame of that timeline."""
-  return cutReview.nestedStrip(project, timeline, shot, frames, tileWidth)
-
-
 @view("colour", "waveform vectorscope histogram parade scopes match neighbours before after")
 def colour(project, timeline: str, shot: int, at: int | None = None, scopes: list[Literal["waveform", "parade", "histogram", "vectorscope"]] | None = None,
     range: int | None = None, tileWidth: int = 480):

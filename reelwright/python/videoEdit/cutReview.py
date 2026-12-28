@@ -692,32 +692,6 @@ def fittedTo(shown, width):
   return width, max(1, round(Fraction(shown[1] * width, shown[0])))
 
 
-def nestedStrip(context, name, shot, count, tileWidth):
-  """A shot that shows another timeline, at frames spread over its length, in two rows: the cut's frame as the
-  render has it, and under it the frame of the shown timeline that the shot shows there, as that timeline's own
-  render has it, labelled with that timeline's shots and frame."""
-  timeline = loadTimeline(context.folder, name)
-  _, entry = timeline.located(shot)
-  take = entry.activeTake
-  if take.timeline is None:
-    raise ProjectError(f"shot {shot} shows the source {take.source}, not a timeline")
-  frames = spreadOver(entry, count)
-  renderer = CutRenderer(context, timeline)
-  shown = [renderer.layers.framesShown(entry, found, found + 1)[0] for found in frames]
-  picture = os.path.join(reviewFolder(context.folder, "cut", name), f"nested{shot:04d}-{len(frames)}w{tileWidth}.png")
-  with makingDerived(context.folder), tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as inside:
-    outer, shots = cutTiles(renderer, frames, tileWidth, folder)
-    inner, innerShots = cutTiles(renderer.inner(entry), shown, tileWidth, inside,
-      [f"in {take.timeline}"] * len(frames))
-    cells = [(place, row) for row in (0, 1) for place in range(len(frames))]
-    cellWidth, cellHeight = writePicture(context.tools, [*outer, *inner], cells, picture)
-  return {"file": picture, "shot": shot, "timeline": take.timeline, "width": len(frames) * cellWidth,
-    "height": 2 * cellHeight, "tileWidth": cellWidth, "tileHeight": cellHeight,
-    "tiles": [{"column": place, "frame": found, "time": formatTime(timeline.timeOf(found)), "shots": seen,
-      "timelineFrame": frame, "timelineShots": within}
-      for place, (found, seen, frame, within) in enumerate(zip(frames, shots, shown, innerShots))]}
-
-
 def spreadOver(entry, count):
   """Frames of the timeline spread evenly from a shot's first to its last, at most count of them."""
   if not 2 <= count <= largestStrip:

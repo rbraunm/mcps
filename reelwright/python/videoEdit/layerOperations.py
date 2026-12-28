@@ -118,27 +118,6 @@ def holdPictures(timeline, shot, step):
   return timeline
 
 
-def partPicture(timeline, shot, points, trackName, away, curved=False, feather=None):
-  """Cuts a part out of a shot's picture onto a track above, away pixels behind the frame's plane, and paints the picture over
-  behind it; the shot gets a depth too where it has none. Returns the part's shot."""
-  under, entry = timeline.located(shot)
-  names = [track.name for track in timeline.tracks]
-  if trackName not in names[names.index(under.name) + 1:]:
-    raise ProjectError(f"the part lies on a picture track above {under.name}, of {names[names.index(under.name) + 1:]}, got {trackName}")
-  if len(entry.effects) >= 23:
-    raise ProjectError(f"shot {shot} has no room for the effect that paints it over behind the part")
-  made = timeline.nextShot
-  part = entry.model_copy(deep=True, update={"shot": made, "transition": None, "plan": None, "masks": [timelineEdits.newMask("outline", "add", False, "picture",
-    Fraction(timeline.height, 240) if feather is None else feather, None, None, None, [[number(x), number(y)] for x, y in points], curved, None, None)]})
-  part.effects = [effect for effect in part.effects if effect.kind != "behind"]
-  timeline.nextShot += 1
-  timelineEdits.putOn(timeline.track(trackName), part)
-  part.depth = sceneSpace.flatDepth(away=number(away))
-  entry.depth = entry.depth or sceneSpace.flatDepth()
-  entry.effects.insert(0, layerEffects.usual("behind", (timeline.width, timeline.height), {}, {"shot": made}))
-  return made
-
-
 def drawing(timeline, trackName, start, length, shapes):
   """Places a shot whose picture is a drawing: shapes, each a dict as drawings.shaped takes it."""
   made = drawings.Drawing(shapes=[drawings.shaped(**shape) for shape in shapes])

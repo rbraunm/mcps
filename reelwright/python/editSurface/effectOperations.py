@@ -4,7 +4,7 @@ from fractions import Fraction
 from typing import Literal
 
 from editSurface.layerOperations import Given
-from editSurface.registry import Exact, Point, operation
+from editSurface.registry import Exact, operation
 from videoEdit import animeLook, layerEffects, layerOperations, sceneSpace, songMap, textMotion
 from videoEdit.keyframes import isKeyed
 from videoEdit.projectFiles import ProjectError
@@ -54,18 +54,8 @@ def setDepth(edit, shot: int, away: Exact | None = None, tiltX: Exact | None = N
   tiltX (its top going away) and tiltY (its right side going away) degrees. At the camera's rest it looks as before; when the
   camera moves, what is near moves more. The tracks' order stays the order they are laid in. Values depth.away, depth.tiltX,
   depth.tiltY. A painting made in layers, each whole and at its depth, is a scene the camera travels
-  through; one flat picture cut up is not (partPicture)."""
+  through; one flat picture cut up is not."""
   layerOperations.setDepth(edit.cut, shot, away, tiltX, tiltY, off)
-
-
-@operation("layers", "2.5d parallax cut out layer separate foreground background multiplane clean plate split still")
-def partPicture(edit, shot: int, points: list[Point], track: str, away: Exact, curved: bool = False, feather: Exact | None = None):
-  """Parts a flat picture for the camera, roughly. It looks bad where it is looked at: the edges are cut, and what was behind the
-  part is smeared in; a film's depth comes from layers made as layers (bringDrawn takes them with their distances). The part inside points (3 to 64, in pixels of the timeline's frame as the shot lies in it
-  untransformed) goes onto a shot of its own on track, a picture track above, standing away pixels behind the frame's plane
-  (before it, below 0), and the shot is painted over from around where the part was, so that nothing shows twice when the camera
-  moves. Call it once for each part, the nearest last. setDepth sets how far the rest stands. The part's shot is returned."""
-  return {"shot": layerOperations.partPicture(edit.cut, shot, points, track, away, curved, feather)}
 
 
 @operation("layers", "3d dolly truck pan tilt focus pull rack focus depth of field aperture zoom move")
