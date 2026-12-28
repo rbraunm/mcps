@@ -120,9 +120,9 @@ def buildServer(environment):
   def edit(projectFolder: str, reason: str, changes: Annotated[list[Change], Field(min_length=1)], dryRun: bool = False,
       expected: int | None = None, look: list[Panel] = [], width: int = 480) -> list:
     """Makes changes in order as one step: all of them or none. put makes or replaces a thing whole, set changes one
-    value (to, times or plus), remove, copy, and move takes paths, knots, points, constructions, placed parts or a
-    whole part along (by, turn, scale, about, and reach for a pull that fades with distance). times, plus and move
-    also change the values a control's keys hold, unless keys is leave. In a stage put makes the lists on the way that were left unsaid. look shows each panel before and after.
+    value (to, times or plus), remove, copy. times and plus also change the values a control's keys hold, unless keys
+    is leave. bend turns what lies beyond a line of a part, as at a joint; carry gives a part the control that carries
+    it into another drawing of the same layers, for the drawings in between. In a stage put makes the lists on the way that were left unsaid. look shows each panel before and after.
     reason is one line, the note this answers. expected is the edit the project was last read at."""
     with told():
       opened = studio.openProject(projectFolder)

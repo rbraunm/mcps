@@ -59,6 +59,35 @@ class Sway(models.Strict):
   paths: list[models.Name] | None = None
 
 
+class Bend(models.Strict):
+  """Turns what lies beyond a line of a part about a place, as a hand turns at the wrist: across is the line, two places;
+  toward is any place on the side that turns; by is the turn in degrees, clockwise above 0; about is the place turned
+  round, the line's middle when left out. Within fade units beyond the line the turn grows from nothing, so that an
+  outline stays whole. Parts placed beyond it go along, and what keys of controls hold of the paths. paths names the
+  ones bent; without it all."""
+  do: Literal["bend"]
+  at: models.Name
+  across: tuple[tuple[models.Finite, models.Finite], tuple[models.Finite, models.Finite]]
+  toward: tuple[models.Finite, models.Finite]
+  by: models.Finite
+  about: tuple[models.Finite, models.Finite] | None = None
+  fade: models.NotNegative = 0
+  paths: list[models.Name] | None = None
+
+
+class Carry(models.Strict):
+  """Gives a part a control that carries it into another drawing of the same layers, for the drawings in between two
+  keys: at 0 it is as it is, at 1 every path lies as the path of that name in to, and parts placed in both stand as
+  there. A path both have has as many knots in both. With about, a place, the knots go round it on arcs, as an arm
+  swings round its elbow; without, straight. paths names the ones carried; without it all that both have."""
+  do: Literal["carry"]
+  at: models.Name
+  to: models.Name
+  control: models.Name
+  about: tuple[models.Finite, models.Finite] | None = None
+  paths: list[models.Name] | None = None
+
+
 class Lock(models.Strict):
   """One lock: from its root to its tip in an arc that lies bend units off the straight way, clockwise above 0, and width broad at its root. style is its own
   colour; without one it is the dark alone."""
@@ -213,6 +242,108 @@ def swayedKnot(text, by, change):
   uneven = numpy.array([1 + 0.5 * math.sin(down * 4 / change.over), 1 + 0.7 * math.sin(across * 3.5 / change.over + 1)])
   place = numpy.array([across, down]) + by * share * uneven
   return withPlace(text, written(place))
+
+
+def freePlace(text):
+  """Where a knot or a placed part stands, if it stands free of points and lines."""
+  place = parseKnot(text).place
+  return None if place.point is not None or place.line is not None else numpy.array(place.offset, float)
+
+
+def bent(part, change):
+  first, second = (numpy.array(place, float) for place in change.across)
+  along = second - first
+  if not along.any():
+    raise DrawingError(f"{change.at} is bent across a line, and across names one place twice")
+  normal = numpy.array([-along[1], along[0]]) / numpy.linalg.norm(along)
+  side = float((numpy.array(change.toward, float) - first) @ normal)
+  if side == 0:
+    raise DrawingError(f"{change.at}: toward lies on the line it is bent across; it is a place on the side that turns")
+  normal = normal * math.copysign(1, side)
+  pivot = numpy.array(change.about, float) if change.about is not None else (first + second) / 2
+
+  def turnAt(place):
+    beyond = float((place - first) @ normal)
+    return 0.0 if beyond <= 0 else change.by * (1.0 if change.fade == 0 else min(beyond / change.fade, 1.0))
+
+  def turned(place):
+    angle, offset = math.radians(turnAt(place)), place - pivot
+    return pivot + numpy.array([offset[0] * math.cos(angle) - offset[1] * math.sin(angle), offset[0] * math.sin(angle) +
+      offset[1] * math.cos(angle)])
+
+  def bentKnot(text):
+    place = freePlace(text)
+    return text if place is None else withPlace(text, written(turned(place)))
+
+  names = change.paths if change.paths is not None else list(part["paths"])
+  for name in names:
+    if name not in part["paths"]:
+      raise DrawingError(f"{change.at} has no path {name}; there are {', '.join(part['paths'])}")
+    part["paths"][name]["knots"] = [bentKnot(text) for text in part["paths"][name]["knots"]]
+  for stated in part["controls"].values():
+    for key in stated["keys"].values():
+      for name in names:
+        if f"paths.{name}.knots" in key:
+          key[f"paths.{name}.knots"] = [bentKnot(text) for text in key[f"paths.{name}.knots"]]
+  if change.paths is None:
+    for mark in part["marks"]:
+      place = freePlace(mark["at"]) if mark["kind"] == "part" else None
+      if place is not None and turnAt(place):
+        mark["at"], mark["turn"] = written(turned(place)), mark["turn"] + turnAt(place)
+
+
+def carried(part, other, change):
+  """Writes the control that carries the part into the other, and tells what is in one of the two only."""
+  names = change.paths if change.paths is not None else [name for name in part["paths"] if name in other["paths"]]
+  pivot = None if change.about is None else numpy.array(change.about, float)
+  steps = (1.0,) if pivot is None else (0.25, 0.5, 0.75, 1.0)
+
+  def between(first, last, share):
+    if pivot is None or min(numpy.linalg.norm(first - pivot), numpy.linalg.norm(last - pivot)) < 1e-6:
+      return first + (last - first) * share
+    out, back = first - pivot, last - pivot
+    swing = (math.atan2(back[1], back[0]) - math.atan2(out[1], out[0]) + math.pi) % (2 * math.pi) - math.pi
+    angle = math.atan2(out[1], out[0]) + swing * share
+    reach = numpy.linalg.norm(out) + (numpy.linalg.norm(back) - numpy.linalg.norm(out)) * share
+    return pivot + reach * numpy.array([math.cos(angle), math.sin(angle)])
+
+  keys = {step: {} for step in steps}
+  for name in names:
+    for holder, which in ((part, change.at), (other, change.to)):
+      if name not in holder["paths"]:
+        raise DrawingError(f"{which} has no path {name}; there are {', '.join(holder['paths'])}")
+    here, there = part["paths"][name]["knots"], other["paths"][name]["knots"]
+    if len(here) != len(there):
+      raise DrawingError(f"the path {name} has {len(here)} knots in {change.at} and {len(there)} in {change.to}: a drawing is "
+        "carried into one of the same knots")
+    if here == there:
+      continue
+    places = [(freePlace(one), freePlace(two)) for one, two in zip(here, there)]
+    if any(one is None or two is None for one, two in places):
+      raise DrawingError(f"the path {name} has knots that stand on points or lines; carried are knots that stand free")
+    for step in steps:
+      keys[step][f"paths.{name}.knots"] = [withPlace(text, written(between(one, two, step))) for text, (one, two) in
+        zip(here, places)]
+  if change.paths is None:
+    placed = {mark["id"]: mark for mark in other["marks"] if mark["kind"] == "part"}
+    for mark in part["marks"]:
+      there = placed.get(mark["id"]) if mark["kind"] == "part" else None
+      if there is None:
+        continue
+      one, two = freePlace(mark["at"]), freePlace(there["at"])
+      for step in steps:
+        if one is not None and two is not None and not numpy.allclose(one, two):
+          keys[step][f"marks.{mark['id']}.at"] = written(between(one, two, step))
+        for field in ("turn", "scale"):
+          if mark[field] != there[field]:
+            keys[step][f"marks.{mark['id']}.{field}"] = mark[field] + (there[field] - mark[field]) * step
+  if not keys[1.0]:
+    raise DrawingError(f"{change.at} and {change.to} are the same drawing: there is nothing to carry")
+  part["controls"][change.control] = {"rest": 0, "least": 0, "most": 1, "keys": {f"{step:g}": key for step, key in keys.items()},
+    "about": f"carries it into {change.to}"}
+  apart = [name for name in other["paths"] if name not in part["paths"]] + [name for name in part["paths"] if name not in
+    other["paths"]]
+  return [f"{change.at}: in one of the two only, and not carried: {', '.join(apart)}"] if apart and change.paths is None else []
 
 
 # A lock keeps most of its breadth to four fifths of its way and comes to a point that leans the way it bends; its dark is a line's breadth broader.

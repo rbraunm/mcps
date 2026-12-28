@@ -118,6 +118,24 @@ class DrawingTests(unittest.TestCase):
     with self.assertRaisesRegex(DrawingError, "seen holds no windows by name"):
       self.edit({"do": "draw", "at": "face", "seen": [100, 50, 4], "layers": [{"id": "brow", "fill": "red", "knots": f"@near 40,{rows + 80} 80,{rows + 80}"}]})
 
+  def testAnArmBendsAtItsJointAndIsCarriedIntoThatDrawingOnArcs(self):
+    bar = lambda knots: {"paths": {"bar": {"knots": knots, "closed": True}}, "marks": [{"id": "area", "kind": "fill", "within": ["bar"], "style": "red"}]}
+    self.edit({"do": "put", "at": "arm", "value": bar(["0,0!", "10,0!", "20,0!", "20,2!", "10,2!", "0,2!"])}, {"do": "copy", "at": "arm", "to": "armDown"},
+      {"do": "bend", "at": "armDown", "across": [[10, -5], [10, 5]], "toward": [20, 0], "by": 90})
+    self.assertEqual(self.knots("armDown", "bar"), ["0,0!", "10,0!", "10,10!", "8,10!", "10,2!", "0,2!"])
+    self.edit({"do": "carry", "at": "arm", "to": "armDown", "control": "falls", "about": [10, 0]})
+    with self.project.library() as library:
+      half = library.part("arm").controls["falls"].keys["0.5"]["paths.bar.knots"]
+    self.assertEqual(half[2:4], ["17.07,7.07!", "15.66,8.49!"])
+    window = Window(-2, -2, 26, 16, 4)
+    numpy.testing.assert_allclose(self.pixels("arm", window, falls=1), self.pixels("armDown", window), atol=1e-6)
+    self.edit({"do": "put", "at": "short", "value": bar(["0,0!", "10,0!", "10,2!", "0,2!"])})
+    for change, refusal in (({"do": "carry", "at": "arm", "to": "short", "control": "shrinks"}, "the path bar has 6 knots in arm and 4 in short"),
+        ({"do": "carry", "at": "arm", "to": "arm", "control": "stays"}, "are the same drawing"),
+        ({"do": "bend", "at": "arm", "across": [[10, -5], [10, 5]], "toward": [10, 9], "by": 30}, "toward lies on the line")):
+      with self.assertRaisesRegex(DrawingError, refusal):
+        self.edit(change)
+
   def testALockArcsToItsTipOverItsDarkAndGoesWithTheWind(self):
     self.edit({"do": "locks", "at": "mane", "dark": "ink", "wind": {"wind": [40, 0]}, "locks": [{"id": "lock", "root": [0, 0], "tip": [0, -100], "bend": 20, "width": 30, "style": "red"}]})
     window = Window(-60, -110, 120, 130, 1)

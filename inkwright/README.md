@@ -302,6 +302,22 @@ halves make a paper doll.
   {"id": "frown", "line": 7, "knots": "1115,370! 1180,410 1210,480!"}]}
 ```
 
+## The drawings in between
+
+A thing that moves is drawn at two places, and the tool makes what lies between. The second key is a `copy` of the first,
+posed: `bend` turns what lies beyond a line about a place, as a hand turns at the wrist and a forearm at the elbow, with
+`fade` for an outline that is to stay whole across the joint; `draw` gives single layers of the copy their new shape, with
+as many knots as before. `carry` then gives the first drawing a control that carries it into the second, straight or, with
+`about`, on arcs round that place. A column moves the control, and every frame in between is a drawing of its own.
+
+```json
+{"do": "copy", "at": "arm", "to": "armLow"},
+{"do": "bend", "at": "armLow", "across": [[1090, 520], [1140, 600]], "toward": [1300, 400], "by": 18, "about": [1110, 560], "fade": 40},
+{"do": "carry", "at": "arm", "to": "armLow", "control": "low", "about": [640, 900]}
+```
+
+A path that both drawings have has as many knots in both, or `carry` refuses; what only one has is told and stays as it is.
+
 **Take a thing as it lies in the picture.** `take` names one thing, points at it and says what colours it is of; the picture says
 where exactly it lies. What comes back are closed shapes of few knots with their corners, stacked so that none gapes against the
 next, or with `ink` single strokes with their widths. Everything after that is ordinary: knots, marks and styles to correct.

@@ -11,7 +11,7 @@ from pydantic import Field, ValidationError
 from artwork import models
 from artwork.curves import DrawingError
 from artwork.heads import DrawHead, headFrom
-from artwork.layers import Draw, Locks, Sway, drawnOn, lockedOn, swayed
+from artwork.layers import Bend, Carry, Draw, Locks, Sway, bent, carried, drawnOn, lockedOn, swayed
 from artwork.library import Library, kinds, modelOf, namedBy, stylesFile
 from artwork.models import problemsOf
 from artwork.taking import Take, takenFrom, takenIntoMark, takenIntoPart
@@ -93,7 +93,7 @@ class Expose(models.Strict):
   every: Annotated[int, Field(ge=1, le=12)] = 2
 
 
-Change = Annotated[DrawFigure | DrawHead | Expose | Take | Bring | Draw | Locks | Sway | Put | Set | Remove | Copy, Field(discriminator="do")]
+Change = Annotated[DrawFigure | DrawHead | Expose | Take | Bring | Draw | Locks | Sway | Bend | Carry | Put | Set | Remove | Copy, Field(discriminator="do")]
 
 
 def splitAddress(address):
@@ -367,6 +367,12 @@ class Draft:
 
   def swayThing(self, change):
     swayed(self.value(f"parts/{change.at}.json"), change, lambda name: self.value(f"parts/{name}.json")["controls"])
+
+  def bendThing(self, change):
+    bent(self.value(f"parts/{change.at}.json"), change)
+
+  def carryThing(self, change):
+    self.told += carried(self.value(f"parts/{change.at}.json"), self.value(f"parts/{change.to}.json"), change)
 
   def takeThing(self, change):
     made, told, window = takenFrom(self.drafted(), change)
