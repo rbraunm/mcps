@@ -28,6 +28,10 @@ unless the new one is clearly nearer to concept and anchor; then `history` with 
 one. Take the design from the concept and not from your own idea of it: where its black lies, how few lines it has and where
 they end.
 
+A generated concept picture is aimed at and never the picture itself. What `take` or `head` lift off one by its colours is a
+guide to draw over: its pieces have no names, so no note can change them and no control move them. The drawing is made of
+named things, one shape or line for each, as a face is of jaw, lids and locks.
+
 ## From a layout to the film's picture
 
 A stage is a layout. It says who is where, what he does when and from where it is seen, and its pictures say LAYOUT while

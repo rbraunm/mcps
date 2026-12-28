@@ -1,6 +1,7 @@
 """The people of a stage as drawings: each body the stage has posed, seen through its eye, drawn as a figure is (people/dressing.py), black first and the
 light on it as a few shapes with corners, in the clothes of his look and the palette of the slot's light."""
 import dataclasses
+import functools
 import json
 import math
 
@@ -9,12 +10,13 @@ import numpy
 from artwork import studio
 from artwork.curves import DrawingError
 from artwork.evaluation import evaluated
-from artwork.library import Library, stylesFile
+from artwork.library import stylesFile
 from artwork.painting import Window, painted
 from people.dressing import Figure, ink, line
 from people.seeing import seenFrom
 from people.model import Boots, Cloak, Clothes, Coat, Skin, Trousers
 from stage.figure import flip
+from stage.hanging import changedAt
 from stage.staging import copied
 
 partName = "figureOfTheStage"
@@ -110,18 +112,25 @@ def laid(pictured, away, figure, far):
   return (held * 255 + 0.5).clip(0, 255).astype(numpy.uint8), numpy.where(cover > 0.5, far, away).astype(numpy.float32)
 
 
+@functools.lru_cache(maxsize=4)
+def readOnce(folder, parts, _changed):
+  """The styles of a project and the drawings a figure places, read once: a figure is painted without holding the project."""
+  with studio.openProject(folder).library() as library:
+    return library.sealed(parts, [])
+
+
 def painting(folder, drawn, styles, palette, tones, matrix, width, height):
   """The picture of a figure, colours by their alpha, at its place in a picture of the stage. His clothes are in the light as the solids of a stage are: where
   the light falls in its colour, elsewhere in that of its dark side (tones); his hands, which are drawings, in the palette."""
   toned = lambda name, colour: "#%02x%02x%02x" % tuple(int(round(min(1.0, int(colour[place:place + 2], 16) / 255 * tone) * 255)) for place, tone in zip((1, 3, 5), tones[name.endswith("Dark")]))
   own = {name: colour if name == ink else toned(name, colour) for name, colour in styles.items()}
-  with studio.openProject(folder).library() as library:
-    held = library.model(stylesFile).model_dump(mode="json")
-    held["styles"] = {**{name: {"colour": colour} for name, colour in own.items()}, **held["styles"]}
-    if palette:
-      held["palettes"][palette] = {**held["palettes"][palette], **{name: colour for name, colour in own.items() if name not in held["palettes"][palette]}}
-    over = Library(library.view, folder, {stylesFile: json.dumps(held).encode(), f"parts/{partName}.json": json.dumps(drawn).encode()})
-    shapes = evaluated(over, partName, [], {}, 0.25 / float(numpy.hypot(*matrix[0, :2]))).shapes(matrix)
-    if palette:
-      shapes = [shape.coloured(palette) for shape in shapes]
-    return painted(shapes, over, Window(0, 0, width, height, 1.0))
+  library = readOnce(folder, tuple(sorted({mark["part"] for mark in drawn["marks"] if mark["kind"] == "part"})), changedAt(folder))
+  held = library.model(stylesFile).model_dump(mode="json")
+  held["styles"] = {**{name: {"colour": colour} for name, colour in own.items()}, **held["styles"]}
+  if palette:
+    held["palettes"][palette] = {**held["palettes"][palette], **{name: colour for name, colour in own.items() if name not in held["palettes"][palette]}}
+  over = library.laidOver({stylesFile: json.dumps(held).encode(), f"parts/{partName}.json": json.dumps(drawn).encode()})
+  shapes = evaluated(over, partName, [], {}, 0.25 / float(numpy.hypot(*matrix[0, :2]))).shapes(matrix)
+  if palette:
+    shapes = [shape.coloured(palette) for shape in shapes]
+  return painted(shapes, over, Window(0, 0, width, height, 1.0))

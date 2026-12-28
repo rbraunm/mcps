@@ -212,6 +212,9 @@ class Figure:
       (tube.at(begin, -0.85), True)])
 
   def hand(self, side):
+    look = self.body.person.look
+    if look is not None and look.noHand == side:
+      return
     pose = self.body.pose.hands.get(side)
     part = self.fitting(pose.shape if pose else "open", 0)
     wrist, along = self.body.joints[f"{side}Wrist"], self.body.frames[f"{side}Hand"][0]

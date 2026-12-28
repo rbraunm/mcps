@@ -19,7 +19,7 @@ from landscapes.outlines import curvedThrough, outwards
 from landscapes.recipes import Drawn
 
 enlarged = 4
-mostPixels = 24_000_000
+mostPixels = 28_000_000
 cornerTurn, cornerArm = 52, 1.6
 # Softer passages than this are between the tones of a thing; at its outline they would wear off its tips.
 sharpFringe = 1.3
@@ -552,13 +552,23 @@ def takenFrom(library, change):
     raise DrawingError(f"{change.at}: nothing in the window is of these colours")
   told = checkedFor(change, view, area, count)
   digits = math.ceil(math.log10(10 * scale))
-  made = [(tone, [Taken(numpy.round(reference.unitsOf(shape.places), digits), shape.corners, shape.widths and [[share, round(width / scale, 2)] for share, width
-    in shape.widths]) for shape in shapes], colourOf(view, area, coloursOf(tone.like), index, tones)) for index, (tone, shapes) in
-    enumerate(zip(change.tones, tones))]
+  made = [(tone, [written for shape in shapes if (written := writtenOf(shape, reference, digits, scale))], colourOf(view, area, coloursOf(tone.like), index, tones))
+    for index, (tone, shapes) in enumerate(zip(change.tones, tones))]
   told += [f"{change.at}: " + ", ".join(f"{tone.id} {len(shapes)} {'line' if change.ink else 'shape'}{'' if len(shapes) == 1 else 's'} of "
     f"{sum(len(shape.places) for shape in shapes)} knots" for tone, shapes, _ in made)]
   corners = numpy.array([reference.unitsOf(corner) for corner in (low, high)])
   return made, told, [*corners[0].tolist(), *(corners[1] - corners[0]).tolist()]
+
+
+def writtenOf(shape, reference, digits, scale):
+  """A shape as it is written, in units: of knots that rounding lays on one place the first stays, and what has too few left for an area or a line is none."""
+  places = numpy.round(reference.unitsOf(shape.places), digits)
+  apart = numpy.any(places != numpy.roll(places, 1, axis=0), axis=1)
+  if shape.widths is not None:
+    apart[0] = True
+  if apart.sum() < (3 if shape.widths is None else 2):
+    return None
+  return Taken(places[apart], numpy.asarray(shape.corners)[apart], shape.widths and [[share, round(width / scale, 2)] for share, width in shape.widths])
 
 
 def hiddenBy(library, change, reference, view):

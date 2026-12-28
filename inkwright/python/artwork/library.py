@@ -194,6 +194,12 @@ class Library:
       self.view = None
     return self
 
+  def laidOver(self, changes):
+    """What this library has read, with changes, {path: bytes}, laid over it: it goes on without the project."""
+    over = Library(None, self.folder, changes)
+    over.held = {**self.held, **{path: parsed(path, content) for path, content in changes.items()}}
+    return over
+
   def sealedFire(self, name):
     if self.fire(name).of:
       self.sealed([self.fire(name).of], [], False)
