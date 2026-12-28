@@ -87,7 +87,7 @@ class Head:
     foremost = self.depthAt(numpy.full(60, 0.05), across)
     self.solids.heads.append({"from": begun, "to": self.solids.count, "root": self.root, "frame": self.frame, "drawn": self.drawn, "owner": clothed.owner("head"), "neck": clothed.owner("neck"), "hands": [clothed.owner("leftHand"), clothed.owner("rightHand")],
       "hair": (clothed.owner("hair"), clothed.owner("lock0"), clothed.owner("lock0") + lockCount), "soft": self.shape.soft, "wide": self.shape.wide, "ridge": self.ridge,
-      "skinAt": lambda up: numpy.interp(up, across, foremost)})
+      "jaw": float(self.heights[1] - heights[1]), "skinAt": lambda up: numpy.interp(up, across, foremost)})
 
   def on(self, places):
     """From forward, up and left to the stage."""
@@ -304,12 +304,14 @@ class Head:
       line = skin + out * stands + (up - onSkull)[:, None] * (0, 1, 0)
       size = float(numpy.linalg.norm(numpy.diff(line, axis=0), axis=1).sum())
       if hair.swept and mass in ("fringe", "top") and abs(turn) < 75:
-        # Combed back it runs over the skull from the brow to behind the crown.
-        begins, ends = (30, 118 + 24 * chance) if mass == "fringe" else (72, 158 + 18 * chance)
-        angles, beside = numpy.radians(begins + (ends - begins) * t), math.radians(turn)
-        out = numpy.concatenate([numpy.cos(angles) * math.cos(beside * 0.8), numpy.sin(angles), numpy.maximum(numpy.sin(angles) * 0.5, numpy.cos(angles)) * math.sin(beside)], 1)
-        out /= numpy.linalg.norm(out, axis=1)[:, None]
-        back = numpy.array([-0.02, 0.45, 0]) + out * (0.44, 0.52, 0.33) + out * (0.03 + hair.thick * 1.1 * numpy.sin(numpy.minimum(t * 2.2, 1) * math.pi / 2) + (0.06 + hair.rough) * (0.3 + chance) * t ** 2.5)
+        # Combed back it starts at a parting that runs from the brow to the crown, and lies over the skull to either side and behind.
+        order = (number - firstOf["fringe"]) if mass == "fringe" else None
+        aside = 1 if turn > parting or order is not None and order % 5 in (1, 3) else -1
+        starts = numpy.array([parting + aside * 3, 0.79 + 0.016 * order]) if order is not None else numpy.array([turn, begins])
+        stops = numpy.array([aside * (72 + 26 * chance + 7 * (order or 0)), 0.7 - 0.2 * chance]) if order is not None else numpy.array([aside * (105 + 60 * chance), 0.78 - 0.24 * chance])
+        turns_, height = starts[0] + (stops[0] - starts[0]) * t[:, 0] ** 0.85, starts[1] + (stops[1] - starts[1]) * t[:, 0] ** 1.9
+        skin, out = self.scalp(turns_, height)
+        back = skin + out * (0.03 + hair.thick * (0.7 + 0.8 * chance) * numpy.sin(numpy.minimum(t * 1.8, 1) * math.pi / 2) + (0.05 + hair.rough) * chance * t ** 2.5)
         line = line * (1 - hair.swept) + back * hair.swept
       swing = math.sin(self.number / 48 * 2 * math.pi - late)
       hangs = max(0.0, size - 0.25)
@@ -321,13 +323,13 @@ class Head:
       line = line + across * hair.wave * 0.16 * numpy.sin(t * (5 + 5 * size) + late) * t
       over = numpy.cross(across, along)
       over *= numpy.sign((over * out).sum(1))[:, None]
-      broad = {"top": 0.115, "fringe": 0.075, "side": 0.075, "back": 0.11, "nape": 0.08}[mass] * full * (0.8 + 0.45 * chance) * (0.45 if thin else 1)
+      broad = {"top": 0.115, "fringe": 0.075, "side": 0.075, "back": 0.11, "nape": 0.08}[mass] * full * (0.62 + 0.8 * chance) * (0.45 if thin else 1)
       width = broad * numpy.interp(t, [0, 0.35, 0.6, 1], [0.75, 1, 0.82, 0]) + 0.001
       # A lock is a wedge with a ridge a little beside its middle.
       strip = numpy.stack([line - across * width, line + over * width * 0.4 + across * width * 0.2, line + across * width, line - over * width * 0.3], 1)
       sides = [(out * 0.8 + over * 0.2 - across * 0.5, (0, 1)), (out * 0.8 + over * 0.2 + across * 0.5, (1, 2)), (-over, (2, 3)), (-over, (3, 0))]
       fade = numpy.round(numpy.clip((t[:-1] - 0.1 - 0.3 * chance) / 0.4, 0, 1))
-      streaked = hair.streak and mass in ("top", "fringe") and number % 3
+      streaked = hair.streak and mass == "fringe" and number - firstOf["fringe"] < 7
       first, last = (coloured(hair.streak),) * 2 if streaked else (root, tip)
       rows = numpy.arange(count - 1)
       mesh = numpy.concatenate([numpy.column_stack([rows, rows + 1, rows + count]), numpy.column_stack([rows + 1, rows + count + 1, rows + count])])
@@ -364,3 +366,5 @@ def grown():
 
 locks = grown()
 lockCount = len(locks)
+firstOf = {mass: next(index for index, lock in enumerate(locks) if lock[0] == mass) for mass in ("fringe", "top")}
+parting = 27

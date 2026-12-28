@@ -76,10 +76,11 @@ class Solids:
     fill(seen, lit, faces, depths, which, shine)
     owners, colours, glows, tint = numpy.concatenate(self.owners), numpy.concatenate(self.colours), numpy.concatenate(self.glows), numpy.asarray(colour, numpy.float32) / 255
     # A face shows its nose and its jaw before its own cheek, but not every step of a skin seen from the side.
-    steps = numpy.full(len(owners), 0.16, numpy.float32)
+    steps, joined = numpy.full(len(owners), 0.16, numpy.float32), owners.copy()
     for head in self.heads:
-      steps[owners == head["owner"]] = max(0.045, 4 * abs(float((head["root"] - eye.position) @ eye.matrix[2])) / eye.focal(high))
-    edges = linesOf(which, owners, depths, steps, eye, toLight)
+      joined[owners == head["neck"]] = head["owner"]
+      steps[joined == head["owner"]] = max(0.045, 4 * abs(float((head["root"] - eye.position) @ eye.matrix[2])) / eye.focal(high))
+    edges = linesOf(which, joined, depths, steps, eye, toLight)
     drawn = Drawn(eye, seen, which, depths, shine, owners, colours, glows, tint, 1 - dark)
     if self.heads:
       corners = places[faces]
