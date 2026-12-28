@@ -187,7 +187,8 @@ face is turned away or something stands before it, the eye goes to the nearest s
 where and how far. Who wants somebody's back says `his back`, or goes round him by more than 110 degrees. A light from below leaves a shape on
 every face. `"becomes": [{"who": "jones", "at": 4,
 "over": 70, "share": 0.5}]` lets somebody go over into another person: every number of his body, hair, face and clothes is on its way from
-frame 4 on, the hair takes its new colour from the roots, and what cannot be between the two changes at half. `"threads": true` at one of the people puts black threads into the whites of his eyes.
+frame 4 on, the hair takes its new colour from the roots, and what cannot be between the two changes at half. A face is a word or several and how much of each, `"face": {"grief": 0.6, "calm": 0.4, "trembles": 0.5}`; from one to the next the eyes go first, then the brow, then the mouth. `look` of a person
+has the build of his face (`face`: chin, nose, soft, wide, eyes, brow), his hair as one mass of locks (length, fringe, thick, rough, crown, wave, swept, tips, streak) and his coat with its `collar`. `"threads": true` at one of the people puts black threads into the whites of his eyes.
 
 ## Drawing from a picture
 

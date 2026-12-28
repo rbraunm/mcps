@@ -303,13 +303,13 @@ class Head:
         continue
       way = 1 if turn >= 0 else -1
       long = max(0, hair.length - 0.25)
-      ends, sideways, lift = {"top": (0.66, 14 + 10 * way, 1.0), "fringe": (0.74 - 1.75 * hair.fringe, 9, 0.35), "side": (0.42 - 1.7 * long, 24 * way, 0.35), "back": (0.36 - 0.5 * hair.length, 8 * way, 0.55),
-        "nape": (0.15 - 1.1 * hair.length + 0.2 * max(0, 1 - 4 * hair.length) * (abs(turn) < 130), 5 * way, 0.25)}[mass]
+      ends, sideways, lift = {"top": (0.66, 14 + 10 * way, 1.0), "fringe": (0.74 - 1.75 * hair.fringe, 9, 0.35), "side": (0.42 - 1.7 * long, 24 * way, 0.35), "back": (0.36 - 0.5 * hair.length, 8 * way, 0.9),
+        "nape": (0.15 - 1.1 * hair.length + 0.2 * max(0, 1 - 4 * hair.length) * (abs(turn) < 130), 5 * way, 1.3)}[mass]
       ends += (chance - 0.5) * (0.14 + 0.9 * hair.rough)
       up = begins + (ends - begins) * t[:, 0]
       onSkull = numpy.maximum(up, 0.24)
       skin, out = self.scalp(turn + sideways * t[:, 0] + (chance - 0.5) * 16 * t[:, 0], onSkull)
-      stands = 0.035 + (hair.thick * (1.15 if mass in ("top", "back") else 0.8) + 0.02 * (mass == "top")) * numpy.sin(numpy.minimum(t, 0.6) / 0.6 * math.pi / 2) + (hair.rough + 0.05) * lift * 0.75 * (0.4 + chance) * t ** 3
+      stands = 0.035 + (hair.thick * {"top": 1.15, "back": 1.25, "side": 0.8, "nape": 0.7, "fringe": 0.8}[mass] + 0.02 * (mass == "top")) * numpy.sin(numpy.minimum(t, 0.6) / 0.6 * math.pi / 2) * (1 - 0.6 * (mass == "fringe") * t) + (hair.rough + 0.05) * lift * 0.75 * (0.4 + chance) * t ** 3
       line = skin + out * stands + (up - onSkull)[:, None] * (0, 1, 0)
       size = float(numpy.linalg.norm(numpy.diff(line, axis=0), axis=1).sum())
       if hair.swept and mass in ("fringe", "top") and abs(turn) < 75:
@@ -320,7 +320,7 @@ class Head:
         stops = numpy.array([aside * (72 + 26 * chance + 7 * (order or 0)), 0.7 - 0.2 * chance]) if order is not None else numpy.array([aside * (105 + 60 * chance), 0.78 - 0.24 * chance])
         turns_, height = starts[0] + (stops[0] - starts[0]) * t[:, 0] ** 0.85, starts[1] + (stops[1] - starts[1]) * t[:, 0] ** 1.9
         skin, out = self.scalp(turns_, height)
-        back = skin + out * (0.03 + hair.thick * (0.7 + 0.8 * chance) * numpy.sin(numpy.minimum(t * 1.8, 1) * math.pi / 2) + (0.05 + hair.rough) * chance * t ** 2.5)
+        back = skin + out * (0.03 + hair.thick * (0.8 + 0.6 * chance) * numpy.sin(numpy.minimum(t * 1.8, 1) * math.pi / 2) + (0.06 + 1.3 * hair.rough) * chance * t ** 2.5)
         line = line * (1 - hair.swept) + back * hair.swept
       swing = math.sin(self.number / 48 * 2 * math.pi - late)
       hangs = max(0.0, size - 0.25)
@@ -340,7 +340,7 @@ class Head:
       up_ = (out + out[count // 2]) / 2 * numpy.interp(t, [0, 0.15, 1], [0.6, 1, 0.9]) * (0.82 + 0.36 * (number * 7 % 5) / 4)
       looks = [up_ * 0.5, up_, up_ * 0.5]
       fade = numpy.round(numpy.clip((t[:-1] - 0.1 - 0.3 * chance) / 0.4, 0, 1))
-      streaked = hair.streak and mass == "fringe" and number - firstOf["fringe"] < 7
+      streaked = hair.streak and (mass in ("side", "nape") or mass == "fringe" and number - firstOf["fringe"] < 7)
       first, last = (coloured(hair.streak),) * 2 if streaked else (root, tip)
       rows = numpy.arange(count - 1)
       mesh = numpy.concatenate([numpy.column_stack([rows, rows + 1, rows + count]), numpy.column_stack([rows + 1, rows + count + 1, rows + count])])

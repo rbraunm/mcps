@@ -9,7 +9,7 @@ from artwork.models import Colour, Finite, NotNegative, Share, Size, Strict
 class Hair(Strict):
   """length: how far below the ears it hangs at the back; fringe: how far it comes down the brow; thick, how far it stands off;
   rough, how uneven it is; crown, how far the top goes bald; wave, how it curls; swept, how far it is combed back off the brow; tips, the
-  colour of the ends when they have another than the roots; streak, that of the locks in the middle."""
+  colour of the ends when they have another than the roots; streak, that of the locks over the brow and at the sides."""
   colour: Colour
   tips: Colour | None = None
   length: Finite = 0.1
