@@ -44,7 +44,7 @@ class Coat(Strict):
   skirt: NotNegative = 1.6
   flare: NotNegative = 0.12
   waist: Share = 0.1
-  loose: NotNegative = 0.11
+  loose: NotNegative = 0.07
   ragged: NotNegative = 0
   trim: Colour | None = None
   belt: Colour | None = None

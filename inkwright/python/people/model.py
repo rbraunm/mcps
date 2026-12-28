@@ -81,7 +81,7 @@ class Hand(Strict):
   stretch: Annotated[float, Field(gt=0.2, le=1)] = 0.99
   elbow: Literal["down", "up", "out", "in", "back", "forward", "behind"] | Triple = "down"
   way: Literal["straight", "pastEar", "low", "wide"] = "straight"
-  shape: Literal["loose", "fist", "open", "holds", "points"] = "loose"
+  shape: Literal["loose", "fist", "open", "holds", "points"] = "fist"
 
   @model_validator(mode="after")
   def isSomewhere(self):

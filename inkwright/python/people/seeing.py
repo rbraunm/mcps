@@ -68,7 +68,7 @@ class Seen:
     wrist, length = self.body.joints[f"{side}Wrist"], self.body.person.bones.hand
     hand = self.body.pose.hands.get(side)
     name = f"{side}Hand"
-    if hand is None or hand.shape == "fist":
+    if hand is None or hand.shape in ("fist", "holds"):
       self.egg(name, wrist + along * length * 0.55, (along, across, flat), (length * 0.48, length * 0.6, length * 0.55))
       return
     self.egg(name, wrist + along * length * 0.45, (along, across, flat), (length * 0.24, length * 0.42, length * 0.55))
