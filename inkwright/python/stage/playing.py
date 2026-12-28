@@ -13,16 +13,16 @@ from artwork.curves import DrawingError
 from artwork.library import lightName, shadeName, stylesFile, tonesIn
 from artwork.movies import encoded
 from people.solving import unit
-from stage import things
+from stage import figures, things
 from stage.burning import Burning, tones
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
 from stage.growing import grown
-from stage.hanging import Sheet, beforeHim, farthestOff, fitting, hang, litOn, posesOf, readDrawing, refuseWrongSide, seenFrom, sheetDrawing, withoutHeads, wornBy
-from stage.model import Somewhere
+from stage.hanging import Sheet, headParts, beforeHim, farthestOff, fitting, hang, litOn, posesOf, readDrawing, refuseWrongSide, seenFrom, sheetDrawing, withoutHeads, wornBy
+from stage.model import Somewhere, everyone
 from stage.painted import heldPart
 from stage.scenery import Scene, View, fillFaces, rgbOf, triangles, viewed
 from stage.shots import Hung, Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
-from stage.staging import Played, eased, parts as bodyParts
+from stage.staging import Played, eased, heldIn, parts as bodyParts
 
 rate, step = 24, 2
 # From how many degrees up or down on a head is told of.
@@ -33,6 +33,8 @@ farthest, marksOnGround, tooNearFrom = 3000, 420, 4
 refusals = DrawingError, KeyError, ValueError, numpy.linalg.LinAlgError
 shadowColour = "#0a0a12"
 layoutWord = "LAYOUT"
+# What of somebody stays a solid in space when his body is drawn as a figure.
+stillSolid = ("neck", "collar", "shirtCollar", "sword")
 plainSky = "#26335c", "#8fa3c4"
 
 
@@ -89,6 +91,9 @@ class Shot:
     self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark, palette=stage.light.palette, reach=stage.light.reach, lamp=stage.light.lamp)]
     self.tones = tonesOf(folder, self.lights)
     self.sheets = None
+    # Whose body is drawn as a figure, the drawn hands of everyone, and why who is not: by what he wears, or by where the eye stood when it was tried.
+    self.hands = [part for part in heldIn(folder, everyone).drawn if part.shows != "head"]
+    self.plain = {name: f"wears {', '.join(lacks)}, which a figure does not draw yet" for name, person in self.played.people.items() for lacks in [figures.lacking(person.look)] if lacks}
 
   def lightAt(self, frame):
     """The direction, the colour and the darkness of the light, and the colour of its dark side at its brightest."""
@@ -148,6 +153,21 @@ class Shot:
           self.sheets[name] = Sheet(head, mirrored, poses)
     return self.sheets
 
+  def figuresAt(self, frame, eye, light, width, height, names):
+    """Of those named, who can be drawn as a figure on this frame: his picture at its place in one of the stage, colours by their alpha, and how far off he is.
+    Who cannot, as when the eye stands nearer than a part of him, is kept in plain with the reason."""
+    told, posed = {}, self.played.posed(frame)[0] if names else {}
+    for name in names:
+      body, place, *_ = posed[name]
+      person, root = self.played.personAt(name, frame), numpy.asarray(place, float)
+      try:
+        matrix, far = figures.placing(eye, root, body, person, width, height)
+        value, styles = figures.figureOf(body, person, person.look, name, self.hands, root, eye, light[0], float(numpy.hypot(*matrix[0, :2])) * person.headLength * 1920 / width)
+        told[name] = figures.painting(self.folder, value, styles, self.paletteAt(frame), light[1:], matrix, width, height), far
+      except DrawingError as error:
+        self.plain[name] = f"cannot be drawn as a figure at frame {frame}: {error}"
+    return told
+
   def paletteAt(self, frame):
     """The palette the light of a frame names for drawn heads."""
     return ([None] + [light.palette for light in self.lights if light.at <= frame])[-1]
@@ -202,10 +222,17 @@ class Shot:
       drawings = {name: [key.drawing for key, _ in hungAt(keys, frame)] for name, keys in hung.items()}
       withoutHeads(solids, order, [*sheets, *(name for name, held in drawings.items() if all(held))], [*(name for name, sheet in sheets.items() if sheet.head.collar),
         *(name for name, held in drawings.items() if any(one and readDrawing(self.folder, one)[0].collar for one in held))])
-    pictured, away = solids.picture(eye, width, height, toward, colour * 255, dark, hue)
+    figured = self.figuresAt(frame, eye, (toward, colour, hue * (1 - dark)), width, height, [name for name in order if self.hands and name not in self.plain and style.get(name) is None and name not in people])
+    # The solids of who is drawn as a figure are left out, but for his head, his neck and his collar, which a figure does not draw, and the sword at his hip.
+    unseen = {order.index(name) * len(bodyParts) + number for name in figured for number, part in enumerate(bodyParts) if number not in headParts and part not in stillSolid}
+    pictured, away = solids.picture(eye, width, height, toward, colour * 255, dark, hue, unseen)
     # The farthest first, so that whoever stands before another covers him.
     drawn = {}
-    for name in sorted([*hung, *sheets], key=lambda name: -numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)):
+    for name in sorted({*hung, *sheets, *figured}, key=lambda name: -numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)):
+      if name in figured:
+        pictured, away = figures.laid(pictured, away, *figured[name])
+      if name not in hung and name not in sheets:
+        continue
       look = self.played.personAt(name, frame).look
       worn, unit = wornBy(look), eye.focal(height) / max(0.3, float(numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)))
       if name in sheets:
@@ -580,6 +607,7 @@ def remarks(shot):
         share, frame, what = max(found)
         lines.append(f"the drawn head of {name} is covered from frame {found[0][1]} to {found[-1][1]}, most at {frame}: {share:.0%}, by {what}")
     shot.covers = None
+  lines += [f"{name} {why}; he is a plain figure here" for name, why in shot.plain.items()]
   if shot.round.line is None:
     return lines
   left, right = shot.round.line

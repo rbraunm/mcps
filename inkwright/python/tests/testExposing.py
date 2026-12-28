@@ -128,6 +128,22 @@ class Exposed(unittest.TestCase):
     self.assertRegex(" ".join(remarks(staged)), "smith is seen up to [0-9]+ degrees off the side his nearest drawn head calmHead is drawn from")
     self.assertNotIn(self.headPixel(staged, 0), (green, red))
 
+  def testWhoWearsWhatAFigureDrawsIsDrawnAsOneAndWhoDoesNotIsToldAPlainFigure(self):
+    self.edit({"do": "put", "at": "hand", "value": square("red")}, {"do": "set", "at": "people.everyone.drawn", "to": [{"part": "hand", "shows": shape, "unitsPerHead": 400}
+      for shape in ("fist", "open", "loose", "holds", "points")]}, {"do": "put", "at": "stages.one.people.jones", "value": {"stands": [3, 0]}},
+      {"do": "set", "at": "people.jones.look", "to": {"cloak": {"colour": "#101010"}}})
+    staged = self.staged()
+    self.assertEqual(staged.plain, {"jones": "wears a cloak, which a figure does not draw yet"})
+    self.assertIn("jones wears a cloak, which a figure does not draw yet; he is a plain figure here", remarks(staged))
+    _, spots, eye = staged.seen(0)
+    toward, colour, dark, shade = staged.lightAt(0)
+    figured = staged.figuresAt(0, eye, (toward, colour, shade * (1 - dark)), 160, 90, ["smith"])
+    (x, y, far), = eye.seen(spots["smith.chest"], 160, 90)
+    picture, away = figured["smith"]
+    # Beside the line down the front of his coat.
+    self.assertEqual((picture[int(y), int(x) - 6] * 255).round().tolist(), [0x6b, 0x5a, 0x48, 255])
+    self.assertAlmostEqual(away, far, delta=0.5)
+
   def testAPaletteWithALightAndAShadePutsEveryStyleItDoesNotNameInThatLight(self):
     self.edit({"do": "put", "at": "styles.deep", "value": {"colour": "#400000"}}, {"do": "put", "at": "palettes.night", "value": {"light": "#808080", "shade": "#202020", "green": "#001000"}})
     with self.project.library() as library:

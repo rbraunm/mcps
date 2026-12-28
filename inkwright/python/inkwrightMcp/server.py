@@ -244,7 +244,7 @@ def buildServer(environment):
 
   @server.tool(structured_output=False)
   def seeStage(folder: str, places: str, name: str, frames: list[int], width: int = 640, version: str = "stages") -> list:
-    """Frames of the layout of one staged shot, folder/stages/<name>.json: people in plain figures, each with the head of his sheet (people/<who>.json, drawn) where
+    """Frames of the layout of one staged shot, folder/stages/<name>.json: people drawn as figures where they wear what a figure draws and as plain ones where not, each with the head of his sheet (people/<who>.json, drawn) where
     the slot sees him from the side it is drawn from, place, things, light and all that changes by then. A layout says
     who is where, what he does and from where it is seen; it is never the film's picture. For work on a stage: change its file and look again. version: the folder
     in folder with the stage files; places: the folder of the places. Tells what playStages tells of it."""

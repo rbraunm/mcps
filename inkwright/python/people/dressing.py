@@ -1,5 +1,6 @@
-"""A clothed person as a drawing: the whole of him is black first, and what the light leaves on each piece of cloth is a few long
-shapes with corners laid on it. Every shape is a path of few knots, so whoever does not like one moves its knots."""
+"""A clothed person as a drawing: each piece of cloth is drawn whole first, a line round it and inside that its colour where the light does not fall,
+or black where it has none, and what the light leaves on it is a few long shapes with corners laid on that. Every shape is a path of few knots, so whoever
+does not like one moves its knots."""
 import math
 import random
 
@@ -14,6 +15,8 @@ from people.solving import sides, unit
 ink = "ink"
 darkest = 0.3
 rimWidth = 0.042
+# How broad the line round a piece of cloth is, in head lengths.
+line = 0.022
 pleats = 12
 
 
@@ -39,6 +42,25 @@ def acrossOf(figure, axis, side):
   return shadeOf(figure.light @ edge, figure.light @ (toViewer if toViewer[2] < 0 else -toViewer))
 
 
+def inside(spots, by):
+  """The same outline so much farther in all round."""
+  places = numpy.array([spot for spot, _ in spots], float)
+  after = numpy.roll(places, -1, axis=0)
+  way = 1.0 if (places[:, 0] * after[:, 1] - after[:, 0] * places[:, 1]).sum() > 0 else -1.0
+  told = []
+  for index, (here, isCorner) in enumerate(spots):
+    comes, goes = places[index] - places[index - 1], after[index] - places[index]
+    inward = [numpy.array([-edge[1], edge[0]]) * way / numpy.linalg.norm(edge) for edge in (comes, goes) if numpy.linalg.norm(edge) > 1e-9]
+    if not inward:
+      told.append((here, isCorner))
+      continue
+    between = sum(inward)
+    sharp = numpy.linalg.norm(between) / len(inward)
+    # At a corner the two sides meet farther in than either lies, but a thin tip is not drawn out for that.
+    told.append((numpy.asarray(here, float) + between / max(numpy.linalg.norm(between), 1e-9) * by / max(sharp, 0.45), isCorner))
+  return told
+
+
 class Tube:
   """A piece of cloth round a stretch of bone, as it lies in the picture: a spot on it is a share of the way along and a share
   across, 1 at the edge that has the light and -1 at the other. shade is where across the light ends."""
@@ -54,18 +76,19 @@ class Tube:
       self.across = -self.across
     self.shares, widths = zip(*profile)
     self.widths = [width + ease for width in widths]
-    self.shade = acrossOf(figure, unit(figure.seen.matrix @ (end - start)), self.across)
+    self.shade, self.fine = acrossOf(figure, unit(figure.seen.matrix @ (end - start)), self.across), figure.fine
 
   def half(self, along):
     return float(numpy.interp(along, self.shares, self.widths)) * float(numpy.interp(along, (0, 1), self.near))
 
   def at(self, along, across, grown=0):
-    return lerp(self.start, self.end, along) + self.across * (across * self.half(along) + math.copysign(1, across) * grown)
+    return lerp(self.start, self.end, along) + self.across * (across * self.half(along) + math.copysign(1, across) * grown * self.fine)
 
 
 class Figure:
-  def __init__(self, body, eye, light, rim):
-    self.body, self.person, self.seen = body, body.person, seenFrom(body, eye)
+  def __init__(self, body, eye, light, rim, fine=1.0):
+    """fine: how broad the lines round his pieces are against those of a figure drawn to stand alone: who is seen large in a picture has finer ones."""
+    self.body, self.person, self.seen, self.fine = body, body.person, seenFrom(body, eye), fine
     self.light, self.rim, self.scale = unit(numpy.array(light, float)), rim, body.person.headLength
     self.clothes = body.person.clothes
     self.paths, self.marks = {}, []
@@ -75,9 +98,19 @@ class Figure:
   def written(self, spots):
     return [f"{round(float(x) * self.scale, 1) + 0:g},{round(float(y) * self.scale, 1) + 0:g}{'!' if corner else ''}" for (x, y), corner in spots]
 
-  def fill(self, name, style, spots, tension=1.6):
+  def fill(self, name, style, spots, tension=1.6, under=None):
+    """under: the style a piece has inside its line where the light does not fall; the piece itself is then the line round that."""
     self.paths[name] = {"knots": self.written(spots), "closed": True, "tension": tension}
     self.marks.append({"id": name, "kind": "fill", "within": [name], "style": style})
+    if under:
+      # So small a piece that nothing is left inside its line stays the line.
+      within, knots = [], []
+      for spot in inside(spots, line * self.fine):
+        if self.written([spot])[0].rstrip("!") not in knots:
+          within.append(spot)
+          knots.append(self.written([spot])[0].rstrip("!"))
+      if len(within) > 2:
+        self.fill(f"{name}Shade", under, within, tension)
 
   def stroke(self, name, style, spots, widths):
     self.paths[name] = {"knots": self.written(spots), "tension": 1.4}
@@ -95,8 +128,8 @@ class Figure:
 
   # Pieces round a bone.
 
-  def blackOf(self, name, tube, roundStart=True, roundEnd=True, sag=0.03):
-    """The whole piece in black, a little larger than it is, and more so on the side away from the light."""
+  def blackOf(self, name, tube, roundStart=True, roundEnd=True, sag=0.03, under=None):
+    """The whole piece, a little larger than it is, and more so on the side away from the light: black, or with under a line round that style."""
     thin, thick = 0.02, 0.05
     ends = []
     for share, isRound, outward in ((1, roundEnd, 1), (0, roundStart, -1)):
@@ -108,7 +141,7 @@ class Figure:
     lit = [(tube.at(0, 1, thin), not roundStart), (tube.at(0.35, 1, thin + 0.01), False), (tube.at(0.72, 1, thin - 0.01), False), (tube.at(1, 1, thin), not roundEnd)]
     dark = [(tube.at(1, -1, thick), not roundEnd), (tube.at(0.7, -1, thick + sagging), False), (tube.at(0.3, -1, thick + sagging * 0.6), False),
       (tube.at(0, -1, thick), not roundStart)]
-    self.fill(name, ink, [*lit, *ends[0], *dark, *ends[1]], tension=1.2)
+    self.fill(name, ink, [*lit, *ends[0], *dark, *ends[1]], tension=1.2, under=under)
 
   def litOf(self, name, style, tube, begin, end, fromShade=(), fromEdge=(), edge=0.88):
     """What the light leaves on a piece: along its edge from begin to end, back along the shade. The black bites into it with long
@@ -145,7 +178,7 @@ class Figure:
         if reach < 0.94:
           self.bare(f"{side}Wrist", Tube(self, elbow, wrist, volumes.forearm, 0), reach - 0.08)
         self.hand(side)
-      self.blackOf(f"{side}{'Upper' if tube is upper else 'Fore'}", tube, roundEnd=tube is upper)
+      self.blackOf(f"{side}{'Upper' if tube is upper else 'Fore'}", tube, roundEnd=tube is upper, under=coat.dark)
     lit = lambda tube: self.sleeve(f"{side}{'Upper' if tube is upper else 'Fore'}", tube, tube is upper, bend, inner)
     pieces = [fore, upper] if fore.depth > upper.depth else [upper, fore]
     # A nearly straight sleeve is one piece of cloth; in a sharp bend one half of it lies before the other.
@@ -168,9 +201,6 @@ class Figure:
       self.litOf(f"{name}Lit", coat.style, tube, begin, end, fromEdge=[(place(0.88), place(0.42), 0.62, 0.1)], fromShade=[(place(0.62), place(0.24), 0.5, 0.12)])
     else:
       self.litOf(f"{name}Lit", coat.style, tube, begin, end, fromShade=[(place(0.88), place(0.42), 0.62, 0.1), (place(0.66), place(0.3), 0.36, 0.08)])
-    if tube.length > 0.6 and coat.dark:
-      self.fill(f"{name}Dark", coat.dark, [(tube.at(0.3, tube.shade - 0.42), True), (tube.at(0.62, tube.shade - 0.3), False), (tube.at(0.86, tube.shade - 0.38), True),
-        (tube.at(0.6, tube.shade - 0.52), False)])
     if self.light[:2] @ tube.across > 0.35:
       self.rimAlong(name, [(tube.at(0.08, 1), False), (tube.at(0.5, 1.02), False), (tube.at(0.94, 1), False)])
 
@@ -224,7 +254,7 @@ class Figure:
 
   def on(self, share, across, grown=0):
     middle, reach, _ = self.across(share)
-    return middle + reach * across + unit(reach) * math.copysign(1, across) * grown
+    return middle + reach * across + unit(reach) * math.copysign(1, across) * grown * self.fine
 
   def frontAcross(self, share):
     """Where across the middle of his front lies, and whether it is to be seen."""
@@ -243,7 +273,7 @@ class Figure:
     neck, waist = flat("neck"), coat.belt - 0.03
     self.fill("trunk", ink, [(self.on(waist, 1, 0.02), True), (self.on(0.36, 1, 0.05), False), (self.on(0.56, 1, 0.02), False), (self.on(0.74, 1, 0.02), False),
       (top[lit], False), (neck + toLit * 0.34 + way * 0.16, False), (neck - toLit * 0.34 + way * 0.16, False), (top[dark] - toLit * 0.03, False),
-      (self.on(0.74, -1, 0.05), False), (self.on(0.5, -1, 0.05), False), (self.on(0.34, -1, 0.07), False), (self.on(waist, -1, 0.04), True)], tension=1.2)
+      (self.on(0.74, -1, 0.05), False), (self.on(0.5, -1, 0.05), False), (self.on(0.34, -1, 0.07), False), (self.on(waist, -1, 0.04), True)], tension=1.2, under=coat.dark)
     shade = acrossOf(self, unit(self.seen.matrix @ (joints["neck"] - joints["pelvis"])), toLit)
     reach = lambda share: shade + share * (0.9 - shade)
     middle, whole, _ = self.across(0.94)
@@ -253,9 +283,6 @@ class Figure:
       # From the belt others rise.
       (self.on(0.46, reach(-0.06)), False), (self.on(0.33, reach(0.04)), True), (self.on(0.54, reach(0.46)), True), (self.on(waist + 0.03, reach(0.3)), True),
       (self.on(waist + 0.03, reach(0.52)), True), (self.on(waist + 0.2, reach(0.7)), True), (self.on(waist + 0.03, reach(0.66)), True)])
-    if coat.dark:
-      self.fill("trunkDark", coat.dark, [(self.on(0.72, -0.5), True), (self.on(0.5, -0.46), False), (self.on(0.3, -0.62), True), (self.on(0.42, -0.72), False),
-        (self.on(0.6, -0.78), True)])
     self.rimAlong("trunk", [(self.on(0.3, 1.0), False), (self.on(0.5, 1.02), False), (self.on(0.7, 1.0), False)], rimWidth * 0.8)
     if self.frontAcross(0.6)[1]:
       self.stroke("opening", ink, [(self.on(share, self.frontAcross(share)[0]), False) for share in (0.98, 0.75, 0.5, waist)], [(0, 0.03), (0.5, 0.045), (1, 0.03)])
@@ -293,7 +320,7 @@ class Figure:
     gap = float(numpy.clip(self.frontAcross(0.95)[0], -0.7, 0.7)) * 0.4
     self.fill("collar", ink, [(low + side * (half + 0.12), True), (high + side * (half - 0.02), True), (high + side * (gap + 0.16) - way * 0.06, True),
       (low + side * gap - way * 0.16, True), (high + side * (gap - 0.14) - way * 0.04, True), (high - side * (half - 0.04), True), (low - side * (half + 0.14), True),
-      (low + side * gap - way * 0.24, True)])
+      (low + side * gap - way * 0.24, True)], under=coat.dark)
     self.fill("collarLit", coat.style, [(low + side * (half + 0.04), True), (high + side * (half - 0.08) - way * 0.03, True), (high + side * (gap + 0.2) - way * 0.1, True),
       (low + side * (gap + 0.08) - way * 0.08, True)])
 
@@ -345,7 +372,7 @@ class Figure:
     widest = {chain[at]: half[pick(half[:, 0])] for at, pick in ((0, numpy.argmin), (-1, numpy.argmax))} if low[chain[0], 0] < low[chain[-1], 0] else {
       chain[at]: half[pick(half[:, 0])] for at, pick in ((0, numpy.argmax), (-1, numpy.argmin))}
     self.fill("skirtBack" if isBack else "skirt", ink, [(high[chain[0]], True), (widest[chain[0]], False), *edge, (low[chain[-1]], True), (widest[chain[-1]], False),
-      (high[chain[-1]], True)], tension=1.4)
+      (high[chain[-1]], True)], tension=1.4, under=coat.dark)
     if isBack:
       return
     pairs, lit = list(zip(chain, chain[1:])), []
@@ -362,10 +389,6 @@ class Figure:
       up = unit(start - (left + right) / 2) * 0.05
       self.fill(f"skirtLit{index}", coat.style, [(start, True), (lerp(half[first], half[second], 0.86), False), (right + up, True),
         *[(spot + up, True) for spot, _ in reversed(torn(first, second))], (left + up, True), (lerp(half[first], half[second], 0.22), False)])
-    if coat.dark:
-      first, second = pairs[int(numpy.argmin(lit))]
-      self.fill("skirtDark", coat.dark, [(lerp(half[first], half[second], 0.4), True), (lerp(low[first], low[second], 0.8) - (0, 0.12), True),
-        (lerp(low[first], low[second], 0.35) - (0, 0.1), True)])
     bright = max((chain[0], chain[-1]), key=lambda index: low[index] @ self.light[:2])
     self.rimAlong("skirt", [(high[bright], False), (widest[bright], False), (low[bright], False)])
 
@@ -379,11 +402,11 @@ class Figure:
     shin = Tube(self, knee, lerp(knee, ankle, boots.top + 0.08), [(0, volumes.shin[0][1]), (0.6, volumes.shin[1][1] + 0.05), (1, volumes.shin[1][1] + 0.07)], trousers.ease)
     shaft = Tube(self, lerp(knee, ankle, boots.top), ankle, [(0, volumes.shin[1][1]), (1, volumes.shin[2][1] + 0.03)], boots.ease)
     self.foot(side)
-    self.blackOf(f"{side}Shaft", shaft, roundStart=False)
+    self.blackOf(f"{side}Shaft", shaft, roundStart=False, under=boots.dark)
     self.litOf(f"{side}ShaftLit", boots.style, shaft, 0.04, 0.9, fromShade=[(0.9, 0.5, 0.6, 0.14), (0.4, 0.12, 0.5, 0.12)])
     pieces = ((f"{side}Shin", shin, [(0.86, 0.3, 0.7, 0.2)]), (f"{side}Thigh", thigh, [(0.95, 0.5, 0.6, 0.1), (0.6, 0.2, 0.4, 0.1)]))
     for name, tube, _ in pieces:
-      self.blackOf(name, tube)
+      self.blackOf(name, tube, under=trousers.dark)
     for name, tube, folds in pieces:
       self.litOf(f"{name}Lit", trousers.style, tube, 0.04, 0.94, fromShade=folds)
 
@@ -398,7 +421,7 @@ class Figure:
     spots = numpy.array([self.seen.seen(spot + frame[2] * aside)[:2] for aside in (-0.17, 0.17) for spot in side_], numpy.float32)
     hull = cv2.convexHull(spots)[:, 0].astype(float)
     middle = hull.mean(0)
-    self.fill(f"{side}Foot", ink, [(spot + unit(spot - middle) * 0.03, True) for spot in hull], tension=1.2)
+    self.fill(f"{side}Foot", ink, [(spot + unit(spot - middle) * 0.03 * self.fine, True) for spot in hull], tension=1.2, under=self.clothes.boots.dark)
     top = [numpy.array(self.seen.seen(spot + frame[2] * aside * 0.05)[:2]) for aside, spot in ((1, ankle + along * 0.16), (1, ball + high * 0.28 - along * 0.12), (1, toe + high * 0.19 - ahead * 0.04),
       (1, toe + high * 0.12), (1, ball + high * 0.14 - along * 0.05), (1, ankle - along * 0.1 - high * 0.1))]
     self.fill(f"{side}FootLit", self.clothes.boots.style, [(spot, True) for spot in top])

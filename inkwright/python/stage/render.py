@@ -67,12 +67,13 @@ class Solids:
     held = [faces for faces, owners in zip(self.faces, self.owners) if len(owners) and first <= owners[0] < last]
     return numpy.concatenate(self.places)[numpy.concatenate(held)] if held else numpy.zeros((0, 3, 3))
 
-  def picture(self, eye, width, height, light, colour=(255, 255, 255), dark=0.75, shade=(1, 1, 1)):
-    """RGBA and how far away each pixel is, in heads; nothing there is 0 alpha and infinitely far."""
+  def picture(self, eye, width, height, light, colour=(255, 255, 255), dark=0.75, shade=(1, 1, 1), unseen=()):
+    """RGBA and how far away each pixel is, in heads; nothing there is 0 alpha and infinitely far. unseen: owners that are left out of it, because they are drawn otherwise."""
     wide, high = width * sharper, height * sharper
-    if not self.places:
+    kept = [index for index, owners in enumerate(self.owners) if len(owners) and int(owners[0]) not in unseen]
+    if not kept:
       return numpy.zeros((height, width, 4), numpy.uint8), numpy.full((height, width), numpy.inf, numpy.float32)
-    places, normals, faces = numpy.concatenate(self.places), numpy.concatenate(self.normals), numpy.concatenate(self.faces)
+    places, normals, faces = numpy.concatenate(self.places), numpy.concatenate(self.normals), numpy.concatenate([self.faces[index] for index in kept])
     seen = eye.seen(places, wide, high)
     toLight = numpy.asarray(light, float) / numpy.linalg.norm(light)
     lit = normals @ toLight
@@ -85,7 +86,8 @@ class Solids:
     depths, which, shine = numpy.full((high, wide), numpy.inf, numpy.float32), numpy.full((high, wide), -1, numpy.int32), numpy.zeros((high, wide), numpy.float32)
     shares = numpy.zeros((high, wide, 2), numpy.float32)
     fill(seen, lit, faces, depths, which, shine, shares)
-    owners, colours, glows, tint = numpy.concatenate(self.owners), numpy.concatenate(self.colours), numpy.concatenate(self.glows), numpy.asarray(colour, numpy.float32) / 255
+    owners, colours, glows = (numpy.concatenate([held[index] for index in kept]) for held in (self.owners, self.colours, self.glows))
+    tint = numpy.asarray(colour, numpy.float32) / 255
     # A face shows its nose and its jaw before its own cheek, but not every step of a skin seen from the side.
     steps, joined = numpy.full(len(owners), 0.16, numpy.float32), owners.copy()
     for head in self.heads:

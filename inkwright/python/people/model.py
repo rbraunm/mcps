@@ -163,7 +163,7 @@ class Skin(Strict):
 
 class Coat(Strict):
   """ease: how far the cloth stands off; belt: at which share of the way from hips to neck it is tied; skirt: how long it hangs
-  below, flaring and torn at its hem; collar: how high. dark is the style of what glimmers in its black."""
+  below, flaring and torn at its hem; collar: how high. dark is the style of the coat where the light does not fall, inside its line; without it that is black."""
   style: Name
   dark: Name | None = None
   beltStyle: Name
@@ -177,13 +177,16 @@ class Coat(Strict):
 
 
 class Trousers(Strict):
+  """dark: their style where the light does not fall; without it that is black."""
   style: Name
+  dark: Name | None = None
   ease: NotNegative = 0.07
 
 
 class Boots(Strict):
-  """top: at which share of the shin they begin."""
+  """top: at which share of the shin they begin; dark: their style where the light does not fall, without it black."""
   style: Name
+  dark: Name | None = None
   ease: NotNegative = 0.05
   top: Annotated[float, Field(ge=0, lt=0.9)] = 0.42
 
@@ -195,13 +198,13 @@ class Clothes(Strict):
 
 
 class DrawnPart(Strict):
-  """A drawing of a head or a hand, joined at joint, a place in it. faces: which way it looks, from the viewer to the picture's right; rise: from how many
+  """A drawing of a head or of a hand in one of the shapes a pose gives hands, joined at joint, a place in it. faces: which way it looks, from the viewer to the picture's right; rise: from how many
   degrees above his eyes it is seen. points: for a hand the direction it reaches in, for a head how far it is tilted, as drawn. For a head, says names the pose
   of the project that is each word of a face, standIns which of those words is shown for a word that has no pose yet, palette the light it stands in where the
   light of a slot names none, collar that it brings his collar, so that his own in space is left out, and said what the owner said of it, in their own
   words, nothing while they have not."""
   part: Name
-  shows: Literal["head", "fist", "open"]
+  shows: Literal["head", "fist", "open", "loose", "holds", "points"]
   faces: Finite = 0
   rise: Finite = 0
   points: Finite = 0

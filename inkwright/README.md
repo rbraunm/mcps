@@ -112,7 +112,7 @@ with the way it looks) and things `hung` at his belt, the change `figure` draws 
 {"do": "figure", "at": "smithPull", "person": "smith", "pose": "pull", "light": [-0.75, -0.5, -0.45], "rim": "white"}
 ```
 
-Everything is black first; on it lies what the light leaves, a few long shapes with corners. Sleeves are pulled straight or fold at
+Each piece of cloth is drawn whole first: a line round it and inside that its `dark` style, the colour it has where the light does not fall, or black where it has none. On it lies what the light leaves, a few long shapes with corners. Sleeves are pulled straight or fold at
 the inside of a bend, the skirt of the coat lies over a raised thigh, an arm lies before or behind him as it does in space. What
 comes out is an ordinary part: `copy` it and `draw` the layers again that a pose deserves better, under their own names.
 
@@ -176,6 +176,8 @@ light a stage file says:
 | `floods` | `[{"at": 80, "over": 10, "much": 1, "colour": "#ffffff"}]`: the whole picture goes over to a colour; `much` 0 brings it back |
 | `line` | `["jones", "smith"]`, who is left and who right; where that is broken is told |
 | `things` | also `fire` (`size` how high, `thick` how broad, `wick` one narrow flame, `leans`, `to` a blast, `colours`; `burns` on a sword or a staff makes it one of fire), `sword`, `staff`, `statue`, `leaf`, `cord`, `beam`, `stream`, `ring`, `light`, `cloudsPass`, `box`, `column`, with `moves` `[[frame, [x, y, z]], ...]`, `grows` `[from, until]`, `glows` yes, no or from a frame on, and `along` a way or `[{"at": 0, "along": [1, 0, 0]}, ...]`, between which a blade turns the shortest way |
+
+**On a stage the people are drawn the same way.** Whoever wears what a figure draws (a coat, trousers, boots; no cloak, shawl or braid yet) has his body in every picture of the stage as that drawing: from the body the stage has posed, seen through its eye, in the clothes of his `look`, lit as the slot is, with lines as fine as he is seen large. His head, neck and collar stay the stage's: a drawing hung on him, or his own in space. The hands are those `people/everyone.json` names under `drawn`, one for each shape a pose gives a hand (`fist`, `open`, `loose`, `holds`, `points`). `playStages` tells who is still a plain figure and why.
 
 **The place is painted, the people are drawn.** The faces of a place carry no ink: where one of its things ends before another the line is its own colour, darker. They stand in the light of the slot as a drawing does, light colours in the colour of the light and dark ones in that of its dark side, a little lighter and darker in patches that lie on them and stay there when the eye moves, and beyond the reach of a light they sink into its shade. Things on the stage and the people keep their ink.
 

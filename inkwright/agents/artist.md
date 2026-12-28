@@ -32,9 +32,10 @@ they end.
 
 A stage is a layout. It says who is where, what he does when and from where it is seen, and its pictures say LAYOUT while
 anything in them is still a plain figure. What is drawn once stands in every slot: the stage hangs the head of a person's sheet
-on him wherever a slot sees him from the side it is drawn from, in the palette of the slot's light. So the work is measured in
-slots, not in drawings: ask which one drawing, side, face or palette would lift the most slots, make that, play all of them,
-and look at the whole film.
+on him wherever a slot sees him from the side it is drawn from, draws his body as a figure where he wears what a figure draws,
+paints the place, and puts all of it in the palette of the slot's light. So the work is measured in slots, not in drawings:
+ask which one drawing, side, face, piece of clothing or palette would lift the most slots, make that, play all of them, and
+look at the whole film.
 
 1. Play the layouts until each slot tells its beat to someone who knows nothing.
 2. Before drawing anything, look for what is drawn already: `read` with `like` and the person's name, and his sheet,
