@@ -154,6 +154,16 @@ class Exposed(unittest.TestCase):
     self.edit({"do": "set", "at": "stages.one.light", "to": {"from": [0, 0, -1], "palette": "night"}})
     self.assertEqual(self.headPixel(self.staged(), 0), "#001000")
 
+  def testAColumnPassesTowardAStyleByItsMoveAndIsRefusedWithoutOne(self):
+    column = {"id": "head", "drawings": [{"frame": 0, "part": "calmHead"}], "on": 1, "toward": "red", "moves": {"passed": [{"frame": 0, "value": 0, "way": "even"}, {"frame": 20, "value": 1}]}}
+    shot = {"frame": [-100, -150, 200, 200], "length": 21, "rate": 24, "columns": [column]}
+    self.edit({"do": "put", "at": "shots.one", "value": shot})
+    self.assertEqual([self.pixel(frame, 960, 960) for frame in (0, 5, 20)], [green, "#40bf00", red])
+    with self.assertRaisesRegex(DrawingError, "moves passed, and names no style"):
+      self.edit({"do": "put", "at": "shots.one", "value": {**shot, "columns": [{key: value for key, value in column.items() if key != "toward"}]}})
+    with self.assertRaisesRegex(DrawingError, "has passed 1.5 of the way to red"):
+      self.edit({"do": "put", "at": "shots.one", "value": {**shot, "columns": [{**column, "moves": {"passed": [{"frame": 0, "value": 1.5}]}}]}})
+
   def testBesideShowsADrawingAsItIsAndAsItWasKept(self):
     self.assertEqual(pictures.besideOf(self.project, "calmHead", None, [], 200)[1], None)
     self.assertEqual(self.project.history.keep("calmHead"), "kept-calmHead-1")

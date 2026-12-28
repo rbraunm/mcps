@@ -14,7 +14,7 @@ from landscapes.shapes import Camera, Shining
 
 curves = {"even": (0, 0, 1, 1), "ease": (0.42, 0, 0.58, 1), "in": (0.42, 0, 1, 1), "out": (0, 0, 0.58, 1)}
 tracings = 3
-placeMoves = ("x", "y", "scale", "stretch", "turn", "opacity", "left")
+placeMoves = ("x", "y", "scale", "stretch", "turn", "opacity", "left", "passed")
 trailed = (-0.12, -0.3, -0.6)
 
 
@@ -75,7 +75,7 @@ class ColumnState:
       control = name.removeprefix("set.")
       if name.startswith("set.") and control in controls:
         settings[control] = min(max(value, controls[control].least), controls[control].most)
-    self.settings, self.opacity = settings, moves.get("opacity", 1.0)
+    self.settings, self.opacity, self.passed = settings, moves.get("opacity", 1.0), moves.get("passed", 0.0)
     self.swaps = {**swapsOf(library, self.drawing.poses), **self.drawing.swap}
     placed = {mark.id for mark in library.part(self.drawing.part).marks if mark.kind == "part"}
     for mark, swaps in column.swaps.items():
@@ -85,7 +85,7 @@ class ColumnState:
     self.tracing = frame // column.redrawn % tracings if column.redrawn else 0
     self.matrix = matrixBy(column, moves)
     self.key = (column.id, self.drawing.part, tuple(sorted(settings.items())), tuple(sorted(self.swaps.items())),
-      self.tracing, self.opacity, column.palette, tuple(self.matrix.ravel().round(6)))
+      self.tracing, self.opacity, self.passed, column.palette, tuple(self.matrix.ravel().round(6)))
     self.palette = column.palette
 
   def burn(self, library, column, frame, rate):
@@ -94,11 +94,12 @@ class ColumnState:
     self.number, looked = since // column.on, frame - since % column.on
     self.left = min(max(valueAt(column.moves["left"], looked), 0.0), 1.0) if "left" in column.moves else 1.0
     self.opacity = valueAt(column.moves["opacity"], looked) if "opacity" in column.moves else 1.0
+    self.passed = valueAt(column.moves["passed"], looked) if "passed" in column.moves else 0.0
     self.where = lambda seconds: matrixBy(column, {name: valueAt(keys, max(looked + seconds * rate, self.drawing.frame)) for name,
       keys in column.moves.items()})
     self.matrix, self.palette = upright, column.palette
     self.key = (column.id, "fire", self.drawing.fire, self.number % library.fire(self.drawing.fire).cycle, self.left, self.opacity,
-      column.palette, tuple(value for seconds in (0, *trailed) for value in self.where(seconds).ravel().round(6)))
+      self.passed, column.palette, tuple(value for seconds in (0, *trailed) for value in self.where(seconds).ravel().round(6)))
 
   def shapes(self, library, columnID, tolerance, matrix):
     """Its shapes, laid by a matrix: its own, or that with the camera's."""
@@ -181,8 +182,9 @@ class FrameState:
     shapes = []
     for index, (column, state) in enumerate(self.columns):
       if state.key is not None and (only is None or column.id in only):
-        shapes += [shape if state.opacity == 1 else shape.faded(state.opacity) for shape in state.shapes(self.library,
+        seen = [shape if state.opacity == 1 else shape.faded(state.opacity) for shape in state.shapes(self.library,
           column.id, tolerance, self.matrixOf(index))]
+        shapes += seen if state.passed == 0 else [shape.onItsColumnsWay(column.toward, state.passed) for shape in seen]
     return shapes
 
 
@@ -263,6 +265,14 @@ def checkShot(library, name, shot):
         raise DrawingError(f"the column {column.id} of {name} moves {move}, which is neither {', '.join(placeMoves)} nor "
           "set.<control> of one of its parts")
       moves.append((f"the column {column.id}", move, keys))
+    if "passed" in column.moves:
+      if column.toward is None:
+        raise DrawingError(f"the column {column.id} of {name} moves passed, and names no style toward which its colours pass")
+      beyond = [key.value for key in column.moves["passed"] if not 0 <= key.value <= 1]
+      if beyond:
+        raise DrawingError(f"the column {column.id} of {name} has passed {beyond[0]:g} of the way to {column.toward}, which is from 0 to 1")
+    if column.toward is not None:
+      library.style(column.toward)
   for owner, move, keys in moves:
     frames = [key.frame for key in keys]
     if frames != sorted(set(frames)):

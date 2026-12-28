@@ -67,8 +67,9 @@ stands at a number (`"keys": {"1": {"paths.lid.knots": [...]}}`) and passes even
 ```
 
 A column shows each drawing from its frame on; `"part": null` shows nothing. Moves are `x`, `y`, `scale`, `stretch`,
-`turn`, `opacity` and `set.<control>`, turned and scaled about the `pivot`, which lies at x, y; `on` 2 looks them up every
-second frame. `way` is `hold`, `even`, `ease`, `in`, `out` or a curve of four numbers. `redrawn` draws the lines anew every
+`turn`, `opacity`, `passed` and `set.<control>`, turned and scaled about the `pivot`, which lies at x, y; `on` 2 looks them up every
+second frame. `passed`, 0 to 1, is how far all the column's colours have gone to the style its `toward` names: a hand lies in a
+night's dimness until a lamp is lit, `"toward": "night", "moves": {"passed": [{"frame": 0, "value": 0.3, "way": "hold"}, {"frame": 24, "value": 0}]}`. `way` is `hold`, `even`, `ease`, `in`, `out` or a curve of four numbers. `redrawn` draws the lines anew every
 so many frames, which keeps a held drawing alive. Everything a wind moves has a control of the same name, so one set of
 keys sways hair, cloak and grass together.
 
@@ -283,8 +284,16 @@ state as it is now the one a thing is kept at; with `takeBack`, at the point `be
 1. `importReference` the concept picture, saying where the drawing's 0,0 lies in it and how many of its pixels make a unit.
 2. `picture` it with a `grid`, large, one window at a time, and read places off it.
 3. `edit` with one `draw`: every layer from the back to the front, its knots as `"x,y x,y! ..."`. With `seen`, the window's
-   left and top and the `pixelsPerUnit` of that picture, the knots are written in its pixels as read.
+   left and top and the `pixelsPerUnit` of that picture, the knots are written in its pixels as read. A shape that runs
+   through several enlarged pictures has `seen` as those windows by name and says among its knots which was read where:
+   `"seen": {"head": [400, 100, 2.5], "lap": [400, 500, 2.5]}`, `"knots": "@head 700,880! 650,780! @lap 60,935! 120,950!"`.
 4. `picture` the reference and the drawing side by side in one window; name what differs; draw those layers again.
+   The light table, a panel of the reference with `over` the part, shows each miss as a place.
+
+A colour is read, not judged by eye: `read` with `references.<name>@x,y` gives the reference's colour about that place in units.
+What holds as a construction for a figure in hard light: its whole outline as one shape in the lit colour, the shadow as a few
+shapes with corner knots lying on it, thin pale shapes on the edges a light catches, thin lines last. Rounded knots and mirrored
+halves make a paper doll.
 
 ```json
 {"do": "draw", "at": "smithFace", "seen": [540, 160, 2.969], "layers": [

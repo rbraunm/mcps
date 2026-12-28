@@ -26,12 +26,19 @@ class Shape:
   palette: str = None
   toward: str = None
   passed: float = 0
+  columnToward: str = None
+  columnPassed: float = 0
 
   def coloured(self, palette):
     return dataclasses.replace(self, palette=palette)
 
   def faded(self, opacity):
     return dataclasses.replace(self, opacity=self.opacity * opacity)
+
+  def onItsColumnsWay(self, toward, passed):
+    if self.kind == "paint":
+      raise DrawingError(f"the mark {self.mark} is a picture: only what is drawn passes toward {toward} with its column")
+    return dataclasses.replace(self, columnToward=toward, columnPassed=passed)
 
 
 def placing(at, scale, stretch, turn, flip):

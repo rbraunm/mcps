@@ -108,6 +108,15 @@ class DrawingTests(unittest.TestCase):
       f"40,{pictures.labelRows + 80}! 80,{pictures.labelRows + 80}! 80,{pictures.labelRows + 120}! 40,"
       f"{pictures.labelRows + 120}!"}]})
     self.assertEqual(self.knots("face", "cheek"), ["110,70!", "120,70!", "120,80!", "110,80!"])
+    rows = pictures.labelRows
+    self.edit({"do": "draw", "at": "face", "seen": {"near": [100, 50, 4], "far": [0, 0, 2]}, "layers": [{"id": "brow", "fill": "red", "knots":
+      f"@near 40,{rows + 80}! 80,{rows + 80}! @far 240,{rows + 160}! 220,{rows + 160}!"}]})
+    self.assertEqual(self.knots("face", "brow"), ["110,70!", "120,70!", "120,80!", "110,80!"])
+    for knots, refusal in ((f"40,{rows + 80} @far 240,{rows + 160}", "says before its first knot in which window"), (f"@side 40,{rows + 80} 80,{rows + 80}", "names the window side; seen has near, far")):
+      with self.assertRaisesRegex(DrawingError, refusal):
+        self.edit({"do": "draw", "at": "face", "seen": {"near": [100, 50, 4], "far": [0, 0, 2]}, "layers": [{"id": "brow", "fill": "red", "knots": knots}]})
+    with self.assertRaisesRegex(DrawingError, "seen holds no windows by name"):
+      self.edit({"do": "draw", "at": "face", "seen": [100, 50, 4], "layers": [{"id": "brow", "fill": "red", "knots": f"@near 40,{rows + 80} 80,{rows + 80}"}]})
 
   def testALockArcsToItsTipOverItsDarkAndGoesWithTheWind(self):
     self.edit({"do": "locks", "at": "mane", "dark": "ink", "wind": {"wind": [40, 0]}, "locks": [{"id": "lock", "root": [0, 0], "tip": [0, -100], "bend": 20, "width": 30, "style": "red"}]})

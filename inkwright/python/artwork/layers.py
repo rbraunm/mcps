@@ -26,18 +26,23 @@ class Layer(models.Strict):
   tension: Annotated[float, Field(ge=1, le=20)] = 1
 
 
+Window = tuple[models.Finite, models.Finite, models.Size]
+
+
 class Draw(models.Strict):
   """Draws a part from layers, painted in their order: knots are "x,y x,y ..." as a path has them. A layer whose id the
   part has is drawn anew where it lies; the others go last, or before a mark; anew empties the part first. seen is
   [left, top, pixelsPerUnit] of a picture of one column whose pixels the knots were read from; without it they are
-  units. A knot where the line turns by more than corners degrees is a corner."""
+  units. A shape read in several enlarged pictures has seen as their windows by name, {"a": [left, top, pixelsPerUnit],
+  ...}, and among its knots the word @a before those read in that one. A knot where the line turns by more than
+  corners degrees is a corner."""
   do: Literal["draw"]
   at: models.Name
   layers: Annotated[list[Layer], Field(min_length=1)]
   about: str | None = None
   anew: bool = False
   before: models.Name | None = None
-  seen: tuple[models.Finite, models.Finite, models.Size] | None = None
+  seen: Window | Annotated[dict[models.Name, Window], Field(min_length=1)] | None = None
   corners: Annotated[float, Field(gt=0, le=180)] = 75
 
 
@@ -92,6 +97,27 @@ def unitsOf(text, seen):
   return withPlace(text, written((left + place.offset[0] / scale, top + (place.offset[1] - labelRows) / scale)))
 
 
+def knotsRead(layer, seen):
+  """A layer's knots in units: as written without seen, each scaled back from its window with it."""
+  knots = layer.knots.split()
+  if not isinstance(seen, dict):
+    named = [text for text in knots if text.startswith("@")]
+    if named:
+      raise DrawingError(f"the layer {layer.id} names the window {named[0][1:]}, and seen holds no windows by name")
+    return [unitsOf(text, seen) for text in knots] if seen else knots
+  read, window = [], None
+  for text in knots:
+    if text.startswith("@"):
+      if text[1:] not in seen:
+        raise DrawingError(f"the layer {layer.id} names the window {text[1:]}; seen has {', '.join(seen)}")
+      window = seen[text[1:]]
+    elif window is None:
+      raise DrawingError(f"the layer {layer.id} says before its first knot in which window of seen it was read: @{next(iter(seen))}")
+    else:
+      read.append(unitsOf(text, window))
+  return read
+
+
 def cornered(knots, closed, corners):
   parsed = [parseKnot(text) for text in knots]
   free = all(knot.place.point is None and knot.place.line is None for knot in parsed)
@@ -133,9 +159,7 @@ def drawnOn(part, change):
   if change.anew:
     part.update(controls={}, points={}, paths={}, constructions={}, marks=[])
   for layer in change.layers:
-    knots = layer.knots.split()
-    if change.seen:
-      knots = [unitsOf(text, change.seen) for text in knots]
+    knots = knotsRead(layer, change.seen)
     closed = layer.closed or layer.fill is not None
     if len(knots) < 2:
       raise DrawingError(f"the layer {layer.id} has fewer than two knots")

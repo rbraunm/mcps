@@ -80,6 +80,7 @@ def namedBy(model):
       drawings for pose in drawing.poses), *(f"parts/{part}.json" for drawing in drawings for part in
       drawing.swap.values()), *(f"parts/{swap.part}.json" for column in model.columns for swaps in column.swaps.values()
       for swap in swaps if swap.part), *(f"palettes.{column.palette}" for column in model.columns if column.palette),
+      *(f"styles.{column.toward}" for column in model.columns if column.toward),
       *(f"characters/{character}.json" for character in model.cast), *([f"styles.{model.ground}"] if model.ground else []),
       *([f"landscapes/{model.landscape.of}.json"] if model.landscape else [])}
   if isinstance(model, models.Fire):
@@ -253,14 +254,14 @@ class Library:
     return styles[name]
 
   def looks(self, shape):
-    """The style of a shape, in the colour it has on its way toward another."""
+    """The style of a shape, in the colour it has on its way toward another: its mark's way first, then its column's."""
     style = self.style(shape.style, shape.palette)
-    if shape.toward is None or shape.passed == 0:
-      return style
-    ends = [[int(end.colour[place:place + 2], 16) for place in (1, 3, 5)] for end in (style, self.style(shape.toward,
-      shape.palette))]
-    return style.model_copy(update={"colour": "#" + "".join(f"{round(first + (last - first) * shape.passed):02x}" for first, last
-      in zip(*ends))})
+    for toward, passed in ((shape.toward, shape.passed), (shape.columnToward, shape.columnPassed)):
+      if toward is not None and passed != 0:
+        ends = [[int(end.colour[place:place + 2], 16) for place in (1, 3, 5)] for end in (style, self.style(toward, shape.palette))]
+        style = style.model_copy(update={"colour": "#" + "".join(f"{round(first + (last - first) * passed):02x}" for first, last
+          in zip(*ends))})
+    return style
 
   def pen(self, name):
     pens = self.model(stylesFile).pens

@@ -347,7 +347,8 @@ Keys = Annotated[list[Key], Field(min_length=1)]
 
 class Column(Strict):
   """One layer of a shot: its drawings with the frames they are exposed from, and what moves meanwhile. Moves are keys
-  of x, y, scale, stretch, turn, opacity, left (how much of a fire there is, 1 to 0) or set.<control>, looked up anew every on frames, so that a layer moves on ones, twos
+  of x, y, scale, stretch, turn, opacity, left (how much of a fire there is, 1 to 0), passed (how far its colours have gone to
+  the style toward names, 0 to 1: a light going off it or coming onto it) or set.<control>, looked up anew every on frames, so that a layer moves on ones, twos
   or threes. It is turned and scaled about its pivot, a place of the part's own units, which then lies at x, y. swaps
   exchanges drawings inside it at frames of their own, as mouths are; redrawn has its lines drawn anew, a little
   otherwise, every so many frames, which keeps a held drawing alive. A palette gives its styles other colours, for
@@ -361,6 +362,7 @@ class Column(Strict):
   on: Annotated[int, Field(ge=1, le=24)] = 2
   redrawn: Annotated[int, Field(ge=1)] | None = None
   palette: Name | None = None
+  toward: Name | None = None
   pivot: tuple[Finite, Finite] = (0, 0)
   flip: bool = False
   depth: Size | None = None

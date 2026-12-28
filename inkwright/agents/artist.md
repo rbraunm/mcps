@@ -35,6 +35,15 @@ Read the concept at four times its size under a grid before choosing how to buil
 length is one body with lobes, tongues and leaves when seen close. A mane of that kind is typed as those shapes over one dark
 shape; `locks` draws what really is separate ends, torn cloth, short locks, grass, and gives them the wind as one control.
 
+Every sheet and every shot is drawn toward its own concept picture, never toward a part that happens to be there: a shot built
+from an older hand failed two readings and passed on the day it was typed over its own concept. Where a beat has no concept
+picture, have one made first, with the shot's concept as its look. Read it in enlarged windows, one `picture` each with a `grid`,
+and type the knots as that picture's pixels: `draw` scales them back (`seen`, and for a shape that runs through several windows
+the windows by name with `@name` among the knots); a number scaled by head is a pass lost. Colours come from `read` with
+`references.<name>@x,y`. Build as the concept is built: one lit outline, hard shadow shapes with corners on it, thin rims, thin
+lines. Then the light table, one correction, and a reader's closed question. Between two drawings you cannot join well, cut.
+A light that comes onto a whole thing is its column passing: `toward` a dim style and the move `passed`.
+
 Two looks tell more than the eye beside the concept does. The light table: `picture` with a panel of the reference and `over`
 the part lays the drawing on its concept and shows each miss as a place. A reader who did not draw it: a fresh helper given
 only the drawing beside its concept and the best drawing of the same person, asked for corrections, worst first, and no score.
