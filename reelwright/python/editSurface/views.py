@@ -52,12 +52,6 @@ def strip(project, timeline: str, frames: list[int] | None = None, at: int | Non
     f"frames{name}.png", grid=grid, region=whole(region))
 
 
-@view("shots", "edit point junction")
-def cut(project, timeline: str, shot: int, frames: int = 3, tileWidth: int = 320):
-  """The cut at a shot's first frame: the frames before it and the shot's own first frames, in a row."""
-  return cutReview.cutPointStrip(project, timeline, shot, frames, tileWidth)
-
-
 @view("review", "all edit points")
 def cuts(project, timeline: str, firstFrame: int | None = None, lastFrame: int | None = None, frames: int = 2, rows: int = 6, tileWidth: int = 240):
   """Every cut of a stretch as a row, the frames before it on the left and from it on on the right, so the cuts run down the

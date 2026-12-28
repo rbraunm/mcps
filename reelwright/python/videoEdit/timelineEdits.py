@@ -327,12 +327,6 @@ def splitShot(timeline, shot, frame):
   return timeline
 
 
-def shiftAfter(timeline, frame, frames, trackName):
-  """Moves every shot that starts at or after a frame, on one track or on all of them."""
-  shiftFrom(timeline.allTracks if trackName is None else [timeline.track(trackName)], frame, frames)
-  return timeline
-
-
 def fittedSpeed(timeline, length, sourceIn, sourceOut):
   """The speed at which a slot of length frames shows a source from sourceIn up to, not including, sourceOut; below
   0, and so backwards, for a sourceOut before sourceIn."""

@@ -176,8 +176,8 @@ def buildServer(environment):
       require: dict | None = None, pictures: list[dict] | None = None) -> list:
     """Changes the project by one or many operations in order, as one step: all of it is kept, as one entry of the history, or
     nothing. operations: each {"op": name, ...its arguments}, on timeline unless it states its own.
-    Timing: placeShot trimShot slipShot slideShot moveShot splitShot removeShot shiftShotsAfter makeRoom setShotSpeed reverseShot freezeFrame
-    setTransition addTake setActiveTake mendJoin. Layers: addTrack setValue setKeyframes animateFraming setMask patchShot followMotion
+    Timing: placeShot trimShot slipShot slideShot moveShot splitShot removeShot makeRoom setShotSpeed reverseShot freezeFrame
+    setTransition addTake setActiveTake keepTake mendJoin. Layers: addTrack setValue setKeyframes animateFraming setMask patchShot followMotion
     stabilizeShot setBlendMode setOutput reframeShot. Colour: setColour setColourRange setLook matchColour correctDrift. Text: placeTitle
     changeTitle placeLyrics. Sound: setSound setMix and more. Project: createTimeline copyTimeline annotateSource setGrade setTextStyle.
     discover finds the others and tells each exactly; a wrong argument is answered with the right ones.
@@ -201,8 +201,8 @@ def buildServer(environment):
   def pictures(projectFolder: str, requests: list[dict], timeline: str = "main", mostPictures: int = 6, mostPixels: int = 6000000) -> list:
     """Shows, several views in one call, the pictures in the answer. requests: each {"view": name, ...its arguments} (discover tells
     each exactly). Of the cut: frame (at, region, grid: one frame, close or whole); strip (frames, any list; or at; or shot); sheet
-    (track: a contact sheet); cuts (every cut of a stretch as a row); cut, transition, matchCut, join (shot); layers (at: a frame taken
-    apart); outputs (at). Of a shot: colour (scopes), look, mask, motion, shotTime, stabilized, title, nested. Of sound: mix, song.
+    (track: a contact sheet); cuts (every cut of a stretch as a row); transition, matchCut, join (shot); layers (at: a frame taken
+    apart); outputs (at). Of a shot: colour (scopes), look, mask, motion, shotTime, stabilized, title. Of sound: mix, song.
     Of sources: sourceFrame, sourceStrip, sourceSheet, compareSources, motionTrack, matte. changes (fromEdit): only what changed since an
     edit, before and after. without (shot, omit): with and without one decision.
     mostPictures and mostPixels are the call's budget; what does not fit is named under notShown, to be asked for again. Every view

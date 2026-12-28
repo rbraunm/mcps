@@ -202,17 +202,6 @@ def requireFramesEitherSide(frames):
     raise ProjectError(f"a cut is shown with at least one frame either side, got {frames}")
 
 
-def cutPointStrip(context, name, shot, frames, tileWidth):
-  """The cut at a shot's first frame: the frames before it and the shot's own first frames."""
-  timeline = loadTimeline(context.folder, name)
-  _, entry = timeline.located(shot)
-  requireFramesEitherSide(frames)
-  requireTileCount(2 * frames, f"{frames} frames either side of the cut")
-  shown = list(range(max(0, entry.start - frames), min(timeline.length, entry.start + frames)))
-  return {"cutFrame": entry.start, **cutPicture(context, timeline, name, shown, tileWidth,
-    inRows(len(shown), len(shown)), f"cutAtShot{shot:04d}-{frames}w{tileWidth}.png")}
-
-
 def cutPointSheet(context, name, first, end, frames, rows, tileWidth):
   """A row per cut of a stretch, each the frames before the cut and the frames from it on, the cut running down the
   middle of the picture. A stretch with more cuts than rows is shown up to the last row, and the result says where

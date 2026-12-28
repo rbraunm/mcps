@@ -76,7 +76,6 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 **timing** (placing, trimming, moving, speed)
 
 - `placeShot`: puts a new shot on a track
-- `placeShots`: lays several clips in a row on a track, each starting where the one before ends
 - `cutOnBeats`: moves the cuts of a track onto the song's beats, or bars
 - `trimShot`: moves one edge of a shot by frames, later when positive
 - `slipShot`: shows another stretch of the source on the same frames
@@ -84,7 +83,6 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 - `moveShot`: moves a shot to another first frame (start, or the frame nearest atSongTime) and, where given, to another track
 - `splitShot`: cuts a shot in two at a frame of the timeline
 - `removeShot`: removes a shot, or several
-- `shiftShotsAfter`: moves every shot that starts at or after a frame by frames, later when positive, on one track or on all
 - `makeRoom`: opens frames free frames at a cut (at, a frame a shot starts on) without moving anything from the frame until on
 - `setShotSpeed`: plays a shot's source at one speed on the same frames, from what it shows on its first
 - `reverseShot`: plays a shot's frames in the opposite order on the same frames of the timeline
@@ -219,7 +217,6 @@ keyframes that follow a track, patches, matched colours and lyric lines whose or
 
 - `frame`: one frame of the cut as it renders, at its own size unless width says less
 - `strip`: frames of the cut side by side
-- `cut`: the cut at a shot's first frame
 
 **sources** (logged clips)
 
@@ -2206,9 +2203,9 @@ cannot hold one whose shots do not touch.
 | Operation | With a transition on the cut |
 |---|---|
 | `trimShot` `roll` of the cut, `slideShot` | the transition goes with the cut |
-| `trimShot` `ripple` of either shot, `shiftShotsAfter` from elsewhere, a ripple elsewhere | the two shots move together and the transition with them |
+| `trimShot` `ripple` of either shot, a ripple elsewhere | the two shots move together and the transition with them |
 | `trimShot` of either shot's far edge, `slipShot`, `setShotSpeed`, `reverseShot`, keyframes | allowed while the transition has room and its `source` handles have frames; else refused with the reason |
-| `trimShot` `trim` of an edge on the cut, `moveShot` of either shot, `shiftShotsAfter` from the cut, `placeShot` `insert` on the cut or `overwrite` of the outgoing shot, `freezeFrame` of the incoming shot's first frame | refused: the edit would part the two shots or put another shot between them; `setTransition` with the kind `cut` first |
+| `trimShot` `trim` of an edge on the cut, `moveShot` of either shot, `placeShot` `insert` on the cut or `overwrite` of the outgoing shot, `freezeFrame` of the incoming shot's first frame | refused: the edit would part the two shots or put another shot between them; `setTransition` with the kind `cut` first |
 | `splitShot` | of the outgoing shot: the later half is now the shot the transition comes from. Of the incoming shot: the earlier half keeps the transition. A split inside the transition's frames is refused |
 | `removeShot` of either shot | takes the transition off; the result shows it |
 | `setTransition` on a shot that has one | replaces it |
@@ -2285,7 +2282,6 @@ as `newShot`.
 | `moveShot` | Puts a shot on another first frame and, when given, another track; the frames must be free |
 | `splitShot` | Cuts a shot at a frame inside it; both halves show what they showed |
 | `removeShot` | Removes a shot; with `closeGap` later shots move earlier by its length |
-| `shiftShotsAfter` | Moves every shot that starts at or after a frame |
 | `setShotSpeed` | Sets a shot's speed to one number, or fits the active take from its `sourceIn` to a `sourceOut` (backwards when that lies before it); each take's first picture stays, and the speed's keyframes go |
 | `reverseShot` | Turns a shot of one speed round: the speed changes sign and each take starts where it ended |
 | `freezeFrame` | Splits a shot at a frame, moves everything from there on later by `frames` (on its track or on all, as an insert does) and puts a shot of speed 0 between, holding what that frame showed. Returns its number as `freezeShot` |
@@ -2304,7 +2300,7 @@ moves); it goes with an edit that moves later shots along (`placeShot` with `ins
 
 Two rules of moving that are meant as they are:
 
-- **A shift keeps every track's order.** `shiftShotsAfter`, and the moves a ripple makes, never carry a shot over
+- **A shift keeps every track's order.** The moves a ripple makes never carry a shot over
   another one, not even onto free frames beyond it: an edit that would is refused, as one that makes shots overlap
   is. `moveShot` is the tool that puts a shot anywhere its frames are free.
 - **A ripple moves the shots that start after its edit point.** A ripple of a shot's end moves the shots that start
@@ -2688,7 +2684,6 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   the pairs that lie within 3840 pixels). The middle of every motion track of the shots on screen is boxed in
   cyan on the timeline's frame, and a track the window does not hold is named under the tile (`not subject`); each
   tile of the result lists them under `tracked` with `inTheWindow`.
-- the view `cut`: the cut at a shot's first frame: the frames before it and the shot's own first frames.
 - the view `cuts`: every cut of a stretch, one row each, the frames before the cut on the left and from it on on the
   right, so the cuts run down the middle of the picture. A cut is where what shows changes, to another shot or to
   black. Cuts closer together than the frames shown either side share frames between their rows: a gap of one
@@ -2717,9 +2712,6 @@ the cut shows the composite**: what the layers, blends, opacities and transforms
   **difference** (black where they are alike). Each shot is shown as its transform places it, over black and at
   full opacity, whatever its opacity and whatever transition lies on the cut; the shot before is the one that
   touches on the same track, or any shot named as `fromShot`.
-- the view `nested`: a shot that shows another timeline, at frames spread evenly over it, in two rows: the cut's frame,
-  and under it the frame of the shown timeline that the shot shows there, from that timeline's own pieces,
-  labelled with that timeline's shots, frame and time.
 - the view `shotTime`: a shot's own source picture, over a checkerboard and before its transform and opacity, at
   frames spread evenly over it, each labelled with the cut's frame, the source frame and time (`source f31
   1.033s`, or `made after f31` for a generated picture between frames 31 and 32) and the speed there.

@@ -2,9 +2,6 @@
 from fractions import Fraction
 from typing import Literal
 
-import pydantic
-from pydantic import ConfigDict
-
 from editSurface.registry import Exact, Ripple, operation
 from videoEdit import cutJoins, keyframes, timelineEdits as edits
 from videoEdit.exactTime import formatTime
@@ -92,56 +89,6 @@ def placeShot(edit, track: str, source: str | None = None, start: int | None = N
   return {"shot": shot}
 
 
-class Clip(pydantic.BaseModel):
-  """One of placeShots' shots: what it shows, and how long, in frames, beats or bars of the song, or up to a time of the song."""
-  model_config = ConfigDict(extra="forbid", strict=True)
-  source: str
-  sourceIn: Exact = Fraction(0)
-  length: int | None = None
-  beats: int | None = None
-  bars: int | None = None
-  untilSongTime: Exact | None = None
-  speed: Exact = Fraction(1)
-
-
-def framesOnTheBeat(edit, cut, first, clip):
-  """The frame a number of beats or bars after a shot's first frame, counted from the beat or bar nearest that."""
-  song = edit.project.song()
-  if song is None or song.beatMap is None:
-    raise ProjectError("beats and bars are the song's: it has no beat map yet (song with beatsPerBar tracks one)")
-  marks = [frameNear(cut, time) for time in (song.beatMap.beats if clip.beats is not None else song.beatMap.downbeats)]
-  nearest = min(range(len(marks)), key=lambda place: abs(marks[place] - first))
-  count = clip.beats if clip.beats is not None else clip.bars
-  if count < 1 or nearest + count >= len(marks):
-    raise ProjectError(f"the song has {len(marks) - 1 - nearest} more {'beats' if clip.beats is not None else 'bars'} after frame {first}, and {count} are asked for")
-  return marks[nearest + count]
-
-
-@operation("timing", "assemble sequence rough cut string out montage several clips in a row on the beat")
-def placeShots(edit, track: str, shots: list[Clip], start: int | None = None, atSongTime: Exact | None = None):
-  """Lays several clips in a row on a track, each starting where the one before ends: from the frame start, from the frame nearest
-  atSongTime, or, with neither, after the last shot of the track. Each is {source, sourceIn, speed} and how long: length in
-  frames; beats or bars, so many of the song's from where it starts, so that every cut falls on one; or untilSongTime. A clip given
-  none runs to its end. The frames must be free. Returns the shots' numbers as shots, and the frame after the last as end."""
-  held = edit.cut.track(track)
-  place = startFrame(edit.cut, start, atSongTime) if start is not None or atSongTime is not None else held.entries[-1].end if held.entries else 0
-  made = []
-  for clip in shots:
-    given = [name for name in ("length", "beats", "bars", "untilSongTime") if getattr(clip, name) is not None]
-    if len(given) > 1:
-      raise ProjectError(f"how long the shot of {clip.source} is, is said once, got {given}")
-    if clip.beats is not None or clip.bars is not None:
-      length = framesOnTheBeat(edit, edit.held, place, clip) - place
-    elif clip.untilSongTime is not None:
-      length = frameNear(edit.held, clip.untilSongTime) - place
-    else:
-      length = clip.length if clip.length is not None else wholeLength(edit, track, clip.source, clip.sourceIn, clip.speed)
-    made.append(edit.cut.nextShot)
-    edits.placeShot(edit.cut, track, place, length, edits.newTake("a", clip.source, clip.sourceIn, False), clip.speed, "place", "track")
-    place += length
-  return {"shots": made, "end": place}
-
-
 @operation("timing", "sync cuts to music beat snap downbeat rhythm")
 def cutOnBeats(edit, track: str, to: Literal["beat", "bar"] = "beat", within: int = 6, firstFrame: int | None = None, lastFrame: int | None = None, keep: list[int] | None = None):
   """Moves the cuts of a track onto the song's beats, or bars: every cut between two shots that touch, up to within frames away from
@@ -217,13 +164,6 @@ def removeShot(edit, shot: int | list[int], closeGap: bool = False, ripple: Ripp
   otherwise its frames stay empty. A transition at either end goes with it."""
   for one in [shot] if isinstance(shot, int) else shot:
     edits.removeShot(edit.cut, one, closeGap, ripple)
-
-
-@operation("timing", "ripple push later earlier all following")
-def shiftShotsAfter(edit, frame: int, frames: int, track: str | None = None):
-  """Moves every shot that starts at or after a frame by frames, later when positive, on one track or on all. A move that would
-  run into an earlier shot is refused."""
-  edits.shiftAfter(edit.cut, frame, frames, track)
 
 
 @operation("timing", "fit make space constraint shorten several fixed point")
