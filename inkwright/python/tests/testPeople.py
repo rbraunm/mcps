@@ -5,12 +5,13 @@ import unittest
 import cv2
 import numpy
 
+from artwork.curves import DrawingError
 from people.between import between
 from people.dressing import dressed
 from people.model import BodyPose, Eye, Person
 from people.seeing import Seen
 from people.solving import Body, Unreachable
-from people.trying import factsOf, solved
+from people.trying import SheetView, factsOf, solved, tried
 
 smith = Person()
 lunge = BodyPose.model_validate({"id": "lunge", "facing": "left", "hips": -20, "twist": -40, "lean": [15, 0],
@@ -40,6 +41,25 @@ class People(unittest.TestCase):
     numpy.testing.assert_allclose(first.joints["rightAnkle"], second.joints["rightAnkle"], atol=1e-9)
     self.assertEqual((second.pose.feet["left"].at, second.pose.feet["left"].heel), ((-2, 0.2), 0))
     self.assertEqual(second.pose.hands["right"].at, "hip+0.2,0.4,0.6")
+
+  def testAViewOfASheetStandsAsLargeAsTheBodyWithItsFeetOnOneLine(self):
+    def painted(window, scale):
+      # A black block from the ground to a height of seven heads, two heads broad, on white.
+      left, top, width, height = window
+      picture = numpy.full((round(height * scale), round(width * scale), 3), 255, numpy.uint8)
+      picture[round((-7 - top) * scale):round(-top * scale), round((-1 - left) * scale):round((1 - left) * scale)] = 0
+      return picture
+    sheet = SheetView("block", (-2, -9, 4, 9.5), painted)
+    picture, _, _ = tried(smith, [BodyPose(id="stand")], [Eye(distance=300)], 0, 750, 6, [sheet])
+    cell, body = picture[-950:, :400], picture[-950:, 400:]
+    block = numpy.nonzero((cell == 0).all(2).any(1))[0]
+    self.assertEqual((block[0], block[-1] + 1), (200, 900))
+    drawn = numpy.nonzero((body < 60).all(2).any(1))[0]
+    red = numpy.nonzero(((cell[..., 0] > 200) & (cell[..., 1] < 80)).any(1))[0]
+    numpy.testing.assert_allclose((drawn[0], drawn[-1]), (red[0], red[-1]), atol=5)
+    self.assertLess(abs(drawn[-1] - 900), 20)
+    with self.assertRaisesRegex(DrawingError, "block is not in head lengths"):
+      SheetView("block", (0, 0, 400, 720), painted)
 
   def testAHandLiesAtThePlaceItIsGiven(self):
     body = Body(smith, BodyPose.model_validate({"id": "holds", "facing": "right", "hands": {"right": {"at": [1.6, 5.2, 0.1]}}}))

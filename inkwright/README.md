@@ -28,7 +28,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | `read` | What there is, a line each; one thing by its names; one value; a reference's colour at a place (`references.face@120,40`) |
 | `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
 | `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
-| `tryPoses` | Many poses of a person in one picture, black and small, as bodies, half way between, from several sides, with facts of each |
+| `tryPoses` | Many poses of a person in one picture, black and small, as bodies, half way between, from several sides, with facts of each; views of a sheet before his body at the same size, its outline over them |
 | `tryHead` | Faces of a head drawn by the change `head`, large beside the picture it came from and small as in a film; writes them for a stage |
 | `seeStage` | Frames of a staged shot, complete with its place, light and all that changes |
 | `playStages` | Staged shots as small films on twos, two versions side by side, a sheet of them, and where the line is crossed |

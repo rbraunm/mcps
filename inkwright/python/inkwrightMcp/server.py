@@ -62,6 +62,16 @@ def told():
     raise ToolError(str(error)) from error
 
 
+def viewOf(library, name):
+  """A reference as a view of a sheet beside a body."""
+  panel = Panel(of=f"references.{name.removeprefix('references.')}")
+
+  def painted(window, scale):
+    picture, _ = pictures.panelPicture(panel.model_copy(update={"window": window}), library, None, round(window[2] * scale))
+    return (picture.clip(0, 1) * 255 + 0.5).astype(numpy.uint8)
+  return trying.SheetView(name, pictures.windowOf(panel, library), painted)
+
+
 def buildServer(environment):
   machine = environment.get("LOCALAPPDATA", "")
   if not os.path.isabs(machine):
@@ -140,24 +150,26 @@ def buildServer(environment):
   def tryPoses(projectFolder: str, person: str, poses: list[BodyPose] = [],
       eyes: Annotated[list[Eye], Field(max_length=8)] = [], halfway: Annotated[int, Field(ge=0, le=5)] = 0,
       blind: bool = False, height: Annotated[int, Field(ge=60, le=1400)] = 330,
-      columns: Annotated[int, Field(ge=1, le=12)] = 6, beside: list[Panel] = []) -> list:
+      columns: Annotated[int, Field(ge=1, le=12)] = 6, beside: list[Panel] = [], sheet: list[str] = []) -> list:
     """Puts a person into poses and shows them together: small and black, as a stranger would have to read them, and as
     bodies, his left side warm and his right cool, a standing man height pixels tall, seen from the eye each pose names, or from
     each of eyes. Lengths are heads. With each pose come facts, measured as it is seen first. halfway adds so many bodies on the way from each pose to the next, by the way its hands name; blind a picture of the black figures
-    alone, shuffled, and which is which; beside lays other pictures, such as references, in a row above them. Without poses, those the person has. A pose out of reach is refused alone and says
+    alone, shuffled, and which is which; sheet names references that show him, one for each eye, imported in head lengths with 0,0 on the ground under him: each stands before
+    his body at the same size, the feet on one line, with the outline of the body in red over it; beside lays other pictures in a row above them. Without poses, those the person has. A pose out of reach is refused alone and says
     by how much."""
     with told():
       opened = studio.openProject(projectFolder)
       with opened.library() as library:
         known = library.person(person)
-      picture, facts, sheet = trying.tried(known, poses or known.poses, eyes, halfway, height, columns)
+        views = [viewOf(library, name) for name in sheet]
+        picture, facts, blindly = trying.tried(known, poses or known.poses, eyes, halfway, height, columns, views)
       if beside:
         above = cv2.imdecode(numpy.fromfile(pictures.makePicture(opened, beside, columns, round(picture.shape[1] / columns) - pictures.gap, None)[0], numpy.uint8), cv2.IMREAD_COLOR)[..., ::-1]
         picture = trying.stacked([above, picture])
       path = pictures.writePNG(opened.folder, picture, "poses")
       result = {"picture": path, "poses": facts}
       if blind:
-        result["blind"] = {"picture": pictures.writePNG(opened.folder, sheet[0], "blind"), "order": sheet[1]}
+        result["blind"] = {"picture": pictures.writePNG(opened.folder, blindly[0], "blind"), "order": blindly[1]}
       return [Image(path=path), noted(opened, result)]
 
   @server.tool(structured_output=False)

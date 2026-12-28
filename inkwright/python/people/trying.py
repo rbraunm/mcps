@@ -1,4 +1,5 @@
 """Poses tried out: black figures as small as they are read, the bodies larger, and what can be measured of each."""
+import dataclasses
 import random
 
 import cv2
@@ -14,6 +15,7 @@ manHeads, smallMan = 7.5, 200
 factScale = 36
 sharper = 2
 paper, ink = (246, 244, 240), (20, 18, 24)
+laidOver = (230, 30, 30)
 colours = {"trunk": (196, 190, 178), "neck": (214, 176, 150), "head": (222, 184, 156), "leftArm": (210, 132, 92), "leftHand": (226, 176, 146),
   "rightArm": (110, 146, 188), "rightHand": (190, 196, 214), "leftLeg": (178, 122, 96), "rightLeg": (104, 126, 156)}
 steps = ((0.35, 1.0), (-0.12, 0.72), (-2, 0.42))
@@ -44,6 +46,32 @@ def windowAround(bodies, eye=None):
       low, high = numpy.minimum(low, (middles - reach).min(0)), numpy.maximum(high, (middles + reach).max(0))
   low, high = low - 0.3, high + 0.3
   return low[0], low[1], high[0] - low[0], high[1] - low[1]
+
+
+@dataclasses.dataclass
+class SheetView:
+  """A view of a sheet in head lengths, 0,0 on the ground under him: its name, its window, and what paints a window of it at a scale."""
+  name: str
+  window: tuple
+  painted: object
+
+  def __post_init__(self):
+    _, top, _, height = self.window
+    if not (2 < -top < 14 and top + height > -0.1):
+      raise DrawingError(f"{self.name} is not in head lengths: its 0,0 has to lie on the ground under him and a unit has to be a head, but it goes from {top:g} to {top + height:g}; "
+        "import it with that origin and those pixelsPerUnit")
+
+
+def besideBody(view, body, window, scale, eye):
+  """The view in the height of the bodies' window, with the outline of the body, as it is seen from there, laid over it."""
+  window = view.window[0], window[1], view.window[2], window[3]
+  picture = fitted(view.painted(window, scale), (round(window[3] * scale), round(window[2] * scale)))
+  owners, _, _ = seenFrom(body, eye).look(window, scale)
+  outlines, _ = cv2.findContours((owners > 0).astype(numpy.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+  ground = round(-window[1] * scale)
+  picture[ground:ground + 1] = (150, 150, 150)
+  cv2.polylines(picture, outlines, True, laidOver, max(1, round(scale / 40)), cv2.LINE_AA)
+  return picture
 
 
 def shrunk(picture):
@@ -171,8 +199,10 @@ def stacked(rows):
   return numpy.vstack([numpy.hstack([row, numpy.full((row.shape[0], width - row.shape[1], 3), 255, numpy.uint8)]) for row in rows])
 
 
-def tried(person, poses, eyes, halfway, man, columns):
-  """The picture of all poses and the facts of each, from its own eye or from each of those given."""
+def tried(person, poses, eyes, halfway, man, columns, sheet=()):
+  """The picture of all poses and the facts of each, from its own eye or from each of those given, each with its view of a sheet before them."""
+  if len(sheet) > max(1, len(eyes)):
+    raise DrawingError(f"each view of a sheet goes with an eye: there are {len(sheet)} views and {len(eyes)} eyes")
   bodies = solved(person, poses)
   standing = [body for _, body in bodies if not isinstance(body, str)]
   if not poses:
@@ -186,10 +216,18 @@ def tried(person, poses, eyes, halfway, man, columns):
   small, large = smallMan / manHeads, man / manHeads
   for index, eye in enumerate(eyes or [None]):
     window = windowAround(standing + [body for _, body in between_], eye)
+    view = sheet[index] if index < len(sheet) else None
+    if view:
+      # Both have to be in it whole, at one size and with their feet on one line.
+      top, bottom = min(window[1], view.window[1]), max(window[1] + window[3], min(view.window[1] + view.window[3], 0.8))
+      window = window[0], top, window[2], bottom - top
     for kind, scale, group in [*([(black, small, bodies)] if index == 0 else []), (shaded, large, bodies), *([(shaded, large * 0.6, between_)] if index == 0 and between_ else [])]:
       size = round(window[3] * scale), round(window[2] * large)
-      rows += rowsOf([headed(told(body, size) if isinstance(body, str) else fitted(kind(body, window, scale, eye or body.pose.eye), size),
+      made = rowsOf([headed(told(body, size) if isinstance(body, str) else fitted(kind(body, window, scale, eye or body.pose.eye), size),
         name + (f", from {eye.turn:g}" if len(eyes) > 1 and kind is shaded else "")) for name, body in group], columns)
+      if view and kind is shaded and group is bodies:
+        made[0] = numpy.hstack([headed(besideBody(view, standing[0], window, scale, eye or standing[0].pose.eye), view.name), made[0]])
+      rows += made
   first = eyes[0] if eyes else None
   facts = {name: {"refused": body} if isinstance(body, str) else factsOf(body, first or body.pose.eye) for name, body in bodies}
   for name, body in between_:

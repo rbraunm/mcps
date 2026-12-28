@@ -36,9 +36,9 @@ Say the sheet shows Brown, a heavy carter of fifty in an open coat.
    thickness. Leave out what is as in anybody. A woman, a child or an old man gets a build and never the common one in other
    clothes.
 3. Give him a `stand` of his own among his `poses`. How he stands says more than his coat.
-4. `tryPoses` with an eye from the front, the side (`turn` -90) and behind, once for each view of the sheet `beside`, with
-   `columns` 1 or the sheet comes out too small. The bare body lacks what the coat adds. Go on when its height, shoulders,
-   wrists and feet stand where the sheet has them.
+4. `tryPoses` with an eye from the front, the side (`turn` -90) and behind, and in `sheet` the view that goes with each: it
+   stands before his body at the same size, the feet on one line, with the outline of the body in red over it. The coat adds
+   to the bare body, so the red line lies within it by a hand's breadth; height, shoulders, wrists and feet lie on it.
 5. Then `look`: the cut of the coat (`waist`, `flare`, `collar`, `opens`), hair as one mass, the build of the face, colours.
 6. `put` him on an empty stage of his own, with `cut` keys of the eye from the front, the side and behind, and `seeStage` it
    at 240 wide. Compare the outlines with the sheet and nothing else. He is right when somebody who knows the sheet names him by
