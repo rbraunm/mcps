@@ -318,9 +318,10 @@ as many knots as before. `carry` then gives the first drawing a control that car
 
 A path that both drawings have has as many knots in both, or `carry` refuses; what only one has is told and stays as it is.
 
-A sky, a far wood, a rock's edge typed as a few shapes read as cut paper. A fill's `torn`, `[depth, every]`, tears its edge: a
-place every so many units along it is moved off it by up to depth, alike on every frame, so a cloud typed with eight knots has
-the edge of a cloud: `{"id": "bank", "fill": "cloudDark", "torn": [12, 26], "knots": "..."}`.
+A thing in a column whose outline has a character, cloth in rags, a cloud that turns as one drawing, takes a fill's `edge`, the
+same as a landscape's: `{"id": "bank", "fill": "cloudDark", "edge": {"rule": "torn", "size": 12, "turn": -30}, "knots": "..."}`
+has tongues that point along `turn`; `broken` is rock, `brushed` a loaded brush. The ground a shot stands on is not typed as
+parts in columns at all: a sky, cloud, ranges, woods and rock typed as a few fills read as cut paper. They are a landscape.
 
 **Take a thing as it lies in the picture.** `take` names one thing, points at it and says what colours it is of; the picture says
 where exactly it lies. What comes back are closed shapes of few knots with their corners, stacked so that none gapes against the
@@ -417,10 +418,19 @@ view stands in for the one of the wide view. A part's `grade` puts it in another
 `stir`, blades) in gusts that travel, held on `on` frames; `drift` slides a part, as clouds do.
 `built` gives flat faces by their corners in space, `"x,y,z"` seen from the landscape's `eye`, for halls and what a camera passes.
 
+A place painted by rule, without `fitted`, is typed from its concept picture enlarged with a `grid`: an `area` for each mass, its
+`edge` torn along the way that mass flows, `strokes` over it in two neighbouring tones (few and large for a body, more and
+smaller for what is lit; `within` keeps them inside rock), a paler area and a lit one on the side of the light, mist as soft
+areas between the ranges. A cloud is three such tones, never one fill. A thin curved strip begins on a corner (`!`), or its end
+bulges.
+
 A shot takes a place by `"landscape": {"of": "hill", "front": ["fence"], "soft": ["valley", 4]}`: the parts named in `front` stand
 before its columns, those up to the one in `soft` are out of focus; a column with `behind` stands next behind the part it names. `lights` take the place of the light it was painted in: each has a
 `colour`, keys of `amount` and, for one with a place, of `x`, `y` and `reach`, the parts it falls on (`of`), and falls off softly or in
-torn `steps`; what none reaches is black. `during`, `{"wall": [0, 40], "rubble": [40, null]}`, says from
+torn `steps`; what none reaches is black. A mark that is `shownBy` a light is there only as far as that light reaches: with
+`steps` of 1 and a `reach` that grows, a sky is torn open over a storm painted beneath it, and a second light a little farther
+out shows a white edge that runs before the tear. Such a light names the part it shows in `of`, or it also floods everything
+it passes over. `during`, `{"wall": [0, 40], "rubble": [40, null]}`, says from
 which frame to which a part is there; a part that `waits` is in no picture until a shot says so. Its camera then has `aside`, `rise` and `forward`, its own way
 through the place, and a column with a `depth` moves as what stands there does. `picture` shows `landscapes.<name>`.
 

@@ -9,7 +9,7 @@ from scipy.spatial import cKDTree
 from artwork.curves import DrawingError
 from landscapes import trees
 from landscapes.fittedStrokes import strokeShapes
-from landscapes.outlines import broken, brushed, curvedThrough, evenly, outwards, torn, wander
+from landscapes.outlines import curvedThrough, edged, evenly, outwards, stepFor, wander
 from landscapes.recipes import spaced
 from landscapes.shapes import Group, ShapeList
 
@@ -154,18 +154,6 @@ def drawBuilt(builder, mark):
     if not mark.hidden:
       # Each corner twice, so that one behind the camera can be cut to both its edges.
       builder.shapes.add(numpy.repeat(points, 2, axis=0)[None], colour, planesOfDepth=plane, **paint)
-
-
-def stepFor(edge, plain):
-  return plain if edge is None else max(1.5, min(5, edge.size / 4))
-
-
-def edged(points, edge, random):
-  if edge is None:
-    return points
-  if edge.rule == "torn":
-    return torn(points, random, edge.size, edge.turn)
-  return (broken if edge.rule == "broken" else brushed)(points, random, edge.size)
 
 
 def drawArea(builder, mark):

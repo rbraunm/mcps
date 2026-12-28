@@ -46,8 +46,11 @@ A light that comes onto a whole thing is its column passing: `toward` a dim styl
 A thing that moves is two drawings and what the tool makes between them, never one drawing slid by its column: `copy` the
 key, pose the copy with `bend` at its joints and `draw` the layers that change shape, then `carry` the key into it, on arcs
 `about` the joint it swings round. An editor's eye calls a slid drawing cut-out animation, and it is right.
-What stands far off and has no line of its own, cloud, woods, a ridge, is typed as few shapes and given a `torn` edge; typed
-with straight edges it reads as paper, a flag, a rug.
+The ground of a shot, sky, cloud, ranges, woods, rock, is a landscape (`landscapes/<name>.json`, taken by the shot's
+`landscape`), never fills in columns: typed as fills it reads as paper, a flag, a rug, and beside one painted shot every
+typed ground reads as another film. Read the concept in enlarged halves with a `grid` and give each mass an `area` with an
+`edge` torn along its flow, `strokes` in neighbouring tones, a lit side; then lay the picture beside the concept and correct
+once. One place serves every shot that sees it: the shot's `lights` put it into storm or sun, and its camera moves through it.
 
 Two looks tell more than the eye beside the concept does. The light table: `picture` with a panel of the reference and `over`
 the part lays the drawing on its concept and shows each miss as a place. A reader who did not draw it: a fresh helper given

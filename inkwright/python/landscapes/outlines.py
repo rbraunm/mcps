@@ -110,3 +110,13 @@ def brushed(points, random, size, closed=True):
   return points + outwards(points, closed) * (shift * size)[:, None]
 
 
+def stepFor(edge, plain):
+  return plain if edge is None else max(1.5, min(5, edge.size / 4))
+
+
+def edged(points, edge, random):
+  if edge is None:
+    return points
+  if edge.rule == "torn":
+    return torn(points, random, edge.size, edge.turn)
+  return (broken if edge.rule == "broken" else brushed)(points, random, edge.size)

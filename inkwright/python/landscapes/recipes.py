@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, Field, model_validator
 
 from artwork.curves import DrawingError
-from artwork.models import Colour, Finite, Name, NotNegative, Share, Size, Source, Strict, checked
+from artwork.models import Colour, Edge, Finite, Name, NotNegative, Share, Size, Source, Strict, checked
 from landscapes.outlines import checkOutline
 
 Outline = Annotated[str, checked(checkOutline)]
@@ -31,13 +31,6 @@ class Wind(Strict):
   strength: NotNegative = 0.8
   speed: Finite = 900
   gustLength: Size = 1500
-
-
-class Edge(Strict):
-  """The character of an outline: torn along turn as wind tears cloud, broken as rock, brushed as by a loaded brush."""
-  rule: Literal["torn", "broken", "brushed"]
-  size: Size
-  turn: Finite = 0
 
 
 class Brush(Strict):

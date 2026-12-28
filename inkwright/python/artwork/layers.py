@@ -12,8 +12,8 @@ from artwork.pictures import labelRows
 
 class Layer(models.Strict):
   """A path and the mark that paints it. fill names the style of a closed shape; line is a stroke's width, tapered to
-  its ends, or its profile. A fill with a line gets that line round it, in ink or the style of outline. torn, [depth,
-  every], tears the fill's edge: cloud, cloth, far trees."""
+  its ends, or its profile. A fill with a line gets that line round it, in ink or the style of outline. edge gives the
+  fill's outline a character: torn along a turn, broken, brushed."""
   id: models.Name
   knots: str
   fill: models.Name | None = None
@@ -24,7 +24,7 @@ class Layer(models.Strict):
   soft: models.NotNegative = 0
   opacity: models.Share = 1
   clip: list[models.Name] = []
-  torn: tuple[models.Size, models.Size] | None = None
+  edge: models.Edge | None = None
   tension: Annotated[float, Field(ge=1, le=20)] = 1
 
 
@@ -174,7 +174,7 @@ def marksOf(layer):
     raise DrawingError(f"the layer {layer.id} is neither a fill nor a line")
   marks = []
   if layer.fill is not None:
-    marks.append({"id": layer.id, "kind": "fill", "within": [layer.id], "style": layer.fill, "torn": layer.torn, **shared})
+    marks.append({"id": layer.id, "kind": "fill", "within": [layer.id], "style": layer.fill, "edge": layer.edge and layer.edge.model_dump(), **shared})
   if layer.line is not None:
     even = [[0, layer.line], [1, layer.line]] if layer.fill is not None and isinstance(layer.line, float) else widths
     marks.append({"id": f"{layer.id}Edge" if layer.fill is not None else layer.id, "kind": "stroke", "along": [layer.id],

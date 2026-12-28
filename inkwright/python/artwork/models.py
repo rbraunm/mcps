@@ -156,13 +156,19 @@ class Stroke(Mark):
   closed: bool = False
 
 
+class Edge(Strict):
+  """The character of an outline: torn along turn as wind tears cloud, broken as rock, brushed as by a loaded brush."""
+  rule: Literal["torn", "broken", "brushed"]
+  size: Size
+  turn: Finite = 0
+
+
 class Fill(Mark):
-  """torn tears its edge, as cloud, cloth and far trees have theirs: [depth, every], a place every so many units along the edge moved off it by up to
-  depth, alike on every frame."""
+  """edge gives its outline a character, as cloud, cloth and rock have theirs, alike on every frame."""
   kind: Literal["fill"]
   within: Pieces
   holes: list[Pieces] = []
-  torn: tuple[Size, Size] | None = None
+  edge: Edge | None = None
 
 
 class Paint(Mark):

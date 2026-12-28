@@ -1,6 +1,7 @@
 """A part at one setting of its controls, worked out into the shapes that are painted, in the order they are painted."""
 import dataclasses
 import math
+import zlib
 
 import numpy
 
@@ -8,6 +9,7 @@ from artwork import constructions
 from artwork.curves import DrawingError, joined, lineThrough, parseKnot, parsePiece, parsePlace
 from artwork.raster import mottleAt
 from artwork.strokes import drawnStroke
+from landscapes.outlines import edged, evenly, stepFor
 
 
 @dataclasses.dataclass(frozen=True)
@@ -39,19 +41,6 @@ class Shape:
     if self.kind == "paint":
       raise DrawingError(f"the mark {self.mark} is a picture: only what is drawn passes toward {toward} with its column")
     return dataclasses.replace(self, columnToward=toward, columnPassed=passed)
-
-
-def tornEdge(points, depth, every, seed):
-  """A closed line walked in steps of every units, each place moved off it by up to depth: the same line for the same seed."""
-  closed = numpy.vstack([points, points[:1]])
-  lengths = numpy.linalg.norm(numpy.diff(closed, axis=0), axis=1)
-  count = max(3, round(float(lengths.sum()) / every))
-  walked = numpy.concatenate([[0], numpy.cumsum(lengths)])
-  stops = numpy.linspace(0, walked[-1], count, endpoint=False)
-  line = numpy.stack([numpy.interp(stops, walked, closed[:, 0]), numpy.interp(stops, walked, closed[:, 1])], axis=1)
-  along = numpy.roll(line, -1, axis=0) - numpy.roll(line, 1, axis=0)
-  across = numpy.stack([-along[:, 1], along[:, 0]], axis=1) / numpy.maximum(numpy.linalg.norm(along, axis=1, keepdims=True), 1e-9)
-  return line + across * numpy.random.default_rng(seed).uniform(-depth, depth, (count, 1))
 
 
 def placing(at, scale, stretch, turn, flip):
@@ -340,8 +329,11 @@ class Evaluation:
         self.library.pen(mark.pen) if mark.pen else None, sum(map(ord, mark.id)) + 977 * self.tracing, tuple(matrix[:, :2].ravel().tolist())
         if mark.pen else None, self.tolerance)
     if mark.kind == "fill":
-      edge = self.pieces(mark.within).points
-      return [tornEdge(edge, *mark.torn, sum(map(ord, mark.id))) if mark.torn else edge]
+      points = self.pieces(mark.within).points
+      if mark.edge is None:
+        return [points]
+      random = numpy.random.default_rng(zlib.crc32(f"{self.partName}.{mark.id}".encode()))
+      return [edged(evenly(points, stepFor(mark.edge, 4), True), mark.edge, random)]
     raise DrawingError(f"{self.partName}'s mark {mark.id} is a {mark.kind}, and only strokes and fills hold others "
       "inside them")
 

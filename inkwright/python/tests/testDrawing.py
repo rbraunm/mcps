@@ -136,16 +136,16 @@ class DrawingTests(unittest.TestCase):
       with self.assertRaisesRegex(DrawingError, refusal):
         self.edit(change)
 
-  def testATornFillHasItsEdgeMovedByNoMoreThanItsDepthAndAlikeEachTime(self):
-    self.edit({"do": "draw", "at": "cloud", "layers": [{"id": "body", "fill": "red", "torn": [2, 5], "knots": "0,0! 40,0! 40,20! 0,20!"}]})
+  def testAFillTornAlongATurnHasTonguesThatWayAndIsAlikeEachTime(self):
+    self.edit({"do": "draw", "at": "cloud", "layers": [{"id": "body", "fill": "red", "edge": {"rule": "torn", "size": 8, "turn": 0}, "knots": "0,0! 400,0! 400,200! 0,200!"}]})
     def edge():
       with self.project.library() as library:
         return library.shapes("cloud", [], {}, 0.05)[0].rings[0]
     first = edge()
-    off = numpy.minimum.reduce([numpy.abs(first[:, 0]), numpy.abs(first[:, 0] - 40), numpy.abs(first[:, 1]), numpy.abs(first[:, 1] - 20)])
-    self.assertEqual(len(first), 24)
-    self.assertLessEqual(float(off.max()), 2.0)
-    self.assertGreater(float(off.max()), 0.5)
+    beyond = max(float(-first[:, 0].min()), float(first[:, 0].max()) - 400)
+    above = max(float(-first[:, 1].min()), float(first[:, 1].max()) - 200)
+    self.assertGreater(beyond, 6)
+    self.assertLess(above, 4.5)
     numpy.testing.assert_array_equal(first, edge())
 
   def testALockArcsToItsTipOverItsDarkAndGoesWithTheWind(self):
