@@ -39,6 +39,7 @@ class Builder:
     self.part, self.areas, self.areaColours, self.moves, self.clipOf = part, {}, {}, {}, {}
     self.plane = planeOf(part.depth)
     self.shift, self.scale, self.pivot = numpy.array(part.shift), part.scale, numpy.array(part.pivot)
+    self.wheel = (*(self.pivot + self.shift), math.radians(part.wheel), part.flat)
     self.shapes.grade = part.grade
     for mark in part.marks:
       if mark.hidden and mark.kind not in ("area", "fitted", "built"):
@@ -51,7 +52,7 @@ class Builder:
         self.shapes.groups.append(group)
       self.shapes.markNames.append((part.id, mark.id))
       self.shapes.shownBy.append(mark.shownBy)
-      self.shapes.setting(marks=len(self.shapes.markNames) - 1, steps=part.on, drifts=part.drift, paperTone=self.landscape.paper, clips=-1 if mark.soft else clip,
+      self.shapes.setting(marks=len(self.shapes.markNames) - 1, steps=part.on, drifts=part.drift, wheels=self.wheel, paperTone=self.landscape.paper, clips=-1 if mark.soft else clip,
         **self.brushOf(mark.brush))
       try:
         rules[mark.kind](self, mark)
@@ -63,7 +64,7 @@ class Builder:
       return -1
     if name not in self.clipOf:
       self.clipOf[name] = len(self.clipOutlines)
-      self.clipOutlines.append((self.outlinesOf(name), self.plane, self.part.drift))
+      self.clipOutlines.append((self.outlinesOf(name), self.plane, self.part.drift, self.wheel, self.part.on))
     return self.clipOf[name]
 
   def outlinesOf(self, name):

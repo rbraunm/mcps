@@ -415,7 +415,8 @@ number, or two or three places `[x, y, depth]` of a plane that leans), and `mark
 What a mark draws by chance hangs on its own name and seed, so a change to one leaves every other as it was. `within` keeps a
 mark inside another, `soft` spreads it, `magnified` is the range of magnification it is drawn for: a thing drawn anew for the near
 view stands in for the one of the wide view. A part's `grade` puts it in another light. The wind bends what is rooted (`sway`,
-`stir`, blades) in gusts that travel, held on `on` frames; `drift` slides a part, as clouds do.
+`stir`, blades) in gusts that travel, held on `on` frames; `drift` slides a part, as clouds do; `wheel` turns it about its `pivot`, so many degrees a second, and `flat` is how much lower
+than broad that turning is seen, for a storm that wheels overhead.
 `built` gives flat faces by their corners in space, `"x,y,z"` seen from the landscape's `eye`, for halls and what a camera passes.
 
 A place painted by rule, without `fitted`, is typed from its concept picture enlarged with a `grid`: an `area` for each mass, its

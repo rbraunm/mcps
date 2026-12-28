@@ -401,9 +401,10 @@ class Grade(Strict):
 
 class LandscapePart(Strict):
   """A named part. depth is how far away it lies, the ground at the lower edge of the picture being 1: one number, or two
-  or three places of it, [x, y, depth], that tell how a plane leans. shift, scale and turn move it as a whole about its
-  pivot; drift is how far it slides in a second; on holds its movement for so many frames. One that waits is there only in a
-  shot that says from when."""
+  or three places of it, [x, y, depth], that tell how a plane leans. shift and scale move it as a whole about its pivot;
+  drift is how far it slides in a second; wheel is how many degrees it turns about its pivot in a second, as a storm
+  wheels, and flat how much lower than broad that turning is seen; on holds its movement for so many frames. One that
+  waits is there only in a shot that says from when."""
   id: Name
   about: str = ""
   depth: Annotated[Size | Annotated[list[tuple[Finite, Finite, Size]], Field(min_length=2, max_length=3)], AfterValidator(ranked)]
@@ -411,6 +412,8 @@ class LandscapePart(Strict):
   scale: Size = 1
   pivot: Place = (0, 0)
   drift: Place = (0, 0)
+  wheel: Finite = 0
+  flat: Annotated[float, Field(gt=0, le=1)] = 1
   on: Annotated[int, Field(ge=1, le=24)] = 2
   hidden: bool = False
   grade: Grade | None = None

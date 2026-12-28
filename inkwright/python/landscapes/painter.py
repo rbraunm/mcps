@@ -88,7 +88,7 @@ class Painter:
 
     def place(first):
       placed(shapes.points, shapes.starts, shapes.lifts, shapes.leafLifts, shapes.roots, shapes.swings, shapes.lags,
-        shapes.leafRoots, shapes.leafSwings, shapes.phases, shapes.steps, shapes.drifts, shapes.blinks, shapes.flickers, shapes.stirs, shapes.planesOfDepth, shapes.colours,
+        shapes.leafRoots, shapes.leafSwings, shapes.phases, shapes.steps, shapes.drifts, shapes.wheels, shapes.blinks, shapes.flickers, shapes.stirs, shapes.planesOfDepth, shapes.colours,
         shapes.sheens, shapes.sheenShare, self.middle, self.eye, stated, number, float(rate), (wind.strength, float(wind.speed),
         float(wind.gustLength)), paper, first, min(first + 4000, count), points, colours, boxes, backs, scale, offset)
     list(paintRaster.pool.map(place, range(0, count, 4000)))
@@ -101,8 +101,12 @@ class Painter:
     turning = numpy.array([[math.cos(turn), math.sin(turn)], [-math.sin(turn), math.cos(turn)]])
 
     def fill(clip):
-      outlines, depth, drift = self.clipOutlines[clip]
+      outlines, depth, drift, (pivotX, pivotY, perSecond, flat), on = self.clipOutlines[clip]
+      wheeled = perSecond * (number // on * on) / rate
       for outline in outlines:
+        if wheeled:
+          across, down = outline[:, 0] - pivotX, (outline[:, 1] - pivotY) / flat
+          outline = numpy.stack([pivotX + across * math.cos(wheeled) - down * math.sin(wheeled), pivotY + (across * math.sin(wheeled) + down * math.cos(wheeled)) * flat], axis=1)
         near = (depth[0] + outline @ depth[1:])[:, None]
         points = (outline + numpy.array(drift) * number / rate - self.eye - near * [aside, rise]) / (1 - forward * near)
         points = (points + self.eye - [lookX, lookY]) * zoom

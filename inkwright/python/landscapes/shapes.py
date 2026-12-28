@@ -10,7 +10,7 @@ import numpy
 eachShape = {"colours": (4, 1.0), "sheens": (3, 0.0), "sheenShare": (0, 0.0), "washes": (0, -1), "washMix": (0, 1.0),
   "paperTone": (0, 0.0), "brushTone": (0, 0.0), "brushTurns": (0, 0.0), "brushSizes": (0, 1.0), "clips": (0, -1),
   "groups": (0, 0), "planesOfDepth": (3, 0.0), "roots": (2, 0.0), "swings": (0, 0.0), "lags": (0, 0.0), "leafRoots": (2, 0.0),
-  "leafSwings": (0, 0.0), "phases": (0, 0.0), "steps": (0, 1), "drifts": (2, 0.0),
+  "leafSwings": (0, 0.0), "phases": (0, 0.0), "steps": (0, 1), "drifts": (2, 0.0), "wheels": (4, 0.0),
   "blinks": (0, 0.0), "flickers": (0, 0.0), "stirs": (0, 0.0), "marks": (0, 0)}
 # How far away one depth is, in the units of the nearest ground.
 groundUnits = 1900
@@ -164,7 +164,7 @@ def cutBefore(points, near, most):
 
 
 @numba.njit(cache=True, nogil=True, fastmath=True)
-def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, blinks, flickers, stirs, planes, colours, sheens,
+def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, leafSwings, phases, steps, drifts, wheels, blinks, flickers, stirs, planes, colours, sheens,
     sheenShare, middle, eye, camera, frame, rate, wind, field, first, last, made, madeColours, boxes, backs, scale, offset):
   """The shapes from first to last as the wind and the camera leave them on a frame, in pixels. offset is where the middle
   of what the camera sees lies."""
@@ -198,6 +198,7 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
         for channel in range(3):
           madeColours[shape, channel] += (sheens[shape, channel] - colours[shape, channel]) * shown
     slidX, slidY = drifts[shape, 0] * frame / rate, drifts[shape, 1] * frame / rate
+    wheeled = wheels[shape, 2] * held
     left, top, right, bottom = 1e30, 1e30, -1e30, -1e30
     closest = -1e30
     for corner in range(begin, end):
@@ -232,6 +233,10 @@ def placed(points, starts, lifts, leafLifts, roots, swings, lags, leafRoots, lea
       middleX, middleY = corners[:, 0].mean(), corners[:, 1].mean()
     for corner in range(begin, end):
       x, y = made[corner]
+      if wheeled != 0:
+        across, down = x - wheels[shape, 0], (y - wheels[shape, 1]) / wheels[shape, 3]
+        x = wheels[shape, 0] + across * math.cos(wheeled) - down * math.sin(wheeled)
+        y = wheels[shape, 1] + (across * math.sin(wheeled) + down * math.cos(wheeled)) * wheels[shape, 3]
       near = a + b * x + c * y
       x, y = seenFrom(x + slidX, y + slidY, near, eye, aside, rise, forward, lookX, lookY, zoom)
       x, y = (cosine * x - sine * y) * scale + offset[0], (sine * x + cosine * y) * scale + offset[1]

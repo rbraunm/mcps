@@ -247,6 +247,17 @@ class DrawingTests(unittest.TestCase):
     self.assertEqual([[round(float(value) * 255) for value in picture[20, 20, :3]] for picture in (alone, *shown)],
       [[128, 128, 128], [128, 128, 128], [192, 0, 0]])
 
+  def testAPartOfAPlaceWheelsAboutItsPivotFlatAsItIsSeen(self):
+    self.edit({"do": "put", "at": "landscapes.sky", "value": {"frame": [0, 0, 80, 80], "paper": 0, "palette": {"grey": "#808080", "red": "#c00000"}, "parts": [
+      {"id": "air", "depth": 9, "marks": [{"id": "all", "kind": "area", "colour": "grey", "outlines": ["-20,-20 100,-20 100,100 -20,100"]}]},
+      {"id": "cloud", "depth": 5, "pivot": [40, 40], "wheel": 90, "flat": 0.5, "on": 1, "marks": [{"id": "body", "kind": "area", "colour": "red", "outlines": ["64,36 72,36 72,44 64,44"]}]}]}},
+      {"do": "put", "at": "shots.storm", "value": {"frame": [0, 0, 80, 80], "length": 25, "landscape": {"of": "sky"}}})
+    with self.project.library() as library:
+      shot = library.shot("storm")
+      still, turned = (pictures.framePicture(library, shot, FrameState(library, shot, frame), Window(0, 0, 80, 80, 1), None) for frame in (0, 24))
+    red = lambda picture, x, y: [round(float(value) * 255) for value in picture[y, x, :3]] == [192, 0, 0]
+    self.assertEqual([red(still, 68, 40), red(still, 40, 54), red(turned, 68, 40), red(turned, 40, 54), red(turned, 40, 68)], [True, False, False, True, False])
+
   def testAPanelStandsOnTheGroundItNames(self):
     with self.project.library() as library:
       dark, plain = (pictures.drawnPicture(pictures.Panel(of="square", ground=ground), library, Window(0, 0, 20, 10, 1)) for ground in
