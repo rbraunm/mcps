@@ -295,22 +295,26 @@ class Head:
     root, tip = coloured(hair.colour), coloured(hair.tips or hair.colour)
     self.cap(hair, root)
     wind, down = self.frame @ self.clothed.wind, self.frame @ numpy.array([0.0, -1.0, 0.0])
-    count, bald = 10, 0.93 - hair.crown if hair.crown > 0.01 else 2
+    count, bald = 10 if hair.length < 0.8 else 20, 0.93 - hair.crown if hair.crown > 0.01 else 2
     t = numpy.linspace(0, 1, count)[:, None]
+    lying = float(numpy.clip((0.7 - abs(down[1])) / 0.4, 0, 1))
+    short = min(1, 0.45 + 2.5 * max(0, hair.length))
     full, thin = 0.45 + min(0.75, 5 * hair.thick), hair.crown > 0.05
     for number, (mass, turn, begins, late, chance) in enumerate(locks):
       if begins > bald or mass == "fringe" and bald < 1:
         continue
       way = 1 if turn >= 0 else -1
       long = max(0, hair.length - 0.25)
-      ends, sideways, lift = {"top": (0.66, 14 + 10 * way, 1.0), "fringe": (0.74 - 1.75 * hair.fringe, 9, 0.35), "side": (0.42 - 1.7 * long, 24 * way, 0.35), "back": (0.36 - 0.5 * hair.length, 8 * way, 0.9),
+      ends, sideways, lift = {"top": (0.55, 14 + 10 * way, 0.7), "fringe": (0.74 - 1.75 * hair.fringe, 9, 0.35), "side": (0.42 - 1.7 * long, 24 * way, 0.35), "back": (0.36 - 0.5 * hair.length, 8 * way, 0.9),
         "nape": (0.15 - 1.1 * hair.length + 0.2 * max(0, 1 - 4 * hair.length) * (abs(turn) < 130), 5 * way, 1.3)}[mass]
       ends += (chance - 0.5) * (0.14 + 0.9 * hair.rough)
       up = begins + (ends - begins) * t[:, 0]
       onSkull = numpy.maximum(up, 0.24)
       skin, out = self.scalp(turn + sideways * t[:, 0] + (chance - 0.5) * 16 * t[:, 0], onSkull)
-      stands = 0.035 + (hair.thick * {"top": 1.15, "back": 1.25, "side": 0.8, "nape": 0.7, "fringe": 0.8}[mass] + 0.02 * (mass == "top")) * numpy.sin(numpy.minimum(t, 0.6) / 0.6 * math.pi / 2) * (1 - 0.6 * (mass == "fringe") * t) + (hair.rough + 0.05) * lift * 0.75 * (0.4 + chance) * t ** 3
-      line = skin + out * stands + (up - onSkull)[:, None] * (0, 1, 0)
+      stands = 0.035 + (hair.thick * {"top": 1.15, "back": 1.25, "side": 0.8, "nape": 0.7, "fringe": 0.8}[mass] + 0.02 * (mass == "top")) * numpy.sin(numpy.minimum(t + 0.3 * (mass == "top"), 0.6) / 0.6 * math.pi / 2) * (1 - 0.6 * (mass == "fringe") * t) + (hair.rough + 0.05) * lift * short * 0.75 * (0.4 + chance) * t ** 3
+      # On one who lies it spreads over the ground about his head.
+      falls = (1 - lying) * numpy.array([0.0, -1.0, 0.0]) + lying * unit(self.frame @ (numpy.array([0.0, 0.8 - 1.1 * chance, way * (0.4 + chance)]) @ self.frame * (1, 0, 1)) + 0.4 * down)
+      line = skin + out * stands + (onSkull - up)[:, None] * falls
       size = float(numpy.linalg.norm(numpy.diff(line, axis=0), axis=1).sum())
       if hair.swept and mass in ("fringe", "top") and abs(turn) < 75:
         # Combed back it starts at a parting that runs from the brow to the crown, and lies over the skull to either side and behind.
@@ -324,12 +328,21 @@ class Head:
         line = line * (1 - hair.swept) + back * hair.swept
       swing = math.sin(self.number / 48 * 2 * math.pi - late)
       hangs = max(0.0, size - 0.25)
-      line = line + ((wind * (0.55 + 0.35 * swing) + numpy.array([0, 0.015, 0.02]) * swing) * (0.2 + size) + (down + (0, 1, 0)) * hangs * 0.7) * t ** 1.8
+      line = line + ((wind * (0.55 + 0.35 * swing) + numpy.array([0, 0.015, 0.02]) * swing) * (0.2 + size) + (down + (0, 1, 0)) * (1 - lying) * hangs * 0.7) * t ** 1.8
+      if hair.flies and mass in ("side", "back", "nape", "fringe"):
+        line = line + (out * (1, 0, 1) * (t - 0.35 * t ** 3) + numpy.array([0, 0.45, 0]) * t ** 4) * hair.flies * (0.3 + 0.6 * chance) * t * (0.35 if mass == "fringe" else 1)
+      if size > 0.7:
+        line = self.clear(line)
+      if lying:
+        places = self.on(line)
+        places[:, 1] = numpy.maximum(places[:, 1], self.clothed.root[1] + 0.16 + 0.06 * chance)
+        line = (places - self.root) @ self.frame.T / self.shape.size
+        out = out * (1 - lying * t) - down * lying * t * 1.4
       along = numpy.gradient(line, axis=0)
       along /= numpy.maximum(numpy.linalg.norm(along, axis=1), 1e-6)[:, None]
       across = numpy.cross(along, out)
       across /= numpy.maximum(numpy.linalg.norm(across, axis=1), 1e-6)[:, None]
-      line = line + across * hair.wave * 0.16 * numpy.sin(t * (5 + 5 * size) + late) * t
+      line = line + across * hair.wave * 0.16 * (1 + 0.7 * max(0, size - 0.6)) * numpy.sin(t * (5 + 3 * size) + late) * numpy.minimum(t * 1.6, 1)
       over = numpy.cross(across, along)
       over *= numpy.sign((over * out).sum(1))[:, None]
       broad = {"top": 0.115, "fringe": 0.075, "side": 0.075, "back": 0.11, "nape": 0.08}[mass] * full * (0.62 + 0.8 * chance) * (0.45 if thin else 1)
@@ -349,6 +362,18 @@ class Head:
         normals = numpy.concatenate([-over, -over] if 3 in (one, two) else [looks[one], looks[two]])
         self.clothed.add(f"lock{number}", numpy.concatenate([colour, colour]), (self.on(numpy.concatenate([strip[:, one], strip[:, two]])), mesh, normals @ self.frame))
 
+  def clear(self, line):
+    """Long hair lies on neck, shoulders and back and not in them."""
+    joints, chest, trunk = self.clothed.joints, self.clothed.frames["chest"], numpy.array(self.clothed.body.person.volumes.trunk)
+    away = (self.on(line) - joints["neck"]) @ chest.T
+    shoulder = abs((joints["leftShoulder"] - joints["rightShoulder"]) @ chest[2]) / 2 + 0.24
+    deep = numpy.interp(-away[:, 1], [-0.25, 0.1, 0.5], [0.33, 0.42, trunk[:, 2].max() + 0.2])
+    wide = numpy.interp(-away[:, 1], [-0.2, 0.0, 0.25], [0.33, 0.5, shoulder])
+    inside = numpy.hypot(away[:, 0] / deep, away[:, 2] / wide)
+    out = numpy.where((away[:, 1] < 0.25) & (inside < 1), 1 / numpy.maximum(inside, 0.05), 1)
+    away[:, 0], away[:, 2] = away[:, 0] * out, away[:, 2] * out
+    return (away @ chest + joints["neck"] - self.root) @ self.frame.T / self.shape.size
+
   def cap(self, hair, colour):
     """What lies under the locks, close to the skull and nearly black."""
     count, rows = 32, [0.0, 0.12, 0.24, 0.36, 0.48, 0.58, 0.68, 0.78, 0.86, 0.92, 0.96, 0.985, 1.0]
@@ -359,7 +384,7 @@ class Head:
     lowest = numpy.array([line(abs(turn)) for turn in turns_])
     raised = numpy.maximum(numpy.array(rows)[:, None], lowest)
     spots, out = self.scalp(turns_[None], numpy.minimum(raised, 0.968))
-    grid = (spots + out * (0.018 + 0.2 * hair.thick) + numpy.maximum(0, raised - 0.968)[..., None] * (0, 1, 0)).reshape(-1, 3)
+    grid = (spots + out * (0.018 + (0.2 + 0.7 * (raised > 0.88)[..., None]) * hair.thick) + numpy.maximum(0, raised - 0.968)[..., None] * (0, 1, 0)).reshape(-1, 3)
     outward = grid - (0, 0.42, 0)
     self.clothed.add("hair", colour * 0.18, (self.on(grid), gridFaces(len(rows), count), outward / numpy.linalg.norm(outward, axis=1)[:, None] @ self.frame))
 

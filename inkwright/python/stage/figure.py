@@ -315,8 +315,8 @@ class Clothed:
     ways = back * numpy.cos(angles)[:, None] + aside * numpy.sin(angles)[:, None]
     shoulders = max(numpy.linalg.norm(self.joints[f"{side}Shoulder"] - self.joints["neck"]) for side in sides) + 0.42
     rows, rough, lengths = [], torn(cloak.ragged, count, 5), numpy.array([0, 0.05, 0.12, 0.5, 1.0])
-    for out, high, long in ((0.3, 0.16, 0), (shoulders * 0.7, 0.16, 0), (shoulders, -0.16, 0), (shoulders + 0.25, -0.16, 0.48), (shoulders + 0.5, -0.16, 1.0)):
-      place = self.joints["neck"] + chest[1] * high + ways * out * (1 - 0.35 * numpy.abs(numpy.cos(angles))[:, None])
+    for out, high, long in ((0.3, 0.16, 0), (shoulders * 0.72, 0.2, 0), (shoulders + 0.06, -0.12, 0), (shoulders + 0.25, -0.16, 0.48), (shoulders + 0.5, -0.16, 1.0)):
+      place = self.joints["neck"] + chest[1] * high + ways * out * (1 - (0.15 if high > 0 or not long else 0.3) * numpy.abs(numpy.cos(angles))[:, None])
       hangs = cloak.length * long * (rough if long == 1 else numpy.ones(count))
       place = place - numpy.outer(hangs, (0, 1, 0)) + self.wind * (cloak.length * long ** 1.5) * (0.8 + 0.2 * numpy.cos(angles * 3))[:, None]
       place[:, 1] = numpy.maximum(place[:, 1], 0.05)

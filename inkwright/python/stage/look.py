@@ -8,7 +8,8 @@ from artwork.models import Colour, Finite, NotNegative, Share, Size, Strict
 
 class Hair(Strict):
   """length: how far below the ears it hangs at the back; fringe: how far it comes down the brow; thick, how far it stands off;
-  rough, how uneven it is; crown, how far the top goes bald; wave, how it curls; swept, how far it is combed back off the brow; tips, the
+  rough, how uneven it is; crown, how far the top goes bald; wave, how it curls; flies, how far its
+  ends are blown away from the head; swept, how far it is combed back off the brow; tips, the
   colour of the ends when they have another than the roots; streak, that of the locks over the brow and at the sides; braid, how long it hangs over
   the left shoulder."""
   colour: Colour
@@ -19,6 +20,7 @@ class Hair(Strict):
   rough: NotNegative = 0.05
   crown: NotNegative = 0
   wave: NotNegative = 0
+  flies: NotNegative = 0
   swept: Share = 0
   streak: Colour | None = None
   braid: Size | None = None
