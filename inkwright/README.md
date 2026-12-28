@@ -275,11 +275,19 @@ At a landscape's mark (`landscapes.hill.parts.near.marks.stone`) the same change
 - `waves` names the tones that go with the wind, the hair's, and `ink` with them where the hair is black; `collar`, `{"cloth": "collar", "gold": "trim"}`, those
   that are cloth, so that a stage gives them the colours of his clothes; `tilt` says how far the head leans as drawn.
 - `points` (`{"crown": "230,8", "chin": "300,350", ...}`) names places that another head has too, eight at least: `headsBetween` leads one over into the other by them.
+- `middle`, between the eyes, and `mouth` say how large the head hangs on a stage: a head is three times as long as they are apart. An open mouth reaches far
+  down; `mouth` is where its line would lie if it were shut, just under the upper lip, or the head comes out too small.
+- A tone with `style` takes a style that is there, so that two heads of one man share their colours. A thing of the same colour as another, a gold collar as dark as the
+  shaded skin, goes into `loose` by its outline, and a tone of its own has that name in `within`.
+- Eyes without white and iris, of fire or without any lid that shuts, leave out `upper`; other eyes are parts then, and a pose swaps them in.
+- `head` once more on the same name draws the head and the `...Own` parts anew, and what was changed in them by hand is gone: change a copy of them.
 - `skin` and `shade` are named so; the drawn shadow is a part of its own, `smithShadowOwn`, and each entry of `shadows` another, for a light from that side.
 - The part gets the controls `lids` (0 open, 1 shut), `lookX`, `lookY` (-1 to 1), `brows` and `light` (0 the picture's own, 1 left, 2 right, 3 below,
   4 above, -1 none). As the picture has them, the features lie in `smithNearEyeOwn`, `smithMouthOwn` and so on.
 - Another mouth or tears are parts drawn with `draw`, and a face is a pose: `{"do": "put", "at": "poses.smithShouts", "value": {"part": "smith",
   "set": {"lids": 0.2, "lookX": -0.5}, "swap": {"mouth": "smithMouthWide"}}}`. A lock, a lid's line or a colour is changed like anything drawn, by `set`.
+- A drawing seen more than 25 degrees off its side is refused by the stage. Three to a person are enough for most: from the front, three quarters and from the side;
+  between them it changes on a blink, a cut or a turn of the head.
 - `tryHead` shows faces and, with `into`, writes them with neck, size and side for a stage, where a drawn head hangs on somebody.
 
 The other changes: `put`, `set` (to, times, plus), `remove`, `copy`, `sway` (controls that

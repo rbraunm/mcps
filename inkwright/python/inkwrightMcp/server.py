@@ -184,8 +184,10 @@ def buildServer(environment):
       if into is not None and (who is None or any(face.name is None for face in faces)):
         raise DrawingError("what is handed to a stage needs who he is and a name for each face")
       with opened.library() as library:
-        picture = heads.shown(library, head, [(face.poses, face.set) for face in faces], large)
-        written = [heads.handedOver(library, head, face.poses, face.set, who, into, tall, face.name) for face in faces] if into is not None else []
+        reference = library.part(head).drawnFrom
+        library.sealed([head, *([f"references.{reference.reference}"] if reference else [])], [pose for face in faces for pose in face.poses])
+      picture = heads.shown(library, head, [(face.poses, face.set) for face in faces], large)
+      written = [heads.handedOver(library, head, face.poses, face.set, who, into, tall, face.name) for face in faces] if into is not None else []
       path = pictures.writePNG(opened.folder, picture, head)
       return [Image(path=path), noted(opened, {"picture": path, **({"written": written} if written else {})})]
 
@@ -198,7 +200,8 @@ def buildServer(environment):
     with told():
       opened = studio.openProject(projectFolder)
       with opened.library() as library:
-        return noted(opened, {"written": heads.handedOverBetween(library, first, second, count, who, into, tall, name)})
+        library.sealed([library.pose(pose).part for pose in (first, second)], [first, second])
+      return noted(opened, {"written": heads.handedOverBetween(library, first, second, count, who, into, tall, name)})
 
   @server.tool(structured_output=False)
   def play(projectFolder: str, shot: str, quick: bool = True, width: int | None = None, sheetWidth: int = 300, columns: int = 6,
