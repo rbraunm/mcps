@@ -22,8 +22,10 @@ and you say so when you report. What the tools can do stands in inkwright's READ
    everybody is mended in between; one that sits on one person waits on a list.
 4. Key poses are made anew, never bent out of the last one.
 
-Look after every step, at 240 wide first and large only then, and always beside the picture it follows. Take the design from
-that picture and not from your own idea of it: where its black lies, how few lines it has and where they end.
+Look after every step, always beside the picture it follows. Only the outline of a body may be judged small. A drawing is
+judged at the size it is shown, 1920 wide, beside its concept and beside the best there was before, never only beside the
+version it replaces: small, a bad face looks like a good one. Take the
+design from the concept and not from your own idea of it: where its black lies, how few lines it has and where they end.
 
 ## A new person from a sheet
 
@@ -41,8 +43,8 @@ Say the sheet shows Brown, a heavy carter of fifty in an open coat.
    to the bare body, so the red line lies within it by a hand's breadth; height, shoulders, wrists and feet lie on it.
 5. Then `look`: the cut of the coat (`waist`, `flare`, `collar`, `opens`), hair as one mass, the build of the face, colours.
 6. `put` him on an empty stage of his own, with `cut` keys of the eye from the front, the side and behind, and `seeStage` it
-   at 240 wide. Compare the outlines with the sheet and nothing else. He is right when somebody who knows the sheet names him by
-   the outline, and when he is the same man near and far.
+   at 240 wide. Compare only the outlines with the sheet; his face and clothes are judged at 1920. He is right when somebody
+   who knows the sheet names him by the outline, and when he is the same man near and far.
 
 `people.everyone` holds the poses anybody knows, at least `stand`. Without it no stage is played.
 
@@ -63,7 +65,7 @@ Say the sheet shows Brown, a heavy carter of fifty in an open coat.
 or `stages.3.eye.@0.shows`. Change one thing at a time and give the reason. If the folder is no project yet, ask before you
 make it one: others may be at work in it by hand. For another try `copy` the stage to `stages.3b` and play the two side by side.
 
-Look with `seeStage` at 240 wide, play with `playStages`, and read what they tell: where the line between two people is
+Look with `seeStage` at `width` 1920, play with `playStages`, and read what they tell: where the line between two people is
 crossed, where the eye went elsewhere by itself, and whose head goes far up or down. Ask of each whether it is meant. Judge
 what is played as it is played; a good single frame proves nothing.
 
