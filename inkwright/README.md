@@ -29,7 +29,8 @@ named parts, and Claude works by reading pictures and writing lines.
 | `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
 | `picture` | Panels side by side in one window: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers |
 | `tryPoses` | Many poses of a person in one picture, black and small, as bodies, half way between, from several sides, with facts of each |
-| `closeUp` | A drawing beside the picture it was drawn from, 3 to 4 times enlarged, region by region, with hints where to look; `play` and `export` tell what never was |
+| `seeStage` | Frames of a staged shot, complete with its place, light and all that changes |
+| `playStages` | Staged shots as small films on twos, two versions side by side, a sheet of them, and where the line is crossed |
 | `play` | A shot as a movie, a sheet of its different drawings, and its exposure sheet in text: first a quick look, small and on twos at most, whole with `quick` false; with an alpha channel if `clear`; with `into`, handed to an editor in its layers |
 | `export` | One thing as a PNG, clear where nothing is drawn |
 | `history` | The edits, what differs between two states, edits taken back, points named |
@@ -207,9 +208,7 @@ next, or with `ink` single strokes with their widths. Everything after that is o
 
 At a landscape's mark (`landscapes.hill.parts.near.marks.stone`) the same change draws that mark.
 
-The other changes: `put`, `set` (to, times, plus), `remove`, `copy`, `move` (with a `reach`, a pull that fades), `fit` (a
-path onto the picture's ink or edge), `register` (a reference laid under a part by its spots), `warp` (a drawing taken
-over to the next key by a few dozen spots), `between` (a drawing between two that are drawn alike), `sway` (controls that
+The other changes: `put`, `set` (to, times, plus), `remove`, `copy`, `sway` (controls that
 move hair or cloth as one field), `bring` (things of another project with all they need).
 
 ## Fire

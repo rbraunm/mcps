@@ -109,19 +109,6 @@ class DrawingTests(unittest.TestCase):
       f"{pictures.labelRows + 120}!"}]})
     self.assertEqual(self.knots("face", "cheek"), ["110,70!", "120,70!", "120,80!", "110,80!"])
 
-  def testAWarpBringsItsSpotsExactlyToTheirPlaces(self):
-    self.edit({"do": "warp", "at": "square", "spots": {"0,0": [1, 2], "10,0": [14, -1], "10,10": [12, 13], "0,10": [0, 9]}})
-    places = [[float(value) for value in knot.rstrip("!").split(",")] for knot in self.knots("square", "outline")]
-    numpy.testing.assert_allclose(places, [[1, 2], [14, -1], [12, 13], [0, 9]], atol=0.02)
-
-  def testADrawingBetweenTwoLiesAtItsShare(self):
-    narrow, wide = json.loads(json.dumps(square)), json.loads(json.dumps(square))
-    narrow["paths"]["outline"]["knots"] = ["a=0,0!", "b=10,0!", "c=10,10!", "d=0,10!"]
-    wide["paths"]["outline"]["knots"] = ["a=0,0!", "b=30,0!", "c=30,10!", "d=0,10!"]
-    self.edit({"do": "put", "at": "narrow", "value": narrow}, {"do": "put", "at": "wide", "value": wide}, {"do": "between",
-      "first": "narrow", "second": "wide", "share": 0.25, "to": "between"})
-    self.assertAlmostEqual(float(self.pixels("between", Window(-1, -1, 33, 12, 1))[..., 3].sum()), 150, places=2)
-
   def testAShotShowsEachDrawingFromItsFrameAndMovesOnTwos(self):
     self.edit({"do": "put", "at": "shots.walk", "value": {"frame": [0, 0, 40, 20], "length": 6, "columns": [{"id": "it", "on": 2,
       "drawings": [{"frame": 1, "part": "square"}, {"frame": 5, "part": None}], "moves": {"x": [{"frame": 1, "value": 0,

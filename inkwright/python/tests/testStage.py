@@ -37,15 +37,20 @@ class Staged(unittest.TestCase):
     spots = played.scene(0)[1]
     self.assertLess(numpy.linalg.norm(spots["smith.rightHand"] - spots["jones.chest"]), 0.45)
 
-  def testADrawnBowStandsUprightInTheHandAndItsArrowGoesWhenItIsLoosed(self):
+  def testADrawnBowStandsUprightInTheHandAndItsArrowFliesOnAlongItsLine(self):
     bow = {"what": "bow", "at": "smith.leftHand", "to": "smith.rightHand", "length": 6, "arrow": "#ff0000", "loosed": 10}
     played = self.played(people=[{"who": "smith", "faces": "right", "does": [{"hands": {"left": [3, 6, 0], "right": [0.5, 6, 0]}}]}], things=[bow])
-    drawn, loosed = (played.scene(frame) for frame in (0, 12))
-    hand, thing = drawn[1]["smith.leftHand"], max(int(owners[0]) for owners in drawn[0].owners)
-    heights = numpy.concatenate([places for places, owners in zip(drawn[0].places, drawn[0].owners) if owners[0] == thing])[:, 1] - hand[1]
-    self.assertTrue(heights.max() > 2.5 and heights.min() < -2.5, (heights.min(), heights.max()))
-    reds = [any(colours[0].tolist() == [255, 0, 0] for colours in solids.colours) for solids, _ in (drawn, loosed)]
-    self.assertEqual(reds, [True, False])
+    (drawn, spots), (loosed, _) = (played.scene(frame) for frame in (0, 12))
+    hand, thing = spots["smith.leftHand"], max(int(owners[0]) for owners in drawn.owners)
+    of = lambda solids, isArrow: numpy.concatenate([places for places, owners, colours in zip(solids.places, solids.owners, solids.colours) if owners[0] == thing and
+      (colours[0].tolist() == [255, 0, 0]) == isArrow])
+    stave = of(drawn, False)[:, 1] - hand[1]
+    self.assertTrue(stave.max() > 2.5 and stave.min() < -2.5, (stave.min(), stave.max()))
+    before, after = of(drawn, True), of(loosed, True)
+    way = before[before[:, 0].argmax()] - before[before[:, 0].argmin()]
+    gone = after.mean(0) - before.mean(0)
+    self.assertGreater(numpy.linalg.norm(gone), 30)
+    self.assertGreater(gone @ way / numpy.linalg.norm(gone) / numpy.linalg.norm(way), 0.999)
 
   def testTheEyeShowsHimFromHeadToWaistWhereverItStands(self):
     for side in ("front", "left 60", "his back", "behind"):

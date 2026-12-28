@@ -24,6 +24,9 @@ heights = {"ground": 0.35, "knee": 2.1, "waist": 4.3, "chest": 5.8, "eye": 7.4, 
 lenses = {"wide": 58, "normal": 34, "long": 16}
 held = {"left": -0.2, "center": 0, "right": 0.2}
 everyone = "everyone"
+arrowShape = [(0, 0.035), (0.92, 0.035), (0.93, 0.08), (1, 0.01)]
+# How far an arrow goes in a drawing, and how far off nobody sees it any more, in heads.
+arrowGoes, arrowSeen = 40, 400
 
 
 @functools.lru_cache(maxsize=256)
@@ -94,7 +97,7 @@ class Played:
     self.others = {each.who: personIn(folder, each.who) for one in self.stage.people for each in one.becomes}
     self.stamp = tuple(os.stat(os.path.join(folder, "people", f"{name}.json")).st_mtime_ns for name in (everyone, *sorted({one.who for one in self.stage.people})))
     self.keys = {name: self.filled(one) for name, one in self.somebodies.items()}
-    self.eyes, self.freed, self.told = [], False, []
+    self.eyes, self.freed, self.told, self.loosings = [], False, [], {}
     before = EyeKey(on=[one.called for one in self.stage.people] or [0, 4, 0], shows="whole", side="front", height="chest", lens="normal", holds="center", roll=0)
     for key in sorted(self.stage.eye, key=lambda key: key.at):
       before = before.model_copy(update=key.model_dump(exclude_none=True, exclude_unset=True))
@@ -261,8 +264,33 @@ class Played:
       solids.add(*tube(first, second, [(0, thing.thick), (1, thing.thick)], 8), colour, owner)
     for tip in (line[0], line[-1]):
       solids.strings.append((tip, drawn if isDrawn else start + away * strung))
-    if isDrawn and thing.arrow:
-      solids.add(*tube(drawn, start - away * 0.9, [(0, 0.035), (0.92, 0.035), (0.93, 0.08), (1, 0.01)], 6), coloured(thing.arrow), owner)
+    if thing.arrow and isDrawn:
+      solids.add(*tube(drawn, start - away * 0.9, arrowShape, 6), coloured(thing.arrow), owner)
+    elif thing.arrow and thing.loosed is not None:
+      self.putFlying(solids, thing, spots, owner, frame)
+
+  def putFlying(self, solids, thing, spots, owner, frame):
+    """A loosed arrow, drawn as long as the way it goes in a drawing, and as itself where it sticks."""
+    known = id(thing)
+    if known not in self.loosings:
+      before = self.scene(max(0, math.ceil(thing.loosed) - 1))[1]
+      nock, hand = self.spot(thing.to, before), self.spot(thing.at, before)
+      self.loosings[known] = nock, hand + unit(hand - nock) * 0.9
+    nock, tip = self.loosings[known]
+    goal = None if thing.flies is None else self.spot(thing.flies, spots)
+    way = unit(tip - nock if goal is None else goal - tip)
+    drawings = (frame - thing.loosed) // 2 + 1
+    first, last = (drawings - 1) * arrowGoes, drawings * arrowGoes
+    ends = arrowSeen if goal is None else float(numpy.linalg.norm(goal - tip))
+    if first >= ends:
+      if goal is not None:
+        solids.add(*tube(goal - way * numpy.linalg.norm(tip - nock), goal, arrowShape, 6), coloured(thing.arrow), owner)
+      return
+    # In pieces, so that only what is behind the eye is left out when it flies past.
+    line = tip + way * numpy.linspace(max(first - 1, 0), min(last, ends), 60)[:, None]
+    for index, (one, two) in enumerate(zip(line, line[1:])):
+      thick = 0.05 * (0.25 + index / 60)
+      solids.add(*tube(one, two, [(0, thick), (1, thick)], 6), coloured(thing.arrow), owner, 1.0)
 
   def alongOf(self, thing, spots):
     return self.wayOf(thing, spots) if isinstance(thing.along, str) else numpy.array(thing.along, float)

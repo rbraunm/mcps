@@ -14,7 +14,6 @@ from scipy import ndimage
 
 from artwork import models
 from artwork.curves import DrawingError, cubicPieces, parseKnot, parsePlace
-from artwork.fitting import widthPairs
 from artwork.library import kept
 from landscapes.outlines import curvedThrough, outwards
 from landscapes.recipes import Drawn
@@ -25,6 +24,7 @@ cornerTurn, cornerArm = 52, 1.6
 # Softer passages than this are between the tones of a thing; at its outline they would wear off its tips.
 sharpFringe = 1.3
 plainKnot, cornerKnot = parseKnot("0,0"), parseKnot("0,0!")
+mostPairs = 9
 
 
 @dataclasses.dataclass(frozen=True)
@@ -352,7 +352,7 @@ def strokesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least
     half = ndimage.gaussian_filter1d(half, 2)
     places, corners = knotsOf(spots + 0.5, detail * enlarged, False)
     steps = numpy.linspace(0, len(spots) - 1, 72).astype(int)
-    made.append(Taken(places / enlarged + view.low, corners, widthPairs(None, half[steps] * 2 / enlarged)))
+    made.append(Taken(places / enlarged + view.low, corners, widthPairs(half[steps] * 2 / enlarged)))
   return [sorted(made, key=lambda stroke: -len(stroke.places))], area
 
 
@@ -626,3 +626,17 @@ def takenIntoMark(mark, change, made, folder):
   mark["layers"] = [{"colour": tone.style or tone.id, "taken": kept(folder, "\n".join(" ".join(knotTexts(shape)) for shape in
     shapes).encode(), ".txt")} for tone, shapes, _ in
     made if shapes]
+
+
+def widthPairs(widths):
+  """The widths as few pairs as tell them, the greatest strays kept."""
+  smooth = numpy.convolve(numpy.pad(widths, 2, mode="edge"), numpy.ones(5) / 5, "valid")
+  shares = numpy.linspace(0, 1, len(smooth))
+  kept = [0, len(smooth) - 1]
+  while len(kept) < mostPairs:
+    strays = numpy.abs(smooth - numpy.interp(shares, shares[kept], smooth[kept]))
+    worst = int(strays.argmax())
+    if strays[worst] < 0.08 * max(float(smooth.max()), 1e-6):
+      break
+    kept = sorted([*kept, worst])
+  return [[round(float(shares[index]), 3), round(float(smooth[index]), 2)] for index in kept]

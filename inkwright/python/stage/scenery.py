@@ -154,6 +154,17 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
   return picture, cv2.resize(owners, (width, height), interpolation=cv2.INTER_NEAREST) * (cover[..., 0] < 0.5)
 
 
+def finished(picture, drawing):
+  """The look of film over a picture: light runs a little out of what is bright, and grain, another one for each drawing."""
+  height, width = picture.shape[:2]
+  bright = cv2.GaussianBlur(((picture - 0.62) / 0.38).clip(0, 1).astype(numpy.float32), (0, 0), height * 0.012)
+  picture = 1 - (1 - picture) * (1 - bright * (0.3, 0.2, 0.14))
+  grain = cv2.GaussianBlur(numpy.random.default_rng(drawing).normal(0, 1, (height, width)).astype(numpy.float32), (0, 0), 0.7 * height / 540)
+  tone = picture.mean(2, keepdims=True)
+  # Grain is seen in the half tones, and hardly in black or white.
+  return picture + (grain / grain.std())[..., None] * 0.034 * (0.35 + 2.6 * tone * (1 - tone))
+
+
 def hairline(picture, view, foremost, start, end):
   height, width = picture.shape[:2]
   spots = (start + (end - start) * numpy.linspace(0, 1, 60)[:, None] - view.spot) @ view.rows.T

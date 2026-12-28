@@ -12,7 +12,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 from projectHistory import Depended, HistoryError
 from pydantic import Field
 
-from artwork import closeUp as closeUps
 from artwork import handingOver, movies, pictures, reading, studio
 from artwork.crew import crew
 from artwork.curves import DrawingError
@@ -47,8 +46,8 @@ instructions = (
   "things and references side by side in one window. The quick way to a drawing: importReference a concept picture, "
   "picture it with a grid, and draw all layers in one change with seen, the knots read off that picture in its pixels; "
   "then picture both side by side. take draws one thing as it lies in the reference: point at it, name its tones and "
-  "what lies beside it. warp takes a drawing over to the next key by a few dozen spots, sway gives hair and "
-  "cloth to the wind. A person (people.smith) is a body in space: bones of fixed length, joints with limits, volumes; "
+  "what lies beside it. sway gives hair and "
+  "cloth to the wind. Before a shot is drawn it is staged and played: seeStage, playStages. A person (people.smith) is a body in space: bones of fixed length, joints with limits, volumes; "
   "tryPoses puts it into poses said by what is meant and measures them, before anything is drawn on it. A character has versions; a shot's cast refuses drawings of another; history lists, compares, takes back and names points.")
 
 
@@ -160,21 +159,6 @@ def buildServer(environment):
       return [Image(path=path), noted(opened, result)]
 
   @server.tool(structured_output=False)
-  def closeUp(projectFolder: str, of: str, names: list[str] = [], reference: str | None = None, times: float = 3.5,
-      window: tuple[float, float, float, float] | None = None, frame: int = 0, most: int = 4, skip: int = 0) -> list:
-    """Holds a drawing against the picture it was drawn from, side by side at times its size: the named things (parts, or
-    of a landscape its parts or <part>.marks.<mark>), a window in units, or the whole reference in pieces, those with most to
-    look at first, most of them at once after skip. With each region come hints where to look, numbered on the drawing:
-    outlines off, drawing missing or too much, soft edges, tones too many or too few. Hints, no judgement: the eye decides.
-    Things drawn from a reference and never held against it are told as unchecked by play and export."""
-    with told():
-      opened = studio.openProject(projectFolder)
-      with opened.library() as library:
-        library.sealed([of, *(f"references.{name}" for name in library.names("references"))], [])
-      path, regions, rest = closeUps.closeUp(opened, library, of, names, reference, times, window, frame, most, skip)
-      return [Image(path=path), noted(opened, {"picture": path, "regions": regions, **({"notShown": rest} if rest else {})})]
-
-  @server.tool(structured_output=False)
   def play(projectFolder: str, shot: str, quick: bool = True, width: int | None = None, sheetWidth: int = 300, columns: int = 6,
       movie: bool = True, clear: bool = False, into: str | None = None) -> list:
     """Works a shot out: a movie of it, a sheet of every different picture with its frame and how long it stays, and
@@ -195,7 +179,7 @@ def buildServer(environment):
       painted = movies.paintedFrames(library, shot, states, (width or (quickWidth if quick else fullWidth)) if movie and into is None else sheetWidth, clear)
       path, count = movies.drawingSheet(opened.folder, shot, states, painted, columns, sheetWidth)
       result = {"sheet": path, "pictures": count, "frames": stated.length, "exposures": movies.chart(stated),
-        **uncheckedOf(opened, library, f"shots.{shot}"), **({"slidings": found} if (found := movies.slidings(stated, movies.framesOf(library, stated))) else {}), **({"notSeen": unseen} if unseen
+        **({"slidings": found} if (found := movies.slidings(stated, movies.framesOf(library, stated))) else {}), **({"notSeen": unseen} if unseen
         else {})}
       if into is not None:
         result = {"into": into, "layers": handingOver.handOver(library, shot, into, width or fullWidth, ffmpeg), **result}
@@ -204,26 +188,28 @@ def buildServer(environment):
       return [Image(path=path), noted(opened, result)]
 
   @server.tool(structured_output=False)
-  def seeStage(folder: str, places: str, name: str, frames: list[int], width: int = 640) -> list:
+  def seeStage(folder: str, places: str, name: str, frames: list[int], width: int = 640, version: str = "stages", finish: bool = False) -> list:
     """Frames of one staged shot, folder/stages/<name>.json, complete as its film will show them: people, place, things, light and all that changes by
-    then. For work on a stage: change its file and look again. places: the folder of the places. Tells what playStages tells of it."""
+    then. For work on a stage: change its file and look again. version: the folder in folder with the stage files; finish: with the grain and glow of film. places: the folder of the places. Tells what playStages tells of it."""
     with told():
       if not 1 <= len(frames) <= 12:
         raise DrawingError("one to twelve frames are seen at once")
-      path, lines = playing.seen(folder, places, name, frames, width)
+      path, lines = playing.seen(folder, places, name, frames, width, version, finish)
       return [Image(path=path), json.dumps({"picture": path, "told": lines}, ensure_ascii=False)]
 
   @server.tool(structured_output=False)
-  def playStages(folder: str, places: str, names: list[str] | None = None, sideBySide: bool = False, width: int = 640) -> list:
+  def playStages(folder: str, places: str, names: list[str] | None = None, sideBySide: bool = False, width: int = 640,
+      version: str = "stages", finish: bool = False) -> list:
     """Plays staged shots: folder/stages/<name>.json, with the people of folder/people and the places <place>.json in the folder places. Each
     becomes a small film on twos, folder/played/<name>.mp4, with <name>.json beside it, how far the eye goes from drawing to drawing; without names all
     are played. A stage that cannot be played is a red card that says why. Returns by name where the line between two people is
     crossed and where the eye had to go elsewhere, and for up to six shots a sheet of them a third of a second
-    apart. sideBySide: also one film with the named ones beside each other, for unlike stagings of a shot (6.4 and 6.4b)."""
+    apart. sideBySide: also one film with the named ones beside each other, for unlike stagings of a shot (6.4 and 6.4b).
+    version: another folder of stage files in folder, played into played/<version>; finish: with the grain and glow of film."""
     with told():
       crew.gather()
-      into = os.path.join(folder, "played")
-      lines, played, refused = playing.playedInto(folder, places, names, into, ffmpeg, width)
+      into = os.path.join(folder, "played") if version == "stages" else os.path.join(folder, "played", version)
+      lines, played, refused = playing.playedInto(folder, places, names, into, ffmpeg, width, version, finish)
       result = {**({"NOT WHOLE, refused": refused} if refused else {}), "played": len(played), "into": into, "told": lines}
       if sideBySide:
         if len(played) not in (2, 3):
@@ -242,7 +228,7 @@ def buildServer(environment):
       opened = studio.openProject(projectFolder)
       with opened.library() as library:
         library.sealed([of], poses)
-      return noted(opened, {"picture": pictures.exportPicture(opened, of, poses, set, width, clear), **uncheckedOf(opened, library, of)})
+      return noted(opened, {"picture": pictures.exportPicture(opened, of, poses, set, width, clear)})
 
   @server.tool(structured_output=False)
   def history(projectFolder: str, do: Literal["list", "difference", "takeBack", "undo", "namePoint"] = "list",
@@ -256,11 +242,6 @@ def buildServer(environment):
       result = historyAnswer(opened, do, thing and studio.thingFile(thing), at, to, edits, name, reason, limit)
       return noted(opened, result)
   return server
-
-
-def uncheckedOf(opened, library, of):
-  unchecked = closeUps.uncheckedIn(opened.folder, library, of)
-  return {"unchecked": studio.shortList(unchecked)} if unchecked else {}
 
 
 def historyAnswer(opened, do, thing, at, to, edits, name, reason, limit):

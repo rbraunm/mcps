@@ -13,7 +13,7 @@ from artwork.movies import encoded
 from people.solving import unit
 from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
-from stage.scenery import Scene, View, rgbOf, triangles, viewed
+from stage.scenery import Scene, View, finished, rgbOf, triangles, viewed
 from stage.shots import Lit, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased
 
@@ -68,8 +68,8 @@ class Shot:
       spots |= marksOf({thing.id or thing.what: middle})
     return solids, spots, self.played.eyeAt(frame, 16 / 9, spots)
 
-  def picture(self, frame, width):
-    """The picture of a frame in eight bits, red first."""
+  def picture(self, frame, width, isFinished=False):
+    """The picture of a frame in eight bits, red first; finished: with the grain and the glow of film."""
     height, style, waiting = round(width * 9 / 32) * 2, {}, []
     for change in self.steps:
       share = change.share(frame)
@@ -95,6 +95,8 @@ class Shot:
         over = picture if flood is self.round.floods[0] else over
         over = over * (1 - share) + (rgbOf(flood.colour) * flood.much + plain * (1 - flood.much)) * share
         picture = over
+    if isFinished:
+      picture = finished(picture, frame // step)
     return (picture * 255 + 0.5).clip(0, 255).astype(numpy.uint8)
 
   def staged(self, seen, frame, width, height, style):
@@ -221,6 +223,7 @@ class Asked:
   name: str
   frames: tuple = ()
   width: int = 0
+  isFinished: bool = False
 
 
 class Shots:
@@ -238,7 +241,7 @@ class Shots:
   def picture(self, asked):
     """What is asked for: a list of pictures, or the length of a shot, what is wrong with it and how its eye moves."""
     if asked.frames:
-      return [self.painted(asked.name, frame, asked.width) for frame in asked.frames]
+      return [self.painted(asked.name, frame, asked.width, asked.isFinished) for frame in asked.frames]
     try:
       shot = self.shot(asked.name)
       moves = shot.eyeMoves()
@@ -246,9 +249,9 @@ class Shots:
     except refusals as error:
       return None, [f"cannot be played: {type(error).__name__} {error}"], []
 
-  def painted(self, name, frame, width):
+  def painted(self, name, frame, width, isFinished):
     try:
-      return self.shot(name).picture(frame, width), None
+      return self.shot(name).picture(frame, width, isFinished), None
     except refusals as error:
       refused = f"{type(error).__name__} {error}"
       return card(f"{name}, frame {frame}: {refused}", width), refused
@@ -265,7 +268,7 @@ def card(text, width):
   return picture
 
 
-def playedInto(folder, places, names, into, ffmpeg, width, version="stages"):
+def playedInto(folder, places, names, into, ffmpeg, width, version="stages", isFinished=False):
   """Writes <name>.mp4 for each stage, and tells of each what is wrong with it, all their names, and which were refused in whole or in part."""
   os.makedirs(into, exist_ok=True)
   cues, known = readCues(folder), stageNames(folder, version)
@@ -280,7 +283,7 @@ def playedInto(folder, places, names, into, ffmpeg, width, version="stages"):
     if length and slot and length != slot:
       lines.append(f"is {length} frames long and its place in the film {slot}")
     eyes[name] = moves
-  pictures = crew.done(shots, [Asked(name, tuple(range(0, lengths[name], step)[first:first + together]), width) for name in names
+  pictures = crew.done(shots, [Asked(name, tuple(range(0, lengths[name], step)[first:first + together]), width, isFinished) for name in names
     for first in range(0, -(-lengths[name] // step), together)])
   pictures = (picture for made in pictures for picture in made)
   for name in names:
@@ -306,13 +309,13 @@ def picturesOf(path, every=1):
   film.release()
 
 
-def seen(folder, places, name, frames, width, version="stages"):
+def seen(folder, places, name, frames, width, version="stages", isFinished=False):
   """Frames of one shot as they will be in its film, below one another in pairs, and what is to be told of it."""
   shot = Shot(folder, places, name, readCues(folder).shots.get(name), version)
   beyond = [frame for frame in frames if not 0 <= frame < shot.length]
   if beyond:
     raise DrawingError(f"{name} has the frames 0 to {shot.length - 1}, not {beyond}")
-  pictures = [shot.picture(frame, width) for frame in frames]
+  pictures = [shot.picture(frame, width, isFinished) for frame in frames]
   for frame, picture in zip(frames, pictures):
     cv2.putText(picture, f"{name}: {frame}", (6, 16), 0, 0.45, (255, 255, 0), 1, cv2.LINE_AA)
   pictures += [numpy.zeros_like(pictures[0])] * (len(pictures) % 2 if len(pictures) > 1 else 0)

@@ -79,10 +79,7 @@ class Solids:
     steps = numpy.full(len(owners), 0.16, numpy.float32)
     for head in self.heads:
       steps[owners == head["owner"]] = max(0.045, 4 * abs(float((head["root"] - eye.position) @ eye.matrix[2])) / eye.focal(high))
-    edges = edgesOf(which, owners, depths, steps)
-    thick = max(1, round(high / 720 * 1.6))
-    if thick > 1:
-      edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (thick, thick)))
+    edges = linesOf(which, owners, depths, steps, eye, toLight)
     drawn = Drawn(eye, seen, which, depths, shine, owners, colours, glows, tint, 1 - dark)
     if self.heads:
       corners = places[faces]
@@ -163,11 +160,24 @@ def fill(seen, lit, faces, depths, which, shine):
             shine[row, column] = (u * za * lit[a] + v * zb * lit[b] + w * zc * lit[c]) * depth
 
 
-@numba.njit(cache=True, nogil=True)
-def edgesOf(which, owners, depths, steps):
-  """Where one thing ends before another, or a thing before a farther part of itself."""
+def linesOf(which, owners, depths, steps, eye, toLight):
+  """Ink where one thing ends before another, or a thing before a farther part of itself, as a pen draws it: heavier round a figure than in it
+  and on the side away from the light, heavier on what is large, swelling as it goes and running out where the step behind it ends."""
   rows, columns = which.shape
+  there = cv2.GaussianBlur((which >= 0).astype(numpy.float32), (0, 0), 3 * rows / 720)
+  aside, down = cv2.Sobel(there, cv2.CV_32F, 1, 0), cv2.Sobel(there, cv2.CV_32F, 0, 1)
+  steep = numpy.maximum(numpy.hypot(aside, down), 1e-6)
+  way = eye.matrix @ toLight
+  away = ((aside * way[0] - down * way[1]) / steep).astype(numpy.float32)
   edges = numpy.zeros((rows, columns), numpy.uint8)
+  drawLines(which, owners, depths, steps, away, eye.matrix, eye.position, eye.focal(rows), columns * (0.5 + eye.aside), edges)
+  return edges
+
+
+@numba.njit(cache=True, nogil=True)
+def drawLines(which, owners, depths, steps, away, matrix, position, focal, middle, edges):
+  rows, columns = which.shape
+  usual = rows / 720
   for row in range(rows - 1):
     for column in range(columns - 1):
       index = which[row, column]
@@ -175,9 +185,19 @@ def edgesOf(which, owners, depths, steps):
       for down, aside in ((1, 0), (0, 1)):
         other = which[row + down, column + aside]
         there = owners[other] if other >= 0 else -1
-        if here != there or here >= 0 and abs(depths[row, column] - depths[row + down, column + aside]) > steps[index]:
-          edges[row, column] = 1
-  return edges
+        step = abs(depths[row, column] - depths[row + down, column + aside]) if index >= 0 and other >= 0 else numpy.inf
+        if here == there and (here < 0 or step <= steps[index]):
+          continue
+        near = min(depths[row, column], depths[row + down, column + aside])
+        x, y = (column - middle) / focal * near, (rows / 2 - row) / focal * near
+        spot = position + matrix[0] * x + matrix[1] * y + matrix[2] * near
+        thick = 1.55 * usual * (1 + 0.6 * away[row, column]) if index < 0 or other < 0 else 1.05 * usual * (1 if here != there else min(1.0, 0.5 + step - steps[index]))
+        thick *= min(1.9, max(0.6, (focal / near / (rows * 0.11)) ** 0.4)) * (1 + 0.2 * (math.sin(2.3 * spot[0] + 1.1 * spot[1]) + math.sin(2.9 * spot[1] - 1.7 * spot[2] + 1)))
+        thick = max(thick, 0.55 * usual)
+        for y in range(max(0, int(row - thick)), min(rows, int(row + thick) + 2)):
+          for x in range(max(0, int(column - thick)), min(columns, int(column + thick) + 2)):
+            if (y - row) ** 2 + (x - column) ** 2 <= thick * thick:
+              edges[y, x] = 1
 
 
 def loft(centres, first, second, segments=12):
