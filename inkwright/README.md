@@ -346,7 +346,10 @@ At a landscape's mark (`landscapes.hill.parts.near.marks.stone`) the same change
 - `tryHead` shows faces and, with `into`, writes them with neck, size and side for a stage, where a drawn head hangs on somebody.
 
 The other changes: `put`, `set` (to, times, plus), `remove`, `copy`, `sway` (controls that
-move hair or cloth as one field), `bring` (things of another project with all they need).
+move hair or cloth as one field), `locks` (hair or torn cloth as named locks: each a tongue from
+its root to its tip in an arc, its dark under it as a wedge, painted in their order so that each lies
+on the one before; `wind` names controls that carry the tips, the longer the lock the farther),
+`bring` (things of another project with all they need).
 
 ## Fire
 

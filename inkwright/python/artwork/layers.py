@@ -54,6 +54,31 @@ class Sway(models.Strict):
   paths: list[models.Name] | None = None
 
 
+class Lock(models.Strict):
+  """One lock: from its root to its tip in an arc that lies bend units off the straight way, clockwise above 0, and width broad at its root. style is its own
+  colour; without one it is the dark alone."""
+  id: models.Name
+  root: tuple[models.Finite, models.Finite]
+  tip: tuple[models.Finite, models.Finite]
+  bend: models.Finite = 0
+  width: models.Size
+  style: models.Name | None = None
+
+
+class Locks(models.Strict):
+  """Draws hair or torn cloth as locks, painted in their order so that each lies on the one before: a lock is a tongue from its root to its tip, and its dark lies
+  under it as a wedge, the same tongue from a root moved by under. Each is a blade of the part under its own name, its dark <id>Under, and can be changed like
+  any other. wind names controls and how far the tip of the longest lock goes with each at 1, the shorter ones less by their length; the roots stay. A lock the
+  part has is drawn anew where it lies; the others go last, or before a mark."""
+  do: Literal["locks"]
+  at: models.Name
+  locks: Annotated[list[Lock], Field(min_length=1)]
+  dark: models.Name = "ink"
+  under: tuple[models.Finite, models.Finite] = (4, 13)
+  wind: dict[models.Name, tuple[models.Finite, models.Finite]] = {}
+  before: models.Name | None = None
+
+
 def written(place):
   return f"{round(float(place[0]), 2) + 0:g},{round(float(place[1]), 2) + 0:g}"
 
@@ -164,3 +189,51 @@ def swayedKnot(text, by, change):
   uneven = numpy.array([1 + 0.5 * math.sin(down * 4 / change.over), 1 + 0.7 * math.sin(across * 3.5 / change.over + 1)])
   place = numpy.array([across, down]) + by * share * uneven
   return withPlace(text, written(place))
+
+
+# A lock keeps most of its breadth to four fifths of its way and comes to a point that leans the way it bends; its dark is a line's breadth broader.
+lockPoint, lockTaper, lockRoundness, lockLean, underBroader = 0.8, 0.82, 1.35, 0.6, 7
+
+
+def bladeOf(lock, root, tip, width):
+  """The blade that leaves a root and comes to a tip in the lock's arc."""
+  across, down = tip[0] - root[0], tip[1] - root[1]
+  chord = math.hypot(across, down)
+  if chord < 2 * abs(lock.bend) or chord == 0:
+    raise DrawingError(f"the lock {lock.id} bends by {lock.bend:g} over a way of {chord:.4g}: at most half its way")
+  turned = math.copysign(4 * math.atan(2 * abs(lock.bend) / chord), lock.bend)
+  length = chord * (turned / 2) / math.sin(turned / 2) if turned else chord
+  return {"kind": "blade", "at": written(root), "turn": round(math.degrees(math.atan2(down, across) - turned / 2), 2), "length": round(length, 2), "bend": lock.bend,
+    "tipSide": math.copysign(lockLean, lock.bend) if lock.bend else 0, "rootWidth": width, "pointWidth": round(width * lockTaper, 2), "pointLength": round(length * lockPoint, 2),
+    "pointRoundness": lockRoundness}
+
+
+def lockedOn(part, change):
+  """The part, as its file holds it, with the locks drawn and the controls that give them to the wind."""
+  longest = max(math.dist(lock.root, lock.tip) for lock in change.locks)
+
+  def blades(lock, by):
+    share = math.dist(lock.root, lock.tip) / longest
+    tip = (lock.tip[0] + by[0] * share, lock.tip[1] + by[1] * share)
+    below = (lock.root[0] + change.under[0], lock.root[1] + change.under[1])
+    return {f"{lock.id}Under": bladeOf(lock, below, tip, lock.width + underBroader), **({lock.id: bladeOf(lock, lock.root, tip, lock.width)} if lock.style else {})}
+  for lock in change.locks:
+    made = blades(lock, (0, 0))
+    part["constructions"].update(made)
+    marks, ids = [{"id": name, "kind": "fill", "within": [name], "style": lock.style if name == lock.id else change.dark} for name in made], [mark["id"] for mark in part["marks"]]
+    old = [ids.index(name) for name in (f"{lock.id}Under", lock.id) if name in ids]
+    if old:
+      place = old[0]
+      part["marks"] = [mark for index, mark in enumerate(part["marks"]) if index not in old]
+    elif change.before:
+      if change.before not in ids:
+        raise DrawingError(f"{change.at} has no mark {change.before}; there are {', '.join(ids)}")
+      place = ids.index(change.before)
+    else:
+      place = len(ids)
+    part["marks"][place:place] = marks
+  for control, by in change.wind.items():
+    keys = {f"{value:g}": {f"constructions.{name}.{what}": blade[what] for lock in change.locks for name, blade in blades(lock, (by[0] * value, by[1] * value)).items()
+      for what in ("turn", "length", "pointLength")} for value in (-1, 1)}
+    held = part["controls"].get(control, {"keys": {}})["keys"]
+    part["controls"][control] = {"rest": 0, "least": -1, "most": 1, "keys": {value: {**held.get(value, {}), **key} for value, key in keys.items()}, "about": "the wind in its locks"}

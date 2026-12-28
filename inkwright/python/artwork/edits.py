@@ -11,7 +11,7 @@ from pydantic import Field, ValidationError
 from artwork import models
 from artwork.curves import DrawingError
 from artwork.heads import DrawHead, headFrom
-from artwork.layers import Draw, Sway, drawnOn, swayed
+from artwork.layers import Draw, Locks, Sway, drawnOn, lockedOn, swayed
 from artwork.library import Library, kinds, modelOf, namedBy, stylesFile
 from artwork.models import problemsOf
 from artwork.taking import Take, takenFrom, takenIntoMark, takenIntoPart
@@ -93,7 +93,7 @@ class Expose(models.Strict):
   every: Annotated[int, Field(ge=1, le=12)] = 2
 
 
-Change = Annotated[DrawFigure | DrawHead | Expose | Take | Bring | Draw | Sway | Put | Set | Remove | Copy, Field(discriminator="do")]
+Change = Annotated[DrawFigure | DrawHead | Expose | Take | Bring | Draw | Locks | Sway | Put | Set | Remove | Copy, Field(discriminator="do")]
 
 
 def splitAddress(address):
@@ -358,6 +358,12 @@ class Draft:
     if path not in self.values and self.library.version(path) is None or self.values.get(path, path) is None:
       self.values[path] = models.Part().model_dump(mode="json")
     self.told += drawnOn(self.value(path), change)
+
+  def locksThing(self, change):
+    path = f"parts/{change.at}.json"
+    if path not in self.values and self.library.version(path) is None or self.values.get(path, path) is None:
+      self.values[path] = models.Part().model_dump(mode="json")
+    lockedOn(self.value(path), change)
 
   def swayThing(self, change):
     swayed(self.value(f"parts/{change.at}.json"), change, lambda name: self.value(f"parts/{name}.json")["controls"])

@@ -31,6 +31,8 @@ they end.
 A generated concept picture is aimed at and never the picture itself. What `take` or `head` lift off one by its colours is a
 guide to draw over: its pieces have no names, so no note can change them and no control move them. The drawing is made of
 named things, one shape or line for each, as a face is of jaw, lids and locks.
+Hair is drawn with `locks`: a few broad locks, each from its root to its tip, laid on one another from the back of the head
+to the brow, never a cap with thorns on it. They take the wind as one control.
 
 ## From a layout to the film's picture
 

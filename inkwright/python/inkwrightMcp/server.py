@@ -48,7 +48,7 @@ instructions = (
   "picture it with a grid, and draw all layers in one change with seen, the knots read off that picture in its pixels; "
   "then picture both side by side. head draws a head from a reference with its eyes, brows and mouth taken off the skin, so that tryHead can give it "
     "other faces and other light and hand them to a stage. take draws one thing as it lies in the reference: point at it, name its tones and "
-  "what lies beside it. sway gives hair and "
+  "what lies beside it. locks draws hair or torn cloth as named locks, root to tip, each with its dark under it and all with the wind as a control. sway gives hair and "
   "cloth to the wind. Before a shot is drawn it is staged and played: seeStage, playStages. A person (people.smith) is a body in space: bones of fixed length, joints with limits, volumes; "
   "tryPoses puts it into poses said by what is meant and measures them, before anything is drawn on it. A character has versions; a shot's cast refuses drawings of another; history lists, compares, takes back and names points.")
 

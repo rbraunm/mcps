@@ -109,6 +109,13 @@ class DrawingTests(unittest.TestCase):
       f"{pictures.labelRows + 120}!"}]})
     self.assertEqual(self.knots("face", "cheek"), ["110,70!", "120,70!", "120,80!", "110,80!"])
 
+  def testALockArcsToItsTipOverItsDarkAndGoesWithTheWind(self):
+    self.edit({"do": "locks", "at": "mane", "dark": "ink", "wind": {"wind": [40, 0]}, "locks": [{"id": "lock", "root": [0, 0], "tip": [0, -100], "bend": 20, "width": 30, "style": "red"}]})
+    window = Window(-60, -110, 120, 130, 1)
+    rest, blown = self.pixels("mane", window), self.pixels("mane", window, wind=1)
+    colourAt = lambda picture, row, column: tuple(int(round(float(value) * 255)) for value in picture[row, column])
+    self.assertEqual([colourAt(rest, 60, 40), colourAt(rest, 122, 55), colourAt(rest, 30, 80), colourAt(blown, 30, 80)], [(192, 0, 0, 255), (0, 0, 0, 255), (0, 0, 0, 0), (192, 0, 0, 255)])
+
   def testAShotShowsEachDrawingFromItsFrameAndMovesOnTwos(self):
     self.edit({"do": "put", "at": "shots.walk", "value": {"frame": [0, 0, 40, 20], "length": 6, "columns": [{"id": "it", "on": 2,
       "drawings": [{"frame": 1, "part": "square"}, {"frame": 5, "part": None}], "moves": {"x": [{"frame": 1, "value": 0,
