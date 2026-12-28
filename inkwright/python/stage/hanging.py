@@ -154,7 +154,7 @@ def sheetDrawing(folder, who, head, pose, palette, perHead):
 @functools.lru_cache(maxsize=8)
 def sheetAt(folder, who, part, pose, settings, palette, unitsPerHead, joint, faces, rise, points, size, _changed):
   scale = size / unitsPerHead
-  with studio.openProject(folder).library() as library:
+  with studio.openProject(folder).reading() as library:
     shapes = library.shapes(library.pose(pose).part, [pose], dict(settings), 0.25 / scale)
     if palette:
       shapes = [shape.coloured(palette) for shape in shapes]

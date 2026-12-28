@@ -100,10 +100,16 @@ class Studio:
       lambda changes, standing: self.dependencies.check(changes, standing, folder)))
 
   @contextlib.contextmanager
+  def reading(self):
+    """The project's things as they stand, while it is held, for one who only reads and paints them: what names what is not worked out,
+    which in a large project is most of the wait of a process that opens it."""
+    with self.history.held() as standing:
+      yield Library(standing, self.folder)
+
+  @contextlib.contextmanager
   def library(self):
     """The project's things as they stand, while it is held."""
-    with self.history.held() as standing:
-      library = Library(standing, self.folder)
+    with self.reading() as library:
       self.dependencies.refresh(library)
       yield library
 

@@ -42,7 +42,7 @@ def tonesOf(folder, lights):
   """Of each light its colour, how dark it is where it does not fall, and the colour of that dark at its brightest: its own, or those of the palette it names."""
   named = {light.palette for light in lights} - {None}
   if named:
-    with studio.openProject(folder).library() as library:
+    with studio.openProject(folder).reading() as library:
       palettes = library.model(stylesFile).palettes
     for name in sorted(named):
       if name not in palettes or not tonesIn(palettes[name], name):

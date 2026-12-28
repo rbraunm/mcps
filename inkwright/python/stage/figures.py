@@ -115,7 +115,7 @@ def laid(pictured, away, figure, far):
 @functools.lru_cache(maxsize=4)
 def readOnce(folder, parts, _changed):
   """The styles of a project and the drawings a figure places, read once: a figure is painted without holding the project."""
-  with studio.openProject(folder).library() as library:
+  with studio.openProject(folder).reading() as library:
     return library.sealed(parts, [])
 
 

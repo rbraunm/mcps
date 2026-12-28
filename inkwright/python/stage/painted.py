@@ -33,7 +33,7 @@ def heldPart(folder, name):
 
 @functools.lru_cache(maxsize=128)
 def heldAt(folder, name, _changed, _coloured):
-  with studio.openProject(folder).library() as library:
+  with studio.openProject(folder).reading() as library:
     shapes = library.shapes(name, [], {}, 0.2)
     spots = numpy.concatenate([numpy.asarray(ring).reshape(-1, 2) for shape in shapes for ring in shape.rings])
     low, high = numpy.floor(spots.min(0)) - 1, numpy.ceil(spots.max(0)) + 1
@@ -44,7 +44,7 @@ def heldAt(folder, name, _changed, _coloured):
 
 @functools.lru_cache(maxsize=64)
 def colourNamed(folder, name, _coloured):
-  with studio.openProject(folder).library() as library:
+  with studio.openProject(folder).reading() as library:
     text = library.style(name).colour
   return numpy.array([int(text[place:place + 2], 16) / 255 for place in (1, 3, 5)], numpy.float32)
 
