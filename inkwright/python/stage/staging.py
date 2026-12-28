@@ -12,9 +12,10 @@ from people.between import between
 from people.model import BodyPose, Person, merged
 from people.solving import Body, facings, turned, unit
 from stage.becoming import become
-from stage.figure import Clothed, coloured, flip, parts
+from stage.figure import Clothed, flip, parts
+from stage.head import onItsWay
 from stage.model import Does, EyeKey, Stage
-from stage.render import Eye, Solids, awayAt, tube
+from stage.render import Eye, Solids, awayAt, coloured, tube
 from stage.shots import checked
 
 taken = {"sudden": 4, "steady": 12, "cut": 0}
@@ -167,8 +168,7 @@ class Played:
         body = self.walking(person, here, there, share)
       else:
         body = between(first, solve(there), even) if (here.pose, here.mirrored, flat(here)) != (there.pose, there.mirrored, flat(there)) else first
-      face = there.face if share > 0.5 else here.face
-      result[name] = [body, places[name], face, there.looks if share > 0.5 else here.looks, there.hands if share > 0.5 else here.hands]
+      result[name] = [body, places[name], onItsWay(here.face, there.face, share), there.looks if share > 0.5 else here.looks, there.hands if share > 0.5 else here.hands]
     return result
 
   def walking(self, person, here, there, share):
@@ -209,7 +209,7 @@ class Played:
         body = lookingTo(body, gaze * flip)
       spots |= placesOf(name, body, place)
       look = self.personAt(name, frame).look
-      clothed[name] = Clothed(solids, body, look.model_copy(update={"threads": True}) if one.threads else look, (place[0], place[2], place[1]), number, face, gaze, self.stage.wind)
+      clothed[name] = Clothed(solids, body, look.model_copy(update={"threads": True}) if one.threads else look, (place[0], place[2], place[1]), number, face, gaze, self.stage.wind, frame, one.still)
     count = len(bodies) * len(parts)
     for index, thing in enumerate(self.stage.things):
       if thing.since <= frame and (thing.until is None or frame < thing.until):

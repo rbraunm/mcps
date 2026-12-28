@@ -160,6 +160,12 @@ def peopleStyled(solids, played, style, aparts):
     solids.count += len(faces) * 3
     for held in (solids.colours, solids.owners, solids.glows):
       held.append(held[index])
+  heads = []
+  for head in solids.heads:
+    name = order[head["owner"] // len(bodyParts)]
+    if style.get(name) != "gone" and name not in aparts:
+      heads.append({**head, "drawn": [{**shape, "colour": None if shape["colour"] is None else styled(shape["colour"][None], style.get(name))[0]} for shape in head["drawn"]]})
+  solids.heads = heads
   if not kept:
     solids.places.clear()
   for name in ("faces", "colours", "owners", "glows"):

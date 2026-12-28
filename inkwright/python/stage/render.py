@@ -5,8 +5,14 @@ import cv2
 import numba
 import numpy
 
+from stage.drawn import Drawn, towards
+
 sharper = 2
 nearest = 0.15
+
+
+def coloured(text):
+  return numpy.array([int(text[start:start + 2], 16) for start in (1, 3, 5)], numpy.float32)
 
 
 class Eye:
@@ -61,33 +67,33 @@ class Solids:
     seen = eye.seen(places, wide, high)
     toLight = numpy.asarray(light, float) / numpy.linalg.norm(light)
     lit = normals @ toLight
-    for start, end, ahead in self.heads:
-      lit[start:end] = normals[start:end] @ onFace(normals[start:end], ahead, toLight, eye.position - places[start])
+    for head in self.heads:
+      own = normals[head["from"]:head["to"]]
+      lit[head["from"]:head["to"]] = own @ towards(toLight, eye.position - head["root"], own, 0.35)
     depths, which, shine = numpy.full((high, wide), numpy.inf, numpy.float32), numpy.full((high, wide), -1, numpy.int32), numpy.zeros((high, wide), numpy.float32)
     fill(seen, lit, faces, depths, which, shine)
-    edges = edgesOf(which, numpy.concatenate(self.owners), depths)
+    owners, colours, glows, tint = numpy.concatenate(self.owners), numpy.concatenate(self.colours), numpy.concatenate(self.glows), numpy.asarray(colour, numpy.float32) / 255
+    # A face shows its nose and its jaw before its own cheek, but not every step of a skin seen from the side.
+    steps = numpy.full(len(owners), 0.16, numpy.float32)
+    for head in self.heads:
+      steps[owners == head["owner"]] = max(0.045, 4 * abs(float((head["root"] - eye.position) @ eye.matrix[2])) / eye.focal(high))
+    edges = edgesOf(which, owners, depths, steps)
     thick = max(1, round(high / 720 * 1.6))
     if thick > 1:
       edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (thick, thick)))
-    return mixed(which, shine, depths, edges, numpy.concatenate(self.colours), numpy.concatenate(self.glows), numpy.asarray(colour, numpy.float32) / 255, 1 - dark, width, height)
-
-
-def onFace(normals, ahead, toLight, toEye):
-  """The way the light falls on a face: as it is, or turned towards the eye just so far that a shape of the face is left to see."""
-  toEye = toEye / numpy.linalg.norm(toEye)
-  shown = normals[(normals @ ahead > 0.1) & (normals @ toEye > 0.15)]
-  if not len(shown):
-    return toLight
-  for much in (0, 0.25, 0.5, 0.75, 1.0, 1.4, 2.0):
-    way = toLight + toEye * much
-    way = way / max(1e-6, numpy.linalg.norm(way))
-    if (shown @ way > 0.12).mean() >= 0.3:
-      return way
-  return toEye
+    drawn = Drawn(eye, seen, which, depths, shine, owners, colours, glows, tint, 1 - dark)
+    if self.heads:
+      corners = places[faces]
+      flat = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+      flat *= numpy.where((flat * normals[faces].sum(1)).sum(1) < 0, -1, 1)[:, None]
+      flat /= numpy.maximum(numpy.linalg.norm(flat, axis=1), 1e-9)[:, None]
+      for head in self.heads:
+        drawn.head(head, toLight, flat)
+    return mixed(which, shine, depths, edges, colours, glows, drawn.paint, drawn.painted, tint, 1 - dark, width, height)
 
 
 @numba.njit(cache=True, nogil=True)
-def mixed(which, shine, depths, edges, colours, glows, tint, dim, width, height):
+def mixed(which, shine, depths, edges, colours, glows, paint, painted, tint, dim, width, height):
   """The picture at its own size: each pixel the mean of its samples, lit in the colour of the light or black, or ink."""
   picture, away = numpy.zeros((height, width, 4), numpy.uint8), numpy.full((height, width), numpy.inf, numpy.float32)
   for row in range(height):
@@ -98,6 +104,8 @@ def mixed(which, shine, depths, edges, colours, glows, tint, dim, width, height)
           index = which[y, x]
           if edges[y, x]:
             red, green, blue, count = red + 14, green + 12, blue + 18, count + 1
+          elif painted[y, x]:
+            red, green, blue, count = red + paint[y, x, 0], green + paint[y, x, 1], blue + paint[y, x, 2], count + 1
           elif index >= 0:
             if glows[index] >= 1:
               one, two, three = 1.0, 1.0, 1.0
@@ -153,7 +161,7 @@ def fill(seen, lit, faces, depths, which, shine):
 
 
 @numba.njit(cache=True, nogil=True)
-def edgesOf(which, owners, depths):
+def edgesOf(which, owners, depths, steps):
   """Where one thing ends before another, or a thing before a farther part of itself."""
   rows, columns = which.shape
   edges = numpy.zeros((rows, columns), numpy.uint8)
@@ -164,7 +172,7 @@ def edgesOf(which, owners, depths):
       for down, aside in ((1, 0), (0, 1)):
         other = which[row + down, column + aside]
         there = owners[other] if other >= 0 else -1
-        if here != there or here >= 0 and abs(depths[row, column] - depths[row + down, column + aside]) > 0.16:
+        if here != there or here >= 0 and abs(depths[row, column] - depths[row + down, column + aside]) > steps[index]:
           edges[row, column] = 1
   return edges
 

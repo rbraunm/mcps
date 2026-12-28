@@ -3,12 +3,13 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from artwork.models import Colour, Finite, NotNegative, Size, Strict
+from artwork.models import Colour, Finite, NotNegative, Share, Size, Strict
 
 
 class Hair(Strict):
   """length: how far below the ears it hangs at the back; fringe: how far it comes down the brow; thick, how far it stands off;
-  rough, how uneven it is; crown, how far the top goes bald; tips, the colour of the ends when they have another than the roots."""
+  rough, how uneven it is; crown, how far the top goes bald; wave, how it curls; swept, how far it is combed back off the brow; tips, the
+  colour of the ends when they have another than the roots; streak, that of the locks in the middle."""
   colour: Colour
   tips: Colour | None = None
   length: Finite = 0.1
@@ -16,11 +17,20 @@ class Hair(Strict):
   thick: NotNegative = 0.08
   rough: NotNegative = 0.05
   crown: NotNegative = 0
+  wave: NotNegative = 0
+  swept: Share = 0
+  streak: Colour | None = None
 
 
-class Beard(Strict):
-  colour: Colour
-  length: NotNegative = 0.12
+class Face(Strict):
+  """The build of a face: chin, how long and strong, and nose, how far it stands out, from 0 to 1; soft: a woman's or a child's; wide, eyes and brow, how
+  broad the head, how large the eyes and how heavy the brows are, 1 for a common man."""
+  chin: Share = 0.5
+  nose: Share = 0.5
+  soft: Share = 0
+  wide: Size = 1
+  eyes: Size = 1
+  brow: Size = 1
 
 
 class Coat(Strict):
@@ -48,7 +58,7 @@ class Look(Strict):
   threads: black threads in the whites of the eyes."""
   skin: Colour = "#c98f70"
   hair: Hair | None = None
-  beard: Beard | None = None
+  face: Face = Face()
   coat: Coat = Coat(colour="#6b5a48")
   sleeves: Colour | None = None
   trousers: Colour = "#3a3036"
