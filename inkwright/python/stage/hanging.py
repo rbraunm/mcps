@@ -25,13 +25,14 @@ headParts = [index for index, part in enumerate(parts) if part in ("head", "hair
 
 class HeadDrawing(Strict):
   """picture: a file beside this one, clear where nothing is drawn; shadow: another of the same size, white where the drawn shadow lies, which
-  the light of a shot then darkens; neck: where in it the head sits on the neck; perHead: how many of its pixels make a head length; side: which way he looks in it,
+  the light of a shot then darkens; loose: a third, black where the drawing is firm and the lighter the more it goes with the wind, white at the tips of hair; neck: where in it the head sits on the neck; perHead: how many of its pixels make a head length; side: which way he looks in it,
   0 at us, 90 to the picture's right, -45 half to the left; rise: how many degrees we stand above his eyes; tilt: how far it leans clockwise as drawn;
   lightFrom: from which side of the picture its shadow is drawn."""
   about: str = ""
   who: Name
   picture: str
   shadow: str | None = None
+  loose: str | None = None
   neck: Pair
   perHead: Size
   side: Finite
@@ -50,7 +51,7 @@ def readDrawing(folder, name):
   with open(path, encoding="utf-8") as file:
     told = checked(HeadDrawing, json.load(file), f"the head {name}")
   pictures = []
-  for part in (told.picture, told.shadow):
+  for part in (told.picture, told.shadow, told.loose):
     if part is not None:
       picture = cv2.imdecode(numpy.fromfile(os.path.join(folder, folderName, part), numpy.uint8), cv2.IMREAD_UNCHANGED)
       if picture is None:
@@ -60,13 +61,20 @@ def readDrawing(folder, name):
   if colours.ndim != 3 or colours.shape[2] != 4:
     raise DrawingError(f"the head {name}: {told.picture} has no alpha")
   colours = cv2.cvtColor(colours, cv2.COLOR_BGRA2RGBA).astype(numpy.float32) / 255
-  shadow = numpy.zeros(colours.shape[:2], numpy.float32)
-  if told.shadow is not None:
-    shadow = pictures[1].astype(numpy.float32).reshape(*pictures[1].shape[:2], -1)[..., :3].mean(2) / 255
-    if shadow.shape != colours.shape[:2]:
-      raise DrawingError(f"the head {name}: {told.shadow} is not as large as {told.picture}")
+  greys = []
+  for part in (told.shadow, told.loose):
+    grey = numpy.zeros(colours.shape[:2], numpy.float32)
+    if part is not None:
+      held = pictures[1 if part == told.shadow else -1]
+      grey = held.astype(numpy.float32).reshape(*held.shape[:2], -1)[..., :3].mean(2) / 255
+      if grey.shape != colours.shape[:2]:
+        raise DrawingError(f"the head {name}: {part} is not as large as {told.picture}")
+    greys.append(grey)
+  shadow, loose = greys
+  # What is loose is so round the hair too, where a lock comes to lie when it is blown there.
+  loose = cv2.GaussianBlur(cv2.dilate(loose, numpy.ones((5, 5), numpy.uint8), iterations=max(1, round(told.perHead / 60))), (0, 0), told.perHead / 40)
   # Covered colours and the shadow in them, so that shrinking mixes nothing in from what is clear.
-  return told, numpy.dstack([colours[..., :3] * colours[..., 3:], colours[..., 3], shadow * colours[..., 3]])
+  return told, numpy.dstack([colours[..., :3] * colours[..., 3:], colours[..., 3], shadow * colours[..., 3], loose])
 
 
 def seenFrom(eye, spots, name):
@@ -108,12 +116,31 @@ def withoutHeads(solids, order, names):
   solids.heads = [head for head in solids.heads if head["owner"] not in bare]
 
 
+def blown(layers, placed, width, height, frame, perHead, wind, isLoose):
+  """The drawing at its place in the picture, what is loose in it waving in the wind, later the farther from what is firm."""
+  back = cv2.invertAffineTransform(placed)
+  down, across = numpy.mgrid[0:height, 0:width].astype(numpy.float32)
+  x, y = (back[row, 0] * across + back[row, 1] * down + back[row, 2] for row in (0, 1))
+  strength = float(numpy.linalg.norm(wind))
+  if isLoose and strength > 1e-3:
+    loose = cv2.remap(layers[..., 5], x.astype(numpy.float32), y.astype(numpy.float32), cv2.INTER_LINEAR)
+    far = numpy.hypot(x, y) / perHead
+    wave = 0.35 + 0.8 * numpy.sin(2 * math.pi * frame / 26 - 5 * loose - 2.2 * far) + 0.35 * numpy.sin(2 * math.pi * frame / 11 - 9 * loose + 3.1 * far)
+    way = back[:, :2] @ (wind / strength)
+    way = way / numpy.linalg.norm(way)
+    # Along the wind, and a little across it, by which locks part and close.
+    reach = wave * loose ** 1.3 * min(0.16, 0.5 * strength) * perHead
+    flutter = numpy.sin(2 * math.pi * frame / 17 - 7 * loose + 4 * far) * loose ** 1.3 * min(0.07, 0.22 * strength) * perHead
+    x, y = x - way[0] * reach + way[1] * flutter, y - way[1] * reach - way[0] * flutter
+  return inTwo(layers, lambda part: cv2.remap(part, x.astype(numpy.float32), y.astype(numpy.float32), cv2.INTER_LINEAR))
+
+
 def inTwo(layers, work):
   """OpenCV takes no more than four layers at once."""
   return numpy.dstack([work(layers[..., :3]), work(layers[..., 3:])])
 
 
-def hang(folder, name, keys, frame, eye, spots, pictured, away, tint, dark, style):
+def hang(folder, name, keys, frame, eye, spots, pictured, away, tint, dark, style, wind=(0, 0, 0)):
   """Lays what hangs on somebody by a frame into the picture of the people, with how far away each pixel is. Also, where it lies and what of that is seen
   before people."""
   height, width = away.shape
@@ -129,17 +156,19 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, tint, dark, styl
     told, layers = readDrawing(folder, key.drawing)
     flip = -1 if key.mirrored else 1
     size = eye.focal(height) / far / told.perHead * key.size
-    turn = math.radians(lean - told.tilt * flip + key.tilt)
+    chance = numpy.random.default_rng(int(frame) // 2)
+    turn = math.radians(lean - told.tilt * flip + key.tilt + key.trembles * chance.normal(0, 0.45))
     # From the picture's pixels to those of the drawing: its neck lies on his.
     placed = numpy.array([[math.cos(turn) * size * flip, -math.sin(turn) * size, 0], [math.sin(turn) * size * flip, math.cos(turn) * size, 0]])
     placed[:, 2] = (x, y) - placed[:, :2] @ told.neck
+    whole = layers.shape[0]
     if size < 0.7:
       # Warping alone would pick single pixels out of a large drawing.
       small = max(size, 0.02)
       shrunk = inTwo(layers, lambda part: cv2.resize(part, None, fx=small, fy=small, interpolation=cv2.INTER_AREA))
       scaled = numpy.array([shrunk.shape[1] / layers.shape[1], shrunk.shape[0] / layers.shape[0]])
       layers, placed = shrunk, numpy.column_stack([placed[:, 0] / scaled[0], placed[:, 1] / scaled[1], placed[:, 2]])
-    laid = inTwo(layers, lambda part: cv2.warpAffine(part, placed, (width, height), flags=cv2.INTER_LINEAR))
+    laid = blown(layers, placed, width, height, frame, told.perHead * layers.shape[0] / whole, eye.matrix[:2] @ numpy.asarray(wind, float) * (1, -1), told.loose is not None)
     cover, shadow = laid[..., 3], laid[..., 4]
     colours = laid[..., :3] / numpy.maximum(cover, 1e-4)[..., None]
     shade = (shadow / numpy.maximum(cover, 1e-4))[..., None]

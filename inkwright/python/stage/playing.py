@@ -126,7 +126,7 @@ class Shot:
       for key, _ in hungAt(hung[name], frame):
         if key.drawing is not None:
           refuseWrongSide(self.folder, name, key, eye, spots, frame)
-      pictured, away, lies, shown = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, colour, dark, style.get(name))
+      pictured, away, lies, shown = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, colour, dark, style.get(name), self.played.stage.wind)
       drawn[name] = lies, shown
     place = [held for at, held in self.places if at <= frame][-1]
     states = tuple(([names for at, names in self.round.states if at <= frame] or [[]])[-1])

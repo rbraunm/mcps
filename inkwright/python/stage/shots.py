@@ -88,12 +88,14 @@ class Lit(Strict):
 
 class Hung(Strict):
   """From a frame on this drawing, heads/<drawing>.json of the stage's folder, or his own head again without one; over: so many frames in which it comes out of the one before; tilt,
-  degrees clockwise, and size on top of how his head stands and how large it is there; mirrored: turned over."""
+  degrees clockwise, and size on top of how his head stands and how large it is there; trembles: how much it shakes from drawing
+  to drawing, 1 as in weeping; mirrored: turned over."""
   at: Frame = 0
   drawing: str | None = None
   over: Frame = 0
   tilt: Finite = 0
   size: Size = 1
+  trembles: Annotated[float, Field(ge=0)] = 0
   mirrored: bool = False
 
 
