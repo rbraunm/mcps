@@ -97,7 +97,8 @@ class HandedOverTests(LevelTestCase):
     told = run(ProjectContext(tools, roots, holder.name), "main", [{"op": "bringDrawn", "moving": os.path.dirname(folder)}])["made"][-1]
     self.assertEqual((told.get("brought"), told["waits"]), (None, {"1.1": "moving-2 beside moving-1, which stands"}))
     self.assertLess(float(abs(shown()[:, 2, 60] - 0x30).max()), 1.6)
-    run(ProjectContext(tools, roots, holder.name), "main", [{"op": "keepTake", "slot": "1.1", "take": "moving-2", "words": "the lighter figure reads"}])
+    kept = run(ProjectContext(tools, roots, holder.name), "main", [{"op": "keepTake", "words": "the lighter figure reads"}])["made"][-1]
+    self.assertEqual(kept["kept"], {"1.1": "moving-2"})
     first = [entry for entry in loadTimeline(holder.name, "main").tracks[0].entries if entry.plan and entry.plan.name == "1.1"][0]
     self.assertEqual((first.active, first.activeTake.verdict), ("moving-2", "the lighter figure reads"))
     self.assertLess(float(abs(shown()[:, 2, 60] - 0x50).max()), 1.6)

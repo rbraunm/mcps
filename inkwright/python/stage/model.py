@@ -115,10 +115,12 @@ class EyeKey(Strict):
 
 
 class Light(Strict):
-  """from is where it comes from as seen from the middle of the stage; dark says how black it is where it does not fall."""
+  """from is where it comes from as seen from the middle of the stage; colour is its colour and dark says how black it is where it does not fall. palette names
+  a palette of the project in their place: its light is the colour of the light, its shade what white becomes on the dark side, and drawn heads stand in it."""
   from_: Annotated[tuple[Finite, Finite, Finite], Field(alias="from")] = (-0.7, 0.6, -0.5)
   colour: Colour = "#ffffff"
   dark: Share = 0.75
+  palette: Name | None = None
 
 
 class Stage(Strict):

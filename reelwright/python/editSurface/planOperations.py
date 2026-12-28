@@ -183,16 +183,34 @@ def bringDrawn(edit, held: str | None = None, moving: str | None = None, layout:
 
 
 @operation("timing", "keep judged better take stands verdict choose candidate")
-def keepTake(edit, slot: str, take: str, words: str):
+def keepTake(edit, words: str, slot: str | None = None, take: str | None = None):
   """Makes a take of a slot the one that stands, after it was judged beside what stood there: words says in a line why it is the better, or whose word it is.
-  What stood stays as a take."""
+  Without take it is the newest that waits in the slot; without slot it is that of every slot where one waits, a whole round judged as one, on the sheet of
+  the film. What stood stays as a take. Returns the takes kept by slot."""
   if not words.strip():
     raise ProjectError("a take is kept with a line that says why it was judged the better")
-  entry = shotPlan.slot(edit.cut, slot)[1]
-  kept = entry.take(take)
-  if kept.rejected:
-    raise ProjectError(f"{take} of {slot} was rejected: {kept.note}")
-  kept.verdict, entry.active = words, kept.name
+  if take is not None and slot is None:
+    raise ProjectError("a take is named with its slot")
+  kept = {}
+  for name in [slot] if slot is not None else [entry.plan.name for _, entry in shotPlan.slots(edit.held)]:
+    entry = shotPlan.slot(edit.cut, name)[1]
+    waits = waiting(entry)
+    if take is None and not waits:
+      continue
+    chosen = entry.take(take if take is not None else waits[-1])
+    if chosen.rejected:
+      raise ProjectError(f"{chosen.name} of {entry.plan.name} was rejected: {chosen.note}")
+    chosen.verdict, entry.active = words, chosen.name
+    kept[entry.plan.name] = chosen.name
+  if not kept:
+    raise ProjectError(f"no take waits in {slot or 'any slot'}: bringDrawn brings them, and film shows which wait")
+  return {"kept": kept}
+
+
+def waiting(entry):
+  """The takes of a slot that are of the step that stands there and newer than what stands, oldest first."""
+  number = lambda take: int(take.name.rpartition("-")[2]) if take.name.rpartition("-")[2].isdigit() else 0
+  return [take.name for take in sorted(entry.takes, key=number) if not take.rejected and take.stage == entry.activeTake.stage and number(take) > number(entry.activeTake)]
 
 
 @reading("review", "progress how much of the film is drawn done storyboard shot list missing held moving layout board step")
@@ -208,8 +226,6 @@ def film(project, timeline: str, only: Literal["all", "moving", "layout", "rough
     steps = {}
     for entry in slots:
       steps.setdefault(shotPlan.standing(entry), []).append(entry)
-    number = lambda take: int(take.name.rpartition("-")[2]) if take.name.rpartition("-")[2].isdigit() else 0
-    waiting = lambda entry: [take.name for take in entry.takes if not take.rejected and take.stage == entry.activeTake.stage and number(take) > number(entry.activeTake)]
     return {"shots": len(slots), "steps": {step: {"shots": len(there), "percent": round(100 * sum(entry.length for entry in there) / sum(entry.length for entry in slots), 1)}
       for step, there in steps.items()}, "slots": {entry.plan.name: "; ".join(filter(None, [f"{entry.active}, {shotPlan.standing(entry)}", entry.activeTake.verdict and f"kept: {entry.activeTake.verdict}",
       waiting(entry) and f"waits: {', '.join(waiting(entry))}"])) for entry in slots if only in ("all", shotPlan.standing(entry), entry.plan.state)}}

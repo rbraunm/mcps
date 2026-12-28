@@ -56,10 +56,11 @@ def tonesOf(tint, dim):
 class Drawn:
   """The heads of one picture, painted at its samples: colours, and where they hold."""
 
-  def __init__(self, eye, seen, which, depths, shine, owners, colours, glows, tint, dim):
+  def __init__(self, eye, seen, which, depths, shine, owners, colours, glows, tint, dim, shade):
     self.eye, self.seen, self.which, self.depths, self.shine = eye, seen, which, depths, shine
     self.owners, self.colours, self.glows, self.tint = owners, colours, glows, tint
     self.light, self.shade, self.shaded = tonesOf(tint, dim)
+    self.shaded = self.shaded * shade
     self.high, self.wide = which.shape
     self.paint, self.painted = numpy.zeros((self.high, self.wide, 3), numpy.float32), numpy.zeros((self.high, self.wide), numpy.uint8)
 

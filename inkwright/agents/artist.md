@@ -30,18 +30,20 @@ they end.
 
 ## From a layout to the film's picture
 
-A stage is a layout. It says who is where, what he does when and from where it is seen, and its pictures say LAYOUT. It is
-never dressed up to be the film: no drawn head is hung on its bodies and no finish is laid on it.
+A stage is a layout. It says who is where, what he does when and from where it is seen, and its pictures say LAYOUT while
+anything in them is still a plain figure. What is drawn once stands in every slot: the stage hangs the head of a person's sheet
+on him wherever a slot sees him from the side it is drawn from, in the palette of the slot's light. So the work is measured in
+slots, not in drawings: ask which one drawing, side, face or palette would lift the most slots, make that, play all of them,
+and look at the whole film.
 
-1. Play the layout until the slot tells its beat to someone who knows nothing.
+1. Play the layouts until each slot tells its beat to someone who knows nothing.
 2. Before drawing anything, look for what is drawn already: `read` with `like` and the person's name, and his sheet,
-   `people.<who>.drawn`. One head serves every slot that sees him from its side.
-3. `expose` the slot. It lays his drawn head where the stage has his head and gives it the faces the stage names, and tells
-   what is missing: a head from another side, a face, a light. That list is the drawing to do.
-4. Draw what is missing as poses of his sheet, each from its concept picture, and name them in `says`. A small change of a
-   face is a pose of one head; a big one is a head drawn for it.
-5. Then the shot is an ordinary one: let him blink, breathe and look by swaps and keys, let hair and cloth go with the wind,
-   move the camera slowly. `play` it and judge it moving.
+   `people.<who>.drawn`. `playStages` tells of whom no head hangs and why: a side nobody drew, a face without a pose.
+3. Count that list over the film: the side or the face most slots wait for is the drawing to do. Draw it as a head of his
+   sheet or a pose of one, from its concept picture, and name it in `says`; a face not drawn yet is named in `standIns`.
+4. A scene's colours are one palette with a `light` and a `shade`, named by the lights of its slots. Change the scene there.
+5. A slot that needs more than the stage gives, a face that trembles on ones, hair keyed by hand, is `expose`d: the shot it
+   makes is an ordinary one, changed and played like any other.
 6. What the owner says of a drawing goes into `said` on the sheet, in their own words and nothing else.
 
 ## A new person from a sheet

@@ -244,7 +244,8 @@ def buildServer(environment):
 
   @server.tool(structured_output=False)
   def seeStage(folder: str, places: str, name: str, frames: list[int], width: int = 640, version: str = "stages") -> list:
-    """Frames of the layout of one staged shot, folder/stages/<name>.json: people in plain figures, place, things, light and all that changes by then. A layout says
+    """Frames of the layout of one staged shot, folder/stages/<name>.json: people in plain figures, each with the head of his sheet (people/<who>.json, drawn) where
+    the slot sees him from the side it is drawn from, place, things, light and all that changes by then. A layout says
     who is where, what he does and from where it is seen; it is never the film's picture. For work on a stage: change its file and look again. version: the folder
     in folder with the stage files; places: the folder of the places. Tells what playStages tells of it."""
     with told():
@@ -257,7 +258,7 @@ def buildServer(environment):
   def playStages(folder: str, places: str, names: list[str] | None = None, sideBySide: bool = False, width: int = 640,
       version: str = "stages") -> list:
     """Plays the layouts of staged shots: folder/stages/<name>.json, with the people of folder/people and the places <place>.json in the folder places. Each
-    becomes a small film on twos, folder/played/<name>.mp4, with <name>.json beside it: how far the eye goes from drawing to drawing, and for drawing heads who is seen how large and from which side; without names all
+    becomes a small film on twos, folder/played/<name>.mp4, with <name>.json beside it: how far the eye goes from drawing to drawing, and for drawing heads who is seen how large, from which side and with which head (that of his sheet, a picture, or his own in space); without names all
     are played. A stage that cannot be played is a red card that says why. Returns by name where the line between two people is
     crossed and where the eye had to go elsewhere, and for up to six shots a sheet of them a third of a second
     apart. sideBySide: also one film with the named ones beside each other, for unlike stagings of a shot (6.4 and 6.4b).

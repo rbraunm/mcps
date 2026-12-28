@@ -18,7 +18,6 @@ from artwork.taking import Take, takenFrom, takenIntoMark, takenIntoPart
 from people.dressing import dressed
 from people.model import BodyPose, Eye, merged
 from people.solving import Body
-from stage.model import Word
 
 Address = Annotated[str, Field(min_length=1)]
 # A stage is called by numbers with a dot between them, or by a name.
@@ -84,14 +83,13 @@ class Expose(models.Strict):
   """Makes the staged slot stage, of this project's stages, the shot at: a column for everybody whose sheet (people.<who>.drawn) has a head, the head that looks
   most nearly the way the stage sees him, joined to his neck where the stage has it, as large and as tilted, on every frame, and from frame to frame the pose his
   sheet gives the word of his face. places is the folder of the stage's rough places. A word his sheet has no pose for is refused with those it has, unless
-  standIns says for him which word is shown in its place: {"smith": {"pain": "rage"}}. every: on how many frames the stage is asked where he is. ground is the style
+  the head's standIns say which word is shown in its place. every: on how many frames the stage is asked where he is. ground is the style
   behind everything. Who has no drawn head, and what of the staging the drawings do not follow, is told and stands in the shot's about."""
   do: Literal["expose"]
   at: models.Name
   stage: str
   places: str
   ground: models.Name | None = None
-  standIns: dict[models.Name, dict[Word, Word]] = {}
   every: Annotated[int, Field(ge=1, le=12)] = 2
 
 

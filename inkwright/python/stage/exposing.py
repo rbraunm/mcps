@@ -3,43 +3,15 @@ face the stage gives him by each frame. What comes out is an ordinary shot, to b
 import numpy
 
 from artwork.curves import DrawingError
-from stage.hanging import between, farthestOff, seenFrom
+from stage.hanging import between, facesOver, farthestOff, seenFrom
 from stage.playing import Shot
 from stage.shots import readCues
-from stage.staging import taken
 
 filmFrame = (0, 0, 1920, 1080)
 nearest = 0.3
 # How far a move may stray from what the stage has before it gets a key of its own: pixels, a share of the size, degrees.
 strays = {"x": 0.75, "y": 0.75, "scale": 0.003, "turn": 0.2}
 sides = (("the right", "the left"), ("above", "below"), ("behind him", "before him"))
-
-
-def strongest(face):
-  """The word of a face, and how much it trembles."""
-  if isinstance(face, str):
-    return face, 0.0
-  words = {word: share for word, share in face.items() if word != "trembles"}
-  if not words:
-    raise DrawingError("a face that only trembles has no word")
-  return max(words, key=words.get), face.get("trembles", 0.0)
-
-
-def facesOver(keys):
-  """From which frame on each face stands: half way into the time he takes to come to it."""
-  told = []
-  for index, key in enumerate(keys):
-    if index == 0:
-      begins = 0
-    else:
-      over = key.over if key.over is not None else key.at - keys[index - 1].at if key.way == "slow" else min(taken[key.way], key.at - keys[index - 1].at)
-      begins = max(told[-1][0] + 1, round(key.at - over / 2))
-    word, trembles = strongest(key.face)
-    if not told or told[-1][1] != word:
-      told.append((begins, word, trembles))
-    else:
-      told[-1] = (told[-1][0], word, max(told[-1][2], trembles))
-  return told
 
 
 def fewKeys(frames, values, stray):
@@ -93,7 +65,7 @@ def exposed(library, folder, change):
   for name, somebody in played.somebodies.items():
     seen = []
     for frame in frames:
-      _, spots, eye = staged.seen(frame)
+      spots, eye = staged.placed(frame)
       (x, y, far), = eye.seen(spots[f"{name}.neck"], width, height)
       if far > nearest:
         seen.append((frame, x, y, eye.focal(height) / far * played.personAt(name, frame).look.face.size, *seenFrom(eye, spots, name)))
@@ -107,12 +79,12 @@ def exposed(library, folder, change):
     if off:
       told.append(f"{name} is seen more than {farthestOff} degrees off the side his head {head.part} is drawn from ({head.faces:g}) on the frames {runs(off, change.every)}: "
         "he needs a head drawn from there")
-    standIns, drawings, trembles = change.standIns.get(name, {}), [], 0.0
+    standIns, drawings, trembles = head.standIns, [], 0.0
     faces = facesOver(played.keys[name])
     absent = sorted({word for _, word, _ in faces if word not in head.says and word not in standIns})
     if absent:
       raise DrawingError(f"{name}'s head {head.part} has no pose for {', '.join(absent)}; its sheet says {', '.join(head.says) or 'nothing yet'}. Draw them and name them "
-        f"in people.{somebody.who}.drawn, or say in standIns which word is shown in their place")
+        f"in people.{somebody.who}.drawn, or say in its standIns which word is shown in their place")
     for begins, word, shakes in faces:
       shown = word if word in head.says else standIns[word]
       if shown not in head.says:
@@ -131,7 +103,7 @@ def exposed(library, folder, change):
       told.append(f"{name} has black threads in his eyes in this slot; his head {head.part} has no control threads")
     if not head.said:
       told.append(f"the owner has not yet spoken of {name}'s head {head.part}")
-  toward, colour, dark = staged.lightAt(0)
+  toward, colour, dark, _ = staged.lightAt(0)
   told.append(f"the light comes from {lightTold(toward)}, {'#%02x%02x%02x' % tuple(int(round(float(value))) for value in numpy.clip(colour * 255, 0, 255))}, dark {dark:g}; "
     "a drawn head keeps the light it was drawn in")
   told.append("bodies, hands, things and the place are not drawn by this")

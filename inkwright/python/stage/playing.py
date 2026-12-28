@@ -7,19 +7,21 @@ import os
 import cv2
 import numpy
 
+from artwork import studio
 from artwork.crew import crew
 from artwork.curves import DrawingError
+from artwork.library import lightName, shadeName, stylesFile, tonesIn
 from artwork.movies import encoded
 from people.solving import unit
 from stage import things
 from stage.burning import Burning, tones
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
 from stage.growing import grown
-from stage.hanging import beforeHim, hang, litOn, readDrawing, refuseWrongSide, seenFrom, withoutHeads, wornBy
+from stage.hanging import Sheet, beforeHim, farthestOff, fitting, hang, litOn, posesOf, readDrawing, refuseWrongSide, seenFrom, sheetDrawing, withoutHeads, wornBy
 from stage.model import Somewhere
 from stage.painted import heldPart
 from stage.scenery import Scene, View, fillFaces, rgbOf, triangles, viewed
-from stage.shots import Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
+from stage.shots import Hung, Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased, parts as bodyParts
 
 rate, step = 24, 2
@@ -32,6 +34,25 @@ refusals = DrawingError, KeyError, ValueError, numpy.linalg.LinAlgError
 shadowColour = "#0a0a12"
 layoutWord = "LAYOUT"
 plainSky = "#26335c", "#8fa3c4"
+
+
+def tonesOf(folder, lights):
+  """Of each light its colour, how dark it is where it does not fall, and the colour of that dark at its brightest: its own, or those of the palette it names."""
+  named = {light.palette for light in lights} - {None}
+  if named:
+    with studio.openProject(folder).library() as library:
+      palettes = library.model(stylesFile).palettes
+    for name in sorted(named):
+      if name not in palettes or not tonesIn(palettes[name], name):
+        raise DrawingError(f"a light names the palette {name}, and the project has no palette of that name with a {lightName} and a {shadeName}; it has {', '.join(palettes) or 'none yet'}")
+  told = []
+  for light in lights:
+    if light.palette is None:
+      told.append((rgbOf(light.colour), light.dark, numpy.ones(3)))
+    else:
+      lit, shade = (rgbOf(tone) for tone in tonesIn(palettes[light.palette], light.palette))
+      told.append((lit, 1 - float(shade.max()), shade / max(float(shade.max()), 1e-3)))
+  return told
 
 
 class Shot:
@@ -65,28 +86,71 @@ class Shot:
       for key in keys:
         if key.drawing is not None:
           readDrawing(folder, key.drawing)
-    self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark)]
+    self.lights = self.round.lights or [Lit(**{"from": stage.light.from_}, colour=stage.light.colour, dark=stage.light.dark, palette=stage.light.palette)]
+    self.tones = tonesOf(folder, self.lights)
+    self.sheets = None
 
   def lightAt(self, frame):
-    """The direction, the colour and the darkness of the light."""
+    """The direction, the colour and the darkness of the light, and the colour of its dark side at its brightest."""
     told = None
-    for light in self.lights:
-      now = numpy.array([*unit(numpy.array(light.from_, float)), *rgbOf(light.colour), light.dark])
+    for light, (colour, dark, shade) in zip(self.lights, self.tones):
+      now = numpy.array([*unit(numpy.array(light.from_, float)), *colour, dark, *shade])
       if told is None:
         told = now
       elif frame >= light.at:
         share = eased(min((frame - light.at + 1) / light.over, 1.0), "steady")
         told = told * (1 - share) + now * share
-    return told[:3], told[3:6], float(told[6])
+    return told[:3], told[3:6], float(told[6]), told[7:]
+
 
   def seen(self, frame):
     """The solids of the people, all places, and the eye."""
     solids, spots = self.played.scene(frame)
+    return solids, *self.placed(frame, spots)
+
+  def placed(self, frame, spots=None):
+    """All places and the eye, for which nobody's solids are needed."""
+    spots = self.played.posed(frame)[1] if spots is None else spots
     for thing in self.round.things:
       at = things.placeOf(thing, self.played, spots, frame)
       middle = at if thing.to is None else (at + self.played.spot(thing.to, spots)) / 2
       spots |= marksOf({thing.id or thing.what: middle})
-    return solids, spots, self.played.eyeAt(frame, 16 / 9, spots)
+    return spots, self.played.eyeAt(frame, 16 / 9, spots)
+
+  def inPicture(self, name, spots, eye):
+    """How large somebody's head is against the height of the picture, or nothing where his eyes are not in it."""
+    (x, y, away), = eye.seen(spots[f"{name}.eyes"], 16, 9)
+    return eye.focal(1) / max(away, 0.1) * self.played.people[name].look.face.size if away > 0.4 and -1 < x < 17 and -1 < y < 10 else None
+
+  def sheeted(self):
+    """Whose head hangs from his sheet through this slot, {name: Sheet}: who is seen, wherever he is seen, from the side one of his drawn heads is drawn
+    from, and whose every face that head has a pose for. Of who has drawn heads and is not, why not is kept as misfits."""
+    if self.sheets is None:
+      self.sheets, self.misfits, seen = {}, [], {}
+      for frame in range(0, self.length, step):
+        spots, eye = self.placed(frame)
+        for name in self.played.somebodies:
+          if self.inPicture(name, spots, eye):
+            seen.setdefault(name, []).append(seenFrom(eye, spots, name)[:2])
+      for name, sides in seen.items():
+        heads = [part for part in self.played.people[name].drawn if part.shows == "head"]
+        if not heads:
+          continue
+        head, mirrored, off = fitting(heads, sides)
+        poses, absent = posesOf(head, self.played.keys[name])
+        ranges = " and ".join(f"{min(values):.0f} to {max(values):.0f}" for values in zip(*sides))
+        if off > farthestOff:
+          self.misfits.append(f"{name} is seen up to {off:.0f} degrees off the side his nearest drawn head {head.part} is drawn from ({head.faces:g} and {head.rise:g}): "
+            f"through the slot he looks {ranges} above; the head of his sheet does not hang here")
+        elif absent:
+          self.misfits.append(f"{name}'s drawn head {head.part} has no pose for {', '.join(absent)} (says and standIns of people.{self.played.somebodies[name].who}.drawn); it does not hang here")
+        else:
+          self.sheets[name] = Sheet(head, mirrored, poses)
+    return self.sheets
+
+  def paletteAt(self, frame):
+    """The palette the light of a frame names for drawn heads."""
+    return ([None] + [light.palette for light in self.lights if light.at <= frame])[-1]
 
   def picture(self, frame, width):
     """The picture of a frame in eight bits, red first."""
@@ -118,28 +182,36 @@ class Shot:
     return (picture * 255 + 0.5).clip(0, 255).astype(numpy.uint8)
 
   def staged(self, seen, frame, width, height, style):
-    (solids, spots, eye), (toward, colour, dark) = seen, self.lightAt(frame)
+    (solids, spots, eye), (toward, colour, dark, hue) = seen, self.lightAt(frame)
     flying = [(names, fromBelow, (frame - at + step) / max(over, step)) for names, fromBelow, at, over in self.aparts if at <= frame < at + over]
     people = {name: (share, fromBelow, spots[f"{name}.hips"]) for names, fromBelow, share in flying for name in names if name in self.played.somebodies}
     if style or people:
       peopleStyled(solids, self.played, style, people)
     order = list(self.played.somebodies)
     bodies = {name: solids.cornersOf(index * len(bodyParts), (index + 1) * len(bodyParts)) for index, name in enumerate(order) if style.get(name) != "gone" and name not in people}
-    hung = {name: keys for name, keys in self.round.heads.items() if style.get(name) != "gone" and name not in people and any(key.drawing for key, _ in hungAt(keys, frame))}
-    if hung:
+    sheets = {name: sheet for name, sheet in self.sheeted().items() if style.get(name) != "gone" and name not in people and self.inPicture(name, spots, eye)}
+    hung = {name: keys for name, keys in self.round.heads.items() if name not in sheets and style.get(name) != "gone" and name not in people and any(key.drawing for key, _ in hungAt(keys, frame))}
+    if hung or sheets:
       drawings = {name: [key.drawing for key, _ in hungAt(keys, frame)] for name, keys in hung.items()}
-      withoutHeads(solids, order, [name for name, held in drawings.items() if all(held)], [name for name, held in drawings.items() if any(one and readDrawing(self.folder, one)[0].collar for one in held)])
-    pictured, away = solids.picture(eye, width, height, toward, colour * 255, dark)
+      withoutHeads(solids, order, [*sheets, *(name for name, held in drawings.items() if all(held))], [*(name for name, sheet in sheets.items() if sheet.head.collar),
+        *(name for name, held in drawings.items() if any(one and readDrawing(self.folder, one)[0].collar for one in held))])
+    pictured, away = solids.picture(eye, width, height, toward, colour * 255, dark, hue)
     # The farthest first, so that whoever stands before another covers him.
     drawn = {}
-    for name in sorted(hung, key=lambda name: -numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)):
-      for key, _ in hungAt(hung[name], frame):
-        if key.drawing is not None:
-          refuseWrongSide(self.folder, name, key, eye, spots, frame)
+    for name in sorted([*hung, *sheets], key=lambda name: -numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)):
       look = self.played.personAt(name, frame).look
       worn, unit = wornBy(look), eye.focal(height) / max(0.3, float(numpy.linalg.norm(spots[f"{name}.neck"] - eye.position)))
-      pictured, away, lies, shown = hang(self.folder, name, hung[name], frame, eye, spots, pictured, away, beforeHim(solids, order, name, eye, width, height), colour, dark, style.get(name),
-        self.played.stage.wind, worn, litOn(solids, order, name, eye, pictured, away, worn, unit), look.face.size)
+      if name in sheets:
+        sheet = sheets[name]
+        pose, trembles = sheet.at(frame)
+        hanging = [(*sheetDrawing(self.folder, name, sheet.head, pose, self.paletteAt(frame) or sheet.head.palette, unit * look.face.size), Hung(mirrored=sheet.mirrored, trembles=trembles), 1.0, True, sheet.head.collar)]
+      else:
+        for key, _ in hungAt(hung[name], frame):
+          if key.drawing is not None:
+            refuseWrongSide(self.folder, name, key, eye, spots, frame)
+        hanging = [(told, layers, key, share, False, bool(told.collar)) for key, share in hungAt(hung[name], frame) if key.drawing is not None for told, layers in [readDrawing(self.folder, key.drawing, worn)]]
+      pictured, away, lies, shown = hang(name, hanging, frame, eye, spots, pictured, away, beforeHim(solids, order, name, eye, width, height), colour, dark, hue, style.get(name),
+        self.played.stage.wind, litOn(solids, order, name, eye, pictured, away, worn, unit), look.face.size)
       drawn[name] = lies, shown
     place = [held for at, held in self.places if at <= frame][-1]
     states = tuple(([names for at, names in self.round.states if at <= frame] or [[]])[-1])
@@ -164,7 +236,7 @@ class Shot:
         for share in (share for names, _, share in flying if name in names and counts != (len(scene.balls), len(scene.corners))):
           sceneApart(scene, counts, share, (thing.length or thing.size or 1) * 5)
     view = View(eye.position, eye.matrix * numpy.array([[1], [-1], [1]]), eye.focal(1), (0.5 + eye.aside, 0.5))
-    picture, owners = viewed(scene, view, width, height, (toward, colour, dark), [rgbOf(held) for held in plainSky], 160 if place is None else None, pictured, away)
+    picture, owners = viewed(scene, view, width, height, (toward, colour, dark, hue), [rgbOf(held) for held in plainSky], 160 if place is None else None, pictured, away)
     if self.covers is not None:
       self.covers += [(name, frame, *coverOf(lies, shown, owners, numbers)) for name, (lies, shown) in drawn.items() if lies.any()]
     for names, at, over in self.cracks:
@@ -254,15 +326,14 @@ class Shot:
     far above he is seen and how far he leans, from the least to the most."""
     told = {}
     for frame in range(0, self.length, 2 * step):
-      _, spots, eye = self.seen(frame)
+      spots, eye = self.placed(frame)
       for name in self.played.somebodies:
-        (x, y, away), = eye.seen(spots[f"{name}.eyes"], 16, 9)
-        large = eye.focal(1) / max(away, 0.1) * self.played.people[name].look.face.size
-        if away > 0.4 and -1 < x < 17 and -1 < y < 10 and large > 1 / 6:
+        large = self.inPicture(name, spots, eye)
+        if large and large > 1 / 6:
           told.setdefault(name, []).append((frame, *seenFrom(eye, spots, name), large))
     ranges = lambda rows, column, digits: [round(pick(row[column] for row in rows), digits) for pick in (min, max)]
-    return {name: {"frames": [rows[0][0], rows[-1][0]], "side": ranges(rows, 1, None), "rise": ranges(rows, 2, None), "lean": ranges(rows, 3, None), "large": ranges(rows, 4, 2)}
-      for name, rows in told.items()}
+    return {name: {"frames": [rows[0][0], rows[-1][0]], "side": ranges(rows, 1, None), "rise": ranges(rows, 2, None), "lean": ranges(rows, 3, None), "large": ranges(rows, 4, 2),
+      "head": self.sheeted()[name].head.part if name in self.sheeted() else "a picture" if name in self.round.heads else "his own in space"} for name, rows in told.items()}
 
   def facesSeen(self, frame):
     """Where across the picture each face is, as a share of its width, and how far he looks to its right, from -1 to 1; only who is in it."""
@@ -489,12 +560,13 @@ def raisedHeads(shot):
 
 def remarks(shot):
   """Where the eye went by itself, what stands right before it, whose head goes far up or down, what covers drawn heads, and where the line is crossed."""
-  lines = [*shot.played.told, *shot.tooNear(), *raisedHeads(shot)]
-  if shot.round.heads:
+  sheets = shot.sheeted()
+  lines = [*shot.played.told, *shot.tooNear(), *raisedHeads(shot), *shot.misfits]
+  if shot.round.heads or sheets:
     shot.covers = []
     for frame in range(0, shot.length, 6):
       shot.picture(frame, 160)
-    for name in shot.round.heads:
+    for name in {*shot.round.heads, *sheets}:
       found = [(share, frame, what) for who, frame, share, what in shot.covers if who == name and share > 0.08]
       if found:
         share, frame, what = max(found)

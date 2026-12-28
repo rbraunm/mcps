@@ -115,7 +115,7 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
   owners, depths = numpy.zeros((high, wide), numpy.int32), numpy.full((high, wide), 1e12, numpy.float32)
   lit = numpy.zeros((high, wide), numpy.float32)
   scale, middle = view.zoom * high, numpy.array([view.middle[0] * wide, view.middle[1] * high])
-  toward, colour, dark = light
+  toward, colour, dark, shade = light
   direction = view.rows @ (numpy.asarray(toward, float) / numpy.linalg.norm(toward))
   for corners, spot, out in ((scene.far, 0, beyond), (scene.corners, view.spot, 1)):
     if corners:
@@ -130,7 +130,7 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
   picture, shining = numpy.empty((high, wide, 3), numpy.float32), numpy.array(scene.shining)
   colour = numpy.asarray(colour, numpy.float32)
   bright, dim = 0.45 + 0.55 * colour, 0.82 + 0.18 * colour
-  tones = numpy.array([bright, dim * (1 - dark * 0.75), dim * (1 - dark)], numpy.float32)
+  tones = numpy.array([bright, dim * (1 - dark * 0.75) * (1 + shade) / 2, dim * (1 - dark) * shade], numpy.float32)
   # The sky by how high above the horizon a row of the picture looks.
   rise = (numpy.arange(high) - middle[1]) / scale
   above = ((view.rows[1][1] * rise + view.rows[2][1]) * 2.2).clip(0, 1).astype(numpy.float32)

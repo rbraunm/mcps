@@ -1,5 +1,7 @@
 """Drawings hung on somebody's neck in place of his head in space: placed, turned and sized as his head is, covered by what is nearer, in the light of
-the shot. A drawing is of one side; where he is seen too far from it, it is refused and not bent."""
+the shot. A drawing is of one side; where he is seen too far from it, it is refused and not bent. A head of his sheet (people.<who>.drawn) is such a drawing
+too, painted from its part in the pose of his face and the palette of the light."""
+import dataclasses
 import functools
 import math
 import os
@@ -9,14 +11,17 @@ import cv2
 import numpy
 
 from artwork.curves import DrawingError
+from artwork import studio
 from artwork.models import Colour, Finite, Name, Size, Strict
+from artwork.painting import Window, painted
 from artwork.raster import pictureIn
 from people.model import Pair
 from stage.changing import styled
 from stage.drawn import tonesOf
 from stage.figure import parts
 from stage.render import awayAt
-from stage.shots import checked, hungAt, loaded, namesIn
+from stage.shots import checked, loaded, namesIn
+from stage.staging import taken
 
 folderName = "heads"
 farthestOff = 25
@@ -25,6 +30,8 @@ before = 0.3
 collarParts = [parts.index("collar"), parts.index("shirtCollar")]
 clothes = ("coat", "collar", "trim", "shirt", "cloak")
 headParts = [index for index, part in enumerate(parts) if part in ("head", "hair") or part.startswith("lock")]
+# A head of a sheet is painted at the least of these that is as large as it is seen, in pixels to a head.
+sheetSizes = 192, 384, 768, 1536
 
 
 class HeadDrawing(Strict):
@@ -79,6 +86,84 @@ def readDrawing(folder, name, worn=()):
   colours, cloth = clothed(colours, told, dict(worn))
   # Covered colours and the shadow in them, so that shrinking mixes nothing in from what is clear.
   return told, numpy.dstack([colours[..., :3] * colours[..., 3:], colours[..., 3], shadow * colours[..., 3], loose, cloth * colours[..., 3]])
+
+
+def strongest(face):
+  """The word of a face, and how much it trembles."""
+  if isinstance(face, str):
+    return face, 0.0
+  words = {word: share for word, share in face.items() if word != "trembles"}
+  if not words:
+    raise DrawingError("a face that only trembles has no word")
+  return max(words, key=words.get), face.get("trembles", 0.0)
+
+
+def facesOver(keys):
+  """From which frame on each face stands: half way into the time he takes to come to it."""
+  told = []
+  for index, key in enumerate(keys):
+    if index == 0:
+      begins = 0
+    else:
+      over = key.over if key.over is not None else key.at - keys[index - 1].at if key.way == "slow" else min(taken[key.way], key.at - keys[index - 1].at)
+      begins = max(told[-1][0] + 1, round(key.at - over / 2))
+    word, trembles = strongest(key.face)
+    if not told or told[-1][1] != word:
+      told.append((begins, word, trembles))
+    else:
+      told[-1] = (told[-1][0], word, max(told[-1][2], trembles))
+  return told
+
+
+@dataclasses.dataclass(frozen=True)
+class Sheet:
+  """A head of somebody's sheet as it hangs through a slot: turned over or not, and from which frame on in which pose, shaking how much."""
+  head: object
+  mirrored: bool
+  poses: tuple
+
+  def at(self, frame):
+    return [(pose, trembles) for begins, pose, trembles in self.poses if begins <= frame][-1]
+
+
+def posesOf(head, keys):
+  """(from which frame, which pose, shaking how much) for the faces of a slot, and the words the sheet has neither a pose nor a stand-in for."""
+  faces = facesOver(keys)
+  shown = lambda word: word if word in head.says else head.standIns.get(word)
+  absent = sorted({word for _, word, _ in faces if shown(word) not in head.says})
+  return tuple((begins, head.says[shown(word)], trembles) for begins, word, trembles in faces) if not absent else (), absent
+
+
+def fitting(heads, seen):
+  """Of somebody's drawn heads, as drawn or turned over, the one from which he is seen least far off through a slot: (head, turned over, how far off at most)."""
+  off = lambda head, mirrored: max(between(side, rise, -head.faces if mirrored else head.faces, head.rise) for side, rise in seen)
+  return min(((head, mirrored, off(head, mirrored)) for head in heads for mirrored in (False, True)), key=lambda found: found[2])
+
+
+def changedAt(folder):
+  """When the drawings of a project last changed."""
+  return max(os.stat(entry.path).st_mtime_ns for held in ("parts", "poses", ".") for entry in os.scandir(os.path.join(folder, held)) if entry.name.endswith(".json"))
+
+
+def sheetDrawing(folder, who, head, pose, palette, perHead):
+  """A head of a sheet as a drawing that hangs, painted no smaller than it is seen: perHead pixels to a head."""
+  size = next((size for size in sheetSizes if size >= perHead), sheetSizes[-1])
+  return sheetAt(folder, who, head.part, pose, tuple(sorted(head.set.items())), palette, head.unitsPerHead, tuple(head.joint), head.faces, head.rise, head.points, size, changedAt(folder))
+
+
+@functools.lru_cache(maxsize=8)
+def sheetAt(folder, who, part, pose, settings, palette, unitsPerHead, joint, faces, rise, points, size, _changed):
+  scale = size / unitsPerHead
+  with studio.openProject(folder).library() as library:
+    shapes = library.shapes(library.pose(pose).part, [pose], dict(settings), 0.25 / scale)
+    if palette:
+      shapes = [shape.coloured(palette) for shape in shapes]
+    spots = numpy.concatenate([numpy.asarray(ring).reshape(-1, 2) for shape in shapes for ring in shape.rings])
+    low, high = numpy.floor(spots.min(0)) - 2, numpy.ceil(spots.max(0)) + 2
+    colours = painted(shapes, library, Window(*low, *(high - low), scale))
+  told = HeadDrawing(who=who, picture=part, neck=tuple(float(value) for value in (numpy.array(joint) - low) * scale), perHead=size, side=faces, rise=rise, tilt=points)
+  clear = numpy.zeros(colours.shape[:2], numpy.float32)
+  return told, numpy.dstack([colours, clear, clear, clear])
 
 
 def clothed(colours, told, worn):
@@ -215,8 +300,9 @@ def inTwo(layers, work):
   return numpy.dstack([work(layers[..., :3]), work(layers[..., 3:])])
 
 
-def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, dark, style, wind=(0, 0, 0), worn=(), lit=None, large=1.0):
-  """Lays what hangs on somebody by a frame into the picture of the people, with how far away each pixel is. foremost is how
+def hang(name, hung, frame, eye, spots, pictured, away, foremost, tint, dark, shade, style, wind=(0, 0, 0), lit=None, large=1.0):
+  """Lays what hangs on somebody by a frame into the picture of the people, with how far away each pixel is. hung is that, back to front: (what the drawing
+  tells, its layers, how it hangs, how far it is there, whether it brings its own light, as a head of a sheet does in its palette, whether it brings his collar). foremost is how
   far away what can lie before it is (beforeHim), large how large his own head is against a head length. Also, where it lies and what of that is seen before people."""
   height, width = away.shape
   (x, y, far), = eye.seen(spots[f"{name}.neck"], width, height)
@@ -225,10 +311,7 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, 
     return pictured, away, lies, lies
   _, _, lean = seenFrom(eye, spots, name)
   result, near = pictured.astype(numpy.float32) / 255, away.copy()
-  for key, share in hungAt(keys, frame):
-    if key.drawing is None:
-      continue
-    told, layers = readDrawing(folder, key.drawing, worn)
+  for told, layers, key, share, ownLight, collared in hung:
     flip = -1 if key.mirrored else 1
     size = eye.focal(height) / far / told.perHead * key.size * large
     chance = numpy.random.default_rng(int(frame) // 2)
@@ -248,10 +331,12 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, 
     colours = laid[..., :3] / numpy.maximum(cover, 1e-4)[..., None]
     shade = (shadow / numpy.maximum(cover, 1e-4))[..., None]
     light, _, shaded = tonesOf(tint, 1 - dark)
+    shaded = shaded * shade
     cloth = (laid[..., 6] / numpy.maximum(cover, 1e-4)).clip(0, 1)[..., None]
     bright = numpy.minimum(1 - shade, 1.0 if lit is None else lit[..., None])
-    onCloth = tint * bright + (1 - dark) * (1 - bright)
-    colours = colours * ((light * (1 - shade) + shaded * shade) * (1 - cloth) + onCloth * cloth)
+    onCloth = tint * bright + (1 - dark) * shade * (1 - bright)
+    if not ownLight:
+      colours = colours * ((light * (1 - shade) + shaded * shade) * (1 - cloth) + onCloth * cloth)
     if style in ("black", "grey"):
       colours = styled(colours.reshape(-1, 3), style).reshape(colours.shape)
     elif style == "light":
@@ -262,7 +347,7 @@ def hang(folder, name, keys, frame, eye, spots, pictured, away, foremost, tint, 
     down, across = numpy.mgrid[0:height, 0:width]
     isFace = aboveJaw(told, *(back[row, 0] * across + back[row, 1] * down + back[row, 2] for row in (0, 1)))
     # A drawing that brings its collar lies on the coat; one that brings none goes down into it.
-    free = (others > far - before) & (isFace | (wraps > far - before) & (bool(told.collar) | (coat > far - before)))
+    free = (others > far - before) & (isFace | (wraps > far - before) & (collared | (coat > far - before)))
     # What cloth has cut off from the face is no throat any more but a patch on his breast; a thread of hair does not join it.
     firm = cv2.erode((free & (cover > 0.05)).astype(numpy.uint8), numpy.ones((3, 3), numpy.uint8), iterations=max(1, round(height / 270)))
     _, pieces = cv2.connectedComponents(firm)

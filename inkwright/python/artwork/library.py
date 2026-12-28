@@ -20,6 +20,12 @@ from stage.model import everyone
 from stage.shots import StageFile
 
 markerFile, stylesFile = "inkwright.json", "styles.json"
+# The two names of a palette that are no styles: what white becomes in its light and on its dark side.
+lightName, shadeName = "light", "shade"
+# A colour as bright as lightAbove stands wholly in the light, one as dark as darkBelow wholly on the dark side.
+lightAbove, darkBelow = 0.7, 0.25
+# How dark against its light colours the darkest shade of a drawing is drawn.
+drawnDark = 1 / 3
 kinds = {"poses": models.Pose, "sheets": models.Sheet, "shots": models.Shot, "references": models.Reference,
   "characters": models.Character, "landscapes": Landscape, "fires": models.Fire, "people": Person, "stages": StageFile}
 filePatterns = (markerFile, stylesFile, "parts/*.json", *(f"{folder}/*.json" for folder in kinds))
@@ -28,6 +34,21 @@ mediaFolder = "media"
 mediaName = re.compile(r"\A[0-9a-f]{64}\.png\Z")
 checkTolerance = 0.5
 mostModels = 50000
+
+
+def tonesIn(palette, name):
+  """What white becomes in the light of a palette and on its dark side, if it says so: both or neither."""
+  if (lightName in palette) != (shadeName in palette):
+    raise DrawingError(f"the palette {name} has one of {lightName} and {shadeName}; a light has both")
+  return (palette[lightName], palette[shadeName]) if lightName in palette else ()
+
+
+def inLight(colour, light, shade):
+  """A flat colour in a light: a light colour takes the colour of the light, a dark one that of the dark side, those between a share of each. A drawing's
+  dark colours are its own dark side already, so the shade darkens them only by what it is darker than that."""
+  own, lit, dark = (numpy.array([int(text[place:place + 2], 16) / 255 for place in (1, 3, 5)]) for text in (colour, light, shade))
+  share = min(max((own.max() - darkBelow) / (lightAbove - darkBelow), 0.0), 1.0)
+  return "#%02x%02x%02x" % tuple(int(round(value * 255)) for value in own * (share * lit + (1 - share) * numpy.minimum(dark / drawnDark, 1)))
 
 
 def modelOf(path):
@@ -208,7 +229,7 @@ class Library:
     return self.model(f"references/{name}.json", f"reference {name}")
 
   def style(self, name, palette=None):
-    """A style, in the colour a palette gives it if it names it."""
+    """A style, in the colour a palette gives it if it names it, and else in the palette's light and shade if it has them."""
     held = self.model(stylesFile)
     if palette is not None and palette not in held.palettes:
       raise DrawingError(f"there is no palette {palette}; the palettes are {', '.join(held.palettes) or 'none yet'}")
@@ -217,6 +238,8 @@ class Library:
     styles = held.styles
     if name not in styles:
       raise DrawingError(f"there is no style {name}; the styles are {', '.join(styles) or 'none yet'}")
+    if palette and tonesIn(held.palettes[palette], palette):
+      return styles[name].model_copy(update={"colour": inLight(styles[name].colour, *tonesIn(held.palettes[palette], palette))})
     return styles[name]
 
   def looks(self, shape):

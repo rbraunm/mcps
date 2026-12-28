@@ -67,7 +67,7 @@ class Solids:
     held = [faces for faces, owners in zip(self.faces, self.owners) if len(owners) and first <= owners[0] < last]
     return numpy.concatenate(self.places)[numpy.concatenate(held)] if held else numpy.zeros((0, 3, 3))
 
-  def picture(self, eye, width, height, light, colour=(255, 255, 255), dark=0.75):
+  def picture(self, eye, width, height, light, colour=(255, 255, 255), dark=0.75, shade=(1, 1, 1)):
     """RGBA and how far away each pixel is, in heads; nothing there is 0 alpha and infinitely far."""
     wide, high = width * sharper, height * sharper
     if not self.places:
@@ -95,7 +95,8 @@ class Solids:
       joined[ofHair], steps[ofHair] = cap, 9
       steps[joined == head["owner"]] = max(0.045, 4 * abs(float((head["root"] - eye.position) @ eye.matrix[2])) / eye.focal(high))
     edges = linesOf(which, joined, depths, steps, eye, toLight)
-    drawn = Drawn(eye, seen, which, depths, shine, owners, colours, glows, tint, 1 - dark)
+    dim = numpy.asarray(shade, numpy.float32) * (1 - dark)
+    drawn = Drawn(eye, seen, which, depths, shine, owners, colours, glows, tint, 1 - dark, numpy.asarray(shade, numpy.float32))
     if self.heads:
       corners = places[faces]
       flat = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
@@ -106,7 +107,7 @@ class Solids:
     if self.people:
       drawn.skins([owner for one in self.people for owner in one["skins"]])
       folds.lay(which, faces, shares, shine, numpy.concatenate(self.cloth), colours, glows, tint, max(0.1, 0.45 * (1 - dark)), folds.ends, folds.slivers, folds.wedges, drawn.paint, drawn.painted)
-    return mixed(which, shine, depths, edges, colours, glows, drawn.paint, drawn.painted, tint, 1 - dark, width, height)
+    return mixed(which, shine, depths, edges, colours, glows, drawn.paint, drawn.painted, tint, dim, width, height)
 
 
 @numba.njit(cache=True, nogil=True)
@@ -129,7 +130,7 @@ def mixed(which, shine, depths, edges, colours, glows, paint, painted, tint, dim
             elif shine[y, x] > 0.12:
               one, two, three = tint[0], tint[1], tint[2]
             else:
-              one = two = three = max(dim, glows[index])
+              one, two, three = max(dim[0], glows[index]), max(dim[1], glows[index]), max(dim[2], glows[index])
             red, green, blue, count = red + colours[index, 0] * one, green + colours[index, 1] * two, blue + colours[index, 2] * three, count + 1
           if depths[y, x] < near:
             near = depths[y, x]

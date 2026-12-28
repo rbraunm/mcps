@@ -1,4 +1,4 @@
-"""A staged slot made a drawn shot, the look that keeps the best, and what a project says of itself in short."""
+"""A staged slot made a drawn shot, drawn heads hung in a stage and its light, the look that keeps the best, and what a project says of itself in short."""
 import json
 import os
 import tempfile
@@ -12,7 +12,7 @@ from pydantic import TypeAdapter
 from artwork import pictures, reading, studio
 from artwork.curves import DrawingError
 from artwork.edits import Change
-from stage.playing import Shot
+from stage.playing import Shot, remarks
 
 place = {"colours": {"wall": "#202020"}, "parts": {"wall": {"faces": {"wall": ["-90,-90,5 90,-90,5 90,90,5 -90,90,5"]}}}}
 red, green = "#ff0000", "#00ff00"
@@ -80,7 +80,8 @@ class Exposed(unittest.TestCase):
     self.edit({"do": "set", "at": "stages.one.people.smith.does.@24.face", "to": "grief"})
     with self.assertRaisesRegex(DrawingError, "smith's head calmHead has no pose for grief; its sheet says calm, rage"):
       self.expose()
-    told = self.expose(standIns={"smith": {"grief": "rage"}})
+    self.edit({"do": "set", "at": "people.smith.drawn", "to": [{**sheet[0], "standIns": {"grief": "rage"}}]})
+    told = self.expose()
     self.assertIn("smith: grief from frame 22 is shown as rage", told["fits"])
     self.assertIn("smith: grief from frame 22 is shown as rage.", self.shot().about)
 
@@ -105,6 +106,37 @@ class Exposed(unittest.TestCase):
     self.assertEqual([column.id for column in self.shot().columns], ["smith"])
     self.assertIn("jones has no drawn head (people.jones.drawn) and is not in the shot", told["fits"])
     self.assertIn("the owner has not yet spoken of smith's head calmHead", told["fits"])
+
+  def staged(self):
+    return Shot(self.folder, os.path.join(self.folder, "places"), "one", None)
+
+  def headPixel(self, staged, frame):
+    _, spots, eye = staged.seen(frame)
+    (x, y, far), = eye.seen(spots["smith.neck"], 160, 90)
+    perHead = eye.focal(90) / far * staged.played.people["smith"].look.face.size
+    return "#%02x%02x%02x" % tuple(int(value) for value in staged.picture(frame, 160)[int(y - perHead / 2), int(x)])
+
+  def testTheHeadOfHisSheetHangsInTheStageInThePoseOfHisFace(self):
+    staged = self.staged()
+    self.assertEqual([self.headPixel(staged, frame) for frame in (0, 30)], [green, red])
+    self.assertEqual(staged.headsSeen()["smith"]["head"], "calmHead")
+
+  def testWhoIsSeenFromAnotherSideThanHisSheetIsDrawnFromKeepsHisHeadInSpaceAndItIsTold(self):
+    self.edit({"do": "set", "at": "stages.one.eye", "to": [{"at": 0, "on": "smith", "shows": "bust", "side": "right 80", "height": "eye", "way": "cut"}]})
+    staged = self.staged()
+    self.assertEqual(staged.sheeted(), {})
+    self.assertRegex(" ".join(remarks(staged)), "smith is seen up to [0-9]+ degrees off the side his nearest drawn head calmHead is drawn from")
+    self.assertNotIn(self.headPixel(staged, 0), (green, red))
+
+  def testAPaletteWithALightAndAShadePutsEveryStyleItDoesNotNameInThatLight(self):
+    self.edit({"do": "put", "at": "styles.deep", "value": {"colour": "#400000"}}, {"do": "put", "at": "palettes.night", "value": {"light": "#808080", "shade": "#202020", "green": "#001000"}})
+    with self.project.library() as library:
+      self.assertEqual([library.style(name, "night").colour for name in ("red", "deep", "green")], ["#800000", "#180000", "#001000"])
+    self.edit({"do": "put", "at": "palettes.half", "value": {"light": "#808080"}})
+    with self.project.library() as library, self.assertRaisesRegex(DrawingError, "the palette half has one of light and shade"):
+      library.style("red", "half")
+    self.edit({"do": "set", "at": "stages.one.light", "to": {"from": [0, 0, -1], "palette": "night"}})
+    self.assertEqual(self.headPixel(self.staged(), 0), "#001000")
 
   def testBesideShowsADrawingAsItIsAndAsItWasKept(self):
     self.assertEqual(pictures.besideOf(self.project, "calmHead", None, [], 200)[1], None)

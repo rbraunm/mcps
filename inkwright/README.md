@@ -50,7 +50,7 @@ its address: `eye` is a part, `eye.marks.lid.weight` a value in it, `styles.skin
 straighter curve. **A mark** is a stroke along lines with a width for each share of its length, a fill within lines, a
 placed part, or a painted picture; `clip` keeps it inside other marks, `soft` spreads its edge over that many units.
 A pen says how a hand
-draws a stroke: heavier away from the light, thinner at corners and ends, `uneven` in width, `dry` at its edges. Colours are named styles, with a texture where they are to be grained, and a palette gives them others for another light. **A control** says what values are when it
+draws a stroke: heavier away from the light, thinner at corners and ends, `uneven` in width, `dry` at its edges. Colours are named styles, with a texture where they are to be grained, and a palette gives them others for another light: the styles it names take its colours, and if it has a `light` and a `shade` (what white becomes in that light and on its dark side) every other style is put into that light, its light colours by the one, its dark ones by the other. **A control** says what values are when it
 stands at a number (`"keys": {"1": {"paths.lid.knots": [...]}}`) and passes evenly between.
 
 **A shot** is an exposure sheet: a `frame` in units, `rate`, `length`, a `camera` with keys of x, y, zoom and turn, and
@@ -170,7 +170,7 @@ light a stage file says:
 | `at` anywhere | a frame, or a moment of the song: `"take"`, `"take 2"`, `"take+4"`, `"beat 3"`, `"end"`; what is sung when is in `folder/cues.json`, which reelwright's `playFilm` writes |
 | `place`, `places` | `"hill"`; `[[60, "cave"]]`, another place from a frame on |
 | `states` | names of states of the place, or `[{"at": 20, "are": ["burning"]}]` |
-| `light` | one, or a list, each with `at` and `over` |
+| `light` | one, or a list, each with `at` and `over`. `from`, and either `colour` and `dark` or `palette`: a palette of the project whose `light` is the colour of the light and whose `shade` is what white becomes where it does not fall. People, things, the place and the drawn heads then stand in one light, and a scene's colours are changed in one place |
 | `goes` | `[{"what": "barn", "at": 14, "over": 16, "how": "dark from the edges"}]`: parts of the place, people, things or `"everything"`. `how`: `fades`, `to light`, `black`, `apart`, `apart from below`, or `dark`, `black`, `grey`, `back` with `from the edges`, `left`, `right`, `top`, `bottom`, `the hand` or `from smith.head` |
 | `back` | 0 to 1, how far the place steps back behind the people: fewer tones, dim, near one colour and a little soft; `0.85` behind a face that weeps |
 | `floods` | `[{"at": 80, "over": 10, "much": 1, "colour": "#ffffff"}]`: the whole picture goes over to a colour; `much` 0 brings it back |
@@ -247,26 +247,28 @@ A stage is a layout: it says who is where, what he does when, and from where it 
 film's picture of a slot is a shot of drawings, and the change `expose` makes its beginning from the stage:
 
 ```json
-{"do": "expose", "at": "slot64", "stage": "6.4", "places": "<the folder of the rough places>", "standIns": {"smith": {"grief": "pain"}}}
+{"do": "expose", "at": "slot64", "stage": "6.4", "places": "<the folder of the rough places>"}
 ```
 
 For everybody whose sheet has a head the shot gets a column: that head, joined to his neck where the stage sees it, as large and as tilted on every frame,
 and from frame to frame the pose his sheet gives the word of his face, each from half way into the time he takes to come to it. What comes out is an ordinary
 shot: its drawings, keys and camera are changed like any other's, and `play` plays it. `expose` tells what the drawings do not follow: who has no drawn head,
-on which frames he is seen from a side no head of his is drawn for, a face shown as another (`standIns`; without it a word that has no pose is refused), the
+on which frames he is seen from a side no head of his is drawn for, a face shown as another (the head's `standIns`; without one a word that has no pose is refused), the
 light of the slot. The same stands in the shot's `about`.
 
 **A person's sheet** is `drawn` in `people/<name>.json`: his heads and hands as parts.
 
 ```json
 "drawn": [{"part": "smithHead", "shows": "head", "faces": 40, "rise": -8, "points": 5, "unitsPerHead": 1400, "joint": [700, 950], "set": {"longHair": 1},
-  "palette": "storm", "says": {"cold": "smithCold", "pain": "smithPain"}, "said": "this one is great"}]
+  "palette": "storm", "says": {"cold": "smithCold", "pain": "smithPain"}, "standIns": {"grief": "pain"}, "collar": false, "said": "this one is great"}]
 ```
 
 `faces` is which way he looks in it (0 at us, 90 to the picture's right), `rise` from how far above his eyes it is seen, `points` how far it leans as
 drawn, `joint` the place in it where the head sits on the neck, `unitsPerHead` how many of its units make a head length. `says` names for each word of a face
 (those of a stage: calm, afraid, rage, grief, laughing, smile, cold, awe, cry, pain, closed, greed, empty) the pose that is it; a pose may be of another part, a
-whole head drawn for that face. `said` holds what the owner said of the drawing, in their own words; while it is empty `expose` tells that they have not spoken of it.
+whole head drawn for that face. `standIns` names for a word that has no pose yet the word shown in its place. `palette` is the light it stands in where the light of a slot names none. `collar` says that the drawing brings his collar, so that his own in space is left out. `said` holds what the owner said of the drawing, in their own words; while it is empty `expose` tells that they have not spoken of it.
+
+**In the layout the same heads hang.** Whoever is seen through a whole slot within 25 degrees of the side one of his heads is drawn from, as drawn or turned over, and whose every face that head has a pose or a stand-in for, has it on his neck in the stage's pictures, in the palette of the slot's light, in place of his head in space and of any picture hung there. `playStages` and `seeStage` tell of whom this does not hold and why, and the record of a played slot names the head each person is shown with. So a head drawn once for a side stands in every slot that sees him from there, and a new side or a new face is seen in all of them at the next playing.
 
 **Judged at the size it is shown.** `beside` shows a part, a sheet or a frame of a shot 1920 wide, the same as it was when it was last kept, and its concept
 picture and the look's anchor side by side. The kept one stays unless the new one is clearly nearer to what it is aimed at. `history` with `keep` names the
