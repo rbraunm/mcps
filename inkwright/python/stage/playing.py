@@ -111,7 +111,7 @@ class Shot:
     for one in self.played.somebodies:
       if style.get(one) != "gone" and one not in people:
         shadow(scene, spots[f"{one}.hips"], float(spots[f"{one}.feet"][1]), toward, shade)
-    scene.eye = eye
+    scene.eye, scene.strings = eye, list(solids.strings)
     numbers = {}
     for thing in self.round.things:
       name = thing.id or thing.what

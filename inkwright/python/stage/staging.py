@@ -260,7 +260,7 @@ class Played:
     for first, second in zip(line, line[1:]):
       solids.add(*tube(first, second, [(0, thing.thick), (1, thing.thick)], 8), colour, owner)
     for tip in (line[0], line[-1]):
-      solids.add(*tube(tip, drawn if isDrawn else start + away * strung, [(0, 0.012), (1, 0.012)], 4), numpy.array([230, 225, 210], numpy.float32), owner)
+      solids.strings.append((tip, drawn if isDrawn else start + away * strung))
     if isDrawn and thing.arrow:
       solids.add(*tube(drawn, start - away * 0.9, [(0, 0.035), (0.92, 0.035), (0.93, 0.08), (1, 0.01)], 6), coloured(thing.arrow), owner)
 

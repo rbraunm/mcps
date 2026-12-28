@@ -14,7 +14,7 @@ Word = Literal["calm", "afraid", "rage", "grief", "laughing", "smile", "cold", "
 
 class Does(Strict):
   """What somebody has become by the frame at: a pose by name, a place he has come to, whom or what he faces and looks at, what his face
-  says and what his hands have hold of. He comes into it over the frames before: sudden in 4, steady in 12, slow all the time since what
+  says and what his hands have hold of; looks with three numbers is a direction, not a place. He comes into it over the frames before: sudden in 4, steady in 12, slow all the time since what
   he did last, or over so many; walks lets him walk to the place;
   face is a word, or several and how much of each, with "trembles" beside them; mirrored does the pose with the other hand. What is not said stays."""
   at: Frame = 0

@@ -47,6 +47,8 @@ class Solids:
     self.places, self.normals, self.faces, self.colours, self.owners, self.glows = [], [], [], [], [], []
     self.count = 0
     self.heads = []
+    # Lines too thin to be bodies with ink round them; whoever lays the picture together draws them.
+    self.strings = []
 
   def add(self, places, faces, normals, colour, owner, glows=False):
     self.places.append(places)

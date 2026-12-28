@@ -11,6 +11,7 @@ from stage.changing import styled
 nearest = 0.3
 sharper = 1.5
 beyond = 100
+stringColour = numpy.array([0.93, 0.9, 0.82], numpy.float32)
 ink = numpy.array([0.055, 0.05, 0.07], numpy.float32)
 
 
@@ -34,6 +35,8 @@ class Scene:
   lights: list = dataclasses.field(default_factory=list)
   # Beams: from where to where, how thick at both, their colour, whether they begin as a point.
   beams: list = dataclasses.field(default_factory=list)
+  # Hairlines, from where to where.
+  strings: list = dataclasses.field(default_factory=list)
   eye: object = None
   # While it is set, what is laid in turns out black, light or grey.
   style: str | None = None
@@ -144,9 +147,26 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
     glow = cv2.resize(glow, (width // 4, height // 4), interpolation=cv2.INTER_AREA)
     glow = cv2.GaussianBlur(glow, (0, 0), height * 0.018 / 4) * 0.7 + cv2.GaussianBlur(glow, (0, 0), height * 0.07 / 4) * 0.55
     picture = 1 - (1 - picture) * (1 - cv2.resize(glow, (width, height)).clip(0, 1))
+  for start, end in scene.strings:
+    picture = hairline(picture, view, foremost, start, end)
   for told in scene.beams:
     picture = beamed(picture, view, foremost, *told)
   return picture, cv2.resize(owners, (width, height), interpolation=cv2.INTER_NEAREST) * (cover[..., 0] < 0.5)
+
+
+def hairline(picture, view, foremost, start, end):
+  height, width = picture.shape[:2]
+  spots = (start + (end - start) * numpy.linspace(0, 1, 60)[:, None] - view.spot) @ view.rows.T
+  spots = spots[spots[:, 2] > nearest]
+  if len(spots) < 2:
+    return picture
+  seen = numpy.column_stack([view.middle[0] * width + spots[:, 0] / spots[:, 2] * view.zoom * height, view.middle[1] * height + spots[:, 1] / spots[:, 2] * view.zoom * height])
+  drawn = numpy.zeros((height, width), numpy.uint8)
+  for (one, two), away in zip(zip(seen, seen[1:]), spots[:, 2]):
+    column, row = (one + two) / 2
+    if 0 <= column < width and 0 <= row < height and away < foremost[int(row), int(column)] + 0.25:
+      cv2.line(drawn, tuple(int(place * 16) for place in one), tuple(int(place * 16) for place in two), 255, 1, cv2.LINE_AA, 4)
+  return picture + (stringColour - picture) * (drawn[..., None] / 255 * 0.75).astype(numpy.float32)
 
 
 def beamed(picture, view, foremost, start, end, first, last, colour, isPointed):
