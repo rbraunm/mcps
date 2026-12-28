@@ -5,6 +5,7 @@ import cv2
 import numba
 import numpy
 
+from stage import cloth as folds
 from stage.drawn import Drawn, towards
 
 sharper = 2
@@ -44,15 +45,16 @@ class Solids:
   """Collects what stands on the stage; each has a colour and belongs to an owner, between whom ink is drawn."""
 
   def __init__(self):
-    self.places, self.normals, self.faces, self.colours, self.owners, self.glows = [], [], [], [], [], []
+    self.places, self.normals, self.faces, self.colours, self.owners, self.glows, self.cloth = [], [], [], [], [], [], []
     self.count = 0
-    self.heads = []
+    self.heads, self.people = [], []
     # Lines too thin to be bodies with ink round them; whoever lays the picture together draws them.
     self.strings = []
 
-  def add(self, places, faces, normals, colour, owner, glows=False):
+  def add(self, places, faces, normals, colour, owner, glows=False, cloth=None):
     self.places.append(places)
     self.normals.append(normals)
+    self.cloth.append(numpy.zeros((len(places), 4)) if cloth is None else cloth)
     self.faces.append(faces + self.count)
     self.count += len(places)
     colour = numpy.asarray(colour, numpy.float32)
@@ -69,11 +71,15 @@ class Solids:
     seen = eye.seen(places, wide, high)
     toLight = numpy.asarray(light, float) / numpy.linalg.norm(light)
     lit = normals @ toLight
+    for one in self.people:
+      own, middle = normals[one["from"]:one["to"]], places[one["from"]:one["to"]].mean(0)
+      lit[one["from"]:one["to"]] = own @ towards(toLight, eye.position - middle, own, 0.52)
     for head in self.heads:
       own = normals[head["from"]:head["to"]]
       lit[head["from"]:head["to"]] = own @ towards(toLight, eye.position - head["root"], own, 0.35)
     depths, which, shine = numpy.full((high, wide), numpy.inf, numpy.float32), numpy.full((high, wide), -1, numpy.int32), numpy.zeros((high, wide), numpy.float32)
-    fill(seen, lit, faces, depths, which, shine)
+    shares = numpy.zeros((high, wide, 2), numpy.float32)
+    fill(seen, lit, faces, depths, which, shine, shares)
     owners, colours, glows, tint = numpy.concatenate(self.owners), numpy.concatenate(self.colours), numpy.concatenate(self.glows), numpy.asarray(colour, numpy.float32) / 255
     # A face shows its nose and its jaw before its own cheek, but not every step of a skin seen from the side.
     steps, joined = numpy.full(len(owners), 0.16, numpy.float32), owners.copy()
@@ -90,9 +96,11 @@ class Solids:
       flat = numpy.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
       flat *= numpy.where((flat * normals[faces].sum(1)).sum(1) < 0, -1, 1)[:, None]
       flat /= numpy.maximum(numpy.linalg.norm(flat, axis=1), 1e-9)[:, None]
-      drawn.hands([hand for head in self.heads for hand in head["hands"]])
       for head in self.heads:
         drawn.head(head, toLight, flat)
+    if self.people:
+      drawn.skins([owner for one in self.people for owner in one["skins"]])
+      folds.lay(which, faces, shares, shine, numpy.concatenate(self.cloth), colours, glows, tint, max(0.1, 0.45 * (1 - dark)), folds.ends, folds.slivers, folds.wedges, drawn.paint, drawn.painted)
     return mixed(which, shine, depths, edges, colours, glows, drawn.paint, drawn.painted, tint, 1 - dark, width, height)
 
 
@@ -130,12 +138,12 @@ def mixed(which, shine, depths, edges, colours, glows, paint, painted, tint, dim
 def awayAt(places, faces, eye, width, height):
   """Only how far away what stands foremost is, for a quick look."""
   depths, which, shine = numpy.full((height, width), numpy.inf, numpy.float32), numpy.full((height, width), -1, numpy.int32), numpy.zeros((height, width), numpy.float32)
-  fill(eye.seen(places, width, height), numpy.zeros(len(places)), faces, depths, which, shine)
+  fill(eye.seen(places, width, height), numpy.zeros(len(places)), faces, depths, which, shine, numpy.zeros((height, width, 2), numpy.float32))
   return depths
 
 
 @numba.njit(cache=True, nogil=True)
-def fill(seen, lit, faces, depths, which, shine):
+def fill(seen, lit, faces, depths, which, shine, shares):
   rows, columns = depths.shape
   for index in range(len(faces)):
     a, b, c = faces[index]
@@ -161,6 +169,7 @@ def fill(seen, lit, faces, depths, which, shine):
           if depth < depths[row, column]:
             depths[row, column] = depth
             which[row, column] = index
+            shares[row, column, 0], shares[row, column, 1] = u * za * depth, v * zb * depth
             shine[row, column] = (u * za * lit[a] + v * zb * lit[b] + w * zc * lit[c]) * depth
 
 

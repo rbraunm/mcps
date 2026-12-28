@@ -164,6 +164,7 @@ def peopleStyled(solids, played, style, aparts):
     kept.append(len(solids.faces))
     solids.places.append(corners.reshape(-1, 3))
     solids.normals.append(solids.normals[index][faces].reshape(-1, 3))
+    solids.cloth.append(solids.cloth[index][faces].reshape(-1, 4))
     solids.faces.append(numpy.arange(len(faces) * 3).reshape(-1, 3) + solids.count)
     solids.count += len(faces) * 3
     for held in (solids.colours, solids.owners, solids.glows):

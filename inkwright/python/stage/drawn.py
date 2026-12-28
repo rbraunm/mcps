@@ -63,10 +63,10 @@ class Drawn:
     self.high, self.wide = which.shape
     self.paint, self.painted = numpy.zeros((self.high, self.wide, 3), numpy.float32), numpy.zeros((self.high, self.wide), numpy.uint8)
 
-  def hands(self, owners):
+  def skins(self, owners):
     rows, columns = numpy.nonzero(numpy.isin(numpy.where(self.which >= 0, self.owners[self.which], -1), owners))
     faces = self.which[rows, columns]
-    shaped = self.glows[faces] < 1
+    shaped = (self.glows[faces] < 1) & (self.painted[rows, columns] == 0)
     rows, columns, faces = rows[shaped], columns[shaped], faces[shaped]
     self.paint[rows, columns] = self.colours[faces] * numpy.where(self.shine[rows, columns][:, None] > 0.12, self.light, self.shaded)
     self.painted[rows, columns] = 1

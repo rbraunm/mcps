@@ -32,6 +32,17 @@ class Staged(unittest.TestCase):
     ground = numpy.array([[each[f"smith.{side}Foot"][0] for side in ("left", "right")] for each in spots[1:-1]])
     self.assertGreater((numpy.abs(numpy.diff(ground, axis=0)).min(axis=1) < 0.12).mean(), 0.6)
 
+  def testAFaceChangesFromTheEyesDownAndMixesWords(self):
+    from stage.head import expression, faces, onItsWay
+    half = expression({"rage": 0.5, "calm": 0.5, "trembles": 0.3})
+    self.assertAlmostEqual(half["open"], (faces["rage"]["open"] + faces["calm"]["open"]) / 2)
+    self.assertEqual(half["trembles"], 0.3)
+    early = onItsWay("calm", "awe", 0.3)
+    come = {part: (early[part] - faces["calm"][part]) / (faces["awe"][part] - faces["calm"][part]) for part in ("lid", "brow", "open")}
+    self.assertGreater(come["lid"], come["brow"])
+    self.assertGreater(come["brow"], 0)
+    self.assertEqual(come["open"], 0)
+
   def testAHandTakesHoldOfSomebodyElse(self):
     played = self.played(people=[{"who": "smith", "stands": [0, 0], "faces": "jones", "does": [{"hands": {"right": "jones.chest"}}]}, {"who": "jones", "stands": [2.4, 0], "faces": "smith"}])
     spots = played.scene(0)[1]

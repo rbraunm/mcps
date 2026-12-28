@@ -35,7 +35,7 @@ class Face(Strict):
 
 class Coat(Strict):
   """skirt: how far it hangs below the belt, 0 for a jacket or a shirt; flare, how wide it falls; ragged, how torn its hem is;
-  shirt shows where the coat stands open, wide says how far."""
+  shirt shows where the coat stands open, wide says how far; collar: folded over with points, standing, or standing off wide."""
   colour: Colour
   skirt: NotNegative = 1.6
   flare: NotNegative = 0.3
@@ -45,6 +45,8 @@ class Coat(Strict):
   opens: bool = False
   shirt: Colour | None = None
   wide: Annotated[float, Field(ge=0, le=1)] = 0
+  collar: Literal["fold", "stand", "flare"] | None = None
+  collarColour: Colour | None = None
 
 
 class Cloak(Strict):

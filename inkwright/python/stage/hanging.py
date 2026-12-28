@@ -106,7 +106,12 @@ def refuseWrongSide(folder, name, key, eye, spots, frame):
 def withoutHeads(solids, order, names):
   """Takes the heads in space of some away, where drawings hang."""
   bare = {order.index(name) * len(parts) + part for name in names for part in headParts}
-  kept = [index for index, owners in enumerate(solids.owners) if int(owners[0]) not in bare]
+  kept, necks = [index for index, owners in enumerate(solids.owners) if int(owners[0]) not in bare], {order.index(name) * len(parts) + parts.index("neck") for name in names}
+  for index in kept:
+    if int(solids.owners[index][0]) in necks:
+      # His own neck stays behind the drawn one, thinner, so that nothing of it shows beside that.
+      rings = solids.places[index].reshape(-1, 12, 3)
+      solids.places[index] = (rings.mean(1, keepdims=True) + (rings - rings.mean(1, keepdims=True)) * 0.7).reshape(-1, 3)
   for name in ("faces", "colours", "owners", "glows"):
     setattr(solids, name, [getattr(solids, name)[index] for index in kept])
   solids.heads = [head for head in solids.heads if head["owner"] not in bare]

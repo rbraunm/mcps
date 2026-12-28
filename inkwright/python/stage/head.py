@@ -85,7 +85,7 @@ class Head:
     self.features()
     across = numpy.linspace(self.heights[0], self.heights[-1], 60)
     foremost = self.depthAt(numpy.full(60, 0.05), across)
-    self.solids.heads.append({"from": begun, "to": self.solids.count, "root": self.root, "frame": self.frame, "drawn": self.drawn, "owner": clothed.owner("head"), "neck": clothed.owner("neck"), "hands": [clothed.owner("leftHand"), clothed.owner("rightHand")],
+    self.solids.heads.append({"from": begun, "to": self.solids.count, "root": self.root, "frame": self.frame, "drawn": self.drawn, "owner": clothed.owner("head"), "neck": clothed.owner("neck"),
       "hair": (clothed.owner("hair"), clothed.owner("lock0"), clothed.owner("lock0") + lockCount), "soft": self.shape.soft, "wide": self.shape.wide, "ridge": self.ridge,
       "jaw": float(self.heights[1] - heights[1]), "skinAt": lambda up: numpy.interp(up, across, foremost)})
 
