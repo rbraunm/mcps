@@ -291,9 +291,13 @@ state as it is now the one a thing is kept at; with `takeBack`, at the point `be
    The light table, a panel of the reference with `over` the part, shows each miss as a place.
 
 A colour is read, not judged by eye: `read` with `references.<name>@x,y` gives the reference's colour about that place in units.
-What holds as a construction for a figure in hard light: its whole outline as one shape in the lit colour, the shadow as a few
-shapes with corner knots lying on it, thin pale shapes on the edges a light catches, thin lines last. Rounded knots and mirrored
-halves make a paper doll.
+What holds as a construction for a figure in hard light is its anatomy stated as separate shapes: a neck in a collar, shoulders
+that slope, each sleeve a shape of its own with a dark line where it leaves the body, legs with a lit side, boots with a foot;
+then the shadows as a few long shapes lying on them, thin pale shapes on the edges a light catches, thin lines last. The whole
+figure as one lit outline with dark wedges on it, or as one dark mass with lit bands, reads as cut paper, and so do mirrored
+halves. Leave the knots unmarked and let `corners` find the corners (about 40 for cloth): an outline that turns a corner at every
+knot reads as shards beside a head whose outline flows. A thing a figure stands behind and touches, a chair, is a drawing of the
+shot and not part of its place. An edge of light that a light in the shot gives is a drawing of its own, shown as that light grows.
 
 ```json
 {"do": "draw", "at": "smithFace", "seen": [540, 160, 2.969], "layers": [

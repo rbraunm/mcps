@@ -40,8 +40,13 @@ from an older hand failed two readings and passed on the day it was typed over i
 picture, have one made first, with the shot's concept as its look. Read it in enlarged windows, one `picture` each with a `grid`,
 and type the knots as that picture's pixels: `draw` scales them back (`seen`, and for a shape that runs through several windows
 the windows by name with `@name` among the knots); a number scaled by head is a pass lost. Colours come from `read` with
-`references.<name>@x,y`. Build as the concept is built: one lit outline, hard shadow shapes with corners on it, thin rims, thin
-lines. Then the light table, one correction, and a reader's closed question. Between two drawings you cannot join well, cut.
+`references.<name>@x,y`. Build a figure limb by limb: a neck in a collar, sloping shoulders, each sleeve its own shape with a
+dark line where it leaves the body, legs with a lit side, boots with a foot; then a few long shadow shapes, thin rims, thin
+lines. One lit outline with dark wedges on it, and one dark mass with lit bands, were both refused as cut paper, three times.
+Leave knots unmarked and give `draw` its `corners` (about 40 for cloth): a corner at every knot reads as shards beside a head
+whose outline flows. What a figure stands behind and touches is a drawing of the shot, laid over him, not part of the place. A
+rim that a light of the shot gives is its own drawing, shown as that light grows; a rim before its light reads as a sticker's edge.
+Then the light table, one correction, and a reader's closed question. Between two drawings you cannot join well, cut.
 A light that comes onto a whole thing is its column passing: `toward` a dim style and the move `passed`.
 A thing that moves is two drawings and what the tool makes between them, never one drawing slid by its column: `copy` the
 key, pose the copy with `bend` at its joints and `draw` the layers that change shape, then `carry` the key into it, on arcs
