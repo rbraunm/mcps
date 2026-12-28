@@ -449,10 +449,33 @@ class Figure:
       first, second = (numpy.array(self.seen.seen(point)[:2]) for point in (start, start + numpy.array(thing.along) @ frames["pelvis"]))
       self.placed(thing.id, thing.part, first, math.degrees(math.atan2(*(second - first)[::-1])) - thing.points, self.scale / thing.unitsPerHead)
 
+  def cloak(self):
+    """A cloak from the shoulders down: one mass that widens to a torn hem, and on the side of the light a few long shapes that run down its folds."""
+    cloak, joints = self.clothes.cloak, self.body.joints
+    flat = lambda point: numpy.array(self.seen.seen(point)[:2])
+    near = self.seen.seen(joints["neck"])[3]
+    left, right = sorted((flat(joints[f"{side}Shoulder"]) for side in sides), key=lambda spot: spot[0])
+    middle, top = (left + right) / 2, flat(joints["neck"]) - (0, 0.28 * near)
+    # Seen from the side the shoulders lie behind one another, and the cloak is still as broad as a man is deep.
+    out, reach = max(float(right[0] - left[0]) / 2, 0.3 * near) + 0.3 * near, cloak.length * near
+    chance = random.Random(11)
+    hem = [(middle + (out * 1.3 * (1 - 2 * share), reach + cloak.torn * near * chance.uniform(-1, 1) - (0.14 * near if index % 2 else 0)), True) for index, share in enumerate(numpy.linspace(0, 1, 9))]
+    self.fill("cloak", ink, [(middle + (-out, -0.04 * near), False), (top + (-0.26 * near, 0), False), (top + (0.26 * near, 0), False), (middle + (out, -0.04 * near), False),
+      (middle + (out * 1.18, reach * 0.5), False), *hem, (middle + (-out * 1.18, reach * 0.5), False)], tension=1.3, under=cloak.dark)
+    lit = 1 if self.light[0] > 0 else -1
+    for index, (start, broad, long) in enumerate(((0.78, 0.3, 0.92), (0.36, 0.22, 0.7), (-0.08, 0.16, 0.5))):
+      at = middle[0] + lit * out * start
+      self.fill(f"cloakLit{index}", cloak.style, [((at, middle[1] + 0.08 * near), True), ((at + lit * out * broad, middle[1] + reach * 0.26), False), ((at + lit * out * broad * 0.6, middle[1] + reach * long), True),
+        ((at - lit * out * 0.08, middle[1] + reach * long * 0.6), True)])
+
   def drawn(self):
-    """Everything from the farthest to the nearest; whether an arm lies before the trunk and the head is read off the body."""
+    """Everything from the farthest to the nearest; whether an arm lies before the trunk and the head is read off the body. A cloak hangs behind him when he is seen
+    from the front, and over all of him but his head when he is seen from behind."""
     before = {side: {name: self.isBefore((f"{side}Arm", f"{side}Hand"), name) for name in ("trunk", "head")} for side in sides}
     behind, late = [side for side in sides if not before[side]["trunk"]], [side for side in sides if before[side]["trunk"]]
+    fromBehind = float((self.seen.matrix @ self.body.frames["chest"][0])[2]) > 0
+    if self.clothes.cloak and not fromBehind:
+      self.cloak()
     for side in behind:
       self.arm(side)
     self.skirt(True)
@@ -463,6 +486,8 @@ class Figure:
     for side in late:
       if not before[side]["head"]:
         self.arm(side)
+    if self.clothes.cloak and fromBehind:
+      self.cloak()
     self.head()
     for side in late:
       if before[side]["head"]:

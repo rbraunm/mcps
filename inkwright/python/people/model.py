@@ -191,10 +191,20 @@ class Boots(Strict):
   top: Annotated[float, Field(ge=0, lt=0.9)] = 0.42
 
 
+class Cloak(Strict):
+  """A cloak that hangs from the shoulders: length, how far below them its hem is, in head lengths; torn, how ragged that hem; dark, its style where the
+  light does not fall, without it black."""
+  style: Name
+  dark: Name | None = None
+  length: Size = 4.6
+  torn: NotNegative = 0.1
+
+
 class Clothes(Strict):
   coat: Coat
   trousers: Trousers
   boots: Boots
+  cloak: Cloak | None = None
 
 
 class DrawnPart(Strict):

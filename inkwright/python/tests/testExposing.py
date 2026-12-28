@@ -131,10 +131,10 @@ class Exposed(unittest.TestCase):
   def testWhoWearsWhatAFigureDrawsIsDrawnAsOneAndWhoDoesNotIsToldAPlainFigure(self):
     self.edit({"do": "put", "at": "hand", "value": square("red")}, {"do": "set", "at": "people.everyone.drawn", "to": [{"part": "hand", "shows": shape, "unitsPerHead": 400}
       for shape in ("fist", "open", "loose", "holds", "points")]}, {"do": "put", "at": "stages.one.people.jones", "value": {"stands": [3, 0]}},
-      {"do": "set", "at": "people.jones.look", "to": {"cloak": {"colour": "#101010"}}})
+      {"do": "set", "at": "people.jones.look", "to": {"shawl": "#101010"}}, {"do": "set", "at": "people.smith.look", "to": {"cloak": {"colour": "#402010"}}})
     staged = self.staged()
-    self.assertEqual(staged.plain, {"jones": "wears a cloak, which a figure does not draw yet"})
-    self.assertIn("jones wears a cloak, which a figure does not draw yet; he is a plain figure here", remarks(staged))
+    self.assertEqual(staged.plain, {"jones": "wears a shawl, which a figure does not draw yet"})
+    self.assertIn("jones wears a shawl, which a figure does not draw yet; he is a plain figure here", remarks(staged))
     _, spots, eye = staged.seen(0)
     toward, colour, dark, shade = staged.lightAt(0)
     figured = staged.figuresAt(0, eye, (toward, colour, shade * (1 - dark)), 160, 90, ["smith"])

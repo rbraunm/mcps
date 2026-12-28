@@ -13,7 +13,7 @@ from artwork.library import Library, stylesFile
 from artwork.painting import Window, painted
 from people.dressing import Figure, ink, line
 from people.seeing import seenFrom
-from people.model import Boots, Clothes, Coat, Skin, Trousers
+from people.model import Boots, Cloak, Clothes, Coat, Skin, Trousers
 from stage.figure import flip
 from stage.staging import copied
 
@@ -58,15 +58,16 @@ def dressedIn(look, who, hands):
   coat = look.coat
   styles = {f"{who}Skin": look.skin, f"{who}SkinDark": look.skin, f"{who}Coat": coat.colour, f"{who}CoatDark": coat.colour,
     f"{who}Belt": coat.belt or shaded(coat.colour, 0.3), f"{who}Trousers": look.trousers, f"{who}TrousersDark": look.trousers, f"{who}Boots": look.boots,
-    f"{who}BootsDark": look.boots, ink: inkColour}
+    f"{who}BootsDark": look.boots, ink: inkColour, **({f"{who}Cloak": look.cloak.colour, f"{who}CloakDark": look.cloak.colour} if look.cloak else {})}
   clothes = Clothes(coat=Coat(style=f"{who}Coat", dark=f"{who}CoatDark", beltStyle=f"{who}Belt", skirt=max(coat.skirt, shortestSkirt), flare=coat.flare * flareOfLook, torn=coat.ragged,
-    collar=0.2 if coat.collar == "stand" else 0.12 if coat.collar else 0), trousers=Trousers(style=f"{who}Trousers", dark=f"{who}TrousersDark"), boots=Boots(style=f"{who}Boots", dark=f"{who}BootsDark"))
+    collar=0.2 if coat.collar == "stand" else 0.12 if coat.collar else 0), trousers=Trousers(style=f"{who}Trousers", dark=f"{who}TrousersDark"), boots=Boots(style=f"{who}Boots", dark=f"{who}BootsDark"),
+    cloak=Cloak(style=f"{who}Cloak", dark=f"{who}CloakDark", length=look.cloak.length, torn=look.cloak.ragged) if look.cloak else None)
   return {"clothes": clothes, "skin": Skin(style=f"{who}Skin", dark=f"{who}SkinDark"), "drawn": hands, "hung": []}, styles
 
 
 def lacking(look):
   """What somebody wears that a figure does not draw yet."""
-  return [name for name, there in (("a cloak", look.cloak), ("a shawl", look.shawl), ("a braid", look.hair and look.hair.braid)) if there]
+  return [name for name, there in (("a shawl", look.shawl), ("a braid", look.hair and look.hair.braid)) if there]
 
 
 def figureOf(body, person, look, who, hands, root, eye, toward, perHead):
