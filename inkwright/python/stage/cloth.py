@@ -10,11 +10,11 @@ kinds = ("none", "upperArm", "forearm", "trunk", "skirt", "cloak", "thigh", "shi
 ends = numpy.array([83, 74, 74, 82, 84, 84, 66, 62, 50, 82, 84.0])
 # Slivers, broad where they spring from a joint and pointed at their end: where along the piece one begins, at which angle round it, how many degrees it runs on, how far to either side it is
 # broad, and how far along the piece it has come at its end.
-sliversOf = {"upperArm": [(0.08, 25, 115, 0.075, 0.3), (0.93, 5, 105, 0.075, -0.26), (0.9, -35, -70, 0.04, -0.1)], "forearm": [(0.05, -10, -120, 0.08, 0.34), (0.1, 30, 80, 0.045, 0.12)],
+sliversOf = {"upperArm": [(0.08, 25, 115, 0.075, 0.3), (0.95, 20, 95, 0.07, -0.3)], "forearm": [(0.05, -10, -120, 0.08, 0.34), (0.1, 30, 80, 0.045, 0.12)],
   "trunk": [(0.31, -95, 68, 0.026, 0.14), (0.8, 100, -72, 0.04, -0.24), (0.84, -100, 50, 0.03, -0.14), (0.88, -108, -60, 0.035, -0.36), (0.84, 108, 45, 0.03, -0.2)],
   "thigh": [(0.05, 0, 140, 0.06, 0.28), (0.12, -15, -110, 0.045, 0.16), (0.93, 10, 115, 0.055, -0.2)], "shin": [(0.1, -10, -130, 0.08, 0.3), (0.72, 20, 120, 0.09, -0.26), (0.8, 170, 100, 0.07, -0.1)],
   "boot": [(0.3, 30, 110, 0.04, 0.12), (0.8, -40, -110, 0.05, -0.16)],
-  "shawl": [(0.2, 12, 120, 0.05, 0.22), (0.45, 8, 135, 0.06, 0.2), (0.7, 10, 120, 0.06, 0.12), (0.22, -10, -125, 0.05, 0.2), (0.5, -12, -130, 0.06, 0.18), (0.74, -8, -115, 0.05, 0.1), (0.3, 180, 80, 0.06, 0.2), (0.6, -170, -75, 0.06, 0.16)]}
+  "shawl": [(0.3, 14, 105, 0.05, 0.28), (0.52, 10, 65, 0.05, 0.16), (0.34, -12, -80, 0.05, 0.2), (0.6, -10, -120, 0.07, 0.24), (0.35, 175, 60, 0.07, 0.3), (0.55, -160, -50, 0.06, -0.16)]}
 # Wedges: at which angle from the front to the left, how broad to either side, where along the piece the broad end is and where the point.
 wedgesOf = {"trunk": [(82, 20, 0.92, 0.36), (-84, 20, 0.92, 0.34), (60, 5, 0.24, 0.58), (-52, 6, 0.24, 0.62), (150, 9, 0.3, 0.84), (-155, 10, 0.3, 0.88), (178, 5, 0.95, 0.42), (118, 6, 0.24, 0.6), (-122, 6, 0.24, 0.56)],
   "skirt": [(14, 7, 1.0, 0.12), (-22, 6, 1.0, 0.3), (43, 8, 1.0, 0.05), (-55, 9, 1.0, 0.16), (76, 6, 1.0, 0.36), (-86, 9, 1.0, 0.04), (104, 10, 1.0, 0.2), (-118, 6, 1.0, 0.4), (134, 7, 1.0, 0.1), (-146, 9, 1.0, 0.14), (166, 6, 1.0, 0.34),
@@ -60,7 +60,8 @@ def lay(which, faces, shares, shine, cloth, colours, glows, tint, dark, ends, sl
       turn = math.degrees(math.atan2(u * cloth[a, 1] + v * cloth[b, 1] + w * cloth[c, 1], u * cloth[a, 0] + v * cloth[b, 0] + w * cloth[c, 0]))
       along, off = u * cloth[a, 2] + v * cloth[b, 2] + w * cloth[c, 2], math.degrees(math.acos(min(1.0, max(-1.0, shine[row, column]))))
       black = off > ends[kind]
-      if not black:
+      # The round ends of a limb have no folds of their own.
+      if not black and 0 < along < 1:
         for sliver in range(slivers.shape[1]):
           start, first, runs, half, comes = slivers[kind, sliver]
           if not half > 0:

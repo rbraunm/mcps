@@ -5,11 +5,12 @@ import numpy
 
 from people.solving import sides, unit
 from stage.cloth import wrapped
+from stage.drawn import ink
 from stage.head import Head, curved, lockCount
 from stage.render import coloured, gridFaces, loft, shaped, tube
 
 flip = numpy.array([1.0, -1.0, 1.0])
-parts = ("trunk", "head", "hair", "leftArm", "rightArm", "leftHand", "rightHand", "leftLeg", "rightLeg", "skirt", "cloak", "neck", "sword", "collar", "shirtCollar", "shawl", "knot", "braid0", "braid1", "sole", *(f"{side}Finger{number}" for side in sides for number in range(5)), *(f"lock{number}" for number in range(lockCount)))
+parts = ("trunk", "head", "hair", "leftArm", "rightArm", "leftHand", "rightHand", "leftLeg", "rightLeg", "skirt", "cloak", "neck", "sword", "collar", "shirtCollar", "hood", "shawl", "knot", "braid0", "braid1", "sole", *(f"{side}Finger{number}" for side in sides for number in range(5)), *(f"lock{number}" for number in range(lockCount)))
 
 
 def torn(much, count, seed):
@@ -97,6 +98,10 @@ class Clothed:
     size = numpy.array([0.3, *[1] * 10, 0.4])
     self.add("trunk", look.coat.colour, loft(spots, aside * (wide * size)[:, None], ahead * (deep * size)[:, None], 28),
       cloth=wrapped("trunk", shares.clip(0, 1), math.pi / 2 - numpy.linspace(0, 2 * math.pi, 28, endpoint=False), 28))
+    if not look.coat.skirt:
+      spots, wide, deep, ahead, aside = self.coatAt([-0.1, -0.04, 0.06, 0.2])
+      size = numpy.array([0.3, 1, 1.03, 1.03])
+      self.add("trunk", look.trousers, loft(spots, aside * (wide * size)[:, None], ahead * (deep * size)[:, None], 20), cloth=wrapped("smooth", 4, numpy.linspace(0, 2 * math.pi, 20, endpoint=False), 20))
     for side, outward in (("left", 1), ("right", -1)):
       shoulder = self.joints[f"{side}Shoulder"]
       base = self.joints["neck"] + (self.joints["skull"] - self.joints["neck"]) * 0.3
@@ -138,7 +143,7 @@ class Clothed:
     out = max(abs((self.joints[f"{side}Shoulder"] - neck) @ chest[2]) for side in sides) + self.body.person.volumes.upperArm[0][1]
     deep, turns = numpy.array(self.body.person.volumes.trunk)[:, 2].max(), numpy.linspace(0, 2 * math.pi, count, endpoint=False)
     rows = []
-    for aside, ahead, down in ((0.3, 0.27, -0.12), (0.66, 0.46, -0.04), (out + 0.13, deep + 0.17, 0.3), (out + 0.2, deep + 0.22, 0.72), (out + 0.16, deep + 0.18, 0.92)):
+    for aside, ahead, down in ((0.3, 0.27, -0.12), (0.72, 0.42, -0.1), (out + 0.18, deep + 0.12, 0.2), (out + 0.22, deep + 0.18, 0.62), (out + 0.14, deep + 0.14, 0.98)):
       # Before the chest it is gathered into the knot.
       lower = down * (1 - 0.42 * numpy.clip(numpy.cos(turns), 0, 1) ** 4)
       rows.append(neck + numpy.outer(numpy.cos(turns) * ahead, chest[0]) + numpy.outer(numpy.sin(turns) * aside, chest[2]) - numpy.outer(lower, chest[1]))
@@ -167,13 +172,13 @@ class Clothed:
       aside = unit(numpy.cross(way, chest[0])) * (1 if number % 2 else -1)
       thick = (0.17 - 0.04 * share) * (1 if share < 0.86 else 1.25 - 2.2 * (share - 0.86)) * size
       colour = look.shawl if look.shawl and 0.8 < share < 0.86 else look.hair.colour
-      self.limb(f"braid{number % 2}", colour, "smooth", start - aside * thick * 0.6 - way * thick * 0.3, end + aside * thick * 0.55 + way * thick * 0.4, [(0, thick * 0.75), (0.5, thick), (1, thick * 0.6)])
+      self.limb(f"braid{number % 2}", colour, "smooth", start + aside * thick * 0.75 - way * thick * 0.7, end - aside * thick * 0.45 + way * thick * 0.6, [(0, thick * 0.55), (0.4, thick * 0.95), (1, thick * 0.45)])
 
-  def collar(self, cut, colour, size):
+  def collar(self, cut, colour, size, part=None):
     """Round the foot of the neck, open in front: folded over, with points, standing, or standing off wide."""
     # Each row: how far out, how high, and how much farther out and lower at the opening.
     opens, rows = {"fold": (34, [(0.34, -0.02, 0, 0), (0.35, 0.3, 0, -0.06), (0.45, 0.27, 0.02, -0.1), (0.62, 0.0, 0.03, -0.42)]), "stand": (5, [(0.37, -0.12, 0, 0), (0.36, 0.3, 0, 0), (0.4, 0.31, 0, 0), (0.43, -0.1, 0, 0)]),
-      "flare": (42, [(0.4, -0.1, 0, 0), (0.46, 0.3, 0.05, 0), (0.86, 0.66, 0.1, 0.05), (0.8, 0.5, 0.1, 0), (0.5, 0.0, 0.05, 0)])}[cut]
+      "hood": (36, [(0.46, 0.0, 0, 0), (0.52, 0.26, 0, -0.06), (0.72, 0.24, 0, -0.1), (0.86, 0.02, 0, -0.16), (0.8, -0.1, 0, -0.2)]), "flare": (42, [(0.4, -0.1, 0, 0), (0.46, 0.3, 0.05, 0), (0.86, 0.66, 0.1, 0.05), (0.8, 0.5, 0.1, 0), (0.5, 0.0, 0.05, 0)])}[cut]
     count, chest = 24, self.frames["chest"]
     turns = numpy.radians(numpy.linspace(opens, 360 - opens, count))
     up = unit(self.joints["skull"] - self.joints["neck"] + chest[1] * 0.3)
@@ -181,18 +186,20 @@ class Clothed:
     aside, near = numpy.cross(ahead, up) * numpy.sign(numpy.cross(ahead, up) @ chest[2]), numpy.clip((numpy.cos(turns) - 0.35) / 0.5, 0, 1) ** 1.5
     places = numpy.concatenate([self.joints["neck"] + ((out + more * near) * size)[:, None] * (ahead * numpy.cos(turns)[:, None] + aside * numpy.sin(turns)[:, None]) + ((high + lower * near) * size)[:, None] * up for out, high, more, lower in rows])
     mesh, outward = gridFaces(len(rows), count, False), numpy.tile(ahead * numpy.cos(turns)[:, None] + aside * numpy.sin(turns)[:, None], (len(rows), 1)) + up * 0.3
-    self.add("shirtCollar" if size < 1 else "collar", colour, (places, mesh, shaped(places, mesh, outward)), cloth=wrapped("smooth", len(rows), turns, count))
+    self.add(part or ("shirtCollar" if size < 1 else "collar"), colour, (places, mesh, shaped(places, mesh, outward)), cloth=wrapped("smooth", len(rows), turns, count))
 
   def arm(self, side):
     look, volumes = self.look, self.body.person.volumes
     shoulder, elbow, wrist = (self.joints[side + name] for name in ("Shoulder", "Elbow", "Wrist"))
     sleeve, loose = look.sleeves or look.coat.colour, look.coat.loose
     upper, lower = volumes.upperArm, volumes.forearm
-    self.limb(f"{side}Arm", sleeve, "upperArm", shoulder, elbow, [(0, upper[0][1] + 0.04), (0.4, upper[1][1] + 0.03 + loose * 0.6), (1, upper[-1][1] + 0.03 + loose)])
+    self.limb(f"{side}Arm", sleeve, "upperArm", shoulder + self.frames["chest"][1] * 0.03, elbow, [(0, upper[0][1] + 0.04), (0.4, upper[1][1] + 0.03 + loose * 0.6), (1, upper[-1][1] + 0.03 + loose)])
     cuff = elbow + (wrist - elbow) * 0.95
     self.limb(f"{side}Arm", sleeve, "forearm", elbow, cuff - (cuff - elbow) * 0.12, [(0, lower[0][1] + 0.03 + loose), (0.3, lower[1][1] + 0.01 + loose), (1, lower[-1][1] + 0.04 + loose * 0.9)])
     end = lower[-1][1] + 0.055 + loose * 0.85
-    self.add(f"{side}Arm", look.coat.trim or sleeve, loft(numpy.array([elbow + (cuff - elbow) * share for share in (0.84, 0.86, 1.0, 0.97)]), *self.round(cuff - elbow, [end * 0.9, end, end, end * 0.3]), 14))
+    self.add(f"{side}Arm", look.coat.trim or sleeve, loft(numpy.array([elbow + (cuff - elbow) * share for share in (0.84, 0.86, 1.0)]), *self.round(cuff - elbow, [end * 0.9, end, end]), 14), cloth=wrapped("smooth", 3, numpy.linspace(0, 2 * math.pi, 14, endpoint=False), 14))
+    # One looks into the sleeve as into the dark.
+    self.add(f"{side}Arm", ink, loft(numpy.array([cuff, cuff - (cuff - elbow) * 0.02]), *self.round(cuff - elbow, [end * 0.97, 0.01]), 14))
     if look.noHand == side:
       return
     self.hand(side, wrist)
@@ -209,7 +216,7 @@ class Clothed:
     size, held = self.body.person.bones.hand, self.body.pose.hands.get(side)
     shape, skin = held.shape if held else "loose", self.look.skin
     curls = {"open": [(8, 14)] * 4, "loose": [(24, 40), (30, 50), (36, 56), (44, 60)], "fist": [(88, 165)] * 4, "holds": [(76, 160)] * 4, "points": [(4, 6), (86, 165), (88, 165), (90, 165)]}[shape]
-    spread, wide = {"open": 11, "loose": 3}.get(shape, 0), (0.43 if shape in ("open", "loose") else 0.5) * size
+    spread, wide = {"open": 7, "loose": 2}.get(shape, 0), (0.43 if shape in ("open", "loose") else 0.5) * size
     self.add(f"{side}Hand", skin, tube(wrist - along * 0.08, wrist + along * size * 0.78, [(0, size * 0.27), (0.6, wide), (1, wide * 0.94)], 14, flat=0.46 if shape in ("open", "loose") else 0.62, wide=across))
     for finger, (first, second) in enumerate(curls):
       place = 0.33 - 0.22 * finger
@@ -230,9 +237,9 @@ class Clothed:
     look, volumes = self.look, self.body.person.volumes
     hip, knee, ankle, heel, ball, toe = (self.joints[side + name] for name in ("Hip", "Knee", "Ankle", "Heel", "Ball", "Toe"))
     thigh, shin = volumes.thigh, volumes.shin
-    self.limb(f"{side}Leg", look.trousers, "thigh", hip + (knee - hip) * (0.3 if look.coat.skirt > 0.6 else 0), knee, [(0, thigh[0][1] + 0.04), (0.35, thigh[1][1] + 0.05), (1, thigh[-1][1] + 0.1)])
+    self.limb(f"{side}Leg", look.trousers, "thigh", hip + (knee - hip) * (0.3 if look.coat.skirt > 0.6 else 0), knee, [(0, thigh[0][1] + 0.04), (0.35, thigh[1][1] + 0.05), (1, thigh[-1][1] + 0.05)])
     top = knee + (ankle - knee) * 0.5
-    self.limb(f"{side}Leg", look.trousers, "shin", knee, top, [(0, shin[0][1] + 0.11), (0.65, shin[1][1] + 0.11), (1, shin[1][1] + 0.06)])
+    self.limb(f"{side}Leg", look.trousers, "shin", knee, top, [(0, shin[0][1] + 0.06), (0.35, shin[1][1] + 0.03), (0.75, shin[1][1] + 0.09), (1, shin[1][1] + 0.05)])
     if look.turnUps:
       self.limb(f"{side}Leg", look.turnUps, "smooth", top - (ankle - knee) * 0.03, top + (ankle - knee) * 0.05, [(0, shin[1][1] + 0.06), (1, shin[1][1] + 0.06)])
     self.limb(f"{side}Leg", look.boots, "boot", knee + (ankle - knee) * 0.46, ankle, [(0, shin[1][1] + 0.05), (0.6, shin[-1][1] + 0.11), (1, shin[-1][1] + 0.09)])
@@ -306,14 +313,15 @@ class Clothed:
     back = -back / max(1e-6, numpy.linalg.norm(back))
     aside = numpy.cross(numpy.array([0.0, 1.0, 0.0]), back)
     ways = back * numpy.cos(angles)[:, None] + aside * numpy.sin(angles)[:, None]
-    middle = self.joints["neck"] + chest[1] * 0.12
-    rows, rough = [], torn(cloak.ragged, count, 5)
     shoulders = max(numpy.linalg.norm(self.joints[f"{side}Shoulder"] - self.joints["neck"]) for side in sides) + 0.42
-    for share in (0, 0.1, 0.3, 0.6, 1.0):
-      reach = 0.3 + (shoulders - 0.3) * min(1, share / 0.1) + 0.35 * share
-      drop = 0.06 + 0.12 * min(1, share / 0.1) + cloak.length * share * (rough if share == 1 else 1)
-      place = middle + ways * numpy.column_stack([numpy.full(count, reach)] * 3) * (1 - 0.35 * numpy.abs(numpy.cos(angles))[:, None])
-      place = place - numpy.outer(drop * numpy.ones(count), (0, 1, 0)) + self.wind * (cloak.length * share ** 1.5) * (0.8 + 0.2 * numpy.cos(angles * 3))[:, None]
+    rows, rough, lengths = [], torn(cloak.ragged, count, 5), numpy.array([0, 0.05, 0.12, 0.5, 1.0])
+    for out, high, long in ((0.3, 0.16, 0), (shoulders * 0.7, 0.16, 0), (shoulders, -0.16, 0), (shoulders + 0.25, -0.16, 0.48), (shoulders + 0.5, -0.16, 1.0)):
+      place = self.joints["neck"] + chest[1] * high + ways * out * (1 - 0.35 * numpy.abs(numpy.cos(angles))[:, None])
+      hangs = cloak.length * long * (rough if long == 1 else numpy.ones(count))
+      place = place - numpy.outer(hangs, (0, 1, 0)) + self.wind * (cloak.length * long ** 1.5) * (0.8 + 0.2 * numpy.cos(angles * 3))[:, None]
       place[:, 1] = numpy.maximum(place[:, 1], 0.05)
       rows.append(place)
-    self.add("cloak", cloak.colour, (numpy.concatenate(rows), gridFaces(5, count, False), numpy.tile(ways, (5, 1))), cloth=wrapped("cloak", [0, 0.1, 0.3, 0.6, 1.0], angles, count))
+    places, mesh = numpy.concatenate(rows), gridFaces(5, count, False)
+    self.add("cloak", cloak.colour, (places, mesh, shaped(places, mesh, numpy.tile(ways, (5, 1)) + (0, 0.5, 0))), cloth=wrapped("cloak", lengths, angles, count))
+    if cloak.hood:
+      self.collar("hood", cloak.colour, 1, "hood")

@@ -59,6 +59,7 @@ class Cloak(Strict):
   colour: Colour
   length: Size = 4.6
   ragged: NotNegative = 0
+  hood: bool = False
 
 
 class Look(Strict):
