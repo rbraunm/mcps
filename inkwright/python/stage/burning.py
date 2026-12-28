@@ -44,7 +44,7 @@ def outlineOf(long, thick, blast):
 @functools.lru_cache(maxsize=64)
 def fireOf(long, thick, high, towards, wick, blast, seed, count):
   recipe = models.Fire(shapes=[] if wick else ["0,0! 1,0! 0,1!"], flame={"at": [0, 0], "height": high, "width": thick} if wick else None, size=high, towards=towards,
-    broad=0.34 if blast else 0.27, density=1.3 if blast else 1, sway=0.12 if blast else 0.18, rise=3.2 if blast else 5 if long else 2.2, tones=[f"tone{index}" for index in range(count)], seed=seed)
+    broad=0.34 if blast else 0.27, density=1.3 if blast else 1, sway=0.12 if blast else 0.18, rise=3.2 if blast else 10 if long else 2.2, tones=[f"tone{index}" for index in range(count)], seed=seed)
   return Fire(recipe, [] if wick else [outlineOf(long, thick, blast)])
 
 
@@ -89,23 +89,31 @@ def drawnFire(burning, view, height, width, frame):
   return [(burning.colours[tone], [(ring + start) * perHead / unit + middle for ring in rings]) for tone, rings in drawn], away, perHead
 
 
-def burn(picture, burning, view, foremost, frame):
-  """Lays a fire into a picture where nothing nearer stands, with the glow it has."""
+def burnt(picture, fires, view, foremost, frame):
+  """Lays fires into a picture, each where nothing nearer stands, with the glow they have together."""
   height, width = picture.shape[:2]
-  shapes, away, perHead = drawnFire(burning, view, height, width, frame)
-  if not shapes:
+  picture, light = picture.copy(), numpy.zeros((height, width, 3), numpy.float32)
+  for burning in fires:
+    shapes, away, _ = drawnFire(burning, view, height, width, frame)
+    if not shapes:
+      continue
+    places = numpy.concatenate([ring for _, rings in shapes for ring in rings])
+    left, top = numpy.floor(places.min(0)).astype(int).clip(0, (width, height))
+    right, bottom = numpy.ceil(places.max(0)).astype(int).clip(-1, (width - 1, height - 1)) + 1
+    if left >= right or top >= bottom:
+      continue
+    box = numpy.s_[top:bottom, left:right]
+    # What it burns in, a bowl or a crater, does not cover it with its near rim.
+    free = foremost[box] > away - 0.3 - (0 if burning.blast or (burning.foot != burning.tip).any() else burning.thick * 0.35)
+    for colour, rings in shapes:
+      mask = numpy.zeros((bottom - top, right - left), numpy.uint8)
+      cv2.fillPoly(mask, [numpy.round((ring - (left, top)).clip(-4 * width, 5 * width) * 16).astype(numpy.int32) for ring in rings], 255, cv2.LINE_AA, 4)
+      much = (mask.astype(numpy.float32) / 255 * free)[..., None]
+      for layer in (picture, light):
+        layer[box] += (colour - layer[box]) * much
+  if not light.any():
     return picture
-  # What it burns in, a bowl or a crater, does not cover it with its near rim.
-  free = (foremost > away - 0.3 - (0 if burning.blast or (burning.foot != burning.tip).any() else burning.thick * 0.35)).astype(numpy.float32)
-  layer, cover = numpy.zeros_like(picture), numpy.zeros((height, width), numpy.float32)
-  for colour, rings in shapes:
-    mask = numpy.zeros((height, width), numpy.uint8)
-    near = [numpy.round(ring.clip(-4 * width, 5 * width) * 16).astype(numpy.int32) for ring in rings]
-    cv2.fillPoly(mask, near, 255, cv2.LINE_AA, 4)
-    much = mask.astype(numpy.float32) / 255 * free
-    layer += (colour - layer) * much[..., None]
-    cover = numpy.maximum(cover, much)
-  picture = picture * (1 - cover[..., None]) + layer * cover[..., None]
-  reach = max(2.0, perHead * burning.high * 0.16)
-  glow = cv2.GaussianBlur(layer * cover[..., None], (0, 0), reach) * 0.45 + cv2.GaussianBlur(layer * cover[..., None], (0, 0), reach * 3) * 0.35
-  return 1 - (1 - picture.clip(0, 1)) * (1 - (glow * (1 - cover[..., None] * 0.6)).clip(0, 1))
+  small = cv2.resize(light, (width // 4, height // 4), interpolation=cv2.INTER_AREA)
+  glow = cv2.GaussianBlur(small, (0, 0), height * 0.02 / 4) * 0.4 + cv2.GaussianBlur(small, (0, 0), height * 0.075 / 4) * 0.5
+  glow = cv2.resize(glow, (width, height)) * (1 - 0.6 * (light.max(2, keepdims=True) > 0.05))
+  return 1 - (1 - picture.clip(0, 1)) * (1 - glow.clip(0, 1))

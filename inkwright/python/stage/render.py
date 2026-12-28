@@ -62,6 +62,11 @@ class Solids:
     self.owners.append(numpy.full(len(faces), owner, numpy.int32))
     self.glows.append(numpy.full(len(faces), float(glows), numpy.float32))
 
+  def cornersOf(self, first, last):
+    """The triangles of the owners from first to before last."""
+    held = [faces for faces, owners in zip(self.faces, self.owners) if len(owners) and first <= owners[0] < last]
+    return numpy.concatenate(self.places)[numpy.concatenate(held)] if held else numpy.zeros((0, 3, 3))
+
   def picture(self, eye, width, height, light, colour=(255, 255, 255), dark=0.75):
     """RGBA and how far away each pixel is, in heads; nothing there is 0 alpha and infinitely far."""
     wide, high = width * sharper, height * sharper

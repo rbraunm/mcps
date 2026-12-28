@@ -64,6 +64,27 @@ class Taking(unittest.TestCase):
     for place, colour in (((50, 45), light), ((50, 68), dark), ((120, 100), (128, 128, 128))):
       self.assertLess(max(abs(round(float(value) * 255) - tone) for value, tone in zip(picture[place[1], place[0]], colour[::-1])), 3)
 
+  def testWhatIsSmallerThanAHandDrawsGoesToTheToneRoundItAndEdgesRunFromCornerToCorner(self):
+    picture = numpy.full((240, 320, 3), light, numpy.uint8)
+    cv2.rectangle(picture, (100, 60), (220, 180), dark, -1)
+    for spot in ((40, 40), (60, 200), (160, 120), (250, 90)):
+      cv2.circle(picture, spot, 3, dark if spot[0] != 160 else light, -1, cv2.LINE_AA)
+    path = os.path.join(self.folder.name, "specks.png")
+    cv2.imwrite(path, picture)
+    self.project.importReference("specks", path, None, (0, 0), 2, "", "a slab among specks")
+    asked = {"do": "take", "at": "slab", "reference": "specks", "window": (0, 0, 160, 120), "open": ["left", "right", "top", "bottom"],
+      "tones": [{"id": "light", "like": ["10,10"]}, {"id": "dark", "like": ["60,40"]}]}
+    counts = []
+    for given in ({}, {"hand": 6, "straight": True}):
+      self.project.edit("taken", [Take(**asked, **given)])
+      with self.project.library() as library:
+        part = library.part("slab")
+      counts.append(len(part.marks))
+    self.assertEqual(counts, [5, 2])
+    corners = numpy.array([[float(value) for value in knot.rstrip("!").split(",")] for knot in part.paths["dark"].knots])
+    self.assertEqual(len(corners), 4)
+    self.assertLess(numpy.abs(corners[numpy.lexsort(corners.T.round())] - [[50, 30], [110.5, 30], [50, 90.5], [110.5, 90.5]]).max(), 2)
+
   def testInkIsOneStrokeAcrossItsGap(self):
     asked = {"window": (90, 20, 65, 20), "tones": [{"id": "line", "like": ["#141414"]}], "ink": True}
     self.assertEqual(len(self.take(**asked)[0].marks), 2)

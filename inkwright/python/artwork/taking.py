@@ -165,17 +165,34 @@ def pointedAt(belongs, points, bridge):
   return belongs & grownAlike(held, bridge / 2 + 1) if bridge else held
 
 
-def shapesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden, solid):
+def shapesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden, solid, hand, isStraight):
   """([outlines of each tone], the thing's area)."""
   tone, area = belonging(view, tones, leaveOut, tolerance, points, bridge, fringe, hidden, solid)
   shares = numpy.stack([cv2.GaussianBlur((tone == index).astype(numpy.float32), (0, 0), 0.4 * enlarged) for index in range(len(tones))])
   chosen = withoutFringes(numpy.where(area, shares.argmax(axis=0), -1), len(tones), fringe)
+  if hand:
+    chosen = byHand(chosen, view.within, len(tones), hand)
+    area = chosen >= 0
   made = []
   for index in range(len(tones)):
     # Each tone goes on under those laid on it.
     made.append([Taken(places / enlarged + view.low, corners) for places, corners in outlinesOf(chosen >= index, detail * enlarged,
-      least * enlarged ** 2)])
+      least * enlarged ** 2, isStraight)])
   return made, area
+
+
+def byHand(chosen, within, count, hand):
+  """The tones as a hand would lay them that draws nothing smaller than so many pixels: each place is of the tone that has the most round it."""
+  sigma = 0.4 * hand * enlarged
+  small = max(1, int(sigma / 3))
+  size = chosen.shape[1] // small, chosen.shape[0] // small
+  spread = lambda mask: cv2.GaussianBlur(cv2.resize(mask.astype(numpy.float32), size, interpolation=cv2.INTER_AREA), (0, 0), sigma / small)
+  for _ in range(2):
+    shares = numpy.stack([spread(chosen == tone) for tone in range(-1, count)])
+    # What lies outside the window or the outline says nothing.
+    shares[0] -= spread(~within)
+    chosen = numpy.where(within, numpy.stack([cv2.resize(share, chosen.shape[::-1]) for share in shares]).argmax(axis=0) - 1, -1)
+  return chosen
 
 
 def withoutFringes(chosen, count, fringe):
@@ -193,7 +210,7 @@ def withoutFringes(chosen, count, fringe):
   return numpy.where(thin, chosen[nearest], chosen)
 
 
-def outlinesOf(mask, detail, least):
+def outlinesOf(mask, detail, least, isStraight=False):
   """The outlines of a mask, the largest first; a hole is cut in from the side by a line of no breadth."""
   mask = mask.astype(numpy.uint8)
   kinds, count = ndimage.label(1 - mask)
@@ -207,11 +224,11 @@ def outlinesOf(mask, detail, least):
     if tree[0][index][3] >= 0 or cv2.contourArea(contour) < least:
       continue
     # A contour runs through the middles of the outermost pixels, and the shape ends at their edges.
-    places, corners = knotsOf(contour[:, 0] + 0.5, detail, True, 0.5)
+    places, corners = knotsOf(contour[:, 0] + 0.5, detail, True, 0.5, isStraight)
     child = tree[0][index][2]
     while child >= 0:
       if cv2.contourArea(found[child]) >= least:
-        places, corners = joinedBy((places, corners), knotsOf(found[child][:, 0] + 0.5, detail, True, -0.5))
+        places, corners = joinedBy((places, corners), knotsOf(found[child][:, 0] + 0.5, detail, True, -0.5, isStraight))
       child = tree[0][child][0]
     result.append((places, corners))
   return sorted(result, key=lambda outline: -abs(cv2.contourArea(outline[0].astype(numpy.float32))))
@@ -229,12 +246,15 @@ def joinedBy(outline, hole):
   return numpy.concatenate([places[:one + 1], holePlaces[round_], places[one:]]), numpy.concatenate([first, holeCorners, second])
 
 
-def knotsOf(line, detail, closed, grown=0.0):
+def knotsOf(line, detail, closed, grown=0.0, isStraight=False):
   """The few places a curve has to run through to keep within detail of a dense line, and which of them are corners. grown
-  moves the line outwards first."""
+  moves the line outwards first; straight goes from corner to corner."""
   line = ndimage.gaussian_filter1d(line.astype(float), 1.3, axis=0, mode="wrap" if closed else "nearest")
   if grown:
     line = line + outwards(line) * grown
+  if isStraight:
+    places = cv2.approxPolyDP(line.astype(numpy.float32), detail, closed)[:, 0].astype(float)
+    return places, numpy.ones(len(places), bool)
   count = len(line)
   arm = max(2, round(cornerArm * enlarged))
   if count < 4 * arm:
@@ -321,7 +341,7 @@ def awayFromLine(points, line):
   return result
 
 
-def strokesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden, solid):
+def strokesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least, fringe, hidden, solid, hand, isStraight):
   """The ink pointed at as strokes: the way through the middle of each piece, the longest there is, with its widths. Gaps
   in it no longer than bridge are drawn through."""
   _, area = belonging(view, tones, leaveOut, tolerance, None, 0, fringe, hidden, solid)
@@ -347,10 +367,11 @@ def strokesTaken(view, tones, leaveOut, tolerance, points, bridge, detail, least
     half, drawn = breadth[spots[:, 1], spots[:, 0]], inked[spots[:, 1], spots[:, 0]]
     if bridge and drawn.any():
       # Over a gap, and at the frayed ends beside it, the stroke is as broad as it is before and after.
-      drawn = ndimage.binary_erosion(drawn, iterations=int(half.max()) + 2, border_value=1) if len(half) > 6 * half.max() + 12 else drawn
+      inner = ndimage.binary_erosion(drawn, iterations=int(half.max()) + 2, border_value=1)
+      drawn = inner if inner.any() and len(half) > 6 * half.max() + 12 else drawn
       half = numpy.interp(numpy.arange(len(half)), numpy.flatnonzero(drawn), half[drawn])
     half = ndimage.gaussian_filter1d(half, 2)
-    places, corners = knotsOf(spots + 0.5, detail * enlarged, False)
+    places, corners = knotsOf(spots + 0.5, detail * enlarged, False, 0.0, isStraight)
     steps = numpy.linspace(0, len(spots) - 1, 72).astype(int)
     made.append(Taken(places / enlarged + view.low, corners, widthPairs(half[steps] * 2 / enlarged)))
   return [sorted(made, key=lambda stroke: -len(stroke.places))], area
@@ -459,7 +480,9 @@ class Take(models.Strict):
   widest gap in the ink round it that is no way out, or the widest by which what it closes in is still closed in, or with ink
   the widest gap a line is drawn through. detail is how far
   the curves may stray, least the smallest piece in square units. fringe is how many of
-  the picture's pixels it takes to pass from one colour to the next, more where its edges are soft: no tone is made of that. ink
+  the picture's pixels it takes to pass from one colour to the next, more where its edges are soft: no tone is made of that. hand
+  is the smallest thing one would draw by hand, in units: what is smaller goes to the tone round it, and detail and least follow from it. straight
+  goes from corner to corner instead of in curves. ink
   takes lines instead of areas. open names sides of
   the window where the thing goes on beyond it; elsewhere it is refused when it runs out there. behind names
   things drawn already that stand before this one: under them it goes on as it is beside them. solid fills what it closes
@@ -477,6 +500,8 @@ class Take(models.Strict):
   detail: models.Size | None = None
   least: models.NotNegative | None = None
   fringe: Annotated[float, Field(ge=0, le=12)] = 1.3
+  hand: models.Size | None = None
+  straight: bool = False
   ink: bool = False
   open: list[Literal["left", "right", "top", "bottom"]] = []
   behind: list[str] = []
@@ -497,6 +522,8 @@ def takenFrom(library, change):
   reference, scale = library.reference(change.reference), library.reference(change.reference).pixelsPerUnit
   if (change.window is None) == (change.outline is None):
     raise DrawingError(f"{change.at}: give a window or an outline round the thing")
+  if change.ink and change.hand:
+    raise DrawingError(f"{change.at}: hand is for areas; of ink, least is the smallest piece")
   if change.outline is not None:
     around = numpy.array([placed(word.removesuffix("!")) for word in change.outline.split()])
   else:
@@ -515,10 +542,11 @@ def takenFrom(library, change):
     return [labOf([int(text[place:place + 2], 16) / 255 for place in (1, 3, 5)])[0] if text.startswith("#") else
       colourAt(picture, reference.pixelsOf(placed(text))) for text in texts]
   points = numpy.array([(reference.pixelsOf(placed(text)) - low) * enlarged for text in change.points]) if change.points else None
-  detail, least = (change.detail * scale if change.detail else 0.4), (change.least * scale ** 2 if change.least is not None else 5)
+  hand = (change.hand or 0) * scale
+  detail, least = (change.detail * scale if change.detail else max(0.4, hand * 0.4)), (change.least * scale ** 2 if change.least is not None else max(5, hand ** 2))
   take = strokesTaken if change.ink else shapesTaken
   tones, area = take(view, [coloursOf(tone.like) for tone in change.tones], coloursOf(change.leaveOut), change.tolerance, points,
-    change.bridge * scale * enlarged, detail, least, change.fringe, hiddenBy(library, change, reference, view), change.solid)
+    change.bridge * scale * enlarged, detail, least, change.fringe, hiddenBy(library, change, reference, view), change.solid, hand, change.straight)
   count = sum(map(len, tones))
   if not count:
     raise DrawingError(f"{change.at}: nothing in the window is of these colours")

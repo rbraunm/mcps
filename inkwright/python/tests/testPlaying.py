@@ -26,7 +26,7 @@ people = {"smith": {"look": {"coat": {"colour": "#0000ff"}}}, "everyone": {"pose
 
 class Placed(unittest.TestCase):
   def setUp(self):
-    folder = tempfile.TemporaryDirectory()
+    folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     self.addCleanup(folder.cleanup)
     self.folder = folder.name
     for name, value in {"places/room": place, "people/smith": people["smith"], "people/everyone": people["everyone"]}.items():
@@ -91,10 +91,36 @@ class Placed(unittest.TestCase):
     self.assertFalse((green(4) == green(8)).all())
     self.assertFalse(green(24).any())
 
+  def testAPlaceDrawnInPartsShiftsWithTheEyeStepsBackBehindPeopleAndLosesWhatGoes(self):
+    studio.createProject(self.folder)
+    square = lambda low, high, style: {"paths": {"edge": {"knots": [f"{low}!", f"{high.split(',')[0]},{low.split(',')[1]}!", f"{high}!", f"{low.split(',')[0]},{high.split(',')[1]}!"], "closed": True}},
+      "marks": [{"id": "whole", "kind": "fill", "within": ["edge"], "style": style}]}
+    studio.openProject(self.folder).edit("a wall and a post", TypeAdapter(list[Change]).validate_python([{"do": "put", "at": f"styles.{name}", "value": {"colour": colour}} for name, colour in (("pale", "#ffff00"), ("green", "#00ff00"))]
+      + [{"do": "put", "at": "wall", "value": square("0,0", "200,100", "pale")}, {"do": "put", "at": "post", "value": square("99,0", "101,100", "green")}]))
+    painted = {"at": [0, 6, -10], "focal": 100, "middle": [100, 50], "layers": [{"name": "wall", "part": "wall", "away": 40, "beyond": "pale"}, {"name": "post", "part": "post", "away": 15}]}
+    self.write("places/room", {"colours": {}, "parts": {}, "painted": [painted]})
+    seen = {}
+    for aside in (0, 2):
+      shot = self.shot(people=[], eye=[{"on": [aside, 6, 0], "shows": 6, "side": "front", "height": 6}], goes=[{"what": "post", "at": 20, "over": 2, "how": "fades"}])
+      seen[aside] = shot.picture(0, 160)
+    where = {aside: numpy.nonzero(picture[45, :, 0] < 60)[0].mean() for aside, picture in seen.items()}
+    eye = shot.seen(0)[2]
+    away = eye.focal(90) * 2 / (5 - eye.position[2])
+    self.assertAlmostEqual(where[0] - where[2], away, delta=1)
+    self.assertFalse((shot.picture(30, 160)[45, :, 0] < 60).any())
+    coat = {back: self.shot(back=back).picture(0, 160) for back in (0, 1)}
+    self.assertEqual(coat[0][45, 80].tolist(), coat[1][45, 80].tolist())
+    self.assertLess(int(coat[1][4, 4].max()), int(coat[0][4, 4].max()) // 2)
+    painted["layers"][1]["part"] = "pillar"
+    self.write("places/room", {"colours": {}, "parts": {}, "painted": [painted]})
+    with self.assertRaisesRegex(DrawingError, "names the part pillar"):
+      self.shot()
+
   def testNoClothOfHisOwnComesAboveTheJawOfADrawnHead(self):
     told = HeadDrawing(who="smith", picture="x.png", neck=[100, 200], perHead=200, side=40)
     mouth, throat, ear = (145, 200), (100, 262), (70, 170)
     self.assertEqual([bool(aboveJaw(told, x, y)) for x, y in (mouth, throat, ear)], [True, False, True])
+    self.assertEqual([bool(aboveJaw(told.model_copy(update={"rise": rise}), 60, 200)) for rise in (0, -18)], [False, True])
 
   def testTheSkyPassesFromColourToColourAndAWallRightBeforeTheEyeIsTold(self):
     colours = {"low": "#ff0000", "high": "#0000ff", "slab": "#ffffff"}

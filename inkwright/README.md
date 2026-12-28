@@ -171,6 +171,7 @@ light a stage file says:
 | `states` | names of states of the place, or `[{"at": 20, "are": ["burning"]}]` |
 | `light` | one, or a list, each with `at` and `over` |
 | `goes` | `[{"what": "barn", "at": 14, "over": 16, "how": "dark from the edges"}]`: parts of the place, people, things or `"everything"`. `how`: `fades`, `to light`, `black`, `apart`, `apart from below`, or `dark`, `black`, `grey`, `back` with `from the edges`, `left`, `right`, `top`, `bottom`, `the hand` or `from smith.head` |
+| `back` | 0 to 1, how far the place steps back behind the people: fewer tones, dim, near one colour and a little soft; `0.85` behind a face that weeps |
 | `floods` | `[{"at": 80, "over": 10, "much": 1, "colour": "#ffffff"}]`: the whole picture goes over to a colour; `much` 0 brings it back |
 | `line` | `["jones", "smith"]`, who is left and who right; where that is broken is told |
 | `things` | also `fire` (`size` how high, `thick` how broad, `wick` one narrow flame, `leans`, `to` a blast, `colours`; `burns` on a sword or a staff makes it one of fire), `sword`, `staff`, `statue`, `leaf`, `cord`, `beam`, `stream`, `ring`, `light`, `cloudsPass`, `box`, `column`, with `moves` `[[frame, [x, y, z]], ...]`, `grows` `[from, until]`, `glows` yes, no or from a frame on, and `along` a way or `[{"at": 0, "along": [1, 0, 0]}, ...]`, between which a blade turns the shortest way |
@@ -217,6 +218,20 @@ their own dark where they end or bend, weaker with the distance, so that the peo
 `far` goes with the eye behind everything, `veil` (0 to 1) is painted over what lies behind it, `stands` are places, turns and sizes, `only` and
 `without` name states.
 
+**A place drawn in parts.** Where the eye hardly travels a place can be a drawing instead: its parts, ordinary parts of the project the stage lies in
+(`parts/<name>.json`), each on a wall so far `away` from the spot it was drawn from, or on the ground at a `level`:
+
+```json
+"painted": [{"at": [0.5, 5.2, -17], "around": 0, "focal": 996, "middle": [836, 600], "without": ["night"], "layers": [
+  {"name": "ground", "part": "hallFloor", "level": 0, "beyond": "stone"}, {"name": "wall", "part": "hallWall", "away": 62, "beyond": "ink"},
+  {"name": "hanging", "part": "hallHanging", "away": 55, "waves": 1.3}, {"name": "sunbeam", "part": "hallBeam", "away": 50, "veil": 0.4}]}]
+```
+
+Seen from `at`, looking `around` degrees to the right, it is the drawing itself: `focal` is how many units of it a thing one head large and one head away measures,
+`middle` the point straight ahead on the horizon. When the eye moves the parts shift against each other. `beyond` is the style that goes on past the edge of a part, `waves` how far
+the lower end of hanging cloth swings, `moved` shifts a part to the right and up. What `goes` may name each part. Faces, `parts` and marks may stand in the same file; people
+stand on the ground and throw their shadows on it. It holds while the eye goes a third of the way to what it looks at, or round it by some 15 degrees.
+
 A low eye (`ground`, `knee`) stands so far off that it looks up at somebody and not under him. Where `waist` to `eyes` is asked for and the
 face is turned away or something stands before it, the eye goes to the nearest side from which the face is free, by the same way from one cut to the next; `Played.told` says
 where and how far. Who wants somebody's back says `his back`, or goes round him by more than 110 degrees. A light from below leaves a shape on
@@ -253,6 +268,8 @@ next, or with `ink` single strokes with their widths. Everything after that is o
 - `tones` go from the lowest to the uppermost, their colours as `#rrggbb` or as places to read them at. A tone without
   colours is what the thing closes in of its surroundings' colours: leaves before a meadow of the same green.
 - `leaveOut` names the colours beside it, `points` the pieces that are meant, `outline` (instead of `window`) cuts by hand.
+- `hand` is the smallest thing one would draw by hand, in units: smaller specks go to the tone round them, and with `straight` the edges run from corner
+  to corner. A place taken without it is a traced picture of hundreds of pieces; with it a column is five.
 - `bridge` is the widest gap in the ink that is no way out, and with `ink` the widest a line is drawn through.
 - `behind` names things drawn already that stand before this one: under them it goes on.
 - A thing that runs out of its window is refused: it leaks into its neighbour, or its side belongs in `open`. So is one of

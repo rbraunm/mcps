@@ -159,7 +159,9 @@ def aboveJaw(told, x, y):
   else:
     turn, one = math.radians(told.side), told.perHead
     # As a head is built: the angle of the jaw under each ear, and the chin before it, a little lower for an open mouth.
-    built = [(0.02, 0.24, -0.1), (0.3, 0.1, 0.17), (0.3, -0.1, 0.17), (0.02, -0.24, -0.1)]
+    # Of who looks up one sees the underside of the jaw, down to the throat, and it is skin as the cheek is.
+    under = -0.1 + 0.01 * min(max(-told.rise, 0), 20)
+    built = [(0.02, 0.24, under), (0.3, 0.1, 0.17), (0.3, -0.1, 0.17), (0.02, -0.24, under)]
     built = sorted((told.neck[0] + (math.sin(turn) * ahead - math.cos(turn) * left) * one, told.neck[1] + down * one) for ahead, left, down in built)
     # Only the lower rim of these: the far ear is hidden behind the chin of one who is turned.
     spots = []

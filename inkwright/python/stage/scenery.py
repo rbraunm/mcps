@@ -6,8 +6,9 @@ import cv2
 import numba
 import numpy
 
-from stage.burning import burn
+from stage.burning import burnt
 from stage.changing import styled
+from stage.painted import paint
 
 nearest = 0.3
 sharper = 1.5
@@ -15,6 +16,7 @@ beyond = 100
 stringColour = numpy.array([0.93, 0.9, 0.82], numpy.float32)
 ink = numpy.array([0.055, 0.05, 0.07], numpy.float32)
 
+dimmest, brightest, tonesBehind = 0.04, 0.3, 4
 
 def rgbOf(colour):
   return numpy.array([int(colour[place:place + 2], 16) / 255 for place in (1, 3, 5)], numpy.float32)
@@ -42,6 +44,10 @@ class Scene:
   # Living fires (burning.py), and where what is laid in was so many seconds ago.
   fires: list = dataclasses.field(default_factory=list)
   before: object = None
+  # A place drawn in layers, where its pictures lie, and which of them are gone, black, light or grey.
+  painted: object = None
+  # How far the place steps back, and the first colour of what does not belong to it.
+  back: tuple = (0, 0)
   frame: int = 0
   # The sky as angles above the horizon and their colours.
   sky: list = dataclasses.field(default_factory=list)
@@ -52,7 +58,7 @@ class Scene:
   style: str | None = None
 
   def copied(self):
-    return Scene(**{field.name: list(getattr(self, field.name)) for field in dataclasses.fields(self) if field.name not in ("style", "eye", "faces", "before", "frame")})
+    return Scene(**{field.name: list(getattr(self, field.name)) for field in dataclasses.fields(self) if field.name not in ("style", "eye", "faces", "before", "frame", "painted", "back")})
 
   def colour(self, colour, shines=False, inked=True, flat=False, lined=False):
     colour = rgbOf(colour) if isinstance(colour, str) else numpy.asarray(colour, numpy.float32)
@@ -131,6 +137,8 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
   compose(picture, owners, depths, cv2.blur(lit, (5, 5)), numpy.stack(scene.colours), numpy.array(scene.flat), tones, sky[1], sky[0], above, air or 0.0)
   if scene.sky:
     skyward(picture, owners, scene.sky, view, scale, middle)
+  if scene.painted:
+    paint(picture, depths, scene.painted[0], scene.painted[1], view, scale, middle, scene.painted[2], scene.frame)
   for corners, colour, much in scene.veils:
     where, before = numpy.zeros(owners.shape, numpy.int32), depths.copy()
     fillFaces(((corners.reshape(-1, 3) - view.spot) @ view.rows.T).reshape(-1, 3, 3), numpy.ones(len(corners), numpy.int32), scale, middle, where, before, lit.copy(), direction, nearest)
@@ -143,6 +151,8 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
     edges[here] |= apart & (inked[there] | inked[here])
   edges = cv2.dilate(edges, numpy.ones((2, 2), numpy.uint8))
   picture[edges > 0] = ink
+  if scene.back[0]:
+    picture = steppedBack(picture, scene.back[0], owners >= scene.back[1])
   cover = people[..., 3:].astype(numpy.float32) / 255 * (away < cv2.resize(depths, (width, height), interpolation=cv2.INTER_NEAREST) + 0.02)[..., None]
   small = lambda whole: cv2.resize(whole, (width, height), interpolation=cv2.INTER_AREA)
   glow = small(picture * (shining[owners] & (edges == 0))[..., None]) * (1 - cover)
@@ -163,8 +173,8 @@ def viewed(scene, view, width, height, light, sky, air, people, away):
     picture = 1 - (1 - picture) * (1 - cv2.resize(glow, (width, height)).clip(0, 1))
   for start, end in scene.strings:
     picture = hairline(picture, view, foremost, start, end)
-  for fire in scene.fires:
-    picture = burn(picture, fire, view, foremost, scene.frame)
+  if scene.fires:
+    picture = burnt(picture, scene.fires, view, foremost, scene.frame)
   for told in scene.beams:
     picture = beamed(picture, view, foremost, *told)
   return picture, cv2.resize(owners, (width, height), interpolation=cv2.INTER_NEAREST) * (cover[..., 0] < 0.5)
@@ -179,12 +189,25 @@ def skyward(picture, owners, sky, view, scale, middle):
   picture[rows, columns] = numpy.column_stack([numpy.interp(above, angles, colours[:, band]) for band in range(3)])
 
 
+def steppedBack(picture, share, stays):
+  """A place behind people who are to be looked at: fewer tones, all of them dim and nearer to the one colour it has as a whole, and its edges a little soft."""
+  bright = picture @ numpy.array([0.3, 0.59, 0.11], numpy.float32)
+  dim = dimmest + (brightest - dimmest) * numpy.round(bright.clip(0, 1) * (tonesBehind - 1)) / (tonesBehind - 1)
+  dimmed = picture * (dim / numpy.maximum(bright, 0.02))[..., None]
+  # What is pale has no say in which colour the place has.
+  strong = picture.max(2) - picture.min(2) + 1e-3
+  whole = (picture * strong[..., None]).sum((0, 1)) / strong.sum()
+  dimmed = (dimmed * 0.3 + dim[..., None] * whole / (whole @ numpy.array([0.3, 0.59, 0.11], numpy.float32)) * 0.7).clip(0, 1)
+  behind = cv2.GaussianBlur((picture + (dimmed - picture) * share).astype(numpy.float32), (0, 0), 0.0016 * share * len(picture))
+  return numpy.where(stays[..., None], picture, behind)
+
+
 def finished(picture, drawing):
   """The look of film over a picture: light runs a little out of what is bright, and grain, another one for each drawing."""
   height, width = picture.shape[:2]
   bright = cv2.GaussianBlur(((picture - 0.62) / 0.38).clip(0, 1).astype(numpy.float32), (0, 0), height * 0.012)
   picture = 1 - (1 - picture) * (1 - bright * (0.3, 0.2, 0.14))
-  grain = cv2.GaussianBlur(numpy.random.default_rng(drawing).normal(0, 1, (height, width)).astype(numpy.float32), (0, 0), 0.7 * height / 540)
+  grain = cv2.GaussianBlur(numpy.random.default_rng(drawing).normal(0, 1, (height, width)).astype(numpy.float32), (0, 0), 0.45 * height / 540)
   tone = picture.mean(2, keepdims=True)
   # Grain is seen in the half tones, and hardly in black or white.
   return picture + (grain / grain.std())[..., None] * 0.034 * (0.35 + 2.6 * tone * (1 - tone))

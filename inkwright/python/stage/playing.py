@@ -17,9 +17,10 @@ from stage.changing import coveredBy, cracked, flownApart, peopleStyled, require
 from stage.growing import grown
 from stage.hanging import beforeHim, hang, litOn, readDrawing, refuseWrongSide, seenFrom, withoutHeads, wornBy
 from stage.model import Somewhere
+from stage.painted import heldPart
 from stage.scenery import Scene, View, fillFaces, finished, rgbOf, triangles, viewed
 from stage.shots import Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
-from stage.staging import Played, eased
+from stage.staging import Played, eased, parts as bodyParts
 
 rate, step = 24, 2
 # From how many degrees up or down on a head is told of.
@@ -39,6 +40,8 @@ class Shot:
     self.places = [(at, readPlace(places, place)) for at, place in ([(0, self.round.place)] if self.round.place else []) + self.round.places]
     if not self.places or self.places[0][0] > 0:
       self.places.insert(0, (0, None))
+    for part in {layer.part for _, place in self.places if place for told in place.painted for layer in told.layers}:
+      heldPart(folder, part)
     self.length, self.grounds = stage.length, {}
     marks = marksOf({name: spot for _, place in self.places if place for name, spot in place.marks.items()})
     known = {thing.id or thing.what for thing in self.round.things} | {name.split(".")[0] for name in marks}
@@ -47,7 +50,7 @@ class Shot:
       if isinstance(key.on, str) and key.on in known and key.on not in {one.called for one in stage.people}:
         key.on = f"{key.on}.chest"
     self.played = Played(folder, stage, marks, self.round.heads)
-    kinds = {"a part of the place": [part for _, place in self.places if place for part in place.parts], "one of the people": list(self.played.somebodies),
+    kinds = {"a part of the place": [part for _, place in self.places if place for part in [*place.parts, *(layer.name for told in place.painted for layer in told.layers)]], "one of the people": list(self.played.somebodies),
       "a thing on the stage": [thing.id or thing.what for thing in [*self.round.things, *stage.things]]}
     self.steps, self.aparts, self.cracks = stepsOf(self.round.goes, kinds, next(iter(self.played.somebodies), ""))
     for each in self.steps:
@@ -122,6 +125,7 @@ class Shot:
     if style or people:
       peopleStyled(solids, self.played, style, people)
     order = list(self.played.somebodies)
+    bodies = {name: solids.cornersOf(index * len(bodyParts), (index + 1) * len(bodyParts)) for index, name in enumerate(order) if style.get(name) != "gone" and name not in people}
     hung = {name: keys for name, keys in self.round.heads.items() if style.get(name) != "gone" and name not in people and any(key.drawing for key, _ in hungAt(keys, frame))}
     if hung:
       drawings = {name: [key.drawing for key, _ in hungAt(keys, frame)] for name, keys in hung.items()}
@@ -141,11 +145,15 @@ class Shot:
     place = [held for at, held in self.places if at <= frame][-1]
     states = tuple(([names for at, names in self.round.states if at <= frame] or [[]])[-1])
     scene = self.ground(place, states, style, [(names, share) for names, _, share in flying])
+    for told in place.painted if place else ():
+      if (not told.only or set(told.only) & set(states)) and not set(told.without) & set(states):
+        scene.painted = told, self.folder, style
+    scene.back, scene.frame = (self.round.back, len(scene.colours) + 1), frame
     shade = scene.colour(shadowColour, inked=False, flat=True)
     for one in self.played.somebodies:
-      if style.get(one) != "gone" and one not in people:
-        shadow(scene, spots[f"{one}.hips"], float(spots[f"{one}.feet"][1]), toward, shade)
-    scene.eye, scene.strings, scene.frame = eye, list(solids.strings), frame
+      if len(bodies.get(one, ())):
+        shadow(scene, bodies[one], float(spots[f"{one}.feet"][1]), toward, shade)
+    scene.eye, scene.strings = eye, list(solids.strings)
     numbers = {}
     for thing in self.round.things:
       name = thing.id or thing.what
@@ -305,12 +313,15 @@ def workedFaces(place, states):
   return told
 
 
-def shadow(scene, hips, foot, toward, number):
-  """A dark patch under him, drawn out away from the light."""
-  way = -toward * (1, 0, 1) / max(0.35, float(toward[1])) * 1.6
-  way = way * min(1.0, 4.5 / max(numpy.linalg.norm(way), 1e-6)) + (1e-6, 0, 0)
-  long, cross, around = unit(way), unit(numpy.cross(way, (0, 1.0, 0))), 2 * math.pi * numpy.arange(14)[:, None] / 14
-  scene.face(numpy.array([hips[0], foot + 0.03, hips[2]]) + way * 0.5 + numpy.cos(around) * long * (0.9 + numpy.linalg.norm(way) * 0.5) + numpy.sin(around) * cross * 0.85, number)
+def shadow(scene, corners, level, toward, number):
+  """The shadow that solid triangles throw on the ground, drawn out away from the light, but no farther than by the height of what throws it."""
+  way = -toward * (1, 0, 1) / max(0.35, float(toward[1]))
+  way = way * min(1.0, 0.9 / max(numpy.linalg.norm(way), 1e-6))
+  high = (corners[..., 1:2] - level).clip(0, None)
+  # Once more from a little higher: what lies flat on the ground still has a dark edge there.
+  thrown = numpy.concatenate([corners + way * high, corners + way * (high + 0.45)])
+  thrown[..., 1] = level + 0.12
+  scene.corners.append(numpy.column_stack([thrown.reshape(-1, 9), numpy.full(len(thrown), number)]))
 
 
 @dataclasses.dataclass(frozen=True)

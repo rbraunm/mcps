@@ -12,7 +12,7 @@ import numpy
 from pydantic import BaseModel, Field, RootModel, ValidationError, model_validator
 
 from artwork.curves import DrawingError
-from artwork.models import Colour, Finite, Name, Share, Size, Strict, problemsOf
+from artwork.models import Colour, Finite, Name, NotNegative, Share, Size, Strict, problemsOf
 from stage.growing import Fires, Blades, Clouds, Courses, Cracks, Peaks, Shades
 from stage.model import Stage
 
@@ -43,6 +43,40 @@ class Part(Strict):
   veil: Share | None = None
 
 
+class Layer(Strict):
+  """A part of a painted place, drawn in the project the stage lies in: on a wall so far away from where it was drawn or on the ground at a level. moved: how far it is
+  shifted, right and up, in head lengths; beyond: the style that goes on beyond its edge; veil: how much it covers, as a shaft of light does; waves: how far
+  the lower end of cloth that hangs swings to the side, in head lengths."""
+  name: Name
+  part: Name
+  away: Size | None = None
+  level: Finite | None = None
+  moved: tuple[Finite, Finite] = (0, 0)
+  beyond: Name | None = None
+  veil: Share | None = None
+  waves: NotNegative = 0
+
+  @model_validator(mode="after")
+  def liesSomewhere(self):
+    if (self.away is None) == (self.level is None):
+      raise ValueError("a layer lies so far away or on a level")
+    if self.waves and self.away is None:
+      raise ValueError("what waves hangs so far away; the ground does not wave")
+    return self
+
+
+class Painted(Strict):
+  """A place drawn from one spot (painted.py): where that is, which way it looks, 0 straight away and 90 to the right, how many pixels of the drawing a thing one head large
+  one head away measures, and the pixel straight ahead on the horizon."""
+  at: Triple
+  around: Finite = 0
+  focal: Size
+  middle: tuple[Finite, Finite]
+  layers: Annotated[list[Layer], Field(min_length=1)]
+  only: list[str] = []
+  without: list[str] = []
+
+
 class Place(Strict):
   """A place in its rough form, places/<name>.json, of flat faces in plain colours. marks: places with a name, for the eye and for things; eyes: from
   where it is worth being seen."""
@@ -52,6 +86,7 @@ class Place(Strict):
   parts: dict[str, Part]
   marks: dict[str, Annotated[list[Finite], Field(min_length=3, max_length=4)]] = {}
   eyes: dict[str, dict] = {}
+  painted: list[Painted] = []
 
 
 Along = Literal["ahead", "back", "up", "down", "left", "right"] | Triple
@@ -135,7 +170,7 @@ class Go(Strict):
 
 class Round(Strict):
   """What is round the people of a shot. places: another place from a frame on; states: in which
-  of its states the place is from a frame on; heads: what drawings hang on whom; line: who is at the left of the picture and who at the right."""
+  of its states the place is from a frame on; back: how far the place steps back behind the people, 0 not at all and 1 to a few dim tones; heads: what drawings hang on whom; line: who is at the left of the picture and who at the right."""
   place: Name | None = None
   places: list[tuple[Frame, Name]] = []
   states: list[tuple[Frame, list[str]]] = []
@@ -143,6 +178,7 @@ class Round(Strict):
   lights: list[Lit] = []
   floods: list[Flood] = []
   goes: list[Go] = []
+  back: Share = 0
   heads: dict[Name, Annotated[list[Hung], Field(min_length=1)]] = {}
   line: tuple[Name, Name] | None = None
 
@@ -257,7 +293,7 @@ def stageOf(held, momentIn, where):
   for part in [*given.get("eye", []), *(does for one in given.get("people", []) for does in one.get("does", []))]:
     if "at" in part:
       part["at"] = moment(part["at"])
-  own = {name: given.pop(name) for name in ("place", "places", "states", "floods", "goes", "heads", "line", "lights") if name in given}
+  own = {name: given.pop(name) for name in ("place", "places", "states", "floods", "goes", "heads", "line", "lights", "back") if name in given}
   if isinstance(given.get("light"), list):
     own["lights"] = given.pop("light")
   states = own.get("states", [])
