@@ -8,6 +8,9 @@ from artwork.evaluation import checkSwaps, settingsOf
 from artwork.exposure import checkShot
 from artwork.library import Library, checkDrawn, namedBy, projectFormat, stylesFile
 from landscapes.recipes import Landscape
+from people.model import Person
+from stage.checking import builtPerson, checkStage
+from stage.shots import StageFile
 
 
 def offered(path, model):
@@ -18,6 +21,8 @@ def offered(path, model):
   if isinstance(model, models.Part):
     return {*((name, control.least, control.most) for name, control in model.controls.items()), *model.points,
       *model.constructions, *(mark.id for mark in model.marks if mark.kind == "part")}
+  if isinstance(model, Person):
+    return {pose.id for pose in model.poses}
   return {(model.part, *model.set)} if isinstance(model, models.Pose) else set()
 
 
@@ -95,6 +100,10 @@ class Dependencies:
         checkSwaps(library, model.part, model.swap)
       elif isinstance(model, models.Reference):
         library.mediaPath(model.media)
+      elif isinstance(model, Person):
+        builtPerson(library, path[7:-5])
+      elif isinstance(model, StageFile):
+        checkStage(library, path[7:-5], model)
       elif isinstance(model, Landscape):
         for layer in (layer for part in model.parts for mark in part.marks if mark.kind == "drawn" for layer in mark.layers):
           library.outlinesOf(layer)

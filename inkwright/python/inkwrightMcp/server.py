@@ -42,7 +42,7 @@ instructions = (
   "named styles, and a palette gives them others for another light; poses are named settings of a part, with drawings "
   "swapped in; sheets place parts in a frame. A shot is an exposure sheet: columns, each with drawings (a part at a setting) from a frame on and moves (x, y, scale, turn, opacity, set.<control>) by keys, looked up on ones, twos or threes, under a camera. play makes it a movie and a sheet of its pictures. Addresses: eye, "
   "eye.marks.upperLine.weight, eye.paths.upper.knots.peak, eye.constructions.iris.width, styles.skin, poses.shout, "
-  "sheets.heads, references.front, characters.smith, people.smith. edit makes several changes as one entry of the history and reports what each "
+  "sheets.heads, references.front, characters.smith, people.smith, stages.6.4.people.smith.does.@34.face (in a stage people go by who they are, things by what they are, and what is told by frames by @ and the frame). edit makes several changes as one entry of the history and reports what each "
   "touched, what stayed, and where a part is placed; read before it only what the change needs; picture shows "
   "things and references side by side in one window. The quick way to a drawing: importReference a concept picture, "
   "picture it with a grid, and draw all layers in one change with seen, the knots read off that picture in its pixels; "
@@ -113,7 +113,7 @@ def buildServer(environment):
     """Makes changes in order as one step: all of them or none. put makes or replaces a thing whole, set changes one
     value (to, times or plus), remove, copy, and move takes paths, knots, points, constructions, placed parts or a
     whole part along (by, turn, scale, about, and reach for a pull that fades with distance). times, plus and move
-    also change the values a control's keys hold, unless keys is leave. look shows each panel before and after.
+    also change the values a control's keys hold, unless keys is leave. In a stage put makes the lists on the way that were left unsaid. look shows each panel before and after.
     reason is one line, the note this answers. expected is the edit the project was last read at."""
     with told():
       opened = studio.openProject(projectFolder)

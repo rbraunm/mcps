@@ -1,5 +1,6 @@
 """Changes to a project's things, named by address: eye is a part, eye.marks.upper.weight a value of it, styles.skin a
-style, poses.shout, sheets.heads, references.front and landscapes.hill the things of those kinds."""
+style, poses.shout, sheets.heads, references.front and landscapes.hill the things of those kinds. In a stage, stages.6.4, people go by
+their names and what is told by frames by @ and the frame: stages.6.4.people.smith.does.@34.face."""
 import json
 import os
 import re
@@ -11,13 +12,19 @@ from artwork import models
 from artwork.curves import DrawingError
 from artwork.heads import DrawHead, headFrom
 from artwork.layers import Draw, Sway, drawnOn, swayed
-from artwork.library import Library, kinds, modelOf, namedBy, problemsOf, stylesFile
+from artwork.library import Library, kinds, modelOf, namedBy, stylesFile
+from artwork.models import problemsOf
 from artwork.taking import Take, takenFrom, takenIntoMark, takenIntoPart
 from people.dressing import dressed
 from people.model import BodyPose, Eye, merged
 from people.solving import Body
 
 Address = Annotated[str, Field(min_length=1)]
+# A stage is called by numbers with a dot between them, or by a name.
+stagePattern = re.compile(r"\A(\d+(?:\.\d+)*[A-Za-z]*|[A-Za-z][A-Za-z0-9]*)(?:\.(.+))?\Z")
+# What a stage may leave unsaid, and what it is made as when something is put into it.
+stageLists = ("people", "things", "eye", "does", "becomes", "goes", "floods")
+stageObjects = ("heads", "hands", "light")
 
 
 class Put(models.Strict):
@@ -81,6 +88,11 @@ def splitAddress(address):
   head, _, rest = address.partition(".")
   if head in ("styles", "pens", "palettes"):
     return stylesFile, address.split(".")
+  if head == "stages":
+    found = stagePattern.match(rest)
+    if not found:
+      raise DrawingError(f"{address!r} names no stage: one is called like 6.4, 6.4b or opening")
+    return f"stages/{found[1]}.json", found[2].split(".") if found[2] else []
   if head in kinds:
     thing, _, rest = rest.partition(".")
     path = f"{head}/{thing}.json"
@@ -97,7 +109,12 @@ def splitAddress(address):
 
 
 def placeIn(members, step, address):
-  """Where in a list a step points: a mark by its id, a knot by its name, any member by its number."""
+  """Where in a list a step points: a mark by its id, a knot by its name, what is told by frames by @ and the frame, somebody by who he is, a
+  thing by what it is, any member by its number."""
+  if found := pointedAt(members, step):
+    if len(found) == 1:
+      return found[0]
+    raise DrawingError(f"{address}: there are {len(found)} called {step}; name one by its number, {', '.join(map(str, found))}")
   for index, member in enumerate(members):
     if isinstance(member, dict) and member.get("id") == step:
       return index
@@ -105,9 +122,24 @@ def placeIn(members, step, address):
       return index
   if step.isdigit() and int(step) < len(members):
     return int(step)
-  known = [member["id"] if isinstance(member, dict) else member.partition("=")[0] for member in members
+  known = [(momentIn({"at": 0, **member}) if step.startswith("@") else calledIn(member)) or "one without a name" if isinstance(member, dict) else member.partition("=")[0] for member in members
     if isinstance(member, dict) or isinstance(member, str) and "=" in member]
   raise DrawingError(f"{address}: there is no {step}; there are {', '.join(known) or len(members)}")
+
+
+def calledIn(member):
+  """What a member of a list goes by: its id, or who somebody or what a thing of a stage is."""
+  return next((str(member[name]) for name in ("id", "who", "what") if name in member), None)
+
+
+def momentIn(member):
+  """What is told by frames goes by its frame, or by its moment in words."""
+  return f"@{member['at']}" if isinstance(member.get("at"), (int, float, str)) else None
+
+
+def pointedAt(members, step):
+  known = (lambda member: momentIn({"at": 0, **member})) if step.startswith("@") else calledIn
+  return [index for index, member in enumerate(members) if isinstance(member, dict) and known(member) == step]
 
 
 def reach(value, steps, address):
@@ -181,6 +213,9 @@ class Draft:
         raise DrawingError(f"{change.at}: before and after are for marks and knots")
       self.values[path] = modelled(path, change.value).model_dump(mode="json")
       return
+    if path.startswith("stages/"):
+      putOnStage(self.value(path), steps, change)
+      return
     holder, step = reach(self.value(path), steps[:-1], change.at), steps[-1]
     value = change.value
     if isinstance(holder, dict):
@@ -199,15 +234,7 @@ class Draft:
       value = f"{step}={value}"
     index = next((index for index, member in enumerate(holder) if isMark and member["id"] == step
       or isinstance(member, str) and member.startswith(f"{step}=") or not isMark and step == str(index)), None)
-    beside = change.before or change.after
-    if index is not None and beside:
-      holder.pop(index)
-    if beside:
-      holder.insert(placeIn(holder, beside, change.at) + (1 if change.after else 0), value)
-    elif index is not None:
-      holder[index] = value
-    else:
-      holder.append(value)
+    putIntoList(holder, index, value, change)
 
   def setThing(self, change):
     given = [way for way in ("to", "times", "plus") if way in change.model_fields_set]
@@ -219,7 +246,7 @@ class Draft:
     holder, step = reach(self.value(path), steps[:-1], change.at), steps[-1]
     if isinstance(holder, list):
       step = placeIn(holder, step, change.at)
-    elif step not in holder and steps[-2:-1] != ["set"]:
+    elif step not in holder and steps[-2:-1] != ["set"] and not (path.startswith("stages/") and given == ["to"]):
       reach(holder, [step], change.at)
     if given == ["to"]:
       holder[step] = change.to
@@ -255,6 +282,8 @@ class Draft:
     value = json.loads(json.dumps(reach(self.value(path), steps, change.at)))
     if isinstance(value, dict):
       value.pop("id", None)
+      if change.to.rpartition(".")[2].startswith("@"):
+        value.pop("at", None)
     self.putThing(Put(do="put", at=change.to, value=value))
 
   def bringThing(self, change):
@@ -321,6 +350,60 @@ class Draft:
     else:
       raise DrawingError(f"{change.at}: a thing is taken into a part or into a mark of a landscape")
     self.told += told + ([f"colours made: {', '.join(f'{name} {colour}' for name, colour in missing.items())}"] if missing else [])
+
+
+def putIntoList(holder, index, value, change):
+  """In the place of the member with that number, before or after another, or last."""
+  beside = change.before or change.after
+  if index is not None and beside:
+    holder.pop(index)
+  if beside:
+    holder.insert(placeIn(holder, beside, change.at) + (1 if change.after else 0), value)
+  elif index is not None:
+    holder[index] = value
+  else:
+    holder.append(value)
+
+
+def putOnStage(stage, steps, change):
+  """Puts a value into a stage, whose file says no more than was told: lists and objects on the way that were left unsaid are made."""
+  holder, step, value = stage, steps[-1], change.value
+  for index, name in enumerate(steps[:-1]):
+    if isinstance(holder, dict) and name not in holder and (name in (*stageLists, *stageObjects) or steps[:index] == ["heads"]):
+      holder[name] = {} if name in stageObjects else []
+    holder = reach(holder, [name], change.at)
+  if not isinstance(holder, list):
+    if not isinstance(holder, dict) or change.before or change.after:
+      raise DrawingError(f"{change.at}: only what lies in a list is put before or after, and nothing into a single value")
+    holder[step] = value
+    return
+  if step.isdigit():
+    if int(step) > len(holder):
+      raise DrawingError(f"{change.at}: there are {len(holder)}, so the next is number {len(holder)}")
+    putIntoList(holder, int(step) if int(step) < len(holder) else None, value, change)
+    return
+  value = stagedAs(value, steps[-2], step, change.at)
+  index = placeIn(holder, step, change.at) if pointedAt(holder, step) else None
+  frames = [member.get("at", 0) for member in [*holder, value] if isinstance(member, dict)]
+  if index is None and step.startswith("@") and not (change.before or change.after) and not any(isinstance(frame, str) for frame in frames):
+    # What is told by frames stands in their order.
+    holder.insert(sum(frame <= value["at"] for frame in frames[:-1]), value)
+    return
+  putIntoList(holder, index, value, change)
+
+
+def stagedAs(value, holds, step, address):
+  """What is put into a list of a stage with the name or the frame of its address said in it."""
+  if not isinstance(value, dict):
+    raise DrawingError(f"{address}: what is put here is an object in braces")
+  if step.startswith("@"):
+    moment = int(step[1:]) if step[1:].isdigit() else step[1:]
+    if value.get("at", moment) != moment:
+      raise DrawingError(f"{address}: its at is {value['at']!r}, and its address says {step}")
+    return {"at": moment, **value}
+  if calledIn(value) == step:
+    return value
+  return {"who": step, **value} if holds in ("people", "becomes") and "who" not in value else {**value, "id": step}
 
 
 def modelled(path, value):

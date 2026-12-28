@@ -478,6 +478,12 @@ class Marker(Strict):
   format: int
 
 
+def problemsOf(error):
+  """What a model refuses, in a line. A file refused by its own check says itself where."""
+  return "; ".join(": ".join(filter(None, ['.'.join(str(part) for part in problem['loc'] if part not in ('stroke', 'fill', 'paint', 'part')),
+    problem['msg'].removeprefix('Value error, ')])) for problem in error.errors())
+
+
 def rounded(value):
   if isinstance(value, float):
     value = round(value, 4)

@@ -1,6 +1,8 @@
 """What differs between two states of a JSON file, told by place, and one change carried over to a later state. Members
-of an object are known by their name; members of a list by one of their fields where every member has it and no two
-share it, and otherwise the list is one value."""
+of an object are known by their name; members of a list by one of their fields, or by what a function of the project calls
+them, where every member has it and no two share it, and otherwise the list is one value."""
+
+import operator
 
 missing = object()
 
@@ -14,10 +16,14 @@ class Overlap(Exception):
 
 
 def identityOf(lists, identityFields):
+  """The function that names each member, or None."""
+  if not all(isinstance(member, dict) for members in lists for member in members):
+    return None
   for field in identityFields:
-    if all(isinstance(member, dict) and field in member for members in lists for member in members):
-      if all(len({repr(member[field]) for member in members}) == len(members) for members in lists):
-        return field
+    nameOf = field if callable(field) else operator.methodcaller("get", field)
+    names = [[nameOf(member) for member in members] for members in lists]
+    if all(isinstance(name, (str, int, float)) for given in names for name in given) and all(len(set(given)) == len(given) for given in names):
+      return nameOf
   return None
 
 
@@ -27,9 +33,9 @@ def membersOf(values, identityFields):
   if all(isinstance(value, dict) for value in present):
     return [{} if value is missing else value for value in values], lambda members: members
   if all(isinstance(value, list) for value in present):
-    field = identityOf(present, identityFields)
-    if field is not None:
-      return ([{} if value is missing else {member[field]: member for member in value} for value in values],
+    nameOf = identityOf(present, identityFields)
+    if nameOf is not None:
+      return ([{} if value is missing else {nameOf(member): member for member in value} for value in values],
         lambda members: list(members.values()))
   return None
 

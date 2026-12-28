@@ -2,10 +2,13 @@
 a sample lies inside a shape or outside it. Marks are laid on one another sample by sample and the samples are averaged
 at the end, so where two shapes share an edge nothing behind them shows through."""
 import math
+import os
 
 import cv2
 import numba
 import numpy
+
+from artwork.curves import DrawingError
 
 samples = 16
 offsets = (numpy.arange(samples) * 7 % samples + 0.5) / samples
@@ -14,6 +17,17 @@ finestBell = 6
 # Each band of a picture is painted by one thread from beginning to end: on a busy machine threads that meet after
 # every mark wait for the slowest of them each time.
 threads = 8
+
+
+def pictureIn(path, how):
+  """The pixels of a picture file, read as OpenCV's how says, or what is wrong with it."""
+  if not os.path.isfile(path):
+    raise DrawingError(f"there is no picture {path}")
+  held = numpy.fromfile(path, numpy.uint8)
+  picture = cv2.imdecode(held, how) if len(held) else None
+  if picture is None:
+    raise DrawingError(f"{path} is not a picture that can be read")
+  return picture
 
 
 def edgesOf(rings, scale, origin):

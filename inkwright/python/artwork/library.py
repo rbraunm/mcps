@@ -12,24 +12,22 @@ from pydantic import ValidationError
 from artwork import models
 from artwork.curves import DrawingError
 from artwork.evaluation import evaluated
-from artwork.raster import softened
+from artwork.models import problemsOf
+from artwork.raster import pictureIn, softened
 from landscapes.recipes import Landscape
 from people.model import Person
+from stage.model import everyone
+from stage.shots import StageFile
 
 markerFile, stylesFile = "inkwright.json", "styles.json"
 kinds = {"poses": models.Pose, "sheets": models.Sheet, "shots": models.Shot, "references": models.Reference,
-  "characters": models.Character, "landscapes": Landscape, "fires": models.Fire, "people": Person}
+  "characters": models.Character, "landscapes": Landscape, "fires": models.Fire, "people": Person, "stages": StageFile}
 filePatterns = (markerFile, stylesFile, "parts/*.json", *(f"{folder}/*.json" for folder in kinds))
 projectFormat = 1
 mediaFolder = "media"
 mediaName = re.compile(r"\A[0-9a-f]{64}\.png\Z")
 checkTolerance = 0.5
 mostModels = 50000
-
-
-def problemsOf(error):
-  return "; ".join(f"{'.'.join(str(part) for part in problem['loc'] if part not in ('stroke', 'fill', 'paint', 'part')) or 'value'}: "
-    f"{problem['msg'].removeprefix('Value error, ')}" for problem in error.errors())
 
 
 def modelOf(path):
@@ -63,6 +61,10 @@ def namedBy(model):
     return {*(f"styles.{tone}" for tone in model.tones), *([f"parts/{model.of}.json"] if model.of else [])}
   if isinstance(model, Landscape):
     return {f"references/{name}.json" for name in model.references()}
+  if isinstance(model, Person):
+    return {f"people/{model.built}.json"} if model.built else set()
+  if isinstance(model, StageFile):
+    return {f"people/{name}.json" for name in {everyone, *model.whoIsIn()}}
   if not isinstance(model, (models.Part, models.Sheet)):
     return set()
   named = {f"styles.{style}" for mark in model.marks for style in (mark.style, mark.toward) if style}
@@ -79,8 +81,8 @@ def namedBy(model):
 
 @functools.lru_cache(maxsize=16)
 def readMedia(path):
-  picture = cv2.imdecode(numpy.fromfile(path, numpy.uint8), cv2.IMREAD_UNCHANGED)
-  if picture is None or picture.dtype != numpy.uint8 or picture.ndim != 3:
+  picture = pictureIn(path, cv2.IMREAD_UNCHANGED)
+  if picture.dtype != numpy.uint8 or picture.ndim != 3:
     raise DrawingError(f"{path} is not a colour PNG of eight bits a channel")
   colours = picture[..., 2::-1].astype(numpy.float32) / 255
   alpha = picture[..., 3:].astype(numpy.float32) / 255 if picture.shape[2] == 4 else numpy.ones_like(colours[..., :1])

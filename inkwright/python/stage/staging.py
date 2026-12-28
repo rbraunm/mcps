@@ -1,6 +1,5 @@
 """Plays a stage: where everybody is at a frame, from where that is seen, and the picture of it."""
 import functools
-import json
 import math
 import os
 import re
@@ -9,56 +8,43 @@ import numpy
 
 from artwork.curves import DrawingError
 from people.between import between
-from people.model import BodyPose, Person, merged
+from people.model import BodyPose, Person
+from people.posing import bodyIn, builtAs
 from people.solving import Body, facings, turned, unit
 from stage.becoming import become
 from stage.figure import Clothed, flip, parts
 from stage.head import onItsWay
-from stage.model import Does, EyeKey, Stage
+from stage.model import Does, EyeKey, Somewhere, Stage, everyone, everyoneMissing, requireLook
 from stage.render import Eye, Solids, awayAt, coloured, tube
-from stage.shots import checked, hungAt
+from stage.shots import checked, hungAt, loaded, namesIn
 
 taken = {"sudden": 4, "steady": 12, "cut": 0}
 extents = {"far": 30, "wide": 16, "whole": 10, "knee": 6.6, "waist": 4.7, "bust": 2.9, "face": 1.55, "eyes": 0.62}
 heights = {"ground": 0.35, "knee": 2.1, "waist": 4.3, "chest": 5.8, "eye": 7.4, "above": 12, "sky": 22}
 lenses = {"wide": 58, "normal": 34, "long": 16}
 held = {"left": -0.2, "center": 0, "right": 0.2}
-everyone = "everyone"
 arrowShape = [(0, 0.035), (0.92, 0.035), (0.93, 0.08), (1, 0.01)]
 # How far an arrow goes in a drawing, and how far off nobody sees it any more, in heads.
 arrowGoes, arrowSeen = 40, 400
 
 
 @functools.lru_cache(maxsize=256)
-def readAs(model, path, changed):
-  with open(path, encoding="utf-8") as file:
-    return checked(model, json.load(file), os.path.basename(path))
+def readPerson(path, changed):
+  return checked(Person, loaded(path), os.path.basename(path))
 
 
 def personIn(folder, name):
-  person = inFolder(Person, folder, "people", name)
-  if person.built is None:
-    return person
-  other = personIn(folder, person.built)
-  return person.model_copy(update={"bones": other.bones, "limits": other.limits, "volumes": other.volumes, "built": None})
+  person = heldIn(folder, name)
+  return person if person.built is None else builtAs(person, personIn(folder, person.built))
 
 
-def inFolder(model, folder, kind, name):
-  path = os.path.join(folder, kind, f"{name}.json")
+def heldIn(folder, name):
+  """The file of somebody, or of everyone, as it is now."""
+  people = os.path.join(folder, "people")
+  path = os.path.join(people, f"{name}.json")
   if not os.path.isfile(path):
-    raise DrawingError(f"there is no {path}")
-  return readAs(model, path, os.stat(path).st_mtime_ns)
-
-
-def mirrored(pose):
-  """The pose done the other way round: left is right."""
-  other = {"left": "right", "right": "left"}
-  turned_ = lambda way: way if way is None or isinstance(way, str) else (way[0], way[1], -way[2])
-  place = lambda at: re.sub("left|right", lambda found: other[found[0]], at) if isinstance(at, str) else turned_(at)
-  return pose.model_copy(update={"hips": -pose.hips, "twist": -pose.twist, "bend": -pose.bend, "lean": (pose.lean[0], -pose.lean[1]), "tilt": -pose.tilt, "rolls": -pose.rolls,
-    "look": turned_(pose.look), "pelvis": pose.pelvis.model_copy(update={"left": -pose.pelvis.left}),
-    "feet": {other[side]: foot.model_copy(update={"at": foot.at and (foot.at[0], -foot.at[1]), "toes": None if foot.toes is None else -foot.toes}) for side, foot in pose.feet.items()},
-    "hands": {other[side]: hand.model_copy(update={"at": place(hand.at), "toward": turned_(hand.toward), "elbow": turned_(hand.elbow)}) for side, hand in pose.hands.items()}})
+    raise DrawingError(everyoneMissing if name == everyone else f"there is no {name} in {people}; there are {namesIn(people) or 'none yet'}")
+  return readPerson(path, os.stat(path).st_mtime_ns)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -67,14 +53,7 @@ def solvedAs(folder, who, stamp, pose, facing, isMirrored):
 
 
 def solvedFor(person, folder, who, pose, facing, isMirrored):
-  known = {each.id: each for each in [*inFolder(Person, folder, "people", everyone).poses, *person.poses]}
-  if pose not in known:
-    raise DrawingError(f"{who} knows no pose {pose}; there are {', '.join(known)}")
-  try:
-    whole = merged(known[pose], known)
-    return Body(person, (mirrored(whole) if isMirrored else whole).model_copy(update={"facing": facing}))
-  except ValueError as error:
-    raise DrawingError(f"{who}, {pose}: {error}") from error
+  return bodyIn(person, heldIn(folder, everyone), who, pose, facing, isMirrored)
 
 
 def eased(share, way):
@@ -93,8 +72,11 @@ class Played:
     self.somebodies = {one.called: one for one in self.stage.people}
     if len(self.somebodies) != len(self.stage.people):
       raise DrawingError("two people of a stage have the same name: give one of them an id")
+    heldIn(folder, everyone)
     self.people = {one.called: personIn(folder, one.who) for one in self.stage.people}
     self.others = {each.who: personIn(folder, each.who) for one in self.stage.people for each in one.becomes}
+    for who, person in [*((self.somebodies[name].who, person) for name, person in self.people.items()), *self.others.items()]:
+      requireLook(who, person)
     self.stamp = tuple(os.stat(os.path.join(folder, "people", f"{name}.json")).st_mtime_ns for name in (everyone, *sorted({one.who for one in self.stage.people})))
     self.keys = {name: self.filled(one) for name, one in self.somebodies.items()}
     self.eyes, self.freed, self.told, self.loosings = [], False, [], {}
@@ -108,7 +90,7 @@ class Played:
     before = Does(pose="stand", to=one.stands, faces=one.faces, face="calm")
     result = []
     for does in sorted(one.does, key=lambda does: does.at):
-      before = before.model_copy(update={"walks": False, "way": "steady", "over": None, **does.model_dump(exclude_none=True, exclude_unset=True)})
+      before = before.model_copy(update={"walks": False, "way": "steady", "over": None, **{field: value for field in does.model_fields_set if (value := getattr(does, field)) is not None}})
       result.append(before)
     if result[0].at > 0:
       result.insert(0, Does(pose="stand", to=one.stands, faces=one.faces, face="calm"))
@@ -193,31 +175,50 @@ class Played:
         swings: {"toward": [-0.5 * math.cos(math.pi * (1 - part)), -1, 0.12 if swings == "left" else -0.12], "stretch": 0.96}}}
     return Body(person, BodyPose.model_validate(pose))
 
-  def scene(self, frame):
-    """The solids of the frame, and where hands, heads and shoulders are."""
+  def posed(self, frame):
+    """Everybody as he stands, breathes, holds and looks in the drawing of a frame, (body, place, face, gaze) by name, and all places."""
     frame = frame - frame % 2
-    solids, spots, clothed, bodies = Solids(), dict(self.marks), {}, self.bodies(frame)
+    spots, bodies, result = dict(self.marks), self.bodies(frame), {}
     for name, (body, place, *_) in bodies.items():
       spots |= placesOf(name, body, place)
     for number, (name, (body, place, face, looks, hands)) in enumerate(bodies.items()):
-      one = self.somebodies[name]
-      if not one.still:
+      if not self.somebodies[name].still:
         body = breathing(body, frame + 17 * number)
       if hands:
         body = holding(body, {side: self.spot(at, spots) - place for side, at in hands.items()})
       gaze = None
-      if looks is not None:
-        target = self.spot(looks, spots) if isinstance(looks, str) else None
-        gaze = unit(target - (body.joints["head"] * flip + place)) if target is not None else unit(numpy.array(looks, float))
+      if isinstance(looks, (str, Somewhere)):
+        gaze = unit(self.spot(looks.place if isinstance(looks, Somewhere) else looks, spots) - (body.joints["head"] * flip + place))
+      elif looks is not None:
+        gaze = unit(numpy.array(looks, float))
+      if gaze is not None:
         body = lookingTo(body, gaze * flip)
       spots |= placesOf(name, body, place)
-      look = self.personAt(name, frame).look
-      clothed[name] = Clothed(solids, body, look.model_copy(update={"threads": True}) if one.threads else look, (place[0], place[2], place[1]), number, face, gaze, self.stage.wind, frame, one.still)
-    count = len(bodies) * len(parts)
+      result[name] = body, place, face, gaze
+    return result, spots
+
+  def scene(self, frame):
+    """The solids of the frame, and where hands, heads and shoulders are."""
+    frame = frame - frame % 2
+    solids, (people, spots) = Solids(), self.posed(frame)
+    for number, (name, (body, place, face, gaze)) in enumerate(people.items()):
+      one, look = self.somebodies[name], self.personAt(name, frame).look
+      Clothed(solids, body, look.model_copy(update={"threads": True}) if one.threads else look, (place[0], place[2], place[1]), number, face, gaze, self.stage.wind, frame, one.still)
+    count = len(people) * len(parts)
     for index, thing in enumerate(self.stage.things):
       if thing.since <= frame and (thing.until is None or frame < thing.until):
         self.put(solids, thing, spots, count + index, frame)
     return solids, spots
+
+  def headsRaised(self, frame):
+    """By how many degrees everybody's head looks up, or down below 0; of one who lies nothing is said."""
+    up = {name: (body.frames["chest"][1] * flip, body.frames["head"][0] * flip) for name, (body, *_) in self.posed(frame)[0].items()}
+    return {name: math.degrees(math.asin(numpy.clip(head[1], -1, 1))) for name, (chest, head) in up.items() if chest[1] > 0.5}
+
+  def looksAt(self, name, frame):
+    """What the stage says he looks at by then, as it is written there."""
+    here, there, share = self.moment(self.keys[name], frame)
+    return (there if share > 0.5 else here).looks
 
   def spot(self, at, spots):
     """A place: three numbers, somebody's rightHand, head, chest, shoulders, feet, with +x,y,z after it, or somebody alone, his chest."""

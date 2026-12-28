@@ -1,5 +1,6 @@
 """What a stage file says beside its people and its eye: the place they are in, simple things, light that changes, the whole picture
 going over to a colour, who stands left and who right; and moments said as words of the song."""
+import copy
 import functools
 import json
 import os
@@ -8,11 +9,10 @@ import typing
 from typing import Annotated, Literal
 
 import numpy
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, RootModel, ValidationError, model_validator
 
 from artwork.curves import DrawingError
-from artwork.library import problemsOf
-from artwork.models import Colour, Finite, Name, Share, Size, Strict
+from artwork.models import Colour, Finite, Name, Share, Size, Strict, problemsOf
 from stage.growing import Blades, Clouds, Courses, Cracks, Peaks, Shades
 from stage.model import Stage
 
@@ -185,14 +185,69 @@ def isTurning(thing):
   return isinstance(thing.get("along"), list) and all(isinstance(turn, dict) for turn in thing["along"])
 
 
-def readStage(path, sung):
-  """The people and the eye of a stage file, and what is round them."""
-  with open(path, encoding="utf-8") as file:
-    given = json.load(file)
-  length, where = given.get("length"), os.path.basename(path)
+def loaded(path, missing=None):
+  """The object a JSON file holds, or why there is none."""
+  if not os.path.isfile(path):
+    raise DrawingError(missing or f"there is no {path}")
+  try:
+    with open(path, encoding="utf-8") as file:
+      held = json.load(file)
+  except ValueError as error:
+    raise DrawingError(f"{path} is no JSON: {error}") from error
+  if not isinstance(held, dict):
+    raise DrawingError(f"{path} holds no object in braces")
+  return held
+
+
+def namesIn(folder):
+  return ", ".join(sorted(file[:-5] for file in os.listdir(folder) if file.endswith(".json"))) if os.path.isdir(folder) else ""
+
+
+def momentsOf(sung):
+  """What turns a moment of a shot into its frame."""
+  return lambda moment, length: frameOf(moment, sung, length)
+
+
+def readStage(folder, version, name, sung):
+  known = stageNames(folder, version)
+  if name not in known:
+    raise DrawingError(f"there is no stage {name}; there are {', '.join(known) or 'none yet'}")
+  return stageOf(loaded(os.path.join(folder, version, f"{name}.json")), momentsOf(sung), f"{name}.json")
+
+
+def requireObjects(where, name, value):
+  if not isinstance(value, list) or not all(isinstance(member, dict) for member in value):
+    raise DrawingError(f"{where}: {name} is a list of objects in braces, not {json.dumps(value, ensure_ascii=False)[:60]}")
+
+
+def requireShape(given, where):
+  """That lists and objects are where a stage has them, before their moments are read as frames."""
+  for name in ("people", "eye", "things", "goes", "floods", "lights"):
+    requireObjects(where, name, given.get(name, []))
+  for index, one in enumerate(given.get("people", [])):
+    for name in ("does", "becomes"):
+      requireObjects(where, f"people.{index}.{name}", one.get(name, []))
+  if not isinstance(given.get("heads", {}), dict):
+    raise DrawingError(f"{where}: heads is an object, a list of drawings for each name")
+  for name, keys in given.get("heads", {}).items():
+    requireObjects(where, f"heads.{name}", keys)
+  states = given.get("states", [])
+  if not isinstance(states, list) or not (all(isinstance(state, str) for state in states) or all(isinstance(state, dict) and {"at", "are"} <= set(state) for state in states)):
+    raise DrawingError(f'{where}: states is a list of names, or of {{"at": 20, "are": ["burning"]}}')
+  for name, pairs, example in [("places", given.get("places", []), '[[60, "cave"]]'), *((f"things.{index}.moves", thing.get("moves", []), "[[0, [x, y, z]], [20, [x, y, z]]]")
+      for index, thing in enumerate(given.get("things", [])))]:
+    if not isinstance(pairs, list) or not all(isinstance(pair, list) and len(pair) == 2 for pair in pairs):
+      raise DrawingError(f"{where}: {name} is a list of pairs, {example}")
+
+
+def stageOf(held, momentIn, where):
+  """The people and the eye of what a stage file holds, and what is round them."""
+  given = copy.deepcopy(held)
+  requireShape(given, where)
+  length = given.get("length")
   if not isinstance(length, int):
     raise DrawingError(f"{where}: a stage says its length in frames")
-  moment = lambda value: frameOf(value, sung, length)
+  moment = lambda value: momentIn(value, length)
   for part in [*given.get("eye", []), *(does for one in given.get("people", []) for does in one.get("does", []))]:
     if "at" in part:
       part["at"] = moment(part["at"])
@@ -234,6 +289,26 @@ def readStage(path, sung):
   return checked(Stage, given, where), checked(Round, own, where)
 
 
+class StageFile(RootModel[dict[str, object]]):
+  """A stage file just as it was written, checked as far as it can be by itself: its moments are words of a song only the shot knows."""
+
+  @model_validator(mode="after")
+  def canBeRead(self):
+    try:
+      stageOf(self.root, lambda moment, length: 0 if isinstance(moment, str) else moment, "")
+    except DrawingError as error:
+      raise ValueError(str(error).removeprefix(": ")) from error
+    return self
+
+  @property
+  def about(self):
+    return "; ".join(filter(None, [self.root.get("about"), f"{self.root['length']} frames", self.root.get("place"),
+      ", ".join(one.get("id") or one["who"] for one in self.root.get("people", []))]))
+
+  def whoIsIn(self):
+    return {who for one in self.root.get("people", []) for who in [one["who"], *(each["who"] for each in one.get("becomes", []))]}
+
+
 def checked(model, given, where):
   """The model of what a file says; what it does not know is refused with the file, the field and the fields there are."""
   try:
@@ -259,23 +334,21 @@ def fieldsAt(model, place):
 
 def readPlace(places, name):
   path = os.path.join(places, f"{name}.json")
-  return placeAt(path, places, name, os.stat(path).st_mtime_ns if os.path.isfile(path) else None)
+  if not os.path.isdir(places):
+    raise DrawingError(f"there is no folder {places} with the places")
+  if not os.path.isfile(path):
+    raise DrawingError(f"there is no place {name}; there are {namesIn(places) or 'none yet'}")
+  return placeAt(path, name, os.stat(path).st_mtime_ns)
 
 
 @functools.lru_cache(maxsize=64)
-def placeAt(path, places, name, changed):
-  if not os.path.isfile(path):
-    raise DrawingError(f"there is no place {name}; there are {', '.join(sorted(file[:-5] for file in os.listdir(places) if file.endswith('.json')))}")
-  with open(path, encoding="utf-8") as file:
-    return checked(Place, json.load(file), f"the place {name}")
+def placeAt(path, name, changed):
+  return checked(Place, loaded(path), f"the place {name}")
 
 
 def readCues(folder):
   path = os.path.join(folder, cuesFile)
-  if not os.path.isfile(path):
-    return Cues()
-  with open(path, "rb") as file:
-    return Cues.model_validate_json(file.read())
+  return checked(Cues, loaded(path), cuesFile) if os.path.isfile(path) else Cues()
 
 
 def marksOf(marks):

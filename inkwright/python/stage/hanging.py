@@ -1,7 +1,6 @@
 """Drawings hung on somebody's neck in place of his head in space: placed, turned and sized as his head is, covered by what is nearer, in the light of
 the shot. A drawing is of one side; where he is seen too far from it, it is refused and not bent."""
 import functools
-import json
 import math
 import os
 from typing import Literal
@@ -11,12 +10,13 @@ import numpy
 
 from artwork.curves import DrawingError
 from artwork.models import Colour, Finite, Name, Size, Strict
+from artwork.raster import pictureIn
 from people.model import Pair
 from stage.changing import styled
 from stage.drawn import tonesOf
 from stage.figure import parts
 from stage.render import awayAt
-from stage.shots import checked, hungAt
+from stage.shots import checked, hungAt, loaded, namesIn
 
 folderName = "heads"
 farthestOff = 25
@@ -49,20 +49,15 @@ class HeadDrawing(Strict):
 
 @functools.lru_cache(maxsize=64)
 def readDrawing(folder, name, worn=()):
-  path = os.path.join(folder, folderName, f"{name}.json")
-  if not os.path.isfile(path):
-    held = os.path.join(folder, folderName)
-    there = sorted(file[:-5] for file in os.listdir(held) if file.endswith(".json")) if os.path.isdir(held) else []
-    raise DrawingError(f"there is no head {name}; there are {', '.join(there) or 'none'}")
-  with open(path, encoding="utf-8") as file:
-    told = checked(HeadDrawing, json.load(file), f"the head {name}")
+  heads = os.path.join(folder, folderName)
+  told = checked(HeadDrawing, loaded(os.path.join(heads, f"{name}.json"), f"there is no head {name}; there are {namesIn(heads) or 'none'}"), f"the head {name}")
   pictures = []
   for part in (told.picture, told.shadow, told.loose):
     if part is not None:
-      picture = cv2.imdecode(numpy.fromfile(os.path.join(folder, folderName, part), numpy.uint8), cv2.IMREAD_UNCHANGED)
-      if picture is None:
-        raise DrawingError(f"the head {name}: {part} is no picture")
-      pictures.append(picture)
+      try:
+        pictures.append(pictureIn(os.path.join(heads, part), cv2.IMREAD_UNCHANGED))
+      except DrawingError as error:
+        raise DrawingError(f"the head {name}: {error}") from error
   colours = pictures[0]
   if colours.ndim != 3 or colours.shape[2] != 4:
     raise DrawingError(f"the head {name}: {told.picture} has no alpha")

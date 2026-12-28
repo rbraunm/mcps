@@ -29,18 +29,22 @@ that picture and not from your own idea of it: where its black lies, how few lin
 
 Say the sheet shows Brown, a heavy carter of fifty in an open coat.
 
-1. `importReference` the sheet and `picture` it with a `grid`. Count in head lengths: the whole man, his shoulders with the
-   arms, waist, hem, how far his feet stand apart. Do it from the front and from the side.
-2. `edit` with `put` at `people.brown`: `bones` for lengths, `volumes` for thickness. Leave out what is as in anybody. A woman,
-   a child or an old man gets a build and never the common one in other clothes.
+1. `importReference` each view of the sheet by itself, cropped, with the ground under him as `origin` and one head length as
+   `pixelsPerUnit`: his whole height in pixels by the heads you count him. `picture` it with `grid` 0.5, and every measure
+   can be read off in head lengths: hips, shoulders with the arms, waist, hem, wrists, how far his feet stand apart.
+2. `edit` with `put` at `people.brown`: `bones` for lengths, which together make his height, `volumes` for half the
+   thickness. Leave out what is as in anybody. A woman, a child or an old man gets a build and never the common one in other
+   clothes.
 3. Give him a `stand` of his own among his `poses`. How he stands says more than his coat.
-4. `tryPoses` with the sheet `beside`, from the front, the side and behind. Compare the outlines and nothing else. When one lies
-   over the other but for a finger's breadth, go on.
+4. `tryPoses` with an eye from the front, the side (`turn` -90) and behind, once for each view of the sheet `beside`, with
+   `columns` 1 or the sheet comes out too small. The bare body lacks what the coat adds. Go on when its height, shoulders,
+   wrists and feet stand where the sheet has them.
 5. Then `look`: the cut of the coat (`waist`, `flare`, `collar`, `opens`), hair as one mass, the build of the face, colours.
-6. `seeStage` him on an empty stage at 240 wide, from three sides and once from behind the light. He is right when somebody
-   who knows the sheet names him by the outline, and when he is the same man near and far.
+6. `put` him on an empty stage of his own, with `cut` keys of the eye from the front, the side and behind, and `seeStage` it
+   at 240 wide. Compare the outlines with the sheet and nothing else. He is right when somebody who knows the sheet names him by
+   the outline, and when he is the same man near and far.
 
-`people.everyone` holds the poses anybody knows. It has to be there, even with one pose.
+`people.everyone` holds the poses anybody knows, at least `stand`. Without it no stage is played.
 
 ## A pose, a face, hands
 
@@ -55,16 +59,20 @@ Say the sheet shows Brown, a heavy carter of fifty in an open coat.
 
 ## A stage
 
-A stage file is written by hand and you have no tool for that: give its lines to whoever sent you, then look with
-`seeStage` at 240 wide and play with `playStages`. Read what it tells: where the line between two people is crossed, and where
-the eye went elsewhere by itself. Judge what is played as it is played; a good single frame proves nothing.
+`edit` writes a stage like everything else: whole with `put` at `stages.3`, then by its parts, `stages.3.people.brown.does.@34.face`
+or `stages.3.eye.@0.shows`. Change one thing at a time and give the reason. If the folder is no project yet, ask before you
+make it one: others may be at work in it by hand. For another try `copy` the stage to `stages.3b` and play the two side by side.
+
+Look with `seeStage` at 240 wide, play with `playStages`, and read what they tell: where the line between two people is
+crossed, where the eye went elsewhere by itself, and whose head goes far up or down. Ask of each whether it is meant. Judge
+what is played as it is played; a good single frame proves nothing.
 
 ## What went wrong most, and the sign of it
 
 | Sign | Cause | Remedy |
 |---|---|---|
 | We see his ear when we should see his face | The chest turned, and the head went with it | Say whom he `looks` at; turn hips and chest less |
-| He stares past the other | `looks` was given three numbers: they are a direction and not a place | Name the place, `"jones.eyes"` |
+| His head is thrown back, or he stares past the other; the playing tells the angle | `looks` was given three bare numbers: they are a direction | Name the place, `"jones.eyes"`, or say `{"place": [4, 6, -2]}` |
 | A staff lies flat like a spear | Without `along` it goes the way of the hand | `"along": "up"`, or a direction |
 | From the side a knee is bent though he only stands | `sink` is too large, or the hips are too low for the feet | `sink` near 0; look from the side every time |
 | A hand grips a glass that is not there | It holds, or is a fist, with nothing in it | `loose` |

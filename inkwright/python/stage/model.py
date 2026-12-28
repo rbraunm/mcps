@@ -4,17 +4,34 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
+from artwork.curves import DrawingError
 from artwork.models import Colour, Finite, Name, NotNegative, Share, Size, Strict
 
 Spot = tuple[Finite, Finite] | tuple[Finite, Finite, Finite]
 Frame = Annotated[Finite, Field(ge=0)]
 Way = Literal["sudden", "steady", "slow", "cut"]
+everyone = "everyone"
+everyoneMissing = ('there is no people/everyone.json; it has to hold the poses anybody knows, at least how one stands: '
+  '{"poses": [{"id": "stand"}]}')
+# What of somebody a word can name, as in smith.rightHand.
+bodyPlaces = ("head", "eyes", "mouth", "neck", "chest", "hips", "feet", "facing", "ahead", "headUp",
+  *(f"{side}{part}" for side in ("left", "right") for part in ("Hand", "HandWay", "Shoulder", "Foot")))
 Word = Literal["calm", "afraid", "rage", "grief", "laughing", "smile", "cold", "awe", "cry", "pain", "closed", "greed", "empty"]
+
+
+def requireLook(who, person):
+  if person.look is None:
+    raise DrawingError(f"{who} has no look and cannot be shown on a stage: give people.{who} one, {{}} for a plain man without hair")
+
+
+class Somewhere(Strict):
+  """A place of the stage, where three bare numbers would be a direction."""
+  place: tuple[Finite, Finite, Finite]
 
 
 class Does(Strict):
   """What somebody has become by the frame at: a pose by name, a place he has come to, whom or what he faces and looks at, what his face
-  says and what his hands have hold of; looks with three numbers is a direction, not a place. He comes into it over the frames before: sudden in 4, steady in 12, slow all the time since what
+  says and what his hands have hold of; looks is a place by name, {"place": [x, y, z]}, or three bare numbers, which are a direction and not a place. He comes into it over the frames before: sudden in 4, steady in 12, slow all the time since what
   he did last, or over so many; walks lets him walk to the place;
   face is a word, or several and how much of each, with "trembles" beside them; mirrored does the pose with the other hand. What is not said stays."""
   at: Frame = 0
@@ -23,7 +40,7 @@ class Does(Strict):
   walks: bool = False
   mirrored: bool | None = None
   faces: str | Finite | None = None
-  looks: str | tuple[Finite, Finite, Finite] | None = None
+  looks: str | Somewhere | tuple[Finite, Finite, Finite] | None = None
   face: Word | dict[Word | Literal["trembles"], Share] | None = None
   hands: dict[Literal["left", "right"], str | tuple[Finite, Finite, Finite]] | None = None
   way: Way = "steady"

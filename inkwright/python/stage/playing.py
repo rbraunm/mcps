@@ -15,11 +15,14 @@ from stage import things
 from stage.changing import coveredBy, cracked, flownApart, peopleStyled, requireSpot, sceneApart, stepsOf, styled
 from stage.growing import grown
 from stage.hanging import hang, handsBefore, litOn, readDrawing, refuseWrongSide, seenFrom, withoutHeads, wornBy
+from stage.model import Somewhere
 from stage.scenery import Scene, View, fillFaces, finished, rgbOf, triangles, viewed
 from stage.shots import Lit, hungAt, marksOf, readCues, readPlace, readStage, stageNames
 from stage.staging import Played, eased
 
 rate, step = 24, 2
+# From how many degrees up or down on a head is told of.
+raisedFrom = 25
 # Putting a shot together costs more than a picture of it, so a process gets some at once.
 together = 16
 farthest, marksOnGround, tooNearFrom = 3000, 420, 4
@@ -31,7 +34,7 @@ plainSky = "#26335c", "#8fa3c4"
 class Shot:
   def __init__(self, folder, places, name, sung, version="stages"):
     self.name = name
-    stage, self.round = readStage(os.path.join(folder, version, f"{name}.json"), sung)
+    stage, self.round = readStage(folder, version, name, sung)
     self.places = [(at, readPlace(places, place)) for at, place in ([(0, self.round.place)] if self.round.place else []) + self.round.places]
     if not self.places or self.places[0][0] > 0:
       self.places.insert(0, (0, None))
@@ -443,9 +446,30 @@ def coverOf(lies, shown, owners, numbers):
   return float(sum(before.values()) / lies.sum()), most
 
 
+def raisedHeads(shot):
+  """Whose head goes up or down by more than one would think, from when to when, how far and what he looks at then."""
+  runs, frames = {}, range(0, shot.length, step)
+  for frame in frames:
+    for name, raised in shot.played.headsRaised(frame).items():
+      if abs(raised) > raisedFrom:
+        of = runs.setdefault((name, raised > 0), [])
+        if not of or of[-1][-1][0] < frame - step:
+          of.append([])
+        of[-1].append((frame, raised))
+  lines = []
+  for (name, isUp), found in runs.items():
+    for run in found:
+      frame, raised = max(run, key=lambda at: abs(at[1]))
+      looks = shot.played.looksAt(name, frame)
+      why = ", as he is posed" if looks is None else f": he looks {looks}" if isinstance(looks, str) else f": he looks at the place {list(looks.place)}" if isinstance(looks, Somewhere) \
+        else f": he looks {list(looks)}, and that is a direction; a place is {{\"place\": {list(looks)}}}"
+      lines.append(f"the head of {name} goes {abs(raised):.0f} degrees {'up' if isUp else 'down'} at frame {frame}, more than {raisedFrom} from {run[0][0]} to {run[-1][0]}{why}")
+  return lines
+
+
 def remarks(shot):
-  """Where the eye went by itself, what covers drawn heads, and where the line is crossed."""
-  lines = list(shot.played.told) + shot.tooNear()
+  """Where the eye went by itself, what stands right before it, whose head goes far up or down, what covers drawn heads, and where the line is crossed."""
+  lines = [*shot.played.told, *shot.tooNear(), *raisedHeads(shot)]
   if shot.round.heads:
     shot.covers = []
     for frame in range(0, shot.length, 6):

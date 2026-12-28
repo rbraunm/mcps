@@ -40,7 +40,7 @@ named parts, and Claude works by reading pictures and writing lines.
 
 Units are the drawing's own, x to the right and y down; angles are degrees clockwise from the right. A thing is named by
 its address: `eye` is a part, `eye.marks.lid.weight` a value in it, `styles.skin`, `pens.outline`, `palettes.dusk`,
-`poses.shout`, `sheets.heads`, `shots.C2`, `references.face`, `characters.rand` the things of the other kinds.
+`poses.shout`, `sheets.heads`, `shots.C2`, `references.face`, `characters.smith`, `people.smith`, `stages.6.4` the things of the other kinds.
 
 **A part** is a drawing: `points` (landmarks), `paths`, `constructions` (ellipse, blade, band, beside, between),
 `controls`, and `marks` painted in their order. **A path** is knots a curve runs through: `"x,y"`, `"tip=x,y"`, a landmark
@@ -117,7 +117,7 @@ comes out is an ordinary part: `copy` it and `draw` the layers again that a pose
 ## The stage
 
 Before anything is drawn a shot is staged: people in space, in their own plain clothes, seen by an eye, played in seconds. A folder
-holds `people/<name>.json` (build, `look`, poses of his own), `people/everyone.json` (the poses anybody knows) and a stage is a few lines:
+holds `people/<name>.json` (build, `look`, poses of his own), `people/everyone.json` (the poses anybody knows, at least `stand`; without it nothing is played) and a stage is a few lines:
 
 ```json
 {"length": 58,
@@ -134,6 +134,24 @@ holds `people/<name>.json` (build, `look`, poses of his own), `people/everyone.j
 Lengths are head lengths, x to the picture's right, y up, z away; `at` is the frame by which something is reached, `way` how he comes
 to it: `sudden` in 4 frames, `steady` in 12, `slow` all the time since the last, `cut` at once, or `over` so many. What is not said
 stays. Places are three numbers or somebody's `head`, `eyes`, `chest`, `hips`, `rightHand`, `leftShoulder`, with `+x,y,z` behind.
+
+Where somebody `looks` is a place by its name, a place in numbers, `{"place": [4, 6, -2]}`, or a direction, `[1, 0, 0]`: three bare numbers are never a place. The playing
+tells when a head goes up or down by more than 25 degrees, how far, when and what he looks at, meant or not; of one who lies it says nothing.
+
+**A stage is changed by its names.** `createProject` makes the folder a project where it stands, with everything in it; from then on `edit` writes `people/` and `stages/` with a
+history, and a file changed by hand is taken in as before. An address goes by who somebody is (his `id` if he has one), by what a thing is, and by `@` and the
+frame for what is told by frames; numbers count from 0.
+
+```json
+{"do": "set", "at": "stages.6.4.eye.@34.lens", "to": "long"}
+{"do": "put", "at": "stages.6.4.people.smith.does.@12", "value": {"face": "rage", "looks": "jones.eyes"}}
+{"do": "put", "at": "stages.6.4.things.lamp", "value": {"what": "ball", "at": "jones.rightHand", "glows": true}}
+{"do": "copy", "at": "stages.6.4", "to": "stages.6.4b"}
+```
+
+The file says no more than it was told, in its own words, and is laid out anew when it is written. Before that it is checked: every field, who is in it, that he knows his poses and can
+do them, and what its words name. A name that may be a mark of the place, or what `goes`, only the playing can tell. Somebody whom a stage needs, or a pose of his, cannot be taken away. Stage files in other
+folders (`version`) are no part of the project.
 
 `Played(folder, stage).picture(frame, width, height)` of `stage.staging` answers with the picture (RGBA, clear where nobody is), how many
 heads away each pixel is, the eye (`eye.seen(places, width, height)` gives pixels and depth for anything else on the stage) and where

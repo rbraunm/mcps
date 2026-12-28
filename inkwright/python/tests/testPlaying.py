@@ -7,8 +7,12 @@ import unittest
 import cv2
 import numpy
 
+from pydantic import TypeAdapter
+
+from artwork import studio
 from artwork.curves import DrawingError
-from stage.playing import Shot
+from artwork.edits import Change
+from stage.playing import Shot, raisedHeads, seen
 from stage.shots import Sung
 from stage.things import alongAt
 
@@ -89,6 +93,59 @@ class Placed(unittest.TestCase):
     self.assertEqual(shot.tooNear(), [])
     near = self.shot(people=[], states=["post"], eye=[{**eye[0], "on": [0, 6, -6]}])
     self.assertRegex(near.tooNear()[0], "post of the place stands right before the eye at frame 0 and fills 100%")
+
+  def testAStageIsChangedByItsNamesAndOnlyWhereItIsTold(self):
+    written = {"place": "room", "length": 48, "line": ["smith", "old"], "people": [{"who": "smith", "faces": "old", "does": [{"at": 0, "face": "calm"}, {"at": 30, "looks": "old.eyes"}]},
+      {"who": "smith", "id": "old", "stands": [2, 0]}], "things": [{"what": "ball", "at": "smith.rightHand", "color": "#ff0000", "during": [2, 9]}], "eye": [{"at": 0, "shows": "waist"}]}
+    self.write("stages/6.4", written)
+    studio.createProject(self.folder)
+    project = studio.openProject(self.folder)
+    self.addCleanup(project.history.close)
+    edit = lambda *changes: project.edit("a test", TypeAdapter(list[Change]).validate_python(list(changes)))[0]
+
+    def held():
+      with open(os.path.join(self.folder, "stages", "6.4.json"), encoding="utf-8") as file:
+        return json.load(file)
+
+    put = lambda at, value: {"do": "put", "at": f"stages.6.4.{at}", "value": value}
+    told = edit(put("people.smith.does.@12", {"face": "rage"}), put("goes.0", {"what": "ball", "at": 9}),
+      {"do": "set", "at": "stages.6.4.eye.@0.lens", "to": "long"}, {"do": "set", "at": "stages.6.4.people.old.stands", "to": [3, 0]})
+    written["people"][0]["does"].insert(1, {"at": 12, "face": "rage"})
+    written["people"][1]["stands"], written["eye"][0]["lens"], written["goes"] = [3, 0], "long", [{"what": "ball", "at": 9}]
+    self.assertEqual(held(), written)
+    self.assertIn("eye.@0.lens made", told["changes"]["stages.6.4"])
+    for change, reason in ((put("people.smith.does.@12.pose", "dances"), "smith knows no pose dances; there are stand"), (put("people.smith.does.@12.hat", 1), "hat is no field"),
+        (put("people.smith.does.@30.looks", "old.eye"), "of old there are head, eyes"), ({"do": "set", "at": "stages.6.4.people.jones.faces", "to": "left"}, "there is no jones; there are smith, old"),
+        ({"do": "remove", "at": "people.smith"}, "there is no person smith")):
+      with self.assertRaisesRegex(DrawingError, reason):
+        edit(change)
+    self.assertEqual(held(), written)
+
+  def testAPlaceIsLookedAtAsAPlaceAndAHeadThatGoesFarUpIsTold(self):
+    spot = [0, 9, -6]
+    looking = lambda looks: self.shot(people=[{"who": "smith", "faces": "viewer", "still": True, "does": [{"looks": looks}]}])
+    named = looking(None)
+    eyes = named.played.posed(0)[1]["smith.head"]
+    gaze = lambda looks: looking(looks).played.posed(0)[0]["smith"][3]
+    numpy.testing.assert_allclose(gaze({"place": spot}), (spot - eyes) / numpy.linalg.norm(spot - eyes), atol=1e-6)
+    numpy.testing.assert_allclose(gaze(spot), numpy.array(spot) / numpy.linalg.norm(spot), atol=1e-6)
+    self.assertEqual(raisedHeads(looking({"place": spot})), [])
+    line, = raisedHeads(looking(spot))
+    self.assertRegex(line, r"the head of smith goes 5[0-9] degrees up at frame 0, more than 25 from 0 to 46: he looks \[0.0, 9.0, -6.0\], and that is a direction")
+
+  def testWhatIsMissingFromAStageFolderIsNamed(self):
+    self.shot()
+    places = os.path.join(self.folder, "places")
+    show = lambda name="one", places=places: seen(self.folder, places, name, [0], 160)
+    for missing, reason in (("people/everyone", "no people/everyone.json; it has to hold the poses anybody knows"), ("people/smith", "there is no smith in .*; there are everyone"),
+        ("places/room", "there is no place room; there are none yet"), ("stages/one", "there is no stage one; there are none yet")):
+      path = os.path.join(self.folder, f"{missing}.json")
+      os.rename(path, path + ".away")
+      with self.assertRaisesRegex(DrawingError, reason):
+        show()
+      os.rename(path + ".away", path)
+    with self.assertRaisesRegex(DrawingError, "there is no folder .* with the places"):
+      show(places=places + "s")
 
   def testANameThatIsAPartOfThePlaceAndAThingIsRefusedUntilTheThingHasAnID(self):
     self.write("places/room", {**place, "parts": {**place["parts"], "sword": place["parts"]["slab"]}})

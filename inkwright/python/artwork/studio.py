@@ -11,10 +11,13 @@ from projectHistory.jsonChanges import differences, missing
 from artwork import models
 from artwork.curves import DrawingError
 from artwork.dependencies import Dependencies
-from artwork.edits import Draft, Put, splitAddress
+from artwork.edits import Draft, Put, calledIn, momentIn, splitAddress
 from artwork.library import Library, filePatterns, kept, markerFile, projectFormat, stylesFile
+from artwork.raster import pictureIn
 
 longestList = 12
+# What the members of a list go by, as they do in an address.
+identities = "id", calledIn, momentIn
 longestValue = 70
 
 
@@ -23,7 +26,10 @@ def createProject(folder):
     raise DrawingError(f"a project folder is given by its full path, got {folder!r}")
   if os.path.exists(os.path.join(folder, markerFile)):
     raise DrawingError(f"{folder} is a project already")
-  os.makedirs(folder, exist_ok=True)
+  try:
+    os.makedirs(folder, exist_ok=True)
+  except OSError as error:
+    raise DrawingError(f"the folder {folder} cannot be made: {error.strerror}") from error
   # A checkout that wrote other line ends would read as every file changed by hand.
   with open(os.path.join(folder, ".gitattributes"), "x", newline="\n", encoding="ascii") as file:
     file.write("*.json text eol=lf\n*.png binary\n")
@@ -90,7 +96,7 @@ def differentMarks(before, after):
 class Studio:
   def __init__(self, folder):
     self.folder, self.dependencies = folder, Dependencies()
-    self.history = History(Project(folder, filePatterns, "inkwright", models.writeJSON, ("id",),
+    self.history = History(Project(folder, filePatterns, "inkwright", models.writeJSON, identities,
       lambda changes, standing: self.dependencies.check(changes, standing, folder)))
 
   @contextlib.contextmanager
@@ -138,7 +144,7 @@ class Studio:
     found, drawn = {}, {}
     for path, content in made.items():
       old = models.stated(before.model(path)) if before.version(path) is not None else missing
-      found[path] = differences(old, missing if content is None else json.loads(content), ("id",))
+      found[path] = differences(old, missing if content is None else json.loads(content), identities)
       if path.startswith(("parts/", "sheets/")) and missing is not old and content is not None:
         name = nameOf(path)
         marks = differentMarks(*((library.shapes(name, [], {}, 0.1), library) for library in (before, after)))
@@ -151,11 +157,9 @@ class Studio:
 
   def importReference(self, name, file, crop, origin, pixelsPerUnit, about, reason):
     """Copies a picture, or a part of one, into the project's media folder and records it as a reference."""
-    if not os.path.isabs(file) or not os.path.isfile(file):
-      raise DrawingError(f"there is no file {file}")
-    picture = cv2.imdecode(numpy.fromfile(file, numpy.uint8), cv2.IMREAD_COLOR)
-    if picture is None:
-      raise DrawingError(f"{file} is not a picture that can be read")
+    if not os.path.isabs(file):
+      raise DrawingError(f"a picture is given by its full path, got {file!r}")
+    picture = pictureIn(file, cv2.IMREAD_COLOR)
     height, width = picture.shape[:2]
     left, top, across, down = crop or (0, 0, width, height)
     if left < 0 or top < 0 or across < 1 or down < 1 or left + across > width or top + down > height:
