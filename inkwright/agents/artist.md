@@ -47,10 +47,10 @@ Leave knots unmarked and give `draw` its `corners` (about 40 for cloth): a corne
 whose outline flows. Shadow shapes laid on cloth where they seemed to belong were refused as shards, stripes and stars however
 exactly they were read off the concept, and folds drawn by rule (`locks` without a style, rooted where the cloth is gathered and
 clipped to it) were refused as teeth and stripes: four readers, two constructions, one answer. A body typed for one shot has not
-passed a reader. What passes is what heads have: a SHEET. Draw each person's body once, large, toward one concept of the whole
+passed a reader. What passes is what heads have: a SHEET, and two fresh readers passed the first one drawn so and preferred it in its shot to the body typed there. Draw each person's body once, large, toward one concept of the whole
 man standing with his arms clear, each limb a part of its own with its joint at its 0,0, placed in its parent and turned by a
-control (keys on `marks.<id>.turn`, forwarded by `marks.<id>.set.<control>`); a shot poses the sheet and types nothing below the
-neck. Hands come from the sheet's hand parts as heads do; a hand typed for one shot read as a paddle, a box or a mitten every
+control (keys on `marks.<id>.turn`, forwarded by `marks.<id>.set.<control>`); the forearm lies under the upper arm, a sleeve's top is round about the shoulder under a piece of the garment laid over it, the head nods by keys on its `turn` and its `at`. On a sheet a garment is one dark shape with whole lit bands on it, each band one layer through all the windows it was read in; a dark band runs along each sleeve's inner edge; folds start at the shoulder or the crook of the elbow. A shot poses the sheet (`set`; another hand by `swap` and the path `armNear.forearm.hand`; its light by the column's `palette`, `edges` and `shadows`) and types nothing below the
+neck. Stage him so that a wide sleeve bends little. Hands come from the sheet's hand parts as heads do; a hand typed for one shot read as a paddle, a box or a mitten every
 time. What a figure stands behind and touches is a drawing of the shot, laid over him, not part of the place. A
 rim that a light of the shot gives is never typed: the column names the light in `edges`, and the edge follows the figure as it is posed and comes with its light; a rim typed before its light read as a sticker's edge.
 Then the light table, one correction, and a reader's closed question. Between two drawings you cannot join well, cut.
