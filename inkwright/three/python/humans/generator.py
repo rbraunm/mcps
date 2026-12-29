@@ -1,27 +1,8 @@
-import numpy
 import bpy
-from . import brows, changes, eyes, lines, makehuman, meshData, person, shading, sliders
+from . import brows, changes, condition, eyes, faceControls, lines, makehuman, marks, meshData, mouthParts, person, shading, shaping
 from .figure import Figure
 from .skinDecal import Skin
 from .topology import Topology
-from .shape import Shape, scaleUniform
-
-
-def shapeOf(who, baseCoordinates, groups, polygons):
-  """The base mesh's coordinates shaped into the person: build, MakeHuman targets, sliders, height, feet on the ground."""
-  coordinates = baseCoordinates.copy()
-  makehuman.addTargets(coordinates, makehuman.macroTargets(who.base, who.race))
-  makehuman.addTargets(coordinates, who.targets)
-  shape = Shape(coordinates, groups, polygons)
-  for name, slider in sliders.registry.items():
-    value = who.sliders.get(name, 0.0)
-    if value != 0.0:
-      shape.apply(slider(shape, value))
-  shape.apply(eyes.lidsOffBalls(shape))
-  heights = shape.coordinates[groups["body"], 2]
-  shape.apply(scaleUniform(who.base["height"] / (heights.max() - heights.min())))
-  shape.apply(sliders.moved(numpy.ones(len(coordinates)), (0.0, 0.0, -shape.coordinates[groups["body"], 2].min())))
-  return shape
 
 
 def build(personData):
@@ -34,7 +15,7 @@ def build(personData):
   mesh = body.data
   baseCoordinates = meshData.readCoordinates(mesh)
   polygons = meshData.readPolygons(mesh)
-  shape = shapeOf(who, baseCoordinates, meshData.readGroups(body), polygons)
+  shape = shaping.shapeOf(who, baseCoordinates, meshData.readGroups(body), polygons)
   topology = Topology(polygons, shape.groups["body"], baseCoordinates)
   meshData.writeCoordinates(mesh, shape.coordinates)
   rig = makehuman.addRig(body)
@@ -46,13 +27,19 @@ def build(personData):
     for other in list(part.users_collection):
       other.objects.unlink(part)
     collection.objects.link(part)
-  figure = Figure(who, rig, body, shape, topology, Skin(shape.coordinates, topology.polygons), [])
+  figure = Figure(who, rig, body, shape, topology, None, [])
   figure.bodySlot("skin")
   changes.apply(who, rig, body)
-  eyes.build(figure)
+  figure.skin = Skin(figure.coordinates(), topology.polygons)
+  eyesObject = eyes.build(figure)
   eyes.lidLines(figure)
   brows.build(figure)
   lines.mouth(figure)
+  lines.creases(figure)
+  mouthParts.build(figure)
   shading.smoothNormals(figure)
   shading.shadowShapes(figure)
+  marks.build(figure)
+  faceControls.build(figure, eyesObject)
+  condition.build(figure, baseCoordinates)
   return rig

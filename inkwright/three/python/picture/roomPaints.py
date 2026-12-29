@@ -131,10 +131,11 @@ def runsDown(graph, vector, fromHeight, length):
   return graph.math("MULTIPLY", hanging, graph.math("LESS_THAN", parts[1], fromHeight))
 
 
-def stone(name, paint, blockLength, courseHeight, top=None, sill=None):
+def stone(name, paint, blockLength, courseHeight, top=None, sill=None, cracking=False):
   """Dressed stone in courses, or flagstones: a tone per block, drawn joints, light in bands cut by the brush.
 
   top is the wall's height: the wall darkens upward and dark runs hang from its top. sill is (centre, height, half width): runs hang under it.
+  cracking adds cracks that spread from the point (crackX, crackY) as far as crackRadius, three values an effect sets.
   """
   material, graph = freshMaterial(name)
   vector = metres(graph)
@@ -163,7 +164,40 @@ def stone(name, paint, blockLength, courseHeight, top=None, sill=None):
     streaks = graph.noise(stretched(graph, vector, (2.4, 0.33, 1.0)), 1.0, detail=4.0, roughness=0.7, dimensions="2D")
     wet = graph.math("MULTIPLY", graph.math("GREATER_THAN", streaks, 0.56), graph.math("MULTIPLY", cold, bright))
     result = graph.mixColor(graph.math("MULTIPLY", wet, 0.6), result, color(paint["sheen"]))
-  finish(graph, graph.mixColor(graph.math("MULTIPLY", joint, 0.92), result, color(paint["line"])))
+  drawn = graph.math("MULTIPLY", joint, 0.92)
+  if cracking:
+    drawn = graph.math("MAXIMUM", drawn, cracks(graph, vector))
+  finish(graph, graph.mixColor(drawn, result, color(paint["line"])))
+  return material
+
+
+def cracks(graph, vector):
+  """Broken lines between shards of stone, heavier toward the point they spread from, inside a ragged reach."""
+  center = graph.combine(graph.value("crackX", 0.0), graph.value("crackY", 0.0), 0.0)
+  reach = graph.value("crackRadius", 0.0)
+  ragged = graph.noise(vector, 2.6, detail=2.0, roughness=0.6, dimensions="2D")
+  distance = graph.math("MULTIPLY", graph.vectorMath("DISTANCE", vector, center), graph.math("ADD", graph.math("MULTIPLY", ragged, 0.7), 0.65))
+  near = graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", distance, graph.math("MAXIMUM", reach, 0.0001)), clamp=True)
+  bend = graph.node("ShaderNodeTexNoise", noise_dimensions="2D")
+  graph.feed(bend.inputs["Vector"], vector)
+  bend.inputs["Scale"].default_value = 1.5
+  bent = graph.vectorMath("ADD", vector, graph.vectorMath("SCALE", bend.outputs["Color"], scale=0.25))
+  shardsOfStone = graph.node("ShaderNodeTexVoronoi", voronoi_dimensions="2D", feature="DISTANCE_TO_EDGE")
+  graph.feed(shardsOfStone.inputs["Vector"], bent)
+  shardsOfStone.inputs["Scale"].default_value = 3.0
+  shardsOfStone.inputs["Randomness"].default_value = 1.0
+  width = graph.math("ADD", graph.math("MULTIPLY", near, 0.06), 0.012)
+  line = graph.math("LESS_THAN", shardsOfStone.outputs["Distance"], width)
+  return graph.math("MULTIPLY", line, graph.math("GREATER_THAN", near, 0.0))
+
+
+def glowing(name, hexColor, strength):
+  """A surface that gives light: painted brighter than white, so the finishing lets it bloom."""
+  material, graph = freshMaterial(name)
+  emission = graph.node("ShaderNodeEmission")
+  emission.inputs["Color"].default_value = color(hexColor)
+  emission.inputs["Strength"].default_value = strength
+  graph.feed(graph.node("ShaderNodeOutputMaterial").inputs["Surface"], emission.outputs[0])
   return material
 
 

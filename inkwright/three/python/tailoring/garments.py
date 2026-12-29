@@ -9,8 +9,9 @@ hiddenSkin = "tailoring.hidden"
 
 def undress(rig):
   """Removes everything an earlier dressing put on a person."""
+  who = bodyForm.personName(rig)
   for item in list(bpy.data.objects):
-    if item.parent == rig and item.get(madeHere):
+    if item.get(madeHere) and (item.parent == rig or item.name == f"{who}.floor"):
       mesh = item.data
       bpy.data.objects.remove(item)
       if mesh.users == 0:

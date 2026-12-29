@@ -68,6 +68,11 @@ def macroTargets(base, race):
   if not 0.0 <= base["stature"] <= 1.0:
     raise ValueError(f"base stature {base['stature']} is outside 0 to 1")
   macros["height"] = base["stature"]
+  if base["sex"] == "female":
+    for name, macro in (("cup", "cupsize"), ("firmness", "firmness")):
+      if not 0.0 <= base[name] <= 1.0:
+        raise ValueError(f"base {name} {base[name]} is outside 0 to 1")
+      macros[macro] = base[name]
   if set(race) != {"asian", "caucasian", "african"} or abs(sum(race.values()) - 1.0) > 1e-6:
     raise ValueError(f"race mix {race} must give asian, caucasian and african weights that sum to 1")
   macros["race"] = dict(race)

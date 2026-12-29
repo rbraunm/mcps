@@ -5,13 +5,16 @@ import numpy
 from common import workFolders
 from . import cloth
 
-leadInProperty = "leadIn"
+cacheNameProperty = "cacheName"
 
 
-def cacheFile(garment):
+def cacheFile(scene, garment):
+  """Where a garment's simulated frames are kept: one folder per scene, named by the scene's cacheName property."""
+  if cacheNameProperty not in scene:
+    raise KeyError(f"the scene has no {cacheNameProperty} property to name its folder of cloth caches")
   who, dot, garmentName = garment.name.partition(".")
-  folder = workFolders.workFolder("cache") / who
-  folder.mkdir(exist_ok=True)
+  folder = workFolders.workFolder("cache") / scene[cacheNameProperty] / who
+  folder.mkdir(parents=True, exist_ok=True)
   return folder / f"{garmentName}.pc2"
 
 
@@ -71,32 +74,27 @@ def settle(rig, frameCount):
 
 
 def simulate(rig, firstFrame, lastFrame):
-  """Simulates a person's cloth over the frames and bakes it to the cache folder. The rig's leadIn property is the
-  number of frames before the first in which its animation comes out of the rest pose; the cloth starts there.
-  Returns the seconds one simulated frame cost."""
+  """Simulates a person's cloth over the frames, from its hung shape on the first, and bakes it to the scene's cache
+  folder. Returns the seconds one simulated frame cost."""
   scene = bpy.context.scene
   clothes = cloth.clothGarments(rig)
   if not clothes:
     raise LookupError(f"{rig.name} wears no cloth")
-  if leadInProperty not in rig:
-    raise KeyError(f"{rig.name} has no {leadInProperty}: the frames before the first in which it leaves the rest pose")
-  leadIn = rig[leadInProperty]
+  paths = {garment.name: cacheFile(scene, garment) for garment in clothes}
   frameBefore = scene.frame_current
   started = time.perf_counter()
   try:
-    positions = run(clothes, list(range(firstFrame - leadIn, lastFrame + 1)))
+    positions = run(clothes, list(range(firstFrame, lastFrame + 1)))
   finally:
     scene.frame_set(frameBefore)
-  secondsPerFrame = (time.perf_counter() - started) / (lastFrame - firstFrame + 1 + leadIn)
+  secondsPerFrame = (time.perf_counter() - started) / (lastFrame - firstFrame + 1)
   for garment in clothes:
-    kept = positions[garment.name][leadIn:]
-    path = cacheFile(garment)
-    with open(path, "wb") as cacheOut:
-      cacheOut.write(struct.pack("<12siiffi", b"POINTCACHE2", 1, len(garment.data.vertices), 0.0, 1.0, len(kept)))
-      for flat in kept:
+    with open(paths[garment.name], "wb") as cacheOut:
+      cacheOut.write(struct.pack("<12siiffi", b"POINTCACHE2", 1, len(garment.data.vertices), 0.0, 1.0, len(positions[garment.name])))
+      for flat in positions[garment.name]:
         cacheOut.write(flat.tobytes())
     cache = garment.modifiers["Cache"]
-    cache.filepath = str(path)
+    cache.filepath = str(paths[garment.name])
     cache.frame_start = firstFrame
     cache.show_viewport = True
     cache.show_render = True

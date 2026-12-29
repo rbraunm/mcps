@@ -3,11 +3,10 @@ import random
 from mathutils import Matrix, Vector
 
 nodeCount = 12
-rootWidth = 0.9
 flickStart = 0.6
 riseSpan = 0.3
 rootDepth = 0.12
-lockParameters = ("root", "heading", "lift", "length", "width", "thickness", "rise", "curl", "flick", "sweep", "droop", "lay", "twist", "point", "bias", "paint")
+lockParameters = ("root", "heading", "lift", "length", "width", "thickness", "rise", "curl", "flick", "sweep", "droop", "lay", "twist", "notch", "point", "tick", "bias", "paint")
 mirroredParameters = ("heading", "sweep", "twist")
 fanParameters = ("name", "to", "count", "jitter", "seed", "mirror")
 worldDown = Vector((0.0, 0.0, -1.0))
@@ -31,11 +30,13 @@ def lockSpecifications(hairData):
       for mirrored in (False, True) if entry.get("mirror", False) else (False,):
         name = f"{entry['name']}.{index}" + (".mirror" if mirrored else "")
         specification = {parameter: between(first[parameter], last[parameter], share) for parameter in lockParameters}
-        scatter(specification, entry.get("jitter", {}), random.Random(f"{name}/{entry.get('seed', 0)}"))
+        chance = random.Random(f"{name}/{entry.get('seed', 0)}")
+        scatter(specification, entry.get("jitter", {}), chance)
         if mirrored:
           specification["root"] = [-specification["root"][0], specification["root"][1]]
           for parameter in mirroredParameters:
             specification[parameter] = -specification[parameter]
+        specification["tick"] = chance.random() < specification["tick"]
         specification["name"] = name
         specifications.append(specification)
   return specifications
@@ -54,15 +55,17 @@ def scatter(specification, jitter, chance):
     if parameter == "root":
       azimuth, height = specification["root"]
       specification["root"] = [azimuth + chance.uniform(-reach[0], reach[0]), min(1.0, max(0.0, height + chance.uniform(-reach[1], reach[1])))]
-    elif parameter in ("length", "width"):
+    elif parameter in ("length", "width", "rise"):
       specification[parameter] *= 1.0 + chance.uniform(-reach, reach)
     else:
       specification[parameter] += chance.uniform(-reach, reach)
 
 
-def taper(share, point):
-  swell = min(1.0, share / 0.3)
-  return (rootWidth + (1.0 - rootWidth) * swell * swell * (3.0 - 2.0 * swell)) * (1.0 - share ** point)
+def taper(share, notch, point):
+  """The share of its full width a lock has along its length: whole to the notch, then narrowing to the point."""
+  if share <= notch:
+    return 1.0
+  return 1.0 - ((share - notch) / (1.0 - notch)) ** point
 
 
 class Guide:
@@ -72,6 +75,7 @@ class Guide:
     self.name = specification["name"]
     self.paint = specification["paint"]
     self.bias = specification["bias"]
+    self.tick = specification["tick"]
     point, normal, down, side = scalp.root(*specification["root"])
     point = point - normal * (rootDepth * scalp.radius)
     heading = math.radians(specification["heading"])
@@ -90,7 +94,7 @@ class Guide:
     self.thicknesses = []
     for node in range(nodeCount):
       share = node / steps
-      size = taper(share, specification["point"])
+      size = taper(share, specification["notch"], specification["point"])
       self.points.append(point.copy())
       self.faces.append(face.copy())
       self.acrosses.append(across.copy())

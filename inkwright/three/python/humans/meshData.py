@@ -31,3 +31,14 @@ def readGroups(body):
     for element in vertex.groups:
       members[names[element.group]].append(vertex.index)
   return {name: numpy.array(indices, dtype=numpy.int64) for name, indices in members.items()}
+
+
+def readWeights(body, names):
+  """Per named vertex group, each vertex's weight in it; 0 where it is not a member."""
+  indexNames = {body.vertex_groups[name].index: name for name in names}
+  weights = {name: numpy.zeros(len(body.data.vertices)) for name in names}
+  for vertex in body.data.vertices:
+    for element in vertex.groups:
+      if element.group in indexNames:
+        weights[indexNames[element.group]][vertex.index] = element.weight
+  return weights

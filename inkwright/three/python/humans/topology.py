@@ -62,20 +62,6 @@ class Topology:
   def mouthRim(self):
     return self.loop(*leftMouthCorner)
 
-  def steps(self, sources, limit):
-    """Per skin vertex within limit edges of the sources, its number of edges away."""
-    distance = {vertex: 0 for vertex in sources}
-    frontier = list(sources)
-    for step in range(1, limit + 1):
-      reached = []
-      for vertex in frontier:
-        for neighbour in self.neighbours[vertex]:
-          if neighbour not in distance:
-            distance[neighbour] = step
-            reached.append(neighbour)
-      frontier = reached
-    return distance
-
 
 def edgeKey(first, second):
   return (first, second) if first < second else (second, first)

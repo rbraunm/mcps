@@ -19,6 +19,7 @@ class Person:
   marks: list
   changes: list
   faces: dict
+  lines: dict
 
 
 def requireKeys(data, keys, what):
@@ -38,14 +39,36 @@ def resolve(personData):
   sliderValues = dict(sliders.features)
   targetWeights = {}
   paints = {}
+  lines = {}
   for what, layer in (("the style", style), ("the heritage", heritage), (f"the individual layer of {name}", personData["individual"])):
     requireKeys(layer, layerKeys, what)
+    for preset, weight in layer.get("presets", {}).items():
+      for slider, value in workFolders.readData("people", f"preset.{preset}")["sliders"].items():
+        if not sliders.known(slider):
+          raise KeyError(f"the preset {preset} names the slider {slider!r}")
+        sliderValues[slider] = sliderValues.get(slider, 0.0) + value * weight
     for slider, value in layer["sliders"].items():
-      if slider not in sliders.registry and slider not in sliders.features:
-        raise KeyError(f"{what} names the slider {slider!r}; the sliders are {sorted(sliders.registry) + sorted(sliders.features)}")
+      if not sliders.known(slider):
+        raise KeyError(f"{what} names the slider {slider!r}; the sliders are {sorted(sliders.registry) + sorted(sliders.sided) + sorted(sliders.features)}")
       sliderValues[slider] = sliderValues.get(slider, 0.0) + value
     for target, weight in layer["targets"].items():
       targetWeights[target] = targetWeights.get(target, 0.0) + weight
     paints.update(layer["paints"])
+    lines.update(layer.get("lines", {}))
+  requireKeys(personData["condition"], ("dials",), f"the condition of {name}")
   return Person(name, personData["base"], heritage["race"], sliderValues, targetWeights, paints,
-    personData["condition"], personData["marks"], personData["changes"], personData["faces"])
+    personData["condition"], personData["marks"], personData["changes"], personData["faces"], lines)
+
+
+def varied(who, change):
+  """The person with a dial's end applied: base values replaced, slider values and target weights added."""
+  requireKeys(change, ("base", "sliders", "targets", "paints", "hair"), f"a dial's end of {who.name}")
+  sliderValues = dict(who.sliders)
+  for slider, value in change["sliders"].items():
+    if not sliders.known(slider):
+      raise KeyError(f"a dial of {who.name} names the slider {slider!r}")
+    sliderValues[slider] = sliderValues.get(slider, 0.0) + value
+  targetWeights = dict(who.targets)
+  for target, weight in change["targets"].items():
+    targetWeights[target] = targetWeights.get(target, 0.0) + weight
+  return dataclasses.replace(who, base={**who.base, **change["base"]}, sliders=sliderValues, targets=targetWeights)

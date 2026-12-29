@@ -1,20 +1,9 @@
 import numpy
-from . import makehuman
+from . import bodySliders, makehuman
 from .shape import bell, smoothStep
 
 
-def targetRecipe(positive, negative):
-  """A slider made of MakeHuman targets: one recipe for values above zero, one for values below."""
-  def slider(shape, value):
-    recipe = positive if value > 0 else negative
-    weights = {name: gain * abs(value) for name, gain in recipe.items()}
-
-    def operation(coordinates):
-      shaped = coordinates.copy()
-      makehuman.addTargets(shaped, weights)
-      return shaped
-    return operation
-  return slider
+targetRecipe = bodySliders.unsidedRecipe
 
 
 class FaceFrame:
@@ -134,6 +123,16 @@ def noseWidth(shape, value):
   return scaled(frame.around((0.0, 1.2, -1.5), (1.0, 0.9, 0.8)), frame.origin, (value, 0.0, 0.0))
 
 
+def mouthForward(shape, value):
+  frame = FaceFrame(shape)
+  return moved(frame.around((0.0, 1.0, -2.45), (1.3, 0.9, 0.7)), numpy.array([0.0, -0.4 * value, 0.0]) * frame.unit)
+
+
+def foreheadSlope(shape, value):
+  frame = FaceFrame(shape)
+  return moved(frame.around((0.0, 0.6, 1.9), (2.2, 1.3, 1.1)), numpy.array([0.0, 0.5 * value, 0.0]) * frame.unit)
+
+
 def faceLength(shape, value):
   frame = FaceFrame(shape)
   drop = frame.head[:, None] * numpy.array([0.0, 0.0, value])
@@ -201,8 +200,9 @@ registry = {
     {"mouth/mouth-upperlip-volume-incr": 1.0, "mouth/mouth-lowerlip-volume-incr": 1.0, "mouth/mouth-upperlip-height-incr": 0.5, "mouth/mouth-lowerlip-height-incr": 0.5},
     {"mouth/mouth-upperlip-volume-decr": 1.0, "mouth/mouth-lowerlip-volume-decr": 1.0, "mouth/mouth-upperlip-height-decr": 0.5, "mouth/mouth-lowerlip-height-decr": 0.5}),
   "noseStraight": targetRecipe({"nose/nose-hump-decr": 0.5, "nose/nose-greek-incr": 1.0}, {"nose/nose-hump-incr": 0.5, "nose/nose-greek-decr": 1.0}),
-  "neckWidth": targetRecipe({"neck/neck-scale-horiz-incr": 1.0, "neck/neck-scale-depth-incr": 1.0}, {"neck/neck-scale-horiz-decr": 1.0, "neck/neck-scale-depth-decr": 1.0}),
-  "chestTaper": targetRecipe({"torso/torso-vshape-incr": 1.0}, {"torso/torso-vshape-decr": 1.0}),
+  "noseScale": targetRecipe({"nose/nose-scale-vert-incr": 1.0}, {"nose/nose-scale-vert-decr": 1.0}),
+  "noseTipDrop": targetRecipe({"nose/nose-point-down": 1.0}, {"nose/nose-point-up": 1.0}),
+  **bodySliders.unsided,
   "eyeSpacing": eyeSpacing,
   "eyeWidth": eyeWidth,
   "eyeNarrow": eyeNarrow,
@@ -212,6 +212,8 @@ registry = {
   "noseForward": noseForward,
   "noseLength": noseLength,
   "noseWidth": noseWidth,
+  "mouthForward": mouthForward,
+  "foreheadSlope": foreheadSlope,
   "cheekbone": cheekbone,
   "cheekHollow": cheekHollow,
   "faceFlat": faceFlat,
@@ -224,6 +226,17 @@ registry = {
   "headSize": headSize,
   "shoulderWidth": shoulderWidth,
 }
+
+sided = bodySliders.sided
+sides = ("L", "R")
+reach = 2.0
+
+
+def known(name):
+  """Whether data may name this slider; a sided slider may carry .L or .R for one side."""
+  stem, dot, side = name.rpartition(".")
+  return name in registry or name in features or name in sided or (dot == "." and side in sides and stem in sided)
+
 
 features = {
   "irisSize": 0.36,

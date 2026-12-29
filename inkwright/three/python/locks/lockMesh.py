@@ -2,6 +2,7 @@ from locks import guides
 
 section = ((-1.0, 0.0), (-0.5, 0.7), (0.5, 0.7), (1.0, 0.0), (0.5, -0.3), (-0.5, -0.3))
 seams = (0, 3)
+tickSpan = (0.3, 0.75)
 
 
 class LockMesh:
@@ -14,39 +15,46 @@ class LockMesh:
     self.biases = []
     self.locks = []
     self.nodes = []
-    self.onSeam = []
+    self.massNormals = []
+    self.ticked = []
 
-  def addCap(self, scalp, lift, paint):
+  def addCap(self, scalp, cap):
+    """The body of the hair: the scalp's own faces raised off the skin, toned by height."""
     rings = ringsFromEdge(scalp.polygons, len(scalp.points))
     first = len(self.points)
     for point, normal, ring in zip(scalp.points, scalp.normals, rings):
       rise = min(1.0, 0.15 + 0.45 * ring)
-      self.points.append(point + normal * (lift * scalp.radius * rise))
-      self.biases.append(0.0)
+      self.points.append(point + normal * (cap["lift"] * scalp.radius * rise))
+      self.biases.append(cap["bias"] if scalp.heightOf(point) >= cap["underHeight"] else cap["underBias"])
       self.locks.append(-1)
       self.nodes.append(0)
-      self.onSeam.append(False)
+      self.massNormals.append(normal)
+      self.ticked.append(False)
     for polygon in scalp.polygons:
       self.polygons.append(tuple(first + index for index in polygon))
-      self.polygonPaints.append(paint)
+      self.polygonPaints.append(cap["paint"])
 
-  def addLock(self, lockIndex, guide):
+  def addLock(self, lockIndex, guide, centre):
     first = len(self.points)
     ringSize = len(section)
     rings = guides.nodeCount - 1
+    massNormal = (guide.points[rings // 2] - centre).normalized()
+    self.massNormals += [massNormal] * (rings * ringSize + 1)
+    tickedPlace = seams[lockIndex % 2]
+    for node in range(rings):
+      self.ticked += [guide.tick and place == tickedPlace and tickSpan[0] <= node / rings <= tickSpan[1] for place in range(ringSize)]
+    self.ticked.append(False)
     for node in range(rings):
       for place, (aside, above) in enumerate(section):
         self.points.append(guide.points[node] + guide.acrosses[node] * (aside * guide.halfWidths[node]) + guide.faces[node] * (above * guide.thicknesses[node]))
         self.biases.append(guide.bias)
         self.locks.append(lockIndex)
         self.nodes.append(node)
-        self.onSeam.append(place in seams)
     tip = len(self.points)
     self.points.append(guide.points[rings])
     self.biases.append(guide.bias)
     self.locks.append(lockIndex)
     self.nodes.append(rings)
-    self.onSeam.append(True)
     polygons = [tuple(first + place for place in reversed(range(ringSize)))]
     for node in range(rings - 1):
       near = first + node * ringSize

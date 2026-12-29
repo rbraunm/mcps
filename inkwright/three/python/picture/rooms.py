@@ -50,7 +50,7 @@ def shell(placeData, collection, paints):
   windowStone = roomPaints.stone(f"{name}.windowStone", paints["stone"], 0.95, 0.45, top=height,
     sill=(opening["centerX"], opening["sill"], opening["width"] / 2.0 + 0.3))
   plainStone = roomPaints.stone(f"{name}.revealStone", paints["stone"], 0.95, 0.45)
-  flags = roomPaints.stone(f"{name}.flagstone", paints["flagstone"], 1.25, 1.0)
+  flags = roomPaints.stone(f"{name}.flagstone", paints["flagstone"], 1.25, 1.0, cracking=True)
   floor = Pieces()
   floor.face([(-halfWidth, front, 0.0), (halfWidth, front, 0.0), (halfWidth, halfDepth, 0.0), (-halfWidth, halfDepth, 0.0)],
     [(-halfWidth, front), (halfWidth, front), (halfWidth, halfDepth), (-halfWidth, halfDepth)])
@@ -147,16 +147,21 @@ def candle(placeData, collection, ones, control, paints):
   flame = flameObject(f"{name}.flame", candleData["flame"], ones, roomPaints.flame(f"{name}.flamePaint", paints["flame"]))
   flame.location = (x, y, top + 0.006)
   flame.visible_shadow = False
-  variables = {"candle": (control, '["candle"]')}
-  drive(flame, "scale", "candle * (1 + 0.12 * sin(frame * 2.3) * sin(frame * 0.71))", variables, index=2)
-  drive(flame, "scale", "candle * (1 + 0.08 * sin(frame * 1.7 + 1.0))", variables, index=0)
-  drive(flame, "scale", "candle", variables, index=1)
-  drive(flame, "rotation_euler", "0.12 * sin(frame * 1.9) * sin(frame * 0.53 + 2.0)", {}, index=1)
+  variables = {"candle": (control, '["candle"]'), "gust": (control, '["gust"]')}
+  towardX, towardY = candleData["gustToward"]
+  drive(flame, "scale", "candle * (1 - 0.45 * gust) * (1 + 0.12 * sin(frame * 2.3) * sin(frame * 0.71) + 0.9 * gust)", variables, index=2)
+  drive(flame, "scale", "candle * (1 - 0.45 * gust) * (1 + 0.08 * sin(frame * 1.7 + 1.0))", variables, index=0)
+  drive(flame, "scale", "candle * (1 - 0.45 * gust)", variables, index=1)
+  drive(flame, "rotation_euler", f"0.12 * sin(frame * 1.9) * sin(frame * 0.53 + 2.0) + {1.25 * towardX} * gust", variables, index=1)
+  drive(flame, "rotation_euler", f"{-1.25 * towardY} * gust", variables, index=0)
   smoke = smokeObject(f"{name}.smoke", candleData["smokeHeight"], ones, roomPaints.flat(f"{name}.smokePaint", paints["smoke"]))
   smoke.location = (x, y, top + 0.006 + candleData["flame"])
   smoke.visible_shadow = False
+  smoke.rotation_mode = "ZXY"
   drive(smoke, "rotation_euler", "-frame * 0.3", {}, index=2)
-  drive(smoke, "location", f"{top + 0.006} + {candleData['flame']} * candle", variables, index=2)
+  drive(smoke, "rotation_euler", f"{1.2 * towardX} * gust", variables, index=1)
+  drive(smoke, "rotation_euler", f"{-1.2 * towardY} * gust", variables, index=0)
+  drive(smoke, "location", f"{top + 0.006} + {candleData['flame']} * candle * (1 - 0.45 * gust)", variables, index=2)
 
 
 def flameObject(name, height, collection, material):

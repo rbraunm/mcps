@@ -71,6 +71,14 @@ class Scalp:
       self.hairlines[key] = onScalp
     return self.hairlines[key]
 
+  def heightOf(self, point):
+    """How high a point of the head is on the scalp: 0 on the hairline under it, 1 on top."""
+    outward = (point - self.centre).normalized()
+    azimuth = math.degrees(math.atan2(outward.x, -outward.y))
+    elevation = math.degrees(math.asin(max(-1.0, min(1.0, outward.z))))
+    hairline = self.hairlineElevation(round(azimuth))
+    return max(0.0, min(1.0, (elevation - hairline) / (90.0 - hairline)))
+
   def root(self, azimuth, height):
     """A place on the scalp: height 0 is the hairline at this azimuth, 1 the top. Returns point, normal, down, side."""
     if not 0.0 <= height <= 1.0:

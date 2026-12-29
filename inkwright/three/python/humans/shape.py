@@ -6,6 +6,8 @@ class Shape:
 
   def __init__(self, coordinates, groups, polygons):
     self.coordinates = coordinates
+    self.start = coordinates.copy()
+    self.finish = []
     self.groups = groups
     self.polygons = polygons
     self.operations = []

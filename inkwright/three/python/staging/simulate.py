@@ -21,7 +21,8 @@ def main():
     tailoring.simulate(rig, firstFrame, int(lastFrame))
     print(f"SIMULATED {who} clothes frames {firstFrame} to {lastFrame} in {time.time() - started:.0f} s", flush=True)
     started = time.time()
-    locks.swing(rig, firstFrame, int(lastFrame))
+    gusts = [{name: value for name, value in gust.items() if name != "reaches"} for gust in shot["gusts"] if who in gust["reaches"]]
+    locks.swing(rig, firstFrame, int(lastFrame), gusts=gusts)
     print(f"SWUNG {who} hair in {time.time() - started:.0f} s", flush=True)
   bpy.ops.wm.save_as_mainfile(filepath=target)
   print("SAVED", target, flush=True)

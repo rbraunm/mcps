@@ -2,7 +2,6 @@ import bpy
 from . import bodyForm
 from . import garments
 
-floorName = "tailoring.floor"
 floorHalfWidth = 30.0
 
 
@@ -22,14 +21,13 @@ def collide(item, settings):
   item.collision.thickness_inner = settings["thickness"]
   item.collision.cloth_friction = settings["friction"]
   item.collision.damping = settings["damping"]
-  item.collision.use_normal = settings.get("useNormal", False)
-  item.collision.use_culling = settings.get("useCulling", False)
+  item.collision.use_normal = settings["pushOutward"]
   item.hide_render = True
   item.display_type = "WIRE"
 
 
 def bodyCollider(form, rig, settings):
-  """The body's visible surface as the thing cloth collides with, moved by the body's own weights."""
+  """The body's visible surface as the thing cloth collides with, moved by the body's own weights, and the ground under it."""
   used = sorted({index for polygon in form.polygons for index in polygon})
   place = {index: position for position, index in enumerate(used)}
   item = garments.garmentObject(rig, "collider", [form.points[index] for index in used], [[place[index] for index in polygon] for polygon in form.polygons], True)
@@ -37,22 +35,24 @@ def bodyCollider(form, rig, settings):
   collide(item, settings)
   collection = collidersOf(rig)
   collection.objects.link(item)
-  ground = floor(settings)
-  if ground.name not in collection.objects:
-    collection.objects.link(ground)
+  collection.objects.link(floor(rig, settings))
   return item
 
 
-def floor(settings):
-  """The ground everybody's cloth lands on: one unseen plane at height 0."""
-  item = bpy.data.objects.get(floorName)
-  if item is None:
-    mesh = bpy.data.meshes.new(floorName)
-    corners = [(-floorHalfWidth, -floorHalfWidth, 0), (floorHalfWidth, -floorHalfWidth, 0), (floorHalfWidth, floorHalfWidth, 0), (-floorHalfWidth, floorHalfWidth, 0)]
-    mesh.from_pydata(corners, [], [(0, 1, 2, 3)])
-    item = bpy.data.objects.new(floorName, mesh)
-    bpy.context.scene.collection.objects.link(item)
-    collide(item, settings)
+def floorName(rig):
+  return f"{bodyForm.personName(rig)}.floor"
+
+
+def floor(rig, settings):
+  """The ground a person's cloth lands on: an unseen plane at height 0 of the world, one per person."""
+  name = floorName(rig)
+  mesh = bpy.data.meshes.new(name)
+  corners = [(-floorHalfWidth, -floorHalfWidth, 0), (floorHalfWidth, -floorHalfWidth, 0), (floorHalfWidth, floorHalfWidth, 0), (-floorHalfWidth, floorHalfWidth, 0)]
+  mesh.from_pydata(corners, [], [(0, 1, 2, 3)])
+  item = bpy.data.objects.new(name, mesh)
+  item[garments.madeHere] = True
+  rig.users_collection[0].objects.link(item)
+  collide(item, settings)
   return item
 
 

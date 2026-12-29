@@ -1,7 +1,7 @@
 import bpy
 from mathutils import Matrix
 from common import paints
-from locks import guides
+from locks import guides, styles
 from locks.lockMesh import LockMesh
 from locks.scalp import Scalp
 
@@ -9,16 +9,17 @@ headBone = "head"
 swingSettings = ("looseLength", "frequency", "damping", "sag", "drag")
 
 
-def grow(rig, hairData):
-  """Builds <who>.hair on the rig's head: a cap over the scalp and one solid pointed lock per guide."""
+def grow(rig, personHair):
+  """Builds <who>.hair on the rig's head from the person's hair data: a cap over the scalp and one solid pointed lock per guide."""
   who = rig.name.removesuffix(".rig")
+  hairData = styles.hairOf(personHair)
   if headBone not in rig.data.bones:
     raise ValueError(f"{rig.name} has no bone {headBone}")
   scalp = Scalp(rig)
   lockMesh = LockMesh()
-  lockMesh.addCap(scalp, hairData["cap"]["lift"], hairData["cap"]["paint"])
+  lockMesh.addCap(scalp, hairData["cap"])
   for lockIndex, specification in enumerate(guides.lockSpecifications(hairData)):
-    lockMesh.addLock(lockIndex, guides.Guide(specification, scalp))
+    lockMesh.addLock(lockIndex, guides.Guide(specification, scalp), scalp.centre)
   removeHair(who)
   mesh = bpy.data.meshes.new(f"{who}.hair")
   mesh.from_pydata(lockMesh.points, [], lockMesh.polygons)
@@ -31,12 +32,13 @@ def grow(rig, hairData):
   mesh.attributes.new("shadeBias", "FLOAT", "POINT").data.foreach_set("value", lockMesh.biases)
   mesh.attributes.new("lock", "INT", "POINT").data.foreach_set("value", lockMesh.locks)
   mesh.attributes.new("lockNode", "INT", "POINT").data.foreach_set("value", lockMesh.nodes)
-  sharp = mesh.attributes.new("sharp_edge", "BOOLEAN", "EDGE")
-  sharp.data.foreach_set("value", [lockMesh.onSeam[edge.vertices[0]] and lockMesh.onSeam[edge.vertices[1]] and lockMesh.nodes[edge.vertices[0]] != lockMesh.nodes[edge.vertices[1]] for edge in mesh.edges])
-  mesh.validate()
+  marks = mesh.attributes.new("freestyle_edge", "BOOLEAN", "EDGE")
+  marks.data.foreach_set("value", [lockMesh.ticked[edge.vertices[0]] and lockMesh.ticked[edge.vertices[1]] for edge in mesh.edges])
+  mesh.normals_split_custom_set_from_vertices(lockMesh.massNormals)
   mesh.update()
   hair = bpy.data.objects.new(f"{who}.hair", mesh)
   hair["swing"] = {name: float(hairData["swing"][name]) for name in swingSettings}
+  hair["ink"] = "outline"
   for collection in rig.users_collection:
     collection.objects.link(hair)
   bone = rig.data.bones[headBone]

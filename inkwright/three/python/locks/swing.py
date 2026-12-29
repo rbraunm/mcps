@@ -12,6 +12,7 @@ flutterFrequency = 3.1
 flutterDepth = 0.5
 goldenAngle = 2.399963
 floorMargin = 0.01
+lagLimit = 0.6
 cacheModifier = "swing"
 
 
@@ -29,6 +30,9 @@ def swing(rig, firstFrame, lastFrame, gusts=(), floorHeight=0.0):
       raise ValueError(f"gust has unknown parameters {sorted(unknown)}")
   settings = hair["swing"]
   scene = bpy.context.scene
+  cacheName = scene.get("cacheName")
+  if not cacheName:
+    raise ValueError("the scene has no custom property cacheName to name its cache folder")
   mesh = hair.data
   pointCount = len(mesh.vertices)
   rest = numpy.empty(pointCount * 3)
@@ -105,12 +109,16 @@ def swing(rig, firstFrame, lastFrame, gusts=(), floorHeight=0.0):
         moved[:, node, 2] = numpy.maximum(moved[:, node, 2], floorHeight + floorMargin)
         link = moved[:, node] - moved[:, node - 1]
         moved[:, node] = moved[:, node - 1] + link / numpy.linalg.norm(link, axis=1, keepdims=True) * strides[:, node - 1, None]
+      offsets = moved - aims
+      offsets[:, 1:-1] = (offsets[:, :-2] + 2 * offsets[:, 1:-1] + offsets[:, 2:]) / 4
+      offsets *= numpy.minimum(1.0, lagLimit * alongs[:, :, None] / numpy.maximum(numpy.linalg.norm(offsets, axis=2, keepdims=True), 1e-9))
+      moved = aims + offsets
       speeds = (moved - places) / timeStep
       places = moved
     localNodes = (places - head[:3, 3]) @ numpy.linalg.inv(head[:3, :3]).T
     samples.append(pointsOn(localNodes, restNodes, rest, lockOf, nodeOf, inLock))
-  folder = workFolders.workFolder("cache") / who
-  folder.mkdir(exist_ok=True)
+  folder = workFolders.workFolder("cache") / cacheName / who
+  folder.mkdir(parents=True, exist_ok=True)
   cachePath = folder / "hair.pc2"
   with open(cachePath, "wb") as cacheFile:
     cacheFile.write(struct.pack("<12siiffi", b"POINTCACHE2\0", 1, pointCount, float(firstFrame), 1.0, len(samples)))
