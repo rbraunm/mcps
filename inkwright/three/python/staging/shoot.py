@@ -8,7 +8,6 @@ import time
 import bpy
 
 import picture
-import tailoring
 from common.workFolders import readData
 
 
@@ -56,21 +55,6 @@ def hidePeople(shot):
         item.keyframe_insert("hide_render", frame=frame)
 
 
-def settleClothes(scene, shot, look, frames):
-  """Which drawn areas of the clothes are lit on every frame, for the light of the camera that is on there."""
-  cuts = sorted(scene.timeline_markers, key=lambda marker: marker.frame)
-
-  def lightAt(frame):
-    scene.camera = [marker for marker in cuts if marker.frame <= frame][-1].camera
-    picture.celLook.aimKey(scene)
-    return tuple(scene[picture.celLook.keyProperty]), look["key"]["cut"], scene.camera.name
-
-  firstFrame = max(min(frames) - 1, shot["frames"][0])
-  for who in shot["people"]:
-    changes, without = tailoring.settleTones(bpy.data.objects[f"{who}.rig"], firstFrame, max(frames), lightAt)
-    print(f"SETTLED {who}: areas change {changes} times, {without} without the dead band", flush=True)
-
-
 def main():
   arguments = sys.argv[sys.argv.index("--") + 1:]
   shotName, placeName, folder, frameText = arguments[:4]
@@ -85,7 +69,6 @@ def main():
   width, height = (int(side) for side in arguments[4].split("x")) if len(arguments) > 4 else shot["size"]
   scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = width, height, 100
   keyLights(scene, place["look"], shot["lights"])
-  settleClothes(scene, shot, place["look"], frames)
   hidePeople(shot)
   started = time.time()
   picture.renderFrames(scene, frames, pathlib.Path(folder))
