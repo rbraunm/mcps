@@ -65,7 +65,7 @@ NotNegative = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 Share = Annotated[float, Field(ge=0, le=1)]
 Name = Annotated[str, AfterValidator(named)]
 # A part placed in a part: its mark, and through the parts it lies in where it lies deeper, arm.forearm.hand.
-Placed = Annotated[str, AfterValidator(placedWithin)]
+MarkPath = Annotated[str, AfterValidator(placedWithin)]
 Place = Annotated[str, checked(parsePlace)]
 # Nearly every knot is two plain numbers, which one look tells.
 Knot = Annotated[str, checked(lambda text: plainKnot.fullmatch(text) or parseKnot(text))]
@@ -202,7 +202,7 @@ class Placed(Mark):
   flip: bool = False
   poses: list[Name] = []
   set: dict[Name, Finite] = {}
-  swap: dict[Placed, Name] = {}
+  swap: dict[MarkPath, Name] = {}
   palette: Name | None = None
 
 
@@ -326,7 +326,7 @@ class Drawing(Strict):
   fire: Name | None = None
   poses: list[Name] = []
   set: dict[Name, Finite] = {}
-  swap: dict[Placed, Name] = {}
+  swap: dict[MarkPath, Name] = {}
 
   @model_validator(mode="after")
   def showsOne(self):
@@ -382,7 +382,7 @@ class Column(Strict):
   id: Name
   drawings: Annotated[list[Drawing], Field(min_length=1)]
   moves: dict[str, Keys] = {}
-  swaps: dict[Placed, Annotated[list[Swap], Field(min_length=1)]] = {}
+  swaps: dict[MarkPath, Annotated[list[Swap], Field(min_length=1)]] = {}
   on: Annotated[int, Field(ge=1, le=24)] = 2
   redrawn: Annotated[int, Field(ge=1)] | None = None
   palette: Name | None = None
@@ -467,7 +467,7 @@ class Pose(Strict):
   about: str = ""
   part: Name
   set: dict[Name, Finite] = {}
-  swap: dict[Placed, Name] = {}
+  swap: dict[MarkPath, Name] = {}
 
 
 class Reference(Strict):
