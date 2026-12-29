@@ -382,7 +382,9 @@ At a landscape's mark (`landscapes.hill.parts.near.marks.stone`) the same change
 The other changes: `put`, `set` (to, times, plus), `remove`, `copy`, `sway` (controls that
 move hair or cloth as one field), `locks` (hair or torn cloth as named locks: each a tongue from
 its root to its tip in an arc, its dark under it as a wedge, painted in their order so that each lies
-on the one before; `wind` names controls that carry the tips, the longer the lock the farther),
+on the one before; `wind` names controls that carry the tips, the longer the lock the farther; `clip` names shapes of the part they lie
+within and nowhere else: the folds of cloth are locks without a `style`, their roots where the cloth is gathered, at an armpit, an elbow, a belt,
+their tips along its fall, clipped to the cloth's own shape),
 `bring` (things of another project with all they need).
 
 ## Fire

@@ -105,13 +105,15 @@ class Locks(models.Strict):
   """Draws hair or torn cloth as locks, painted in their order so that each lies on the one before: a lock is a tongue from its root to its tip, and its dark lies
   under it as a wedge, the same tongue from a root moved by under. Each is a blade of the part under its own name, its dark <id>Under, and can be changed like
   any other. wind names controls and how far the tip of the longest lock goes with each at 1, the shorter ones less by their length; the roots stay. A lock the
-  part has is drawn anew where it lies; the others go last, or before a mark."""
+  part has is drawn anew where it lies; the others go last, or before a mark. clip names paths of the part the locks lie within and nowhere else: the folds of
+  cloth are locks without a style, their roots where the cloth is gathered, clipped to the cloth's own shape."""
   do: Literal["locks"]
   at: models.Name
   locks: Annotated[list[Lock], Field(min_length=1)]
   dark: models.Name = "ink"
   under: tuple[models.Finite, models.Finite] = (4, 13)
   wind: dict[models.Name, tuple[models.Finite, models.Finite]] = {}
+  clip: list[models.Name] = []
   before: models.Name | None = None
 
 
@@ -377,7 +379,7 @@ def lockedOn(part, change):
   for lock in change.locks:
     made = blades(lock, (0, 0))
     part["constructions"].update(made)
-    marks, ids = [{"id": name, "kind": "fill", "within": [name], "style": lock.style if name == lock.id else change.dark} for name in made], [mark["id"] for mark in part["marks"]]
+    marks, ids = [{"id": name, "kind": "fill", "within": [name], "style": lock.style if name == lock.id else change.dark, "clip": change.clip} for name in made], [mark["id"] for mark in part["marks"]]
     old = [ids.index(name) for name in (f"{lock.id}Under", lock.id) if name in ids]
     if old:
       place = old[0]

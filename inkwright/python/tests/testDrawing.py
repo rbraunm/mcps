@@ -156,6 +156,13 @@ class DrawingTests(unittest.TestCase):
     colourAt = lambda picture, row, column: tuple(int(round(float(value) * 255)) for value in picture[row, column])
     self.assertEqual([colourAt(rest, 60, 40), colourAt(rest, 122, 55), colourAt(rest, 30, 80), colourAt(blown, 30, 80)], [(192, 0, 0, 255), (0, 0, 0, 255), (0, 0, 0, 0), (192, 0, 0, 255)])
 
+  def testALockClippedToAShapeLiesWithinItAndNowhereElse(self):
+    self.edit({"do": "draw", "at": "sleeve", "layers": [{"id": "cloth", "knots": "0,0! 40,0! 40,100! 0,100!", "fill": "red"}]},
+      {"do": "locks", "at": "sleeve", "under": [0, 0], "clip": ["cloth"], "locks": [{"id": "fold", "root": [20, 10], "tip": [20, 160], "width": 60}]})
+    picture = self.pixels("sleeve", Window(-40, -20, 120, 200, 1))
+    colourAt = lambda row, column: tuple(int(round(float(value) * 255)) for value in picture[row, column])
+    self.assertEqual([colourAt(60, 60), colourAt(60, 30), colourAt(60, 90), colourAt(150, 60)], [(0, 0, 0, 255), (0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0)])
+
   def testAShotShowsEachDrawingFromItsFrameAndMovesOnTwos(self):
     self.edit({"do": "put", "at": "shots.walk", "value": {"frame": [0, 0, 40, 20], "length": 6, "columns": [{"id": "it", "on": 2,
       "drawings": [{"frame": 1, "part": "square"}, {"frame": 5, "part": None}], "moves": {"x": [{"frame": 1, "value": 0,
