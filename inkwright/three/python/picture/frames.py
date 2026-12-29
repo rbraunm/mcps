@@ -86,6 +86,7 @@ def aim(scene):
   aimPeople(scene, depsgraph)
   aimLightEdge(scene, depsgraph)
   aimFlares(scene, depsgraph)
+  aimHandLight(scene, depsgraph)
   celLook.aimKey(scene)
 
 
@@ -109,15 +110,28 @@ def aimPeople(scene, depsgraph):
   for name, state in (("whiteLight", "whiteLight"), ("drain", "drained")):
     if control[name] > 0.0:
       amounts += (numpy.array(lightAmounts(peopleData[state])) - amounts) * control[name]
+  nodes = bpy.data.node_groups[compositing.treeName].nodes
+  nodes["placeBrightness"].outputs[0].default_value = celLook.lookData(scene)["placeBrightness"].get(scene.camera.name, 1.0)
   if scene.camera.name in peopleData["byCamera"]:
     amounts = lightAmounts(peopleData["byCamera"][scene.camera.name])
-  nodes = bpy.data.node_groups[compositing.treeName].nodes
   for name, amount in zip(("peopleSaturation", "peopleEvenness", "peopleRed", "peopleGreen", "peopleBlue"), amounts):
     nodes[name].outputs[0].default_value = amount
 
 
 def lightAmounts(entry):
   return [entry["saturation"], entry["evenness"], *(entry["brightness"] * int(entry["tint"][place:place + 2], 16) / 255.0 for place in (1, 3, 5))]
+
+
+def aimHandLight(scene, depsgraph):
+  """Tells the materials where the light held in the hand is and how strong, and beyond which place the line of light has swallowed what was there."""
+  star = scene.objects.get(f"{stageEffects.flarePrefix}hand")
+  if star is not None:
+    now = star.evaluated_get(depsgraph)
+    scene[celLook.lampProperty] = tuple(now.matrix_world.translation)
+    scene[celLook.lampAmountProperty] = float(now["amount"])
+  line = scene.objects.get(stageEffects.lineName)
+  opened = lightStates.control(scene).evaluated_get(depsgraph)["line"]
+  scene[celLook.goneProperty] = line.location.x if line is not None and opened > 0.0 else celLook.nothingGone
 
 
 def aimLightEdge(scene, depsgraph):
@@ -171,5 +185,6 @@ def aimFlares(scene, depsgraph):
         twinkle = 1.0 + 0.12 * math.sin(scene.frame_current * 2.4 + slot)
         nodes[f"flare{slot}X"].outputs[0].default_value = place.x * width
         nodes[f"flare{slot}Y"].outputs[0].default_value = place.y * height
-        nodes[f"flare{slot}Size"].outputs[0].default_value = item["size"] * focal / place.z * twinkle
+        nodes[f"flare{slot}Size"].outputs[0].default_value = item["size"] * focal / place.z * twinkle * (0.35 + 0.65 * strength)
+        nodes[f"flare{slot}Near"].outputs[0].default_value = 1.0 / (place.z - 0.012)
     nodes[f"flare{slot}Strength"].outputs[0].default_value = strength

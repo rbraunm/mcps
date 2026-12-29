@@ -4,8 +4,6 @@ from mathutils import Matrix, Vector
 
 spineBones = ("spine05", "spine04", "spine03", "spine02", "spine01")
 neckShares = (("neck01", 0.2), ("neck02", 0.4), ("neck03", 0.6), ("head", 1.0))
-fingerBends = (70.0, 85.0, 60.0)
-thumbBends = (25.0, 35.0, 50.0)
 limbTargets = ("handL", "handR", "footL", "footR")
 
 
@@ -33,9 +31,8 @@ def placeMatrix(place):
 
 
 class Figure:
-  def __init__(self, rig, missing):
+  def __init__(self, rig):
     self.rig = rig
-    self.missing = set(missing)
     self.rest = {bone.name: bone.matrix_local.copy() for bone in rig.data.bones}
     self.parents = {bone.name: bone.parent.name if bone.parent else None for bone in rig.data.bones}
     self.overreaches = []
@@ -55,8 +52,6 @@ class Figure:
       controls[f"wrist{side}"] = [0.0, 0.0, 0.0]
       controls[f"forearmTwist{side}"] = 0.0
       controls[f"shrug{side}"] = [0.0, 0.0, 0.0]
-      controls[f"fingers{side}"] = 0.0
-      controls[f"thumb{side}"] = 0.0
     return controls
 
   def worldTargets(self, controls):
@@ -119,9 +114,8 @@ class Figure:
     return lowerTurn, end
 
   def solve(self, controls, frame):
-    """Armature-space matrices of the controlled bones, and local turns of the fingers."""
+    """Armature-space matrices of the controlled bones."""
     pose = {}
-    fingers = {}
     toFigure = placeMatrix(controls["place"]).inverted()
     hipsTurn = hipsTurning(controls["hipsTurn"])
     pose["root"] = placed(hipsTurn @ self.rest["root"].to_3x3(), self.rest["root"].translation + Vector(controls["hips"]))
@@ -141,19 +135,14 @@ class Figure:
       bend, sideways, twist = (math.radians(angle) for angle in controls[f"wrist{side}"])
       local = Matrix.Rotation(twist, 3, "Y") @ Matrix.Rotation(bend, 3, "X") @ Matrix.Rotation(sideways, 3, "Z")
       pose[f"wrist.{side}"] = placed(handTurn @ self.rest[f"wrist.{side}"].to_3x3() @ local, wristPoint)
-      if f"hand.{side}" not in self.missing:
-        for finger in range(1, 6):
-          curl = controls[f"thumb{side}"] if finger == 1 else controls[f"fingers{side}"]
-          for joint, bend in enumerate(thumbBends if finger == 1 else fingerBends, start=1):
-            fingers[f"finger{finger}-{joint}.{side}"] = curl * bend
       target = toFigure @ Vector(controls[f"foot{side}"])
       lowerTurn, anklePoint = self.solveLimb(pose, frame, f"foot{side}", f"upperleg01.{side}", f"lowerleg01.{side}", f"foot.{side}", target, hipsTurn, controls[f"knee{side}"])
       footTurn = controls[f"footTurn{side}"]
       pose[f"foot.{side}"] = placed((lowerTurn if footTurn == "shin" else turning(footTurn)) @ self.rest[f"foot.{side}"].to_3x3(), anklePoint)
-    return pose, fingers
+    return pose
 
   def key(self, controls, frame):
-    pose, fingers = self.solve(controls, frame)
+    pose = self.solve(controls, frame)
     x, y, heading = controls["place"]
     self.rig.location = (x, y, 0.0)
     self.rig.rotation_euler = (0.0, 0.0, math.radians(heading))
@@ -170,8 +159,6 @@ class Figure:
       if parent is None:
         poseBone.location = basis.translation
         poseBone.keyframe_insert("location", frame=frame)
-    for name, degrees in fingers.items():
-      self.keyTurn(self.rig.pose.bones[name], Matrix.Rotation(math.radians(degrees), 3, "X").to_quaternion(), frame)
 
   def keyTurn(self, poseBone, turn, frame):
     last = self.lastTurns.get(poseBone.name)

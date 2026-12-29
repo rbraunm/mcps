@@ -28,6 +28,7 @@ class LockMesh:
     self.nodes = []
     self.drawn = []
     self.details = []
+    self.spines = []
 
   def addCap(self, scalp, cap):
     """The body of the hair: the scalp's own faces raised off the skin, in its paint above, in the under paint near the hairline from an azimuth on."""
@@ -50,6 +51,7 @@ class LockMesh:
 
   def addLock(self, lockIndex, guide):
     """A solid swept along the guide: all in the lock's paint at the root, then its inner side and a band up its under edge in the dark one."""
+    self.spines.append(guide.points)
     first = len(self.points)
     ringSize = litParts + darkParts
     rings = guides.nodeCount - 1
@@ -83,11 +85,11 @@ class LockMesh:
     self.polygonPaints.append(guide.paint)
 
   def addCuts(self, cuts, scalp, lift):
-    """Draws each cut as a blade of dark paint lying on the hair below its free tips: the area between two curves with the same ends."""
+    """Draws each cut as a blade of dark paint lying on the hair below its free tips: the area between two curves with the same ends. It swings with the one lock that carries most of it."""
     onBody = [(point - scalp.centre).length < scalp.massDistance((point - scalp.centre).normalized(), lift) + bodyDepth * scalp.radius for point in self.points]
     body = [polygon for polygon in self.polygons if all(onBody[index] for index in polygon)]
     tree = BVHTree.FromPolygons(self.points, body)
-    owners = [(self.locks[polygon[0]], min(self.nodes[index] for index in polygon)) for polygon in body]
+    owners = [self.locks[polygon[0]] for polygon in body]
     for cut in cuts:
       self.addCut(cut, scalp, tree, owners)
 
@@ -96,7 +98,7 @@ class LockMesh:
     pole = start.cross(end).normalized()
     length = start.angle(end)
     first = len(self.points)
-    outwards, heights = [], []
+    outwards, heights, under = [], [], []
     for along in range(cutLength + 1):
       share = along / cutLength
       edges = [curve(share, length, cut[side]) for side in ("outer", "inner")]
@@ -107,17 +109,20 @@ class LockMesh:
         point, _, polygon, _ = tree.ray_cast(scalp.centre + outward * (cutReach * scalp.radius), -outward)
         if point is None:
           raise ValueError(f"cut {cut['name']} leaves the hair")
-        lock, node = owners[polygon]
+        under.append(owners[polygon])
         outwards.append(outward)
         heights.append((point - scalp.centre).length)
-        self.locks.append(lock)
-        self.nodes.append(node)
         self.biases.append(cut["bias"])
         self.drawn.append(True)
         self.details.append(cut["detail"])
     for outward, height in zip(outwards, bridged(heights, bridgeLimit * scalp.radius), strict=True):
       self.points.append(scalp.centre + outward * (height + cutHeight * scalp.radius))
     row = cutWidth + 1
+    carrier = max(sorted(set(under)), key=under.count)
+    self.locks += [carrier] * len(under)
+    for along in range(cutLength + 1):
+      middle = self.points[first + along * row + row // 2]
+      self.nodes += [0 if carrier < 0 else min(range(guides.nodeCount), key=lambda node: (self.spines[carrier][node] - middle).length)] * row
     for along in range(cutLength):
       for across in range(cutWidth):
         corner = first + along * row + across

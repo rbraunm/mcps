@@ -6,6 +6,7 @@ from .nodeGraphs import Graph, drive
 treeName = "picture.finish"
 flareSlots = 4
 partStep = 0.006
+partBorder = 0.04
 edgePixels = 2.0
 
 
@@ -25,13 +26,14 @@ def setUp(scene, control, lightData):
   # A line, a cleaned shadow edge and a light edge are sized for a picture 960 wide; the frame's aim says how much larger this one is.
   size = graph.value("pictureSize", 1.0)
   people = inLight(graph, twoTones(graph, layers, figure, lightData["key"], size), figure)
-  image = graph.vectorMath("ADD", graph.vectorMath("SUBTRACT", layers.outputs["Image"], layers.outputs["roughCut"]), people)
-  image = bloomed(graph, image, lightData["bloom"])
+  place = graph.vectorMath("SCALE", graph.vectorMath("SUBTRACT", layers.outputs["Image"], layers.outputs["roughCut"]), scale=graph.value("placeBrightness", 1.0))
+  image = graph.vectorMath("ADD", place, people)
   image = inked(graph, image, figure, lightData["ink"], size)
   image = lightEdge(graph, image, figure, lightData["edge"], size)
-  for slot in range(flareSlots):
-    image = flare(graph, image, slot, lightData["flare"])
   image = drained(graph, group, control, image, figure.covered, lightData["drained"])
+  image = burning(graph, image, figure, lightData["bloom"], size)
+  for slot in range(flareSlots):
+    image = flare(graph, image, slot, lightData["flare"], figure)
   image = grained(graph, image, lightData["grain"])
   output = graph.node("NodeGroupOutput")
   graph.feed(output.inputs[0], image)
@@ -49,7 +51,7 @@ class Figure:
     self.above, self.fold, self.part = form
     self.edgeLight = graph.math("MULTIPLY", layers.outputs["edgeLight"], share)
     self.nearHere = graph.math("MULTIPLY", near, share)
-    self.meeting = graph.math("GREATER_THAN", filtered(graph, self.part, "Sobel"), partStep * 2.0)
+    self.meeting = graph.math("GREATER_THAN", filtered(graph, self.part, "Sobel"), partBorder)
 
 
 def twoTones(graph, layers, figure, keyData, size):
@@ -133,15 +135,37 @@ def drawnLine(graph, edge, wide, size):
   return graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", height, cut), 2.5), 0.5, clamp=True)
 
 
-def bloomed(graph, image, bloomData):
-  """A glow round whatever is brighter than the threshold: only things that give light are painted that bright."""
-  glare = graph.node("CompositorNodeGlare")
-  graph.feed(glare.inputs["Image"], image)
-  glare.inputs["Type"].default_value = "Bloom"
-  glare.inputs["Threshold"].default_value = bloomData["threshold"]
-  glare.inputs["Strength"].default_value = bloomData["strength"]
-  glare.inputs["Size"].default_value = bloomData["size"]
-  return glare.outputs["Image"]
+def burning(graph, image, figure, bloomData, size):
+  """What gives light glows a little into the picture and eats into whatever stands at its edge, in torn bites; figures take less of the glow, so that they keep their colours."""
+  bright = graph.math("GREATER_THAN", graph.vectorMath("DOT_PRODUCT", image, (0.3, 0.59, 0.11)), bloomData["threshold"])
+  near, wide = (blurred(graph, bright, graph.math("MULTIPLY", size, reach)) for reach in (bloomData["near"], bloomData["wide"]))
+  glow = graph.math("ADD", graph.math("MULTIPLY", near, bloomData["nearStrength"]), graph.math("MULTIPLY", wide, bloomData["wideStrength"]))
+  glow = graph.math("MULTIPLY", glow, graph.mixValue(figure.covered, 1.0, bloomData["onFigures"]))
+  color = (*linearFromHex(bloomData["colour"]), 1.0)
+  lit = graph.mixColor(glow, image, color, blend="ADD")
+  coordinates = graph.node("CompositorNodeImageCoordinates")
+  graph.feed(coordinates.inputs[0], image)
+  spot = graph.vectorMath("SCALE", coordinates.outputs["Pixel"], scale=graph.math("DIVIDE", 1.0, size))
+  torn = graph.noise(graph.vectorMath("ADD", spot, graph.combine(0.0, 0.0, graph.math("MULTIPLY", beat(graph), 17.0))), 0.11, detail=2.0, roughness=0.6)
+  bitten = blurred(graph, bright, graph.math("MULTIPLY", size, bloomData["bite"]))
+  eaten = graph.math("GREATER_THAN", graph.math("ADD", bitten, graph.math("MULTIPLY", graph.math("SUBTRACT", torn, 0.5), 0.9)), 0.42)
+  eaten = graph.math("MULTIPLY", eaten, graph.math("GREATER_THAN", bitten, 0.02))
+  smooth = graph.node("CompositorNodeAntiAliasing")
+  graph.feed(smooth.inputs["Image"], eaten)
+  return graph.mixColor(smooth.outputs[0], lit, color)
+
+
+def beat(graph):
+  """A number that changes on every second frame, with the people."""
+  time = graph.node("CompositorNodeSceneTime")
+  return graph.math("FLOOR", graph.math("DIVIDE", graph.math("ADD", time.outputs["Frame"], 1.0), 2.0))
+
+
+def blurred(graph, value, reach):
+  soft = graph.node("CompositorNodeBlur")
+  graph.feed(soft.inputs["Image"], value)
+  graph.feed(soft.inputs["Size"], graph.combine(reach, reach, 0.0))
+  return graph.math("ADD", soft.outputs[0], 0.0)
 
 
 def lightEdge(graph, image, figure, edgeData, size):
@@ -162,30 +186,35 @@ def lightEdge(graph, image, figure, edgeData, size):
   smooth = graph.node("CompositorNodeAntiAliasing")
   graph.feed(smooth.inputs["Image"], mask)
   color = graph.mixColor(hard, (*linearFromHex(edgeData["colour"]), 1.0), (*linearFromHex(edgeData["hardColour"]), 1.0))
-  return graph.mixColor(graph.math("MULTIPLY", smooth.outputs[0], graph.value("edgeStrength", 1.0)), image, color)
+  # Hair and other things with no lines inside take a weaker edge: every lock would shine.
+  held = graph.mixValue(graph.math("GREATER_THAN", figure.inner, 0.5), edgeData["onLocks"], 1.0)
+  return graph.mixColor(graph.math("MULTIPLY", graph.math("MULTIPLY", smooth.outputs[0], held), graph.value("edgeStrength", 1.0)), image, color)
 
 
-def flare(graph, image, slot, flareData):
-  """A drawn star of light with a soft glow, where the frame's aim puts it: a hard four-pointed star, shorter points between, a round core."""
+def flare(graph, image, slot, flareData, figure):
+  """A small ragged light where the frame's aim puts it: a white heart with uneven points that change on every second frame, and a soft glow; what stands before it stays seen."""
   center = graph.combine(graph.value(f"flare{slot}X", 0.0), graph.value(f"flare{slot}Y", 0.0), 0.0)
   size = graph.math("MAXIMUM", graph.value(f"flare{slot}Size", 1.0), 0.001)
   strength = graph.value(f"flare{slot}Strength", 0.0)
   coordinates = graph.node("CompositorNodeImageCoordinates")
   graph.feed(coordinates.inputs[0], image)
   away = graph.vectorMath("SCALE", graph.vectorMath("SUBTRACT", coordinates.outputs["Pixel"], center), scale=graph.math("DIVIDE", 1.0, size))
-  parts = graph.separate(away)
-  x, y = graph.math("ABSOLUTE", parts[0]), graph.math("ABSOLUTE", parts[1])
-  distance = graph.math("ADD", graph.math("MULTIPLY", x, x), graph.math("MULTIPLY", y, y))
+  x, y, _ = graph.separate(away)
+  distance = graph.vectorMath("LENGTH", away)
   glow = graph.math("MULTIPLY", graph.math("EXPONENT", graph.math("MULTIPLY", distance, -flareData["glowTightness"])), flareData["glow"])
-  long = graph.math("LESS_THAN", graph.math("ADD", graph.math("SQRT", x), graph.math("SQRT", y)), 1.0)
-  slantX = graph.math("ABSOLUTE", graph.math("MULTIPLY", graph.math("ADD", parts[0], parts[1]), 0.7071))
-  slantY = graph.math("ABSOLUTE", graph.math("MULTIPLY", graph.math("SUBTRACT", parts[0], parts[1]), 0.7071))
-  short = graph.math("LESS_THAN", graph.math("ADD", graph.math("SQRT", slantX), graph.math("SQRT", slantY)), flareData["shortPoints"])
-  core = graph.math("LESS_THAN", distance, flareData["core"] ** 2)
-  star = graph.math("MAXIMUM", graph.math("MAXIMUM", long, short), core)
-  color = (*linearFromHex(flareData["colour"]), 1.0)
-  glowing = graph.mixColor(graph.math("MULTIPLY", glow, strength), image, color, blend="ADD")
-  return graph.mixColor(graph.math("MULTIPLY", star, graph.math("MINIMUM", strength, 1.0)), glowing, color)
+  turn = graph.math("MULTIPLY", graph.math("ADD", graph.math("DIVIDE", graph.math("ARCTAN2", y, x), 6.2831853), 0.5), flareData["points"])
+  chance = graph.node("ShaderNodeTexWhiteNoise", noise_dimensions="3D")
+  graph.feed(chance.inputs["Vector"], graph.combine(graph.math("FLOOR", turn), beat(graph), slot))
+  length = graph.math("ADD", graph.math("MULTIPLY", graph.math("MULTIPLY", chance.outputs["Value"], chance.outputs["Value"]), 0.75), flareData["core"])
+  aside = graph.math("ABSOLUTE", graph.math("SUBTRACT", graph.math("MULTIPLY", graph.math("FRACT", turn), 2.0), 1.0))
+  star = graph.math("MAXIMUM", graph.math("LESS_THAN", aside, graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", distance, length))), graph.math("LESS_THAN", distance, flareData["core"] * 0.8))
+  before = graph.math("MULTIPLY", graph.math("GREATER_THAN", figure.nearHere, graph.value(f"flare{slot}Near", 0.0)), figure.covered)
+  star = graph.math("MULTIPLY", star, graph.math("SUBTRACT", 1.0, before))
+  smooth = graph.node("CompositorNodeAntiAliasing")
+  graph.feed(smooth.inputs["Image"], star)
+  glow = graph.math("MULTIPLY", glow, graph.math("MULTIPLY", strength, graph.mixValue(before, 1.0, 0.45)))
+  glowing = graph.mixColor(glow, image, (*linearFromHex(flareData["glowColour"]), 1.0), blend="ADD")
+  return graph.mixColor(graph.math("MULTIPLY", smooth.outputs[0], graph.math("GREATER_THAN", strength, 0.01)), glowing, (*linearFromHex(flareData["colour"]), 1.0))
 
 
 def drained(graph, group, control, image, figure, drainedData):
@@ -210,5 +239,8 @@ def grained(graph, image, amount):
   soft = graph.node("CompositorNodeBlur")
   graph.feed(soft.inputs["Image"], speckle.outputs["Value"])
   graph.feed(soft.inputs["Size"], (0.6, 0.6))
-  centered = graph.math("MULTIPLY", graph.math("SUBTRACT", soft.outputs[0], 0.5), amount)
+  # Film shows its grain in the tones, hardly in the blacks.
+  grey = graph.vectorMath("DOT_PRODUCT", image, (0.3, 0.59, 0.11))
+  shown = graph.math("ADD", graph.math("MULTIPLY", graph.math("MULTIPLY", grey, 14.0), 0.75, clamp=True), 0.25)
+  centered = graph.math("MULTIPLY", graph.math("MULTIPLY", graph.math("SUBTRACT", soft.outputs[0], 0.5), amount), shown)
   return graph.mixColor(1.0, image, centered, blend="ADD")

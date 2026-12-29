@@ -35,7 +35,7 @@ def keyPeople(scene, data, buildSuffix, frames):
   leadIn = data["leadIn"]
   for who, person in data["people"].items():
     rig = loadPerson(who, person["build"] + buildSuffix)
-    figure = Figure(rig, rig.get("missing", []))
+    figure = Figure(rig)
     performance = Performance(figure, person["poses"], person["keys"], firstFrame, leadIn, person["breath"])
     for frame in frames:
       figure.key(performance.controlsAt(frame), frame)
@@ -55,6 +55,21 @@ def pointOf(scene, spot, frame):
   scene.frame_set(frame)
   rig = bpy.data.objects[f"{spot['who']}.rig"]
   return rig.matrix_world @ rig.pose.bones[spot["bone"]].head + Vector(spot.get("offset", (0.0, 0.0, 0.0)))
+
+
+def keyHands(data):
+  """Named hand poses on their frames, each arriving over some frames; a hand the person has must have one."""
+  for who, person in data["people"].items():
+    rig = bpy.data.objects[f"{who}.rig"]
+    for side in "LR":
+      if f"hand.{side}" in rig.get("missing", []):
+        continue
+      keys = sorted((key for key in person["hands"] if key["side"] == side), key=lambda key: key["frame"])
+      held = keys[0]["pose"]
+      for key in keys:
+        humans.applyHand(rig, side, held, key["frame"])
+        humans.applyHand(rig, side, key["pose"], key["frame"] + key.get("over", 0))
+        held = key["pose"]
 
 
 def keyExpressions(rig, acting, firstFrame):
@@ -174,6 +189,7 @@ def main():
   scene.frame_start, scene.frame_end = data["frames"]
   scene["cacheName"] = pathlib.Path(target).stem
   keyPeople(scene, data, buildSuffix, frames)
+  keyHands(data)
   keyFaces(scene, data, frames)
   keyCameras(scene, data, frames)
   keyThings(scene, data)

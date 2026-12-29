@@ -2,16 +2,17 @@ import math
 import numpy
 
 finest = 0.012
-stepsAlong = 12
-stepsAcross = 4
+stepAlong = 0.02
+stepAcross = 0.012
 
 
 class Fold:
   """A fold drawn on a piece of cloth: a long pointed black shape along a line from one place to another, and under it
   a groove as steep as its slope. Places are (u round the piece, v down it); the width is a share of the piece's girth.
-  A wedge is widest where it starts; a leaf is pointed at both ends."""
+  A wedge is widest where it starts; a leaf is pointed at both ends. Tone 0 is black in any light; below 0 the fold is
+  the cloth's own paint turned from the light by so much, so that it goes black except where the light is full on it."""
 
-  def __init__(self, start, end, width, bow, shape, slope):
+  def __init__(self, start, end, width, bow, shape, slope, tone):
     if shape not in ("wedge", "leaf"):
       raise ValueError(f"a fold is a wedge or a leaf, not {shape!r}")
     self.start = numpy.array(start, dtype=float)
@@ -20,6 +21,7 @@ class Fold:
     self.bow = bow
     self.shape = shape
     self.slope = slope
+    self.tone = tone
 
   def halfWidth(self, along):
     if self.shape == "wedge":
@@ -27,13 +29,13 @@ class Fold:
     return self.width / 2 * numpy.where(along < 0.35, along / 0.35, (1 - along) / 0.65) ** 0.9
 
   def mirrored(self):
-    return Fold((-self.start[0], self.start[1]), (-self.end[0], self.end[1]), self.width, -self.bow, self.shape, self.slope)
+    return Fold((-self.start[0], self.start[1]), (-self.end[0], self.end[1]), self.width, -self.bow, self.shape, self.slope, self.tone)
 
 
 def readFolds(entries):
   made = []
   for entry in entries:
-    fold = Fold(entry["start"], entry["end"], entry["width"], entry["bow"], entry["shape"], entry["slope"])
+    fold = Fold(entry["start"], entry["end"], entry["width"], entry["bow"], entry["shape"], entry["slope"], entry["tone"])
     made.append(fold)
     if entry["mirror"]:
       made.append(fold.mirrored())
@@ -102,6 +104,8 @@ def panels(u, v, piece, lines):
 def drawn(fold, piece):
   """The fold's black shape as a small grid of places on the piece: (u, v) per vertex, and its quads."""
   girth, aim, reach = frame(fold, piece)
+  stepsAlong = max(8, round(reach / stepAlong))
+  stepsAcross = max(4, round(fold.width * girth / stepAcross))
   places = []
   for step in range(stepsAlong + 1):
     along = step / stepsAlong

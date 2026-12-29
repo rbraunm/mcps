@@ -54,6 +54,7 @@ def resolve(personData):
     for target, weight in layer["targets"].items():
       targetWeights[target] = targetWeights.get(target, 0.0) + weight
     paints.update(layer["paints"])
+  paints["skinShade"] = {"lit": paints["skin"]["shade"], "shade": paints["skin"]["shade"]}
   requireKeys(personData["condition"], ("dials",), f"the condition of {name}")
   return Person(name, personData["base"], heritage["race"], sliderValues, targetWeights, paints,
     personData["condition"], personData["marks"], personData["changes"], personData["faces"], style["drawnHead"])

@@ -1,5 +1,10 @@
 """Painted stone as arrays: large uneven blocks, broken joints, brush marks and dark runs, drawn by numbers so that every place can have its own."""
+import hashlib
+import json
+import pathlib
 import numpy
+import bpy
+from common.workFolders import workFolder
 
 
 def grown(values, shape):
@@ -93,7 +98,7 @@ def blocks(surface, courses, lengths, roughness):
   return distance, block, above
 
 
-def painted(width, height, density, seed, courses, lengths, blackFrom=None, runs=0.7, roughness=0.05, joint=0.011):
+def painted(width, height, density, seed, courses, lengths, joint, blackFrom=None, runs=0.7, roughness=0.05):
   """The four values of a stone face at every point, 0 to 1: how light its paint is, where a brush leaves the light first, how much of it is drawn line or black, and its pale broken edges.
 
   blackFrom is the height from which the face is black, its lower edge hanging down in runs.
@@ -103,7 +108,7 @@ def painted(width, height, density, seed, courses, lengths, blackFrom=None, runs
   hatch = spread(0.6 * surface.slanted(0.016, 0.22, 0.7) + 0.4 * surface.slanted(0.035, 0.4, 0.6))
   mottle = spread(surface.noise(0.32, 0.26, 4))
   wash = spread(surface.noise(1.3, 1.0, 2))
-  tone = 0.34 * block + 0.3 * mottle + 0.2 * wash + 0.16 * hatch
+  tone = 0.36 * block + 0.36 * mottle + 0.2 * wash + 0.08 * hatch
   brush = spread(0.5 * mottle + 0.35 * hatch + 0.3 * surface.noise(0.07, 0.05, 2))
   pressed = joint * (0.25 + 1.6 * spread(surface.noise(0.28, 0.28, 2)) ** 2)
   chips = 0.045 * soft(surface.noise(0.055, 0.05, 2), 0.66, 0.85) * soft(surface.noise(0.3, 0.3), 0.45, 0.65)
@@ -111,13 +116,11 @@ def painted(width, height, density, seed, courses, lengths, blackFrom=None, runs
   line = 1.0 - soft(distance, heavy, heavy + 0.007)
   grime = (1.0 - soft(distance, 0.0, 0.12 * spread(surface.noise(0.2, 0.2, 2)) + 0.004)) * (0.35 + 0.4 * hatch)
   pale = (1.0 - soft(numpy.abs(distance - heavy - 0.012), 0.004, 0.01)) * soft(surface.noise(0.12, 0.12, 2) + 0.25 * hatch, 0.62, 0.78)
-  veins = 1.0 - soft(numpy.abs(surface.noise(0.6, 0.5, 4) - 0.5), 0.0015, 0.006)
-  veins = veins * soft(surface.noise(0.5, 0.5), 0.6, 0.7)
-  black = numpy.maximum(line, numpy.maximum(grime, 0.8 * veins))
-  strands = surface.noise(0.05, 1.6, 2) ** 2.2 * soft(surface.noise(0.35, 2.5, 2), 0.25, 0.75)
+  black = numpy.maximum(line, grime)
+  strands = (0.6 * surface.noise(0.05, 1.6, 2) + 0.7 * surface.noise(0.17, 2.2, 2)) ** 3.0 * soft(surface.noise(0.4, 2.5, 2), 0.3, 0.75)
   strands = strands / strands.max()
   if blackFrom is not None:
-    edge = blackFrom + 0.9 * (grown(surface.chance.random((3, int(width / 0.8) + 3)), surface.shape) - 0.5) - runs * strands
+    edge = blackFrom + 1.1 * (block - 0.5) + 0.5 * (spread(surface.noise(0.35, 9.0, 3)) - 0.5) - runs * strands
     hung = soft(surface.y + 0.12 * (brush - 0.5), edge, edge + 0.05)
     black = numpy.maximum(black, hung)
     pale = pale * (1.0 - hung)
@@ -125,3 +128,27 @@ def painted(width, height, density, seed, courses, lengths, blackFrom=None, runs
   damp = soft(0.42 * strands * soft(wash, 0.35, 0.8) - above, 0.0, 0.03)
   black = numpy.maximum(black, 0.85 * damp)
   return numpy.stack((numpy.clip(tone, 0.0, 1.0), brush, numpy.clip(black, 0.0, 1.0), numpy.clip(pale * (1.0 - line), 0.0, 1.0)), axis=-1)
+
+
+def picture(name, **faceData):
+  """The painted face as an image of Blender's, from the cache when it was painted before with this data by this code."""
+  code = pathlib.Path(__file__).read_bytes()
+  key = hashlib.sha256(code + json.dumps(faceData, sort_keys=True).encode()).hexdigest()[:16]
+  folder = workFolder("cache") / "stone"
+  folder.mkdir(exist_ok=True)
+  kept = folder / f"{name}.{key}.npy"
+  if not kept.exists():
+    values = painted(**faceData)
+    for older in folder.glob(f"{name}.*.npy"):
+      older.unlink()
+    numpy.save(kept, (values * 255.0 + 0.5).astype(numpy.uint8))
+  values = numpy.load(kept).astype(numpy.float32) / 255.0
+  existing = bpy.data.images.get(name)
+  if existing is not None:
+    bpy.data.images.remove(existing)
+  image = bpy.data.images.new(name, values.shape[1], values.shape[0], alpha=True, is_data=True)
+  image.alpha_mode = "CHANNEL_PACKED"
+  image.pixels.foreach_set(values.ravel())
+  image.update()
+  image.pack()
+  return image

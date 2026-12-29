@@ -1,5 +1,5 @@
 import bpy
-from . import changes, condition, drawnFace, eyes, faceControls, ink, makehuman, marks, meshData, mouthParts, person, planes, shading, shaping
+from . import changes, condition, drawnFace, eyes, faceControls, handInk, hands, ink, makehuman, marks, meshData, mouthParts, person, planes, shading, shaping
 from .figure import Figure
 from .skinDecal import Skin
 from .topology import Topology
@@ -40,8 +40,11 @@ def build(personData, faceOnly=False):
   rig["drawing.origin"], rig["drawing.unit"] = own.origin.tolist(), float(own.unit)
   mouthParts.build(figure)
   shading.smoothNormals(figure)
+  hands.flatNormals(figure)
+  hands.fingerParts(figure)
   planes.build(figure, plain)
   if not faceOnly:
+    handInk.build(figure)
     marks.build(figure)
     faceControls.build(figure, eyesObject)
     condition.build(figure)

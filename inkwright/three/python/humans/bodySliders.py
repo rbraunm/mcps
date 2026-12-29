@@ -181,6 +181,42 @@ class Hand:
     return own, beyond, along, self.shape.coordinates - start - numpy.outer(along, axis), axis
 
 
+  def fingerSides(self, finger, axis):
+    """A finger piece's own directions: along it, its back, and its side; the thumb's back looks away from the little finger's root."""
+    along = axis / numpy.linalg.norm(axis)
+    back = self.back if finger != thumb else self.joint(thumb, 4) - self.joint(5, 1)
+    back = back - (back @ along) * along
+    back /= numpy.linalg.norm(back)
+    side = numpy.cross(along, back)
+    return numpy.stack([along, back, side * numpy.sign(side @ self.across) if finger != thumb else side])
+
+  def solids(self):
+    """The hand's box-like parts: each one's vertex weights and its three directions."""
+    out = (self.joint(3, 1) + self.joint(4, 1)) / 2.0 - self.pivot
+    parts = [(self.palm, self.fingerSides(3, out))]
+    for finger in (thumb, *fingers):
+      for number in (1, 2, 3):
+        own, _, _, _, axis = self.piece(finger, number)
+        parts.append((own, self.fingerSides(finger, axis)))
+    return parts
+
+
+def handPlanes(shape, value, side):
+  """Squares the round fingers into boxes with flat backs and sides."""
+  hand = Hand(shape, side)
+  step = numpy.zeros((hand.count, 3))
+  for finger in (thumb, *fingers):
+    for number in (1, 2, 3):
+      own, _, along, spokes, axis = hand.piece(finger, number)
+      _, backward, sideward = hand.fingerSides(finger, axis)
+      high, wide = spokes @ backward, spokes @ sideward
+      reach = numpy.maximum(numpy.hypot(high, wide), 1e-9)
+      box = 1.0 / ((numpy.abs(high) / reach) ** 4 + (numpy.abs(wide) / reach) ** 4) ** 0.25
+      open_ = smoothStep(-0.1, 0.4, along) if number == 1 else 1.0
+      step += (numpy.outer(high, backward) + numpy.outer(wide, sideward)) * (own * open_ * (box * 0.94 - 1.0) * value)[:, None]
+  return moving(step)
+
+
 def fingersLong(which):
   def slider(shape, value, side):
     hand = Hand(shape, side)
@@ -360,6 +396,7 @@ sided = {
   "handSize": (handSize, 0.3),
   "palmWidth": (palmWidth, 0.35),
   "palmThickness": (palmThickness, 0.5),
+  "handPlanes": (handPlanes, 1.0),
   "knuckles": (knuckles, 1.5),
   "fingerLength": (fingersLong(fingers), 0.35),
   "fingerThickness": (fingersThick(fingers, 1.0, 1.0), 0.4),

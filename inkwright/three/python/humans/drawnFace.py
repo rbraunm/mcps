@@ -11,6 +11,7 @@ neckBones = ("neck01", "neck02", "neck03")
 lidLift = 0.012
 sameSpot = 1e-3
 farAway = 10.0
+curveSteps = 8
 axisDepth = -1.2
 mirrored = numpy.array([-1.0, 1.0, 1.0])
 outward = numpy.array([1.0, -1.0, 1.0])
@@ -78,7 +79,7 @@ class SharedHead:
       if recipe:
         places[index] = sum(points[landmark] * share for landmark, share in recipe)
     ball, radius = eyeball(drawn)
-    margin = drawnMargin(head.margin, points["eyeUpper"], points["eyeLower"], ball, radius)
+    margin = drawnMargin(head.margin, curved(points["eyeUpper"]), curved(points["eyeLower"]), ball, radius)
     return places - head.places, margin - head.margin, closedMouth(head.rim, points["mouthLine"]) - head.rim
 
 
@@ -110,6 +111,11 @@ class DrawnHead:
     if len(place) == 2:
       return self.fromFront(*place)
     return self.skin.nearest(self.origin + place * outward * self.unit)
+
+  def fromSide(self, place):
+    """The skin seen from the side the place is on, at its (forward, up)."""
+    origin = self.origin + place * outward * self.unit + numpy.array([numpy.sign(place[0]) * farAway * self.unit, 0.0, 0.0])
+    return self.skin.project(origin, (-numpy.sign(place[0]), 0.0, 0.0))
 
   def fromAround(self, place):
     """The skin at a place's own height, looked at level from outside toward the middle of the head: what goes round from the front to the side keeps its height so."""
@@ -156,6 +162,19 @@ def closedMouth(rim, line):
   placed = alongPath(line, reach / reach.max())
   placed[:, 0] *= numpy.sign(rim[:, 0])
   return placed
+
+
+def curved(points):
+  """A smooth curve through the points."""
+  points = numpy.array(points, dtype=float)
+  padded = numpy.concatenate([[2.0 * points[0] - points[1]], points, [2.0 * points[-1] - points[-2]]])
+  pieces = []
+  for before, start, end, after in zip(padded[:-3], padded[1:-2], padded[2:-1], padded[3:]):
+    for step in range(curveSteps):
+      share = step / curveSteps
+      pieces.append(0.5 * (2.0 * start + (end - before) * share + (2.0 * before - 5.0 * start + 4.0 * end - after) * share ** 2
+        + (3.0 * start - before - 3.0 * end + after) * share ** 3))
+  return numpy.array(pieces + [points[-1]])
 
 
 def lengthShares(points):

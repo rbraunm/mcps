@@ -13,11 +13,12 @@ hangParts = ("trunk", "leg.L", "leg.R")
 bowColumns = 3
 sleeveBlendRows = 3
 refinementSteps = 2
-weightSmoothing = 4
+weightSmoothing = 2
 legShareAtHem = 0.6
 skinMargin = 0.004
 panelRise = {"bodice": 0.3, "skirt": 0.12, "sleeve": 0.1}
 cuffMargin = 0.05
+neckMargin = 0.015
 
 
 class CoatPattern:
@@ -262,6 +263,20 @@ class CoatPattern:
     nearest = min(range(len(self.worn)), key=lambda index: (self.worn[index] - point).length_squared)
     return self.skinning[nearest]
 
+  def bodiceWeights(self, row, point):
+    """The bodice goes with the body under it, but the shoulder seam stays on the shoulder when the arm moves."""
+    weights = self.form.surfaceWeights(point)
+    withArm = min(row / self.yokeRows, 1.0) ** 2
+    held = {}
+    for name, weight in weights.items():
+      stem, dot, side = name.partition(".")
+      if stem.startswith("upperarm"):
+        held[name] = held.get(name, 0) + weight * withArm
+        held[f"shoulder01.{side}"] = held.get(f"shoulder01.{side}", 0) + weight * (1 - withArm)
+      else:
+        held[name] = held.get(name, 0) + weight
+    return held
+
   def skirtWeights(self, row, point):
     """The skirt goes with the hips at the waist and partly with the nearer leg at the hem."""
     share = (row - self.waistRow) / self.skirtRows
@@ -295,7 +310,7 @@ class CoatPattern:
             pin = hold["bodice"]
           else:
             pin = hold["skirt"]
-          weights = self.form.surfaceWeights(worn) if row < self.waistRow else self.skirtWeights(row, worn)
+          weights = self.bodiceWeights(row, worn) if row < self.waistRow else self.skirtWeights(row, worn)
           self.add(key, cut, worn, pin, weights)
         vertex = self.index[key]
         turn = self.turns(self.ringGirths[max(row, self.yokeRows)])[column]
@@ -311,6 +326,10 @@ class CoatPattern:
           self.faces.append([self.index[self.canonical(*place)] for place in ((row, column), (row + 1, column), (row + 1, column + 1), (row, column + 1))])
           self.pieces.append("bodice" if row < self.waistRow else "skirt")
           self.inStrip.append("strip" in self.data["front"] and column in (0, self.columns - 1))
+
+  def shoulderSeams(self):
+    """The vertices of the two shoulder seams, which stay straight lines ending in sharp corners."""
+    return [self.index[self.canonical(0, column)] for start in (self.backEdgeL, self.backEdgeR - self.shoulderColumns) for column in range(start, start + self.shoulderColumns + 1)]
 
   def armholeKeys(self, side):
     """The armhole's vertices in order: the shoulder tip, down the front edge, along the bottom, up the back edge."""
@@ -507,7 +526,8 @@ def coveredSkin(form, pattern):
   hidden = set()
   for index, part in enumerate(form.parts):
     point = form.points[index]
-    if part == "trunk" and point.z < pattern.neckFront.z - cuffMargin:
+    around = pattern.neckPoint(math.atan2(point.x, pattern.neckSide.y - point.y))
+    if part in ("trunk", "neck") and point.z < around.z - neckMargin:
       hidden.add(index)
     elif part in ("arm.L", "arm.R"):
       side = part[-1]
@@ -544,7 +564,7 @@ class CoatSurface:
 
   def __init__(self, coarse, shown):
     faces = numpy.array([tuple(polygon.vertices) for polygon in coarse.data.polygons])
-    self.refinement = Refinement(faces, len(coarse.data.vertices), refinementSteps)
+    self.refinement = Refinement(faces, len(coarse.data.vertices), refinementSteps, list(coarse["corners"]))
     self.depth = numpy.empty(len(shown.data.vertices))
     shown.data.attributes["foldDepth"].data.foreach_get("value", self.depth)
 
@@ -581,7 +601,9 @@ def cutCoat(form, rig, data, paintColors, colliders):
       pin.add([index], weight, "REPLACE")
 
   faces = [tuple(polygon.vertices) for polygon in coarse.data.polygons]
-  refinement = Refinement(faces, len(pattern.cut), refinementSteps)
+  corners = pattern.shoulderSeams()
+  coarse["corners"] = corners
+  refinement = Refinement(faces, len(pattern.cut), refinementSteps, corners)
   depth = carveFolds(pattern, refinement)
   depth = numpy.minimum(depth, foldRoom(form, refinement.smooth(numpy.array([tuple(point) for point in pattern.worn])), data["thickness"]))
   shownPoints = foldedPoints(refinement, depth, numpy.array([tuple(point) for point in pattern.worn]))
@@ -594,9 +616,10 @@ def cutCoat(form, rig, data, paintColors, colliders):
     trimToShown(shown, pattern, refinement, data["shown"])
   fineTable = refinement.linear(table)
   garments.skin(shown, rig, weightRows(names, fineTable))
-  onCoat, drawnFaces, drawnPaints, inked = riders.lay(surfacesOf(pattern, refinement), data)
+  onCoat, drawnFaces, drawnPaints, biases, inked = riders.lay(surfacesOf(pattern, refinement), data)
   drawn = garments.garmentObject(rig, f"{data['name']}.drawn", onCoat.points(shownPoints, normals(shownPoints, refinement.faces)), drawnFaces, True)
   onCoat.store(drawn)
+  drawn.data.attributes.new("shadeBias", "FLOAT", "POINT").data.foreach_set("value", biases)
   garments.inkEdges(drawn, inked)
   garments.skin(drawn, rig, weightRows(names, onCoat.ofVertices(fineTable)))
   garments.paintFaces(drawn, rig, paintColors, drawnPaints)

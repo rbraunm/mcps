@@ -1,0 +1,106 @@
+"""Hands as drawings have them: named poses for the fingers, and flat planes along the fingers and the palm."""
+import math
+import numpy
+from mathutils import Matrix, Vector
+from . import bodySliders
+from .shape import smoothStep
+
+planeSharpness = 3.0
+# Neighbours must differ by more than the picture's part step, and the ramp from the palm must stay under it from one pixel to the next.
+partShifts = {1: 0.024, 2: 0.009, 3: -0.009, 4: 0.009, 5: -0.009}
+# Per finger from the thumb to the little one: the bends of its three joints toward the palm, then how far its root turns toward the thumb, in degrees.
+poses = {
+  "flat": ((0, 0, 0, 0), (0, 2, 2, -4), (0, 2, 2, 0), (0, 2, 2, 5), (0, 2, 2, 10)),
+  "relaxed": ((10, 6, 10, 0), (9, 21, 12, -17), (12, 23, 14, -4), (14, 26, 15, 7), (18, 28, 16, 17)),
+  "palm": ((-6, 4, 14, 0), (6, 24, 20, -2), (14, 26, 22, 0), (22, 26, 22, 3), (26, 28, 24, 6)),
+  "reach": ((-8, 4, 22, 0), (-4, 28, 24, 6), (2, 22, 20, 1), (6, 28, 24, -3), (6, 32, 26, -9)),
+  "fist": ((28, 34, 48, 0), (72, 92, 62, -8), (78, 94, 62, -1), (82, 94, 62, 6), (84, 92, 62, 13)),
+}
+
+
+class HandBones:
+  """The turning axes of a hand's finger joints on the rig at rest."""
+
+  def __init__(self, rig, side):
+    self.rig = rig
+    self.side = side
+    rest = lambda name: numpy.array(rig.data.bones[f"{name}.{side}"].head_local)
+    tip = lambda name: numpy.array(rig.data.bones[f"{name}.{side}"].tail_local)
+    wrist = rest("wrist")
+    out = (rest("finger3-1") + rest("finger4-1")) / 2.0 - wrist
+    across = rest("finger2-1") - rest("finger5-1")
+    back = numpy.cross(out, across)
+    if back @ (rest("finger3-2") - (rest("finger3-1") + tip("finger3-3")) / 2.0) < 0.0:
+      back = -back
+    self.back = back / numpy.linalg.norm(back)
+    self.across = across / numpy.linalg.norm(across)
+    self.little = rest("finger5-1")
+    self.rest, self.tip = rest, tip
+
+  def turning(self, finger, joint, bend, spread):
+    """The joint's local turn for a bend toward the palm and a turn toward the thumb."""
+    name = f"finger{finger}-{joint}"
+    start, end = self.rest(name), self.tip(name)
+    along = (end - start) / numpy.linalg.norm(end - start)
+    inward = -self.back if finger != 1 else self.little - self.tip("finger1-3")
+    axis = numpy.cross(along, inward)
+    spreadAxis = numpy.cross(along, self.across)
+    turn = Matrix.Rotation(math.radians(bend), 3, Vector(axis)) @ Matrix.Rotation(math.radians(spread), 3, Vector(spreadAxis))
+    own = self.rig.data.bones[f"{name}.{self.side}"].matrix_local.to_3x3()
+    return (own.inverted() @ turn @ own).to_quaternion()
+
+
+def applyHand(rig, side, pose, frame=None):
+  """Sets the fingers of one hand to a named pose, or to five fingers' angles as in poses, and keys them when a frame is given."""
+  if isinstance(pose, str):
+    if pose not in poses:
+      raise KeyError(f"there is no hand pose {pose!r}; the poses are {sorted(poses)}")
+    pose = poses[pose]
+  bones = HandBones(rig, side)
+  for finger, (*bends, spread) in enumerate(pose, start=1):
+    for joint, bend in enumerate(bends, start=1):
+      bone = rig.pose.bones[f"finger{finger}-{joint}.{side}"]
+      bone.rotation_mode = "QUATERNION"
+      bone.rotation_quaternion = bones.turning(finger, joint, bend, spread if joint == 1 else 0.0)
+      if frame is not None:
+        bone.keyframe_insert("rotation_quaternion", frame=frame)
+
+
+def fingerParts(figure):
+  """Gives each finger its own part number, growing softly from nothing at its root, so the picture draws a line where two fingers lie side by side."""
+  mesh = figure.body.data
+  shift = numpy.zeros(len(mesh.vertices))
+  for side in bodySliders.sideLetters:
+    hand = bodySliders.Hand(figure.shape, side)
+    for finger in (bodySliders.thumb, *bodySliders.fingers):
+      own, beyond, along, _, _ = hand.piece(finger, 1)
+      shift += (beyond + own * smoothStep(0.0, 1.0, along)) * partShifts[finger]
+  mesh.attributes.new("partShift", "FLOAT", "POINT").data.foreach_set("value", shift)
+
+
+def flatNormals(figure):
+  """Turns the skin's normals on the hands toward the nearest of a finger's or the palm's few flat sides, so light and shade part along straight lines."""
+  mesh = figure.body.data
+  corners = numpy.empty(len(mesh.loops) * 3)
+  mesh.corner_normals.foreach_get("vector", corners)
+  corners = corners.reshape(-1, 3)
+  vertices = numpy.empty(len(mesh.loops), dtype=numpy.int32)
+  mesh.loops.foreach_get("vertex_index", vertices)
+  changed = False
+  for side in bodySliders.sideLetters:
+    value = figure.who.sliders.get("handPlanes", 0.0) + figure.who.sliders.get(f"handPlanes.{side}", 0.0)
+    if value <= 0.0:
+      continue
+    changed = True
+    hand = bodySliders.Hand(figure.shape, side)
+    for weights, axes in hand.solids():
+      weights = numpy.clip(weights * value, 0.0, 1.0)
+      touched = numpy.nonzero(weights[vertices] > 0.01)[0]
+      own = corners[touched] @ axes.T
+      flat = numpy.sign(own) * numpy.abs(own) ** planeSharpness
+      flat = flat / numpy.linalg.norm(flat, axis=1)[:, None] @ axes
+      share = weights[vertices[touched]][:, None]
+      mixed = corners[touched] * (1.0 - share) + flat * share
+      corners[touched] = mixed / numpy.linalg.norm(mixed, axis=1)[:, None]
+  if changed:
+    mesh.normals_split_custom_set(corners.tolist())

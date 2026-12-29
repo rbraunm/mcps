@@ -14,6 +14,11 @@ edgeProperty = "pictureEdgeSource"
 sizeProperty = "picturePixelsPerMetre"
 farProperty = "far"
 farBelow = 700.0
+lampProperty = "pictureHandLight"
+lampAmountProperty = "pictureHandLightAmount"
+lampReach = 0.3
+goneProperty = "pictureGoneBeyond"
+nothingGone = -1000.0
 passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE"}
 
 
@@ -23,6 +28,9 @@ def look(scene, lightData):
   scene[keyProperty] = (0.0, 0.0, 1.0)
   scene[edgeProperty] = (0.0, 0.0, 0.0)
   scene[sizeProperty] = 1000.0
+  scene[lampProperty] = (0.0, 0.0, 0.0)
+  scene[lampAmountProperty] = 0.0
+  scene[goneProperty] = nothingGone
   renderSettings(scene, lightData["ground"])
   ones = lightStates.ones(scene)
   control = lightStates.control(scene)
@@ -119,12 +127,14 @@ def celMaterial(material, lightData, folds):
   light = facing if drawn else graph.math("MINIMUM", facing, shadowed(graph, toward))
   bias = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="shadeBias")
   above = graph.math("SUBTRACT", graph.math("ADD", light, socketByIdentifier(bias.outputs, "Fac")), lightData["key"]["cut"])
+  above, burnt = besideLamp(graph, normal, above)
   fold = clothFolds.folds(graph, lightData["folds"], folds) if folds > 0.0 else 0.0
   source = graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=edgeProperty).outputs["Vector"]
   toEdgeLight = graph.vectorMath("NORMALIZE", graph.vectorMath("SUBTRACT", source, graph.node("ShaderNodeNewGeometry").outputs["Position"]))
   written = graph.node("ShaderNodeOutputAOV", aov_name="edgeLight")
   graph.feed(written.inputs["Value"], graph.vectorMath("DOT_PRODUCT", normal, toEdgeLight))
   colors = [(*linearFromHex(material[tone]), 1.0) for tone in ("lit", "shade")]
+  colors[0] = graph.mixColor(burnt, colors[0], (0.8, 0.82, 0.88, 1.0))
   if drawn:
     colors = [graph.mixColor(deep, tone, (*linearFromHex(material[deepProperty]), 1.0)) for tone in colors]
   if farProperty in material:
@@ -132,8 +142,26 @@ def celMaterial(material, lightData, folds):
     shown = graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=sizeProperty)
     covers = graph.math("DIVIDE", socketByIdentifier(shown.outputs, "Fac"), graph.node("ShaderNodeCameraData").outputs["View Z Depth"])
     colors = [graph.mixColor(graph.math("LESS_THAN", covers, farBelow), tone, (*linearFromHex(material[farProperty]), 1.0)) for tone in colors]
-  writeFigure(graph, above, fold, material["part"], *colors)
+  # A mesh may shift its paint's number, so that a line is drawn where two parts of one skin meet.
+  shift = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="partShift")
+  writeFigure(graph, above, fold, graph.math("ADD", material["part"], socketByIdentifier(shift.outputs, "Fac")), *colors)
   material.use_backface_culling = False
+
+
+def viewLayerValue(graph, name, socket):
+  return socketByIdentifier(graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=name).outputs, socket)
+
+
+def besideLamp(graph, normal, above):
+  """The small light held in a hand lights what is within its reach and turned to it, and burns the paint pale close by."""
+  way = graph.vectorMath("SUBTRACT", viewLayerValue(graph, lampProperty, "Vector"), graph.node("ShaderNodeNewGeometry").outputs["Position"])
+  distance = graph.vectorMath("LENGTH", way)
+  amount = viewLayerValue(graph, lampAmountProperty, "Fac")
+  facing = graph.math("SUBTRACT", graph.vectorMath("DOT_PRODUCT", normal, graph.vectorMath("NORMALIZE", way)), 0.15)
+  beyond = graph.math("MULTIPLY", graph.math("MAXIMUM", graph.math("SUBTRACT", distance, graph.math("MULTIPLY", amount, lampReach)), 0.0), 8.0)
+  lit = graph.math("SUBTRACT", graph.math("SUBTRACT", facing, beyond), graph.math("MULTIPLY", graph.math("LESS_THAN", amount, 0.02), 9.0))
+  burnt = graph.math("MULTIPLY", graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", distance, lampReach * 0.8), clamp=True), amount)
+  return graph.math("MAXIMUM", above, lit), graph.math("MULTIPLY", burnt, graph.math("GREATER_THAN", lit, 0.0))
 
 
 def shadowed(graph, toward):
@@ -169,7 +197,13 @@ def writeFigure(graph, above, fold, part, lit, shade):
     graph.feed(written.inputs["Color"], value)
   emission = graph.node("ShaderNodeEmission")
   graph.feed(emission.inputs["Color"], cut)
-  graph.feed(graph.node("ShaderNodeOutputMaterial").inputs["Surface"], emission.outputs[0])
+  # What has gone through the line of light is not there any more.
+  x = graph.separate(graph.node("ShaderNodeNewGeometry").outputs["Position"])[0]
+  here = graph.node("ShaderNodeMixShader")
+  graph.feed(here.inputs[0], graph.math("GREATER_THAN", x, viewLayerValue(graph, goneProperty, "Fac")))
+  graph.feed(here.inputs[1], graph.node("ShaderNodeBsdfTransparent").outputs[0])
+  graph.feed(here.inputs[2], emission.outputs[0])
+  graph.feed(graph.node("ShaderNodeOutputMaterial").inputs["Surface"], here.outputs[0])
 
 
 def keyLight(ones, painted):

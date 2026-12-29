@@ -1,12 +1,16 @@
+import contextlib
 import struct
 import time
 import bpy
 import numpy
+from mathutils import Vector
 from common import workFolders
 from . import cloth
 from .coat import CoatSurface
 
 cacheNameProperty = "cacheName"
+windPerSpeed = 6000.0
+gustNoise = 0.3
 
 
 def cacheFile(scene, garment):
@@ -79,9 +83,35 @@ def settle(rig, frameCount):
       item.data.update()
 
 
-def simulate(rig, firstFrame, lastFrame):
+@contextlib.contextmanager
+def blowing(gusts):
+  """Wind for the length of a simulation: each gust is full within two frames of its first and gone after its last."""
+  made = []
+  try:
+    for gust in gusts:
+      wind = bpy.data.objects.new("tailoring.gust", None)
+      bpy.context.scene.collection.objects.link(wind)
+      made.append(wind)
+      wind.rotation_euler = Vector(gust["direction"]).to_track_quat("Z", "Y").to_euler()
+      if wind.field is None:
+        with bpy.context.temp_override(object=wind, active_object=wind):
+          bpy.ops.object.forcefield_toggle()
+      wind.field.type = "WIND"
+      wind.field.noise = gustNoise * gust["speed"] * windPerSpeed
+      first, last = gust["frame"], gust["frame"] + gust["frames"]
+      for frame, share in ((first, 0.0), (first + 2, 1.0), (first + 0.6 * gust["frames"], 0.8), (last, 0.0)):
+        wind.field.strength = share * gust["speed"] * windPerSpeed
+        wind.field.keyframe_insert("strength", frame=frame)
+    yield
+  finally:
+    for wind in made:
+      bpy.data.objects.remove(wind)
+
+
+def simulate(rig, firstFrame, lastFrame, gusts=()):
   """Simulates a person's cloth over the frames, from its hung shape on the first, and bakes what is shown of it to the
-  scene's cache folder. Returns the seconds one frame cost."""
+  scene's cache folder. A gust has a first frame, a number of frames, a direction in the world and a speed in metres a
+  second. Returns the seconds one frame cost."""
   scene = bpy.context.scene
   clothes = cloth.clothGarments(rig)
   if not clothes:
@@ -89,7 +119,8 @@ def simulate(rig, firstFrame, lastFrame):
   frameBefore = scene.frame_current
   started = time.perf_counter()
   try:
-    positions = run(clothes, list(range(firstFrame, lastFrame + 1)))
+    with blowing(gusts):
+      positions = run(clothes, list(range(firstFrame, lastFrame + 1)))
   finally:
     scene.frame_set(frameBefore)
   for garment in clothes:

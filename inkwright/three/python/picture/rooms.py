@@ -2,7 +2,7 @@ import math
 import bpy
 from mathutils import Vector
 from common.paints import linearFromHex
-from . import lightStates, roomPaints
+from . import lightStates, roomPaints, stoneworks
 from .nodeGraphs import drive, requiredCollection
 from .shapes import Pieces, archHalfWidth, meshObject, pierced, pointedArch
 
@@ -42,38 +42,51 @@ def cleared(name):
 
 
 def shell(placeData, collection, paints):
+  """Floor, side walls, ceiling, and the window's wall: set back as a niche between two shoulders of thicker wall."""
   name = collection.name
   halfWidth, halfDepth, height = placeData["width"] / 2.0, placeData["depth"] / 2.0, placeData["height"]
   front = -halfDepth - placeData["stage"]
-  opening = placeData["window"]
-  sides = roomPaints.stone(f"{name}.stone", paints["stone"], 0.95, 0.45, top=height)
-  windowStone = roomPaints.stone(f"{name}.windowStone", paints["stone"], 0.95, 0.45, top=height,
-    sill=(opening["centerX"], opening["sill"], opening["width"] / 2.0 + 0.3))
-  plainStone = roomPaints.stone(f"{name}.revealStone", paints["stone"], 0.95, 0.45)
-  flags = roomPaints.stone(f"{name}.flagstone", paints["flagstone"], 1.25, 1.0, cracking=True)
+  opening, niche, stones = placeData["window"], placeData["niche"], placeData["stones"]
+  shoulder = halfDepth - niche["depth"]
+  density = stones["density"]
+
+  def face(part, paint, corner, size, **extra):
+    image = stoneworks.picture(f"{name}.{part}", width=size[0], height=size[1], density=density, **stones[part])
+    return roomPaints.stone(f"{name}.{part}", paints[paint], image, corner, size, **extra)
+
+  reflection = {"plane": halfDepth, "center": opening["centerX"], "width": opening["width"], "bar": opening["bar"], **opening["mirrored"]}
+  shown = halfDepth + placeData["shown"]
   floor = Pieces()
   floor.face([(-halfWidth, front, 0.0), (halfWidth, front, 0.0), (halfWidth, halfDepth, 0.0), (-halfWidth, halfDepth, 0.0)],
     [(-halfWidth, front), (halfWidth, front), (halfWidth, halfDepth), (-halfWidth, halfDepth)])
-  floor.build(f"{name}.floor", collection, flags)
-  walls = Pieces()
-  for side in (-halfWidth, halfWidth):
-    walls.face([(side, front, 0.0), (side, halfDepth, 0.0), (side, halfDepth, height), (side, front, height)],
-      [(front + side, 0.0), (halfDepth + side, 0.0), (halfDepth + side, height), (front + side, height)])
-  walls.face([(-halfWidth, front, height), (halfWidth, front, height), (halfWidth, halfDepth, height), (-halfWidth, halfDepth, height)],
-    [(-halfWidth, front), (halfWidth, front), (halfWidth, halfDepth), (-halfWidth, halfDepth)])
-  walls.build(f"{name}.walls", collection, sides)
+  floor.build(f"{name}.floor", collection, face("floor", "flagstone", (-halfWidth, -placeData["shown"]), (2.0 * halfWidth, shown), reflection=reflection, cracking=True))
+  for part, side in (("leftWall", -halfWidth), ("rightWall", halfWidth)):
+    wall = Pieces()
+    wall.face([(side, front, 0.0), (side, halfDepth, 0.0), (side, halfDepth, height), (side, front, height)],
+      [(front, 0.0), (halfDepth, 0.0), (halfDepth, height), (front, height)])
+    wall.build(f"{name}.{part}", collection, face(part, "stone", (-placeData["shown"], 0.0), (shown, height)))
+  ceiling = Pieces()
+  ceiling.face([(-halfWidth, front, height), (halfWidth, front, height), (halfWidth, halfDepth, height), (-halfWidth, halfDepth, height)], [(0.0, 0.0)] * 4)
+  ceiling.build(f"{name}.ceiling", collection, roomPaints.flat(f"{name}.dark", paints["stone"]["line"]))
+  shoulders = Pieces()
+  low, high = opening["centerX"] - niche["halfWidth"], opening["centerX"] + niche["halfWidth"]
+  for left, right in ((-halfWidth, low), (high, halfWidth)):
+    shoulders.face([(left, shoulder, 0.0), (right, shoulder, 0.0), (right, shoulder, height), (left, shoulder, height)],
+      [(left, 0.0), (right, 0.0), (right, height), (left, height)])
+  for x, inward in ((low, 1.0), (high, -1.0)):
+    shoulders.face([(x, shoulder, 0.0), (x, halfDepth, 0.0), (x, halfDepth, height), (x, shoulder, height)],
+      [(x, 0.0), (x + inward * niche["depth"], 0.0), (x + inward * niche["depth"], height), (x, height)])
+  shoulders.build(f"{name}.shoulders", collection, face("shoulders", "shoulders", (-halfWidth, 0.0), (2.0 * halfWidth, height)))
+  nicheStone = face("niche", "niche", (low, 0.0), (high - low, height))
   outline = pointedArch(opening["centerX"], opening["sill"], opening["width"], opening["height"])
-  points, faces = pierced([(-halfWidth, 0.0), (halfWidth, 0.0), (halfWidth, height), (-halfWidth, height)], outline)
-  meshObject(f"{name}.windowWall", [(x, halfDepth, z) for x, z in points], faces, points, collection, windowStone)
+  points, faces = pierced([(low, 0.0), (high, 0.0), (high, height), (low, height)], outline)
+  meshObject(f"{name}.windowWall", [(x, halfDepth, z) for x, z in points], faces, points, collection, nicheStone)
   reveal = Pieces()
-  along = 0.0
   for index, (x1, z1) in enumerate(outline):
     x2, z2 = outline[(index + 1) % len(outline)]
-    length = math.hypot(x2 - x1, z2 - z1)
     reveal.face([(x1, halfDepth, z1), (x2, halfDepth, z2), (x2, halfDepth + opening["reveal"], z2), (x1, halfDepth + opening["reveal"], z1)],
-      [(along, 0.0), (along + length, 0.0), (along + length, opening["reveal"]), (along, opening["reveal"])])
-    along += length
-  reveal.build(f"{name}.windowReveal", collection, plainStone)
+      [(x1, z1), (x2, z2), (x2 + opening["reveal"], z2), (x1 + opening["reveal"], z1)])
+  reveal.build(f"{name}.windowReveal", collection, nicheStone)
 
 
 def window(placeData, collection, ones, paints):
@@ -262,6 +275,11 @@ def windowLight(placeData, collection, ones):
   glow.location = (centerX, halfDepth + opening["reveal"] + 0.5 * opening["skyBehind"], sill + 0.6 * height)
   glow.data.energy = reachPower(windowData["glowReach"])
   glow.data.shadow_soft_size = 0.3
+  # What the window sheds on the stone beside it and on the floor before it; it stands in the room, so no wall can stop it.
+  spill = lightObject(f"{name}.windowSpill", "POINT", ones, collection, windowData["colour"])
+  spill.location = (centerX, halfDepth - windowData["spillBefore"], sill + 0.35 * height)
+  spill.data.energy = reachPower(windowData["spillReach"])
+  spill.data.use_shadow = False
 
 
 def windowBars(opening, inner):

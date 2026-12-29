@@ -1,32 +1,27 @@
 import math
 import random
-import bmesh
 import bpy
-from mathutils import Vector, noise
+from mathutils import Vector
 from common.paints import linearFromHex, paintMaterial
-from . import celLook, inkLines, lightStates, roomPaints, rooms
+from . import celLook, drawnShapes, inkLines, lightStates, roomPaints, rooms
 from .nodeGraphs import drive, requiredCollection
 
 flarePrefix = "picture.flare."
 lineName = "picture.lineOfLight"
-dustPrefix = "picture.dust."
-dustPart = 0.99
-ownPrefixes = (flarePrefix, lineName, dustPrefix)
+ownPrefixes = (flarePrefix, lineName, "picture.dust.", "picture.chip.", "picture.ember.")
+ownParts = {"dust": 0.985, "chip": 0.97}
 
 
 def effects(scene, effectsData):
-  """Builds the scene's effects from their data, all moving on every frame: the white light held in a hand, stars of light, stone cracking with dust, a line of light opening in the air, a gust."""
+  """Builds the scene's effects from their data: the white light held in a hand and its embers, stars of light, stone breaking with dust and chips, a line of light opening in the air, a gust."""
   ones = lightStates.ones(scene)
   control = lightStates.control(scene)
   for item in [item for item in bpy.data.objects if item.name.startswith(ownPrefixes)]:
     bpy.data.objects.remove(item)
-  heldLight(scene, ones, control, effectsData["whiteLight"])
+  heldLight(scene, ones, effectsData["whiteLight"])
   for name, starData in effectsData["stars"].items():
-    star = starObject(scene, ones, name, starData)
-    if "keys" in starData:
-      lightStates.keyed(star, '["amount"]', starData["keys"])
-    else:
-      drive(star, '["amount"]', "whiteLight", {"whiteLight": (control, '["whiteLight"]')})
+    lightStates.keyed(starObject(scene, ones, name, starData), '["amount"]', starData["keys"])
+  embers(scene, ones, effectsData["embers"])
   impact(scene, ones, control, effectsData["impact"])
   lineOfLight(scene, ones, control, effectsData["lineOfLight"])
   lightStates.keyed(control, '["gust"]', effectsData["gust"]["keys"])
@@ -44,6 +39,20 @@ def onBone(scene, item, held):
   item.rotation_euler = (0.0, 0.0, 0.0)
 
 
+def beforePalm(scene, held):
+  """A place before the palm, between the fingers, as an offset from the far end of the wrist bone in its axes."""
+  bones, side = scene.objects[held["rig"]].data.bones, held["side"]
+  wrist = bones[f"wrist.{side}"]
+  first, last, thumb = (bones[f"finger{finger}.{side}"] for finger in ("2-1", "5-1", "1-3"))
+  out = (first.head_local - wrist.head_local).cross(last.head_local - wrist.head_local).normalized()
+  if out.dot(thumb.tail_local - wrist.head_local) < 0.0:
+    out = -out
+  knuckles = (first.head_local + last.head_local) / 2.0
+  forward = (knuckles - wrist.head_local).normalized()
+  place = knuckles + out * held["before"] + forward * held["beyond"]
+  return wrist.matrix_local.inverted() @ place - Vector((0.0, wrist.length, 0.0))
+
+
 def starObject(scene, ones, name, starData):
   star = bpy.data.objects.new(f"{flarePrefix}{name}", None)
   ones.objects.link(star)
@@ -54,73 +63,132 @@ def starObject(scene, ones, name, starData):
   return star
 
 
-def heldLight(scene, ones, control, lightData):
+def heldLight(scene, ones, lightData):
   """Puts the room's white light and its star in the hand that holds it."""
-  light = scene.objects[rooms.whiteLightName]
-  onBone(scene, light, lightData)
-  star = starObject(scene, ones, "hand", lightData)
-  drive(star, '["amount"]', "whiteLight", {"whiteLight": (control, '["whiteLight"]')})
+  held = {"rig": lightData["rig"], "bone": f"wrist.{lightData['side']}", "offset": beforePalm(scene, lightData), "size": lightData["size"], "hidden": False}
+  onBone(scene, scene.objects[rooms.whiteLightName], held)
+  lightStates.keyed(starObject(scene, ones, "hand", held), '["amount"]', lightData["keys"])
+
+
+def embers(scene, ones, emberData):
+  """A few sparks that drift up from where the held light was when it goes out."""
+  current = scene.frame_current
+  scene.frame_set(emberData["frame"])
+  start = scene.objects[rooms.whiteLightName].evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.translation.copy()
+  scene.frame_set(current)
+  chance = random.Random(emberData["frame"])
+  paint = roomPaints.glowing("picture.ember", emberData["colour"], emberData["brightness"])
+  for index in range(emberData["count"]):
+    mesh = drawnShapes.chipMesh(f"picture.ember.{index}", paint, chance)
+    ember = bpy.data.objects.new(mesh.name, mesh)
+    ones.objects.link(ember)
+    ember.visible_shadow = False
+    first = emberData["frame"] + chance.randint(0, 5)
+    last = first + chance.randint(9, emberData["frames"])
+    away = Vector((chance.uniform(-1.0, 1.0), chance.uniform(-0.4, 0.4), chance.uniform(0.3, 1.3))) * emberData["spread"]
+    sway = chance.uniform(0.0, 6.0)
+    size = chance.uniform(0.5, 1.0) * emberData["size"]
+    places, sizes = [], [(first - 1, Vector((0.0, 0.0, 0.0)))]
+    for frame in range(first, last + 1):
+      along = (frame - first) / (last - first)
+      places.append((frame, start + away * (1.0 - (1.0 - along) ** 2) + Vector((0.02 * math.sin(sway + frame * 0.6), 0.0, 0.0))))
+      sizes.append((frame, Vector((1.0, 1.0, 1.0)) * size * (1.0 - along) ** 0.5 * (0.75 + 0.25 * math.sin(frame * 2.1 + sway))))
+    lightStates.keyed(ember, "location", places)
+    lightStates.keyed(ember, "scale", sizes)
+
+
+def effectPaint(scene, name, paintData):
+  paint = paintMaterial("room", name, paintData["lit"], paintData["shade"])
+  paint["part"] = ownParts[name]
+  celLook.celMaterial(paint, celLook.lookData(scene), 0.0)
+  return paint
 
 
 def impact(scene, ones, control, impactData):
-  """The floor cracks round a point on a frame, and puffs of dust burst out, rise and thin away."""
-  frame, until = impactData["frame"], impactData["until"]
-  tree = bpy.data.materials["room.flagstone"].node_tree
-  tree.nodes["crackX"].outputs[0].default_value = impactData["at"][0]
-  tree.nodes["crackY"].outputs[0].default_value = impactData["at"][1]
+  """The floor breaks round a point on a frame: cracks run out, chips fly and stay where they fall, drawn dust rolls away."""
+  frame, place = impactData["frame"], impactData["at"]
+  tree = bpy.data.materials["room.floor"].node_tree
+  tree.nodes["crackX"].outputs[0].default_value = place[0]
+  tree.nodes["crackY"].outputs[0].default_value = place[1]
   drive(tree, 'nodes["crackRadius"].outputs[0].default_value', f"crack * {impactData['radius']}", {"crack": (control, '["crack"]')})
   lightStates.keyed(control, '["crack"]', [(frame - 1, 0.0), (frame, 0.45), (frame + 3, 1.0)])
-  dustData = impactData["dust"]
-  paint = paintMaterial("room", "dust", dustData["lit"], dustData["shade"])
-  paint["part"] = dustPart
-  celLook.celMaterial(paint, celLook.lookData(scene), 0.0)
   painted = requiredCollection(rooms.paintedName)
-  chance = random.Random(impactData["frame"])
-  for index in range(dustData["puffs"]):
-    puff = puffObject(f"{dustPrefix}{index}", paint, chance)
-    ones.objects.link(puff)
-    painted.objects.link(puff)
-    puff[inkLines.innerProperty] = 0.0
+  chance = random.Random(frame)
+  chips(scene, ones, painted, impactData, chance)
+  dust(scene, ones, painted, impactData, chance)
+
+
+def chips(scene, ones, painted, impactData, chance):
+  chipData, frame, place = impactData["chips"], impactData["frame"], impactData["at"]
+  paint = effectPaint(scene, "chip", chipData)
+  for index in range(chipData["count"]):
+    mesh = drawnShapes.chipMesh(f"picture.chip.{index}", paint, chance)
+    chip = bpy.data.objects.new(mesh.name, mesh)
+    ones.objects.link(chip)
+    painted.objects.link(chip)
+    chip[inkLines.innerProperty] = 1.0
+    size = chipData["size"] * chance.uniform(0.25, 1.0) ** 1.5
+    chip.scale = (size, size, size)
     turn = chance.uniform(0.0, 2.0 * math.pi)
-    start = frame + index % 3
-    size = chance.uniform(0.6, 1.0) * dustData["size"]
-    near = Vector((impactData["at"][0] + 0.3 * math.cos(turn), impactData["at"][1] + 0.3 * math.sin(turn), 0.08))
-    far = Vector((impactData["at"][0] + chance.uniform(0.8, 1.25) * math.cos(turn), impactData["at"][1] + chance.uniform(0.8, 1.25) * math.sin(turn), chance.uniform(0.25, 0.6)))
-    middle = start + (until - start) * 0.3
-    lightStates.keyed(puff, "location", [(start, near), (middle, near.lerp(far, 0.7)), (until, far)])
-    flat = Vector((1.0, 1.0, 0.72))
-    lightStates.keyed(puff, "scale", [(start - 1, flat * 0.0), (start + 2, flat * size), (middle, flat * size * 0.85), (until, flat * 0.0)])
+    speed, rise = chance.uniform(0.5, 1.7), chance.uniform(1.6, 3.4)
+    start = Vector((place[0] + 0.35 * math.cos(turn), place[1] + 0.3 * math.sin(turn), 0.02))
+    spin = Vector((chance.uniform(-9, 9), chance.uniform(-9, 9), chance.uniform(-9, 9)))
+    flight = 2.0 * rise / 9.8
+    places, turns = [(frame - 1, Vector((start.x, start.y, -0.3)))], [(frame - 1, Vector((0.0, 0.0, 0.0)))]
+    for step in range(int(flight * 24.0) + 2):
+      time = min(step / 24.0, flight)
+      places.append((frame + step, start + Vector((math.cos(turn) * speed * time, math.sin(turn) * speed * time, rise * time - 4.9 * time * time + 0.2 * size))))
+      turns.append((frame + step, spin * time))
+    lightStates.keyed(chip, "location", places)
+    lightStates.keyed(chip, "rotation_euler", turns)
 
 
-def puffObject(name, paint, chance):
-  """A lumpy ball: a puff of dust as a drawn cloud shape."""
-  mesh = bpy.data.meshes.new(name)
-  shape = bmesh.new()
-  bmesh.ops.create_icosphere(shape, subdivisions=3, radius=1.0)
-  shift = Vector((chance.uniform(0.0, 50.0), chance.uniform(0.0, 50.0), chance.uniform(0.0, 50.0)))
-  for vertex in shape.verts:
-    vertex.co *= 1.0 + 0.35 * noise.noise(vertex.co * 1.6 + shift)
-  for face in shape.faces:
-    face.smooth = True
-  shape.to_mesh(mesh)
-  shape.free()
-  mesh.materials.append(paint)
-  return bpy.data.objects.new(name, mesh)
+def dust(scene, ones, painted, impactData, chance):
+  """Each cloud is a row of drawings, a new one every second frame."""
+  dustData = impactData["dust"]
+  paint = effectPaint(scene, "dust", dustData)
+  for number, cloud in enumerate(dustData["clouds"]):
+    shape = [chance.random() for _ in range(6)]
+    first, last = impactData["frame"] + cloud["later"], impactData["until"]
+    way = -1.0 if cloud["toLeft"] else 1.0
+    for frame in range(first, last, 2):
+      life = (frame - first + 1) / (last - first)
+      mesh = drawnShapes.dustDrawing(f"picture.dust.{number}.{frame}", paint, life, shape)
+      drawing = bpy.data.objects.new(mesh.name, mesh)
+      ones.objects.link(drawing)
+      painted.objects.link(drawing)
+      drawing[inkLines.innerProperty] = 0.0
+      drawing.visible_shadow = False
+      drawing.scale = (way * cloud["size"], 1.0, cloud["size"])
+      drawing.location = (cloud["at"][0] + way * 0.45 * life, cloud["at"][1], 0.0)
+      for hidden, when in ((True, frame - 1), (False, frame), (True, frame + 2)):
+        drawing.hide_render = hidden
+        drawing.keyframe_insert("hide_render", frame=when)
 
 
 def lineOfLight(scene, ones, control, lineData):
-  """A standing line of white light that opens to a width and closes again, and lights the room from where it stands."""
+  """A tall slit of white light with torn edges that opens to a width and closes again, and lights the room from where it stands. What passes through it is gone."""
   height, width = lineData["height"], lineData["width"]
+  half = 2.0 * width
   mesh = bpy.data.meshes.new(lineName)
-  mesh.from_pydata([(-0.5, 0.0, 0.0), (0.5, 0.0, 0.0), (0.5, 0.0, height), (-0.5, 0.0, height)], [], [(0, 1, 2, 3)])
-  mesh.materials.append(roomPaints.glowing(lineName, lineData["colour"], lineData["brightness"]))
+  mesh.from_pydata([(-half, 0.0, 0.0), (half, 0.0, 0.0), (half, 0.0, height), (-half, 0.0, height)], [], [(0, 1, 2, 3)])
+  layer = mesh.uv_layers.new(name="UVMap")
+  for loop in mesh.loops:
+    corner = mesh.vertices[loop.vertex_index].co
+    layer.data[loop.index].uv = (corner.x, corner.z)
+  material = roomPaints.tornLight(lineName, lineData["colour"], lineData["brightness"], width, height)
+  mesh.materials.append(material)
   line = bpy.data.objects.new(lineName, mesh)
   ones.objects.link(line)
   line.location = (lineData["at"][0], lineData["at"][1], 0.0)
   line.rotation_euler.z = math.radians(lineData["heading"])
   line.visible_shadow = False
   variables = {"line": (control, '["line"]')}
-  drive(line, "scale", f"line * {width}", variables, index=0)
+  drive(material.node_tree, 'nodes["open"].outputs[0].default_value', "line", variables)
+  floor = bpy.data.materials["room.floor"].node_tree
+  floor.nodes["lineX"].outputs[0].default_value = lineData["at"][0]
+  floor.nodes["lineY"].outputs[0].default_value = lineData["at"][1]
+  drive(floor, 'nodes["lineOpen"].outputs[0].default_value', "line", variables)
   data = bpy.data.lights.new(f"{lineName}.light", "POINT")
   data.color = linearFromHex(lineData["colour"])
   data.shadow_soft_size = 0.02

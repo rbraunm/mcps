@@ -2,7 +2,8 @@ import numpy
 from . import drawnFace, faceMoves, landmarks
 
 restraint = 0.02
-seen = {"eyeUpper": (1.0, 0.0, 1.0), "eyeLower": (1.0, 0.0, 1.0)}
+# Rows that end up on the eyeball or the skin, wherever their depth says.
+seen = {name: (1.0, 0.0, 1.0) for name in ("eyeUpper", "eyeLower", "browUpper", "browLower")}
 skullShare = 0.4
 eyeShare = 2.0
 
@@ -21,7 +22,7 @@ def fit(who, shared, measured):
   for name in names:
     plain = numpy.atleast_2d(drawn["points"][name] + ownBuild.get(name, 0.0))
     wanted = numpy.atleast_2d(numpy.array(measured[name], dtype=float))
-    share = skullShare if landmarks.names.get(name) == "skull" else eyeShare if name in seen else 1.0
+    share = skullShare if landmarks.names.get(name) == "skull" else eyeShare if name in ("eyeUpper", "eyeLower") else 1.0
     weights.append((numpy.array(seen.get(name, (1.0, 1.0, 1.0))) * share * numpy.ones((len(plain), 1)) / numpy.sqrt(len(plain))).ravel())
     targets.append((wanted - plain).ravel())
     columns.append(numpy.stack([numpy.atleast_2d(moves[slider].get(name, numpy.zeros_like(plain))).ravel() for slider in faceMoves.moves], axis=1))

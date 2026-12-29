@@ -4,7 +4,7 @@ import numpy
 class Subdivision:
   """One Catmull-Clark step on a mesh of quads as plain index work, so it can be run on every simulated frame."""
 
-  def __init__(self, faces, vertexCount):
+  def __init__(self, faces, vertexCount, held):
     faces = numpy.asarray(faces, dtype=numpy.int64)
     if faces.ndim != 2 or faces.shape[1] != 4:
       raise ValueError("only quads are subdivided")
@@ -28,6 +28,7 @@ class Subdivision:
       raise ValueError("a vertex has no face")
     self.borderEdges = borderEdges
     self.isCorner = self.onBorder & (self.faceUses == 1)
+    self.isCorner[held] = True
     edgeStart = vertexCount
     faceStart = vertexCount + len(self.edges)
     faceIndex = faceStart + numpy.arange(len(faces))
@@ -72,12 +73,12 @@ class Subdivision:
 
 
 class Refinement:
-  """Some Catmull-Clark steps in a row. fineFaces of the last is the shown mesh."""
+  """Some Catmull-Clark steps in a row; the held vertices stay where they are, as corners of the rounded shape."""
 
-  def __init__(self, faces, vertexCount, steps):
+  def __init__(self, faces, vertexCount, steps, held):
     self.levels = []
     for step in range(steps):
-      level = Subdivision(faces, vertexCount)
+      level = Subdivision(faces, vertexCount, held)
       self.levels.append(level)
       faces, vertexCount = level.fineFaces, level.fineCount
     self.faces = faces

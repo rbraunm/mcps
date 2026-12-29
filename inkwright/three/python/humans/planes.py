@@ -159,7 +159,7 @@ def rasterize(corners):
 
 
 def areaOf(places, areas):
-  """Per place the last area that covers it, or -1. An area is a polygon in the front view (across, up) or the side view (forward, up), the same on both sides."""
+  """Per place the last area that covers it, or -1. An area is a polygon in the front view (across, up) or the side view (forward, up), the same on both sides, and may hold only between two depths (its back and front)."""
   chosen = numpy.full(len(places), -1, dtype=numpy.int32)
   axes = {"front": (0, 2), "side": (1, 2)}
   flat = numpy.abs(places[:, 0]), places[:, 1], places[:, 2]
@@ -174,6 +174,7 @@ def areaOf(places, areas):
     for start, end in zip(polygon, numpy.roll(polygon, -1, axis=0)):
       if start[1] != end[1]:
         inside ^= ((start[1] > y) != (end[1] > y)) & (x < (end[0] - start[0]) * (y - start[1]) / (end[1] - start[1]) + start[0])
+    inside &= (flat[1][near] > area.get("back", -numpy.inf)) & (flat[1][near] < area.get("front", numpy.inf))
     chosen[near[inside]] = index
   return chosen
 

@@ -6,6 +6,7 @@ from mathutils.interpolate import poly_3d_calc
 from . import folds
 
 foldLift = 0.0015
+shadedLift = 0.001
 flapAcross = 4
 flapAlong = 4
 
@@ -82,10 +83,11 @@ def flapPlaces(flap):
 
 def lay(surfaces, data):
   """Lays what a garment's data draws on it: the black shapes of folds, and flaps. Returns the riders, their faces, the
-  paint of each face and the edges to ink."""
-  corners, shares, lifts, faces, paints, inked = [], [], [], [], [], []
+  paint of each face, how far each vertex is turned from the light, and the edges to ink."""
+  corners, shares, lifts, faces, paints, biases, inked = [], [], [], [], [], [], []
 
-  def place(surface, places, newFaces, paint):
+  def place(surface, places, newFaces, paint, bias):
+    biases.extend([bias] * len(places))
     first = len(corners)
     faces.extend(tuple(first + corner for corner in face) for face in newFaces)
     paints.extend([paint] * len(newFaces))
@@ -98,16 +100,17 @@ def lay(surfaces, data):
   for piece, surface in surfaces.items():
     for fold in folds.readFolds(data["folds"][piece]):
       places, foldFaces = folds.drawn(fold, surface.piece)
-      place(surface, [(u, v, foldLift) for u, v in places], foldFaces, data["folds"]["paint"])
+      black = fold.tone == 0
+      place(surface, [(u, v, foldLift if black else shadedLift) for u, v in places], foldFaces, data["folds"]["paint"] if black else data["paint"], fold.tone)
   for flap in data["flaps"]:
     sides = (1, -1) if flap["mirror"] else (1,)
     for side in sides:
       turned = {**flap, **{line: [[u * side, v] for u, v in flap[line]] for line in ("inner", "outer")}}
       places, flapFaces = flapPlaces(turned)
       first = len(corners)
-      place(surfaces[flap["piece"]], places, flapFaces, flap["paint"])
+      place(surfaces[flap["piece"]], places, flapFaces, flap["paint"], 0.0)
       across = flapAcross + 1
       rows = len(places) // across
       rim = [first + rung for rung in range(across)] + [first + row * across + flapAcross for row in range(1, rows)] + [first + (rows - 1) * across + rung for rung in range(flapAcross - 1, -1, -1)]
       inked.extend(zip(rim, rim[1:]))
-  return Riders(corners, shares, lifts), faces, paints, inked
+  return Riders(corners, shares, lifts), faces, paints, biases, inked
