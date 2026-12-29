@@ -17,6 +17,7 @@ class Figure:
   own: object
   skin: object
   followers: list
+  strokes: dict = dataclasses.field(default_factory=dict)
 
   def paint(self, name):
     if name not in self.who.paints:
@@ -74,3 +75,14 @@ class Figure:
         for member in members:
           carried.add([int(member)], float(weights[member]), "REPLACE")
     self.followers.append((item, binding))
+
+
+def follow(curve, rig, control):
+  """Makes the curve's property equal to a property of the rig, without a scripted expression."""
+  driver = curve.driver
+  driver.type = "AVERAGE"
+  variable = driver.variables.new()
+  variable.name = "control"
+  variable.type = "SINGLE_PROP"
+  variable.targets[0].id = rig
+  variable.targets[0].data_path = f'["{control}"]'

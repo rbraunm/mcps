@@ -40,6 +40,7 @@ moves = {
   "browLength": {name: along(across, 0.2, 0.25) for name in brow},
   "eyeWidth": {name: along(across, 0.3, 1.0) for name in eyelids},
   "eyeOpen": {"eyeUpper": lambda place: numpy.array([0.0, 0.0, 0.12 * eyeBulge(place)]), "eyeLower": lambda place: numpy.array([0.0, 0.0, -0.08 * eyeBulge(place)])},
+  "eyeStare": {"eyeUpper": lambda place: numpy.array([0.0, 0.0, (0.035 + 0.12 * (place[0] - 0.5)) * eyeBlock(place)]), "eyeLower": lambda place: numpy.array([0.0, 0.0, -0.09 * eyeBlock(place)])},
   "eyeSlant": {name: along(up, 0.25, 1.0, across) for name in eyelids},
   "noseBridge": {"nasion": (0.0, 0.25, 0.0), "ridgeTop": (0.0, 0.25, 0.0), "noseSideTop": (0.0, 0.1, 0.0)},
   "noseForward": {"noseTip": (0.0, 0.4, 0.0), "noseTipUnder": (0.0, 0.4, 0.0), "ridgeTip": (0.0, 0.4, 0.0), "wing": (0.0, 0.2, 0.0), "wingUnder": (0.0, 0.2, 0.0), "noseBase": (0.0, 0.1, 0.0)},
@@ -75,6 +76,11 @@ def browFullness(place):
 def eyeBulge(place):
   """1 over the middle of the eye, 0 at its corners."""
   return max(0.0, 1.0 - ((place[0] - 1.04) / 0.54) ** 2)
+
+
+def eyeBlock(place):
+  """1 nearly from corner to corner of the eye, 0 at both: a lid torn open is blunt at its ends."""
+  return max(0.0, 1.0 - ((place[0] - 1.04) / 0.54) ** 6)
 
 
 def moved(points, values):

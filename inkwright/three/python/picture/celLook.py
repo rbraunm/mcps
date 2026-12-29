@@ -11,6 +11,7 @@ keyName = "picture.key"
 edgeSourceName = "picture.edgeSource"
 lookProperty = "picture.look"
 keyProperty = "pictureKeyDirection"
+skinKeyProperty = "pictureSkinKeyDirection"
 edgeProperty = "pictureEdgeSource"
 sizeProperty = "picturePixelsPerMetre"
 flatProperty = "pictureFlatCamera"
@@ -21,6 +22,9 @@ farBelow = 700.0
 lampProperty = "pictureHandLight"
 lampAmountProperty = "pictureHandLightAmount"
 lampReach = 0.3
+lampAloneProperty = "pictureLampAlone"
+# In metres: as far as this skin before the lamp takes no other light, in shots that ask for it.
+lampAloneReach = 0.36
 # Brighter than any paint, so that what the light burns stays bright under every grade.
 burntColor = (2.0, 2.0, 2.1, 1.0)
 harderProperty = "pictureHarderCut"
@@ -39,22 +43,29 @@ starProperty = "pictureStarLight"
 starAmountProperty = "pictureStarLightAmount"
 goneProperty = "pictureGoneBeyond"
 nothingGone = -1000.0
-passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE", "bare": "VALUE", "asDrawn": "VALUE", "isSkin": "VALUE", "contour": "VALUE"}
+beatProperty = "pictureBeat"
+# In metres: how far into a figure the line of light burns, more or less by its torn edge. The paint there is so bright that no grade brings it under what glows.
+burnWidth = 0.045
+burningColor = (14.0, 14.0, 14.6, 1.0)
+passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE", "bare": "VALUE", "asDrawn": "VALUE", "isSkin": "VALUE", "spark": "VALUE", "contour": "VALUE"}
 
 
 def look(scene, lightData):
   """Turns every paint.* material into two flat tones with one clean edge, and sets up key light, ink lines and the finishing of the frame."""
   scene[lookProperty] = json.dumps(lightData)
   scene[keyProperty] = (0.0, 0.0, 1.0)
+  scene[skinKeyProperty] = (0.0, 0.0, 1.0)
   scene[edgeProperty] = (0.0, 0.0, 0.0)
   scene[sizeProperty] = 1000.0
   scene[flatProperty] = 0.0
   scene[pictureSizeProperty] = 1.0
   scene[lampProperty] = (0.0, 0.0, 0.0)
   scene[lampAmountProperty] = 0.0
+  scene[lampAloneProperty] = 0.0
   scene[starProperty] = (0.0, 0.0, 0.0)
   scene[starAmountProperty] = 0.0
   scene[goneProperty] = nothingGone
+  scene[beatProperty] = 0.0
   scene[bandProperty] = 0.0
   scene[harderProperty] = 0.0
   renderSettings(scene, lightData["ground"])
@@ -155,8 +166,9 @@ def celMaterial(material, lightData, folds):
   """
   tree = emptiedTree(material)
   graph = Graph(tree)
-  toward = graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=keyProperty).outputs["Vector"]
   drawn = planeMapProperty in material
+  # A drawn face takes no thrown shadows, so a shot may light it from elsewhere than the cloth.
+  toward = viewLayerValue(graph, skinKeyProperty if drawn or material.get(unshadowedProperty, 0) else keyProperty, "Vector")
   if folds > 0.0:
     normal = clothFolds.softNormal(graph)
   elif drawn:
@@ -174,7 +186,9 @@ def celMaterial(material, lightData, folds):
   if not drawn:
     # A shot may ask for more black on hair and cloth than its light gives; a drawn face keeps its planes.
     above = graph.math("SUBTRACT", above, viewLayerValue(graph, harderProperty, "Fac"))
-  above, burnt, closeness = besideLamp(graph, told, above)
+  paintName = material.name.rsplit(".", 1)[1]
+  if paintName not in lightData["neverBurnt"]:
+    above, burnt, closeness = besideLamp(graph, told, above, paintName in lightData["lampSkins"])
   if bandMapProperty in material:
     # In a shot with the band its edge is the only edge of shadow on the face.
     banded = viewLayerValue(graph, bandProperty, "Fac")
@@ -197,10 +211,11 @@ def celMaterial(material, lightData, folds):
   colors = darkerTones(graph, material, colors)
   if bandMapProperty in material:
     colors[1] = graph.mixColor(banded, colors[1], (*linearFromHex(material.get(duskProperty, material[deepProperty])), 1.0))
-  # What is right at the light is pale all over, its turned-away sides too, up to one hard edge.
-  near = graph.math("GREATER_THAN", closeness, 0.42)
-  colors = [graph.mixColor(graph.math("MULTIPLY", near, share), tone, burntColor) for tone, share in zip(colors, (0.4, 0.13))]
-  colors[0] = graph.mixColor(burnt, colors[0], burntColor)
+  if paintName not in lightData["neverBurnt"] and paintName not in lightData["neverPale"]:
+    # What is right at the light is pale all over, its turned-away sides too, up to one hard edge.
+    near = graph.math("GREATER_THAN", closeness, 0.42)
+    colors = [graph.mixColor(graph.math("MULTIPLY", near, share), tone, burntColor) for tone, share in zip(colors, (0.4, 0.13))]
+    colors[0] = graph.mixColor(burnt, colors[0], burntColor)
   if drawn:
     colors = [graph.mixColor(deep, tone, (*linearFromHex(material[deepProperty]), 1.0)) for tone in colors]
   if farProperty in material:
@@ -264,8 +279,8 @@ def pixelsPerMetre(graph):
   return graph.math("DIVIDE", viewLayerValue(graph, sizeProperty, "Fac"), depth)
 
 
-def besideLamp(graph, normal, above):
-  """The small light held in a hand lights what is within its reach and turned to it, and burns the paint pale close by."""
+def besideLamp(graph, normal, above, isSkin):
+  """The small light held in a hand lights what is within its reach and turned to it, and burns the paint pale close by. In a shot that asks for it the lamp alone lights the skin round it, which stays its own colour, only pale where it is lit."""
   way = graph.vectorMath("SUBTRACT", viewLayerValue(graph, lampProperty, "Vector"), graph.node("ShaderNodeNewGeometry").outputs["Position"])
   distance = graph.vectorMath("LENGTH", way)
   amount = viewLayerValue(graph, lampAmountProperty, "Fac")
@@ -273,7 +288,15 @@ def besideLamp(graph, normal, above):
   beyond = graph.math("MULTIPLY", graph.math("MAXIMUM", graph.math("SUBTRACT", distance, graph.math("MULTIPLY", amount, lampReach)), 0.0), 8.0)
   lit = graph.math("SUBTRACT", graph.math("SUBTRACT", facing, beyond), graph.math("MULTIPLY", graph.math("LESS_THAN", amount, 0.02), 9.0))
   closeness = graph.math("MULTIPLY", graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", distance, lampReach * 0.8), clamp=True), amount)
-  return graph.math("MAXIMUM", above, lit), graph.math("MULTIPLY", closeness, graph.math("GREATER_THAN", lit, 0.0)), closeness
+  isLit = graph.math("GREATER_THAN", lit, 0.0)
+  brighter, burnt = graph.math("MAXIMUM", above, lit), graph.math("MULTIPLY", closeness, isLit)
+  if not isSkin:
+    return brighter, burnt, closeness
+  alone = viewLayerValue(graph, lampAloneProperty, "Fac")
+  here = graph.math("MULTIPLY", alone, graph.math("MULTIPLY", graph.math("LESS_THAN", distance, lampAloneReach), graph.math("GREATER_THAN", amount, 0.02)))
+  byLamp = graph.math("SUBTRACT", lit, 0.12)
+  return (graph.mixValue(here, brighter, byLamp), graph.mixValue(here, burnt, graph.math("MULTIPLY", graph.math("GREATER_THAN", byLamp, 0.0), 0.3)),
+    graph.math("MULTIPLY", closeness, graph.math("SUBTRACT", 1.0, here)))
 
 
 def besideStar(graph, normal, reach):
@@ -321,6 +344,11 @@ def band(graph, image, uvName):
 
 
 def writeFigure(graph, above, fold, part, lit, shade):
+  position = graph.node("ShaderNodeNewGeometry").outputs["Position"]
+  torn = graph.noise(graph.vectorMath("ADD", position, graph.combine(0.0, 0.0, graph.math("MULTIPLY", viewLayerValue(graph, beatProperty, "Fac"), 3.1))), 11.0, detail=3.0, roughness=0.7)
+  inFront = graph.math("SUBTRACT", graph.separate(position)[0], viewLayerValue(graph, goneProperty, "Fac"))
+  burning = graph.math("LESS_THAN", inFront, graph.math("MULTIPLY", graph.math("ADD", graph.math("MULTIPLY", torn, 1.6), 0.2), burnWidth))
+  lit, shade = (graph.mixColor(burning, tone, burningColor) for tone in (lit, shade))
   nearness = graph.math("DIVIDE", 1.0, graph.node("ShaderNodeCameraData").outputs["View Z Depth"])
   inner = graph.node("ShaderNodeAttribute", attribute_type="OBJECT", attribute_name=inkLines.innerProperty)
   cut = graph.mixColor(graph.math("GREATER_THAN", graph.math("SUBTRACT", above, fold), 0.0), shade, lit)
@@ -333,9 +361,8 @@ def writeFigure(graph, above, fold, part, lit, shade):
   emission = graph.node("ShaderNodeEmission")
   graph.feed(emission.inputs["Color"], cut)
   # What has gone through the line of light is not there any more.
-  x = graph.separate(graph.node("ShaderNodeNewGeometry").outputs["Position"])[0]
   here = graph.node("ShaderNodeMixShader")
-  there = graph.math("GREATER_THAN", x, viewLayerValue(graph, goneProperty, "Fac"))
+  there = graph.math("GREATER_THAN", inFront, 0.0)
   # A drawn ribbon says how wide it is; one too thin for the picture is left out whole, or it would show as dots.
   width = socketByIdentifier(graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="strokeWidth").outputs, "Fac")
   tooThin = graph.math("MULTIPLY", graph.math("GREATER_THAN", width, 0.0), graph.math("LESS_THAN", graph.math("MULTIPLY", graph.math("MULTIPLY", width, pixelsPerMetre(graph)), viewLayerValue(graph, pictureSizeProperty, "Fac")), thinnestStroke))
@@ -363,24 +390,29 @@ def keyLight(ones, painted):
 
 
 def aimKey(scene):
-  """Turns the key light to the direction the look data gives for the camera in use: its own entry, or the key's general one."""
+  """Turns the key light to the direction the look data gives for the camera in use: its own entry, or the key's general one; the entry's skinFrom is another direction for drawn skin."""
   keyData = lookData(scene)["key"]
-  camera = scene.camera
-  entry = keyData["byCamera"].get(camera.name, keyData)
-  direction = Vector(entry["from"]).normalized()
-  if entry["space"] == "camera":
-    direction = camera.matrix_world.to_3x3().normalized() @ direction
-  elif entry["space"] != "world":
-    raise ValueError(f"the key light's space is {entry['space']!r}; it is world or camera")
+  entry = keyData["byCamera"].get(scene.camera.name, keyData)
   scene[bandProperty] = float(entry.get("eyeBand", 0.0))
   scene[harderProperty] = float(entry.get("harder", 0.0))
-  pointKey(scene, direction)
+  pointKey(scene, directionOf(scene, entry, entry["from"]))
+  if "skinFrom" in entry:
+    scene[skinKeyProperty] = tuple(directionOf(scene, entry, entry["skinFrom"]))
+
+
+def directionOf(scene, entry, told):
+  direction = Vector(told).normalized()
+  if entry["space"] == "camera":
+    return scene.camera.matrix_world.to_3x3().normalized() @ direction
+  if entry["space"] != "world":
+    raise ValueError(f"the key light's space is {entry['space']!r}; it is world or camera")
+  return direction
 
 
 def pointKey(scene, direction):
   """Turns the key light toward a world direction, for the shadows it throws and for the materials that ask where it is."""
   scene.objects[keyName].rotation_euler = direction.to_track_quat("Z", "Y").to_euler()
-  scene[keyProperty] = tuple(direction.normalized())
+  scene[keyProperty] = scene[skinKeyProperty] = tuple(direction.normalized())
   scene.update_tag()
 
 

@@ -74,7 +74,7 @@ def chipMesh(name, paint, chance):
   shape = bmesh.new()
   for _ in range(9):
     point = Vector((chance.uniform(-1, 1), chance.uniform(-1, 1), chance.uniform(-1, 1))).normalized() * chance.uniform(0.4, 0.55)
-    shape.verts.new((point.x * 1.3, point.y, point.z * 0.7))
+    shape.verts.new((point.x * 1.3, point.y, point.z * 0.42))
   bmesh.ops.convex_hull(shape, input=shape.verts)
   mesh = bpy.data.meshes.new(name)
   shape.to_mesh(mesh)

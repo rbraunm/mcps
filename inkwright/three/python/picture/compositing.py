@@ -37,12 +37,23 @@ def setUp(scene, control, lightData):
   figure = Figure(graph, layers, size)
   people = inLight(graph, twoTones(graph, layers, figure, lightData["key"], size), figure)
   place = graph.vectorMath("SCALE", graph.vectorMath("SUBTRACT", layers.outputs["Image"], layers.outputs["roughCut"]), scale=graph.value("placeBrightness", 1.0))
+  plate = graph.node("CompositorNodeImage", name="plate")
+  shown = graph.math("MULTIPLY", graph.math("SUBTRACT", 1.0, figure.covered), graph.value("plateShown", 0.0))
+  # Contrast above one sinks the dark stones into black and leaves what is lit.
+  grey = graph.math("MAXIMUM", graph.vectorMath("DOT_PRODUCT", plate.outputs["Image"], (0.3, 0.59, 0.11)), 0.00001)
+  sunk = graph.math("POWER", graph.math("DIVIDE", grey, graph.value("plateMiddle", 0.05)), graph.math("SUBTRACT", graph.value("plateContrast", 1.0), 1.0))
+  sunk = graph.math("MULTIPLY", graph.math("MINIMUM", sunk, 2.0), shown)
+  sparks = graph.math("GREATER_THAN", graph.vectorMath("DOT_PRODUCT", place, (0.3, 0.59, 0.11)), lightData["bloom"]["threshold"])
+  sparks = graph.math("MAXIMUM", dilated(graph, sparks, graph.math("MULTIPLY", size, 5.0)), figure.besideSpark)
+  tint = graph.combine(*(graph.value(f"plate{name}", 1.0) for name in ("Red", "Green", "Blue")))
+  place = graph.vectorMath("ADD", place, graph.vectorMath("SCALE", graph.vectorMath("MULTIPLY", plate.outputs["Image"], tint), scale=sunk))
   image = graph.vectorMath("ADD", place, people)
   graph.value("perspective", 1.0)
   graph.value("focal", 1.0)
   image = lightEdge(graph, image, figure, lightData["edge"], lightData["ink"], size)
-  image = inked(graph, image, figure, lightData["ink"], size)
+  image = inked(graph, image, figure, sparks, lightData["ink"], size)
   image = drained(graph, group, control, image, figure.covered, lightData["drained"])
+  image = graph.mixColor(graph.math("MULTIPLY", figure.spark, 1.5, clamp=True), image, (3.0, 2.9, 2.8, 1.0))
   image = burning(graph, image, figure, lightData["bloom"], size)
   for slot in range(flareSlots):
     image = flare(graph, image, slot, lightData["flare"], figure)
@@ -70,6 +81,9 @@ class Figure:
     self.isLocks = graph.math("COMPARE", self.inner, 0.0, 0.3)
     # Told in tenths of a millimetre, for the half precision of a pass.
     self.contour = graph.math("MULTIPLY", layers.outputs["contour"], 10000.0)
+    self.spark = layers.outputs["spark"]
+    # Near a spark nothing is drawn round the hole it makes in what lies behind it.
+    self.besideSpark = dilated(graph, graph.math("GREATER_THAN", self.spark, 0.01), graph.math("MULTIPLY", size, 3.0))
     self.bare = layers.outputs["bare"]
     self.edgeLight = graph.math("MULTIPLY", layers.outputs["edgeLight"], share)
     self.nearHere = graph.math("MULTIPLY", near, share)
@@ -146,7 +160,7 @@ def stepped(graph, value, low, high):
   return graph.math("DIVIDE", graph.math("SUBTRACT", value, low), high - low, clamp=True)
 
 
-def inked(graph, image, figure, inkData, size):
+def inked(graph, image, figure, sparks, inkData, size):
   """The outlines: where a figure ends, where one part stands in front of another, where paints meet. The line is as wide as its place's size on the screen asks, and thins out where the step behind it dies."""
   near = figure.nearHere
   pixelsPerMetre = onScreen(graph, near)
@@ -172,6 +186,8 @@ def inked(graph, image, figure, inkData, size):
     drawnLine(graph, meeting, graph.math("MULTIPLY", wide, inkData["inner"]), size))
   line = graph.math("MAXIMUM", line, outline(graph, figure, inkData, size))
   line = graph.math("MAXIMUM", line, contour(graph, figure, size))
+  # Nothing that gives light is drawn round with ink: a spark before a coat would become a black dot.
+  line = graph.math("MULTIPLY", line, graph.math("SUBTRACT", 1.0, sparks))
   return graph.mixColor(line, image, (*linearFromHex(inkData["colour"]), 1.0))
 
 
@@ -267,9 +283,7 @@ def burning(graph, image, figure, bloomData, size):
   graph.feed(coordinates.inputs[0], image)
   spot = graph.vectorMath("SCALE", coordinates.outputs["Pixel"], scale=graph.math("DIVIDE", 1.0, size))
   torn = graph.noise(graph.vectorMath("ADD", spot, graph.combine(0.0, 0.0, graph.math("MULTIPLY", beat(graph), 17.0))), 0.11, detail=2.0, roughness=0.6)
-  # Into a figure it eats much deeper than into the room.
-  bitten = graph.mixValue(figure.covered, blurred(graph, bright, graph.math("MULTIPLY", size, bloomData["bite"])),
-    graph.math("MULTIPLY", blurred(graph, bright, graph.math("MULTIPLY", size, bloomData["figureBite"])), bloomData["figureHunger"]))
+  bitten = blurred(graph, bright, graph.math("MULTIPLY", size, bloomData["bite"]))
   eaten = graph.math("GREATER_THAN", graph.math("ADD", bitten, graph.math("MULTIPLY", graph.math("SUBTRACT", torn, 0.5), 0.9)), 0.42)
   eaten = graph.math("MULTIPLY", eaten, graph.math("GREATER_THAN", bitten, 0.02))
   smooth = graph.node("CompositorNodeAntiAliasing")
@@ -322,8 +336,9 @@ def lightEdge(graph, image, figure, edgeData, inkData, size):
   for side in ("Extension X", "Extension Y"):
     beyond.inputs[side].default_value = "Extend"
   farther = graph.math("DIVIDE", graph.math("ADD", beyond.outputs[0], 0.0), graph.math("MAXIMUM", figure.nearHere, 0.0001))
-  mask = graph.math("MULTIPLY", graph.math("LESS_THAN", farther, 1.0 - edgeData["step"]), graph.math("GREATER_THAN", figure.part, 0.5 * celLook.partApart))
+  mask = graph.math("MULTIPLY", graph.math("LESS_THAN", farther, graph.math("SUBTRACT", 1.0, graph.value("edgeStep", edgeData["step"]))), graph.math("GREATER_THAN", figure.part, 0.5 * celLook.partApart))
   mask = graph.math("MULTIPLY", graph.math("MULTIPLY", mask, figure.covered), graph.math("GREATER_THAN", shown, 0.0))
+  mask = graph.math("MULTIPLY", mask, graph.math("SUBTRACT", 1.0, figure.besideSpark))
   # On hair only its outer contour toward the light carries it, not one lock before another; on skin not where hair lies behind.
   away = graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0))
   outside = graph.math("LESS_THAN", displaced(graph, figure.covered, away), 0.5)
@@ -348,7 +363,7 @@ def flare(graph, image, slot, flareData, figure):
   away = graph.vectorMath("SCALE", graph.vectorMath("SUBTRACT", coordinates.outputs["Pixel"], center), scale=graph.math("DIVIDE", 1.0, size))
   x, y, _ = graph.separate(away)
   distance = graph.vectorMath("LENGTH", away)
-  glow = graph.math("MULTIPLY", graph.math("EXPONENT", graph.math("MULTIPLY", distance, -flareData["glowTightness"])), flareData["glow"])
+  glow = graph.math("MULTIPLY", graph.math("EXPONENT", graph.math("MULTIPLY", distance, graph.math("MULTIPLY", graph.value(f"flare{slot}Tightness", 1.0), -1.0))), flareData["glow"])
   turn = graph.math("MULTIPLY", graph.math("ADD", graph.math("DIVIDE", graph.math("ARCTAN2", y, x), 6.2831853), 0.5), flareData["points"])
   chance = graph.node("ShaderNodeTexWhiteNoise", noise_dimensions="3D")
   graph.feed(chance.inputs["Vector"], graph.combine(graph.math("FLOOR", turn), beat(graph), slot))
@@ -356,7 +371,8 @@ def flare(graph, image, slot, flareData, figure):
   aside = graph.math("ABSOLUTE", graph.math("SUBTRACT", graph.math("MULTIPLY", graph.math("FRACT", turn), 2.0), 1.0))
   star = graph.math("MAXIMUM", graph.math("LESS_THAN", aside, graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", distance, length))), graph.math("LESS_THAN", distance, flareData["core"] * 0.8))
   before = graph.math("MULTIPLY", graph.math("GREATER_THAN", figure.nearHere, graph.value(f"flare{slot}Near", 0.0)), figure.covered)
-  star = graph.math("MULTIPLY", star, graph.math("SUBTRACT", 1.0, before))
+  # A shot may let the star shine over the fingers that hold it.
+  star = graph.math("MULTIPLY", star, graph.math("SUBTRACT", 1.0, graph.math("MULTIPLY", before, graph.value(f"flare{slot}Hidden", 1.0))))
   smooth = graph.node("CompositorNodeAntiAliasing")
   graph.feed(smooth.inputs["Image"], star)
   glow = graph.math("MULTIPLY", glow, graph.math("MULTIPLY", graph.value(f"flare{slot}Glow", 0.0), graph.mixValue(before, 1.0, 0.45)))
@@ -368,7 +384,7 @@ def drained(graph, group, control, image, figure, drainedData):
   """The drained grade: the place loses most of its colour and turns cold; the people have their own amounts."""
   amount = graph.value("drain", 0.0)
   drive(group, 'nodes["drain"].outputs[0].default_value', "amount", {"amount": (control, '["drain"]')})
-  amount = graph.math("MULTIPLY", amount, graph.math("SUBTRACT", 1.0, figure))
+  amount = graph.math("MULTIPLY", graph.math("MULTIPLY", amount, graph.value("placeDrains", 1.0)), graph.math("SUBTRACT", 1.0, figure))
   saturation = graph.node("CompositorNodeHueSat")
   graph.feed(saturation.inputs["Image"], image)
   graph.feed(saturation.inputs["Saturation"], graph.mixValue(amount, 1.0, drainedData["saturation"]))
@@ -384,7 +400,9 @@ def papered(graph, image, figure, amount, size):
   fine = graph.noise(spot, 0.55, detail=1.0, roughness=0.6, dimensions="2D")
   slow = graph.noise(spot, 0.06, detail=2.0, roughness=0.6, dimensions="2D")
   tooth = graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", fine, 0.5), 1.4), graph.math("MULTIPLY", graph.math("SUBTRACT", slow, 0.5), 0.9))
-  change = graph.math("ADD", 1.0, graph.math("MULTIPLY", graph.math("MULTIPLY", tooth, amount), figure.covered))
+  # Light itself has no paper under it.
+  painted = graph.math("MULTIPLY", figure.covered, graph.math("LESS_THAN", graph.vectorMath("DOT_PRODUCT", image, (0.3, 0.59, 0.11)), 0.78))
+  change = graph.math("ADD", 1.0, graph.math("MULTIPLY", graph.math("MULTIPLY", tooth, amount), painted))
   return graph.vectorMath("SCALE", image, scale=change)
 
 

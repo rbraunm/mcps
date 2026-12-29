@@ -1,17 +1,18 @@
 import math
 import bpy
 import numpy
-from . import garments
 
 slotCount = 3
 stepAlong = 6.0
 beyondOutline = 1.35
 widthRows = 48
-nearCorner = 1e-4
+nearCorner = 0.03
 noGround = -1
 alwaysBlack = -90.0
 groupName = "tailoring.grounds"
 quarters = 4
+leastQuarter = 0.4
+leastDrawn = 0.1
 sleeveOutward = {("front", "L"): -1, ("front", "R"): 1, ("back", "L"): -1, ("back", "R"): 1, ("side", "L"): -1}
 sleeveTurns = {"front": 0.25, "side": 0.0, "back": 0.75}
 
@@ -171,7 +172,8 @@ def slotted(covers):
 
 def drawOn(mesh, points, turn, down, sleeves, drawing):
   """Cuts a garment along its drawn shapes. turn and down are each vertex's place round the trunk and down it, NaN off
-  it; sleeves holds the same per side. Returns the ground of every face in each slot and its shade bias.
+  it; sleeves holds the same per side. Returns the ground of every face in each slot, its shade bias,
+  and the paint of those faces a shape paints.
 
   A ground is a part of the garment that is lit or black as a whole, by the one direction its cloth has on the whole:
   slot 0 holds the quarters of the trunk and of each sleeve, the others the drawn shapes. A face is black when any
@@ -201,6 +203,7 @@ def drawOn(mesh, points, turn, down, sleeves, drawing):
   count = len(mesh.faces)
   slots = numpy.full((slotCount, count), noGround)
   bias = numpy.zeros(count)
+  painted = {}
   covers = {}
   for ground, (shape, outline, places, facing) in enumerate(laid, start=3 * quarters):
     numbers = numpy.array(seen(facing))
@@ -210,6 +213,8 @@ def drawOn(mesh, points, turn, down, sleeves, drawing):
       raise ValueError(f"a drawn shape in the view {shape['view']} covers nothing of the garment")
     if shape["tone"] == "always":
       bias[covered] = alwaysBlack
+      if "paint" in shape:
+        painted.update(dict.fromkeys(covered.tolist(), shape["paint"]))
       continue
     covers[ground] = set(covered.tolist())
   for ground, slot in slotted(covers).items():
@@ -220,47 +225,18 @@ def drawOn(mesh, points, turn, down, sleeves, drawing):
       if slots[0, number] == noGround and not numpy.isnan(around).any():
         middle = math.atan2(numpy.sin(around).sum(), numpy.cos(around).sum()) / (2 * math.pi)
         slots[0, number] = part * quarters + math.floor((middle + 0.5 / quarters) % 1.0 * quarters)
-  return slots, bias
+  return slots, bias, painted
 
 
 def groundNormals(garment, slots, quartered):
   """Writes the grounds of a garment's faces and keeps the direction of every ground's cloth as it is posed, live, in
-  the face attributes drawnNormal0 to drawnNormal2: the mean of its faces, or of the garment's own part where a slot
-  is empty. Beside the garment stands a table of tones, a value per frame and ground that tones.py fills: above 0 the
-  ground is lit, below it is black, 0 leaves it to the light. The first quartered grounds are quarters round a trunk or
-  a limb, four by four; the property limbs tells for each ground whose quarter it is, below 0 for none."""
-  used, numbered = numpy.unique(slots, return_inverse=True)
-  numbered = numbered.reshape(slots.shape)
-  if used[0] == noGround:
-    numbered = numbered - 1
-  count = int(numbered.max()) + 1
+  the face attributes drawnNormal0 to drawnNormal2. The first quartered grounds are quarters round a trunk or a limb,
+  four by four."""
   for slot in range(slotCount):
-    garment.data.attributes.new(f"ground{slot}", "INT", "FACE").data.foreach_set("value", [int(ground) for ground in numbered[slot]])
-  if "shadeBias" not in garment.data.attributes:
-    garment.data.attributes.new("shadeBias", "FLOAT", "FACE")
-  table = bpy.data.objects.new(f"{garment.name}.tones", bpy.data.meshes.new(f"{garment.name}.tones"))
-  table[garments.madeHere] = True
-  table.parent = garment.parent
-  table.hide_render = True
-  garment.users_collection[0].objects.link(table)
-  garment["tones"] = table
-  garment["grounds"] = count
-  garment["limbs"] = [int(ground) // quarters if ground < quartered else noGround for ground in used if ground != noGround]
-  writeTones(garment, 0, numpy.zeros((1, count)))
-  modifier = garment.modifiers.new("Grounds", "NODES")
-  modifier.node_group = groundGroup(table, count)
-
-
-def writeTones(garment, firstFrame, tones):
-  """Fills a garment's table: one row of tones per frame from the first on, one column per ground. Before and after it
-  the first and the last row hold."""
-  table = garment["tones"]
-  mesh = table.data
-  mesh.clear_geometry()
-  mesh.vertices.add(tones.size)
-  mesh.attributes.new("tone", "FLOAT", "POINT").data.foreach_set("value", tones.reshape(-1).astype(numpy.float32))
-  mesh.attributes.new("firstFrame", "FLOAT", "POINT").data.foreach_set("value", [float(firstFrame)] * tones.size)
-  mesh.update()
+    garment.data.attributes.new(f"ground{slot}", "INT", "FACE").data.foreach_set("value", [int(ground) for ground in slots[slot]])
+  limbs = numpy.where((slots[0] >= 0) & (slots[0] < quartered), slots[0] // quarters, noGround)
+  garment.data.attributes.new("limb", "INT", "FACE").data.foreach_set("value", [int(limb) for limb in limbs])
+  garment.modifiers.new("Grounds", "NODES").node_group = bpy.data.node_groups.get(groupName) or groundGroup()
 
 
 def wholeGrounds(garment, grounds, quartered=0):
@@ -270,8 +246,11 @@ def wholeGrounds(garment, grounds, quartered=0):
   groundNormals(garment, slots, quartered)
 
 
-def groundGroup(table, count):
-  tree = bpy.data.node_groups.new(f"{groupName}.{table.name}", "GeometryNodeTree")
+def groundGroup():
+  """The direction of a ground is the mean of its faces. A drawing never has a black strip along an outline, so a
+  quarter of a limb that is turned so far from the camera that only its rim shows takes the direction of what the
+  camera sees of the limb, and a drawn ground turned away counts for nothing."""
+  tree = bpy.data.node_groups.new(groupName, "GeometryNodeTree")
   tree.is_modifier = True
   for direction in ("INPUT", "OUTPUT"):
     tree.interface.new_socket("Geometry", in_out=direction, socket_type="NodeSocketGeometry")
@@ -286,75 +265,84 @@ def groundGroup(table, count):
   def socket(sockets, name):
     return next(entry for entry in sockets if entry.name == name and entry.enabled)
 
-  geometry = node("NodeGroupInput").outputs[0]
-  weighted = node("ShaderNodeVectorMath", operation="SCALE")
-  links.new(node("GeometryNodeInputNormal").outputs[0], weighted.inputs[0])
-  links.new(node("GeometryNodeInputMeshFaceArea").outputs[0], socket(weighted.inputs, "Scale"))
-  told = node("GeometryNodeObjectInfo")
-  told.inputs["Object"].default_value = table
-  written = socket(told.outputs, "Geometry")
+  def feed(entry, value):
+    if isinstance(value, (int, float)):
+      entry.default_value = value
+    else:
+      links.new(value, entry)
 
-  def math_(operation, first, second):
+  def vector(operation, first, second=None, scale=None):
+    made = node("ShaderNodeVectorMath", operation=operation)
+    feed(made.inputs[0], first)
+    if second is not None:
+      feed(made.inputs[1], second)
+    if scale is not None:
+      feed(socket(made.inputs, "Scale"), scale)
+    return made.outputs["Value"] if operation == "DOT_PRODUCT" else made.outputs["Vector"]
+
+  def number(operation, first, second):
     made = node("ShaderNodeMath", operation=operation)
-    for entry, value in zip(made.inputs, (first, second)):
-      if isinstance(value, (int, float)):
-        entry.default_value = value
-      else:
-        links.new(value, entry)
+    feed(made.inputs[0], first)
+    feed(made.inputs[1], second)
     return made.outputs[0]
 
-  def tableValue(name, index):
-    value = node("GeometryNodeInputNamedAttribute", data_type="FLOAT")
-    value.inputs["Name"].default_value = name
-    sample = node("GeometryNodeSampleIndex", data_type="FLOAT", domain="POINT")
-    sample.clamp = True
-    links.new(written, sample.inputs["Geometry"])
-    links.new(socket(value.outputs, "Attribute"), socket(sample.inputs, "Value"))
-    if index is not None:
-      links.new(index, socket(sample.inputs, "Index"))
-    return sample.outputs[0]
+  def sumOver(value, group):
+    made = node("GeometryNodeAccumulateField", data_type="FLOAT_VECTOR", domain="FACE")
+    links.new(value, socket(made.inputs, "Value"))
+    links.new(group, socket(made.inputs, "Group ID"))
+    return socket(made.outputs, "Total")
 
-  size = node("GeometryNodeAttributeDomainSize", component="MESH")
-  links.new(written, size.inputs[0])
-  rows = math_("DIVIDE", socket(size.outputs, "Point Count"), count)
-  row = math_("MAXIMUM", math_("MINIMUM", math_("SUBTRACT", node("GeometryNodeInputSceneTime").outputs["Frame"], tableValue("firstFrame", None)), math_("SUBTRACT", rows, 1)), 0)
-  rowStart = math_("MULTIPLY", math_("ROUND", row, 0), count)
-  darkest = None
+  def told(name):
+    made = node("GeometryNodeInputNamedAttribute", data_type="INT")
+    made.inputs["Name"].default_value = name
+    return socket(made.outputs, "Attribute")
+
+  def isBelow(value, limit):
+    made = node("FunctionNodeCompare", data_type="FLOAT", operation="LESS_THAN")
+    feed(socket(made.inputs, "A"), value)
+    feed(socket(made.inputs, "B"), limit)
+    return made.outputs[0]
+
+  def either(condition, whenTrue, whenFalse):
+    made = node("GeometryNodeSwitch", input_type="VECTOR")
+    links.new(condition, socket(made.inputs, "Switch"))
+    links.new(whenTrue, socket(made.inputs, "True"))
+    links.new(whenFalse, socket(made.inputs, "False"))
+    return made.outputs[0]
+
+  geometry = node("NodeGroupInput").outputs[0]
+  normal = node("GeometryNodeInputNormal").outputs[0]
+  area = node("GeometryNodeInputMeshFaceArea").outputs[0]
+  position = node("GeometryNodeInputPosition").outputs[0]
+  camera = node("GeometryNodeObjectInfo", transform_space="RELATIVE")
+  links.new(node("GeometryNodeInputActiveCamera").outputs[0], camera.inputs["Object"])
+  eye = socket(camera.outputs, "Location")
+  weighted = vector("SCALE", normal, scale=area)
+  toEye = vector("NORMALIZE", vector("SUBTRACT", eye, position))
+  seen = vector("SCALE", weighted, scale=number("MAXIMUM", vector("DOT_PRODUCT", normal, toEye), 0.0))
+  limb = told("limb")
+  front = vector("NORMALIZE", sumOver(seen, limb))
   own = None
   for slot in range(slotCount):
-    ground = node("GeometryNodeInputNamedAttribute", data_type="INT")
-    ground.inputs["Name"].default_value = f"ground{slot}"
-    total = node("GeometryNodeAccumulateField", data_type="FLOAT_VECTOR", domain="FACE")
-    links.new(weighted.outputs[0], socket(total.inputs, "Value"))
-    links.new(socket(ground.outputs, "Attribute"), socket(total.inputs, "Group ID"))
-    direction = node("ShaderNodeVectorMath", operation="NORMALIZE")
-    links.new(socket(total.outputs, "Total"), direction.inputs[0])
-    chosen = direction.outputs[0]
+    ground = told(f"ground{slot}")
+    direction = vector("NORMALIZE", sumOver(weighted, ground))
+    # A point weighted by its own area, one component each: the middle of the ground as the camera would aim at it.
+    middle = sumOver(vector("SCALE", position, scale=area), ground)
+    ones = node("ShaderNodeCombineXYZ")
+    for entry in ones.inputs:
+      links.new(area, entry)
+    middle = vector("DIVIDE", middle, sumOver(ones.outputs[0], ground))
+    facing = vector("DOT_PRODUCT", direction, vector("NORMALIZE", vector("SUBTRACT", eye, middle)))
     if slot == 0:
-      own = chosen
+      rim = number("MULTIPLY", isBelow(facing, leastQuarter), number("GREATER_THAN", limb, -0.5))
+      own = chosen = either(isBelow(0.5, rim), front, direction)
     else:
-      empty = node("FunctionNodeCompare", data_type="INT", operation="LESS_THAN")
-      links.new(socket(ground.outputs, "Attribute"), socket(empty.inputs, "A"))
-      pick = node("GeometryNodeSwitch", input_type="VECTOR")
-      links.new(empty.outputs[0], socket(pick.inputs, "Switch"))
-      links.new(chosen, socket(pick.inputs, "False"))
-      links.new(own, socket(pick.inputs, "True"))
-      chosen = pick.outputs[0]
-    tone = tableValue("tone", math_("ADD", rowStart, socket(ground.outputs, "Attribute")))
-    if slot == 0:
-      darkest = tone
-    else:
-      darkest = math_("MINIMUM", darkest, math_("ADD", tone, math_("MULTIPLY", empty.outputs[0], 100.0)))
+      gone = number("MAXIMUM", isBelow(facing, leastDrawn), isBelow(ground, -0.5))
+      chosen = either(isBelow(0.5, gone), own, direction)
     store = node("GeometryNodeStoreNamedAttribute", data_type="FLOAT_VECTOR", domain="FACE")
     store.inputs["Name"].default_value = f"drawnNormal{slot}"
     links.new(geometry, store.inputs["Geometry"])
     links.new(chosen, socket(store.inputs, "Value"))
     geometry = store.outputs[0]
-  bias = node("GeometryNodeInputNamedAttribute", data_type="FLOAT")
-  bias.inputs["Name"].default_value = "shadeBias"
-  store = node("GeometryNodeStoreNamedAttribute", data_type="FLOAT", domain="FACE")
-  store.inputs["Name"].default_value = "shadeBias"
-  links.new(geometry, store.inputs["Geometry"])
-  links.new(math_("ADD", socket(bias.outputs, "Attribute"), darkest), socket(store.inputs, "Value"))
-  links.new(store.outputs[0], node("NodeGroupOutput").inputs[0])
+  links.new(geometry, node("NodeGroupOutput").inputs[0])
   return tree

@@ -5,6 +5,8 @@ controlName = "picture.light"
 onesName = "ones"
 stateControls = {"candle": 1.0, "whiteLight": 0.0, "drain": 0.0}
 effectControls = {"gust": 0.0, "crack": 0.0, "line": 0.0}
+# How much of the candle's light a camera shows; the frame's aim sets it.
+aimedControls = {"candleHere": 1.0}
 
 
 def ones(scene):
@@ -17,7 +19,7 @@ def control(scene):
   if item is None:
     item = bpy.data.objects.new(controlName, None)
     ones(scene).objects.link(item)
-  for name, value in {**stateControls, **effectControls}.items():
+  for name, value in {**stateControls, **effectControls, **aimedControls}.items():
     if name not in item:
       item[name] = value
       item.id_properties_ui(name).update(min=0.0, max=1.0)

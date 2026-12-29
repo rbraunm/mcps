@@ -275,14 +275,14 @@ def lights(placeData, collection, ones, control):
   standing = placeData["candle"]
   candleLight.location = (*standing["at"], placeData["table"]["height"] + standing["height"] + 0.5 * standing["flame"])
   flicker = candleData["flicker"]
-  drive(candleLight.data, "energy", f"{reachPower(candleData['reach'])} * candle * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))",
-    {"candle": (control, '["candle"]')})
+  drive(candleLight.data, "energy", f"{reachPower(candleData['reach'])} * candle * candleHere * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))",
+    {name: (control, f'["{name}"]') for name in ("candle", "candleHere")})
   # Under the table's edge the candle itself throws no light; the drawn pools on the floor, the wood and the wall come from places of their own.
   for number, spillData in enumerate(candleData["spills"]):
     spill = lightObject(f"{name}.candleSpill.{number}", "POINT", ones, collection, candleData["colour"])
     spill.location = candleLight.location + Vector(spillData["offset"])
     spill.data.use_shadow = False
-    drive(spill.data, "energy", f"{reachPower(spillData['reach'])} * candle * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))", {"candle": (control, '["candle"]')})
+    drive(spill.data, "energy", f"{reachPower(spillData['reach'])} * candle * candleHere * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))", {name: (control, f'["{name}"]') for name in ("candle", "candleHere")})
   whiteData = lightData["whiteLight"]
   whiteLight = lightObject(whiteLightName, "POINT", ones, collection, whiteData["colour"])
   whiteLight.location = whiteData["at"]

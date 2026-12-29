@@ -250,6 +250,8 @@ def glowing(name, hexColor, strength):
   emission.inputs["Color"].default_value = color(hexColor)
   emission.inputs["Strength"].default_value = strength
   graph.feed(graph.node("ShaderNodeOutputMaterial").inputs["Surface"], emission.outputs[0])
+  written = graph.node("ShaderNodeOutputAOV", aov_name="spark")
+  written.inputs["Value"].default_value = 1.0
   return material
 
 

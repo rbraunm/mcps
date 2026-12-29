@@ -14,9 +14,15 @@ poses = {
   "flat": ((0, 0, 0, 0), (0, 2, 2, -4), (0, 2, 2, 0), (0, 2, 2, 5), (0, 2, 2, 10)),
   "relaxed": ((10, 6, 10, 0), (10, 21, 12, -15), (13, 23, 14, 0), (16, 26, 15, 8), (20, 28, 16, 17)),
   "palm": ((-6, 4, 14, 0), (6, 24, 20, -2), (14, 26, 22, 0), (22, 26, 22, 3), (26, 28, 24, 6)),
+  "offered": ((-20, 6, 24, 0), (-2, 34, 16, 1), (2, 38, 18, -3), (8, 41, 19, -8), (17, 44, 21, -14)),
   "reach": ((-8, 4, 22, 0), (-4, 28, 24, 6), (2, 22, 20, 1), (6, 28, 24, -3), (6, 32, 26, -9)),
   "fist": ((8, 24, 30, 0), (27, 98, 58, -11), (31, 100, 60, 0), (35, 102, 60, 7), (39, 100, 60, 14)),
 }
+
+
+def drawingControl(side, pose):
+  """The rig's property that says how much of what is drawn for a pose shows on a hand."""
+  return f"hand.{side}.{pose}"
 
 
 class HandBones:
@@ -53,10 +59,17 @@ class HandBones:
 
 def applyHand(rig, side, pose, frame=None):
   """Sets the fingers of one hand to a named pose, or to five fingers' angles as in poses, and keys them when a frame is given."""
+  drawings = {control: 0.0 for control in rig.keys() if control.startswith(f"hand.{side}.")}
   if isinstance(pose, str):
     if pose not in poses:
       raise KeyError(f"there is no hand pose {pose!r}; the poses are {sorted(poses)}")
+    if drawingControl(side, pose) in drawings:
+      drawings[drawingControl(side, pose)] = 1.0
     pose = poses[pose]
+  for control, amount in drawings.items():
+    rig[control] = amount
+    if frame is not None:
+      rig.keyframe_insert(f'["{control}"]', frame=frame)
   bones = HandBones(rig, side)
   for finger, (*bends, spread) in enumerate(pose, start=1):
     for joint, bend in enumerate(bends, start=1):

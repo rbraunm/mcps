@@ -7,7 +7,7 @@ from mathutils import Vector
 from bpy_extras.object_utils import world_to_camera_view
 from common import renderLock
 from common.paints import linearFromHex
-from . import celLook, compositing, inkLines, lightStates, rooms, stageEffects
+from . import celLook, compositing, inkLines, lightStates, plates, rooms, stageEffects
 
 heldName = "picture.held"
 personPrefix = "person."
@@ -29,7 +29,8 @@ def renderFrames(scene, frames, folder):
       scene.frame_set(frame)
       aim(scene, lights)
       scene.render.filepath = str(folder / f"{frame:04d}.png")
-      with renderLock.rendering():
+      people = [collection for collection in bpy.data.collections if collection.name.startswith((personPrefix, heldName))]
+      with plates.behind(scene, celLook.lookData(scene), people), renderLock.rendering():
         bpy.ops.render.render(write_still=True)
     finally:
       if held is not None:
@@ -113,6 +114,8 @@ def aim(scene, lights=None):
   aimHandLight(scene, depsgraph, lights)
   rooms.aimGround(scene)
   rooms.aimCandle(scene)
+  lightStates.control(scene)["candleHere"] = celLook.lookData(scene)["candleHere"].get(scene.camera.name, 1.0)
+  lightStates.control(scene).update_tag()
   celLook.aimKey(scene)
 
 
@@ -141,6 +144,7 @@ def aimPeople(scene, depsgraph):
       amounts += (numpy.array(lightAmounts(peopleData[state])) - amounts) * control[name]
   nodes = bpy.data.node_groups[compositing.treeName].nodes
   nodes["placeBrightness"].outputs[0].default_value = celLook.lookData(scene)["placeBrightness"].get(scene.camera.name, 1.0)
+  nodes["placeDrains"].outputs[0].default_value = celLook.lookData(scene)["drained"]["byCamera"].get(scene.camera.name, 1.0)
   blackest = celLook.lookData(scene)["blackest"]
   nodes["blackest"].outputs[0].default_value = linearFromHex(blackest["byCamera"].get(scene.camera.name, blackest["general"]))[1]
   if scene.camera.name in peopleData["byCamera"]:
@@ -172,13 +176,15 @@ def aimHandLight(scene, depsgraph, lights):
     now = star.evaluated_get(depsgraph)
     scene[celLook.lampProperty] = tuple(lights[star.name])
     scene[celLook.lampAmountProperty] = float(now["lamp"])
+  scene[celLook.lampAloneProperty] = 1.0 if scene.camera.name in celLook.lookData(scene)["lampAlone"] else 0.0
   for item in scene.objects:
     if stageEffects.followsProperty in item:
       scene[celLook.starProperty] = tuple(lights[item.name])
       scene[celLook.starAmountProperty] = float(item.evaluated_get(depsgraph)["amount"])
   line = scene.objects.get(stageEffects.lineName)
   opened = lightStates.control(scene).evaluated_get(depsgraph)["line"]
-  scene[celLook.goneProperty] = line.location.x if line is not None and opened > 0.0 else celLook.nothingGone
+  scene[celLook.goneProperty] = line.location.x + line["edge"] if line is not None and opened > 0.0 else celLook.nothingGone
+  scene[celLook.beatProperty] = float((scene.frame_current + 1) // 2)
 
 
 def aimLightEdge(scene, depsgraph):
@@ -192,7 +198,9 @@ def aimLightEdge(scene, depsgraph):
   position = source.evaluated_get(depsgraph).matrix_world.translation
   edgeData = celLook.lookData(scene)["edge"]
   own = edgeData["byCamera"].get(scene.camera.name, edgeData["hard" if hard > 0.0 else "soft"])
-  if "source" in own:
+  if own.get("source") == "hand":
+    position = scene.objects[rooms.whiteLightName].evaluated_get(depsgraph).matrix_world.translation + Vector((0.0, 0.0, own["lifted"]))
+  elif "source" in own:
     position = Vector(own["source"])
   scene[celLook.edgeProperty] = tuple(position)
   place = world_to_camera_view(scene, scene.camera, position)
@@ -207,6 +215,7 @@ def aimLightEdge(scene, depsgraph):
   nodes["edgeStrength"].outputs[0].default_value = own["strength"]
   nodes["edgeOnLocks"].outputs[0].default_value = own["onLocks"]
   nodes["edgeOnCloth"].outputs[0].default_value = own["onCloth"]
+  nodes["edgeStep"].outputs[0].default_value = own.get("step", edgeData["step"])
 
 
 def aimFlares(scene, depsgraph, lights):
@@ -220,22 +229,26 @@ def aimFlares(scene, depsgraph, lights):
   width, height = scene.render.resolution_x * scale, scene.render.resolution_y * scale
   focal = camera.data.lens / camera.data.sensor_width * width
   nodes = bpy.data.node_groups[compositing.treeName].nodes
+  flareData = celLook.lookData(scene)["flare"]
+  glow = flareData["byCamera"].get(camera.name, flareData["general"])
   for slot in range(compositing.flareSlots):
     strength = 0.0
     nodes[f"flare{slot}Glow"].outputs[0].default_value = 0.0
+    nodes[f"flare{slot}Tightness"].outputs[0].default_value = glow["tightness"]
+    nodes[f"flare{slot}Hidden"].outputs[0].default_value = 0.0 if glow["overFingers"] else 1.0
     if slot < len(flares):
       item = flares[slot].evaluated_get(depsgraph)
       position = lights[item.name]
       place = world_to_camera_view(scene, camera, position)
       if place.z > 0.0:
         strength = item["amount"]
-        nodes[f"flare{slot}Glow"].outputs[0].default_value = max(item["amount"], item["lamp"] * 0.6)
+        nodes[f"flare{slot}Glow"].outputs[0].default_value = max(item["amount"], item["lamp"] * 0.6) * glow["strength"]
         toward = position - eye
         if item["hidden"] and strength > 0.0 and scene.ray_cast(depsgraph, eye, toward.normalized(), distance=toward.length - item["clear"])[0]:
           strength = 0.0
         twinkle = 1.0 + 0.12 * math.sin(scene.frame_current * 2.4 + slot)
         nodes[f"flare{slot}X"].outputs[0].default_value = place.x * width
         nodes[f"flare{slot}Y"].outputs[0].default_value = place.y * height
-        nodes[f"flare{slot}Size"].outputs[0].default_value = item["size"] * focal / place.z * twinkle * (0.35 + 0.65 * strength)
+        nodes[f"flare{slot}Size"].outputs[0].default_value = item["size"] * focal / place.z * glow["size"] * twinkle * (0.35 + 0.65 * strength)
         nodes[f"flare{slot}Near"].outputs[0].default_value = 1.0 / (place.z - 0.012)
     nodes[f"flare{slot}Strength"].outputs[0].default_value = strength

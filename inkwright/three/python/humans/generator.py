@@ -1,5 +1,5 @@
 import bpy
-from . import changes, condition, drawnFace, eyeCracks, eyes, faceControls, handInk, hands, headFrame, ink, makehuman, marks, meshData, mouthParts, person, planes, shading, shaping
+from . import changes, condition, drawnFace, eyeCracks, eyes, faceControls, furrowLight, handInk, hands, headFrame, ink, makehuman, marks, meshData, mouthParts, person, planes, shading, shaping
 from .figure import Figure
 from .skinDecal import Skin
 from .topology import Topology
@@ -35,9 +35,9 @@ def build(personData, faceOnly=False):
   figure.skin = Skin(figure.coordinates(), topology.polygons)
   eyesObject = eyes.build(figure)
   plain = drawnFace.plainHead(shared, figure.drawn)
-  brows = ink.build(figure, plain)
+  lines, brows = ink.build(figure, plain)
   rig["drawing.origin"], rig["drawing.unit"] = figure.own.origin.tolist(), float(figure.own.unit)
-  mouthParts.build(figure)
+  teeth = mouthParts.build(figure)
   shading.smoothNormals(figure)
   hands.drawnNormals(figure)
   hands.fingerParts(figure)
@@ -46,7 +46,7 @@ def build(personData, faceOnly=False):
   if not faceOnly:
     handInk.build(figure)
     marks.build(figure)
-    faceControls.build(figure, eyesObject, brows, eyeCracks.build(figure, ink.featurePoints(figure)))
+    faceControls.build(figure, eyesObject, brows, lines, teeth, furrowLight.build(figure), eyeCracks.build(figure, ink.featurePoints(figure)))
     condition.build(figure)
   makehuman.keepTargets()
   return rig

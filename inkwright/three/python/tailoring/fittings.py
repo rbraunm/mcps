@@ -10,6 +10,7 @@ hangParts = ("trunk", "leg.L", "leg.R")
 beltColumns = 72
 collarColumns = 48
 slab = 0.012
+fallGap = 0.014
 
 
 def gridFaces(rows, columns, closed):
@@ -121,7 +122,8 @@ def standCollar(form, rig, data, pattern, paintColors):
 
 
 def fallCollar(form, rig, data, pattern, paintColors):
-  """A collar that stands on a garment's neckline, rolls over and lies down on it, longer toward its two front points."""
+  """A collar that stands on a garment's neckline, rolls over and lies down on it, longer toward its two front points;
+  spread is how far the points still lie to the side, 1 as far as the rest."""
   height = data["height"] * pattern.neckGirth
   width = data["width"] * pattern.neckGirth
   point_ = data["point"] * pattern.neckGirth
@@ -139,11 +141,11 @@ def fallCollar(form, rig, data, pattern, paintColors):
     rise = height * (1 - data["frontDip"] * front ** 2)
     roll = base + Vector((0, 0, rise)) + outward * (data["lean"] * height)
     column = [base - Vector((0, 0, 0.2 * height)), base.lerp(roll, 0.6)]
-    tip = base + sideways * width - Vector((0, 0, data["drop"] * width + point_ * front ** 4))
+    tip = base + sideways * (width * (1 - (1 - data["spread"]) * front ** 2)) - Vector((0, 0, data["drop"] * width + point_ * front ** 4))
     for fall in falls:
-      place = (roll + outward * 0.004).lerp(tip, fall)
-      if fall > 0.5:
-        location, normal, index, distance = tree.find_nearest(place)
+      place = roll.lerp(tip, fall) + outward * (fallGap * min(1.0, 0.3 + 2 * fall))
+      location, normal, index, distance = tree.find_nearest(place)
+      if fall > 0.5 or (place - location).dot(normal) < data["lift"]:
         place = location + normal * data["lift"]
       column.append(place)
     points += column
@@ -154,6 +156,7 @@ def fallCollar(form, rig, data, pattern, paintColors):
   garments.paintFaces(item, rig, paintColors, [data["paint"]] * len(faces))
   if paintColors[data["paint"]].get("drawn"):
     drawing.wholeGrounds(item, [min(column * 4 // (len(angles) - 1), 3) for column in range(len(angles) - 1) for row in range(rows - 1)])
+  garments.leanToLight(item, data["lightLean"])
   last = len(angles) - 1
   rim = [column * rows + rows - 1 for column in range(len(angles))]
   ends = [[column * rows + row for row in range(2, rows)] for column in (0, last)]

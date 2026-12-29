@@ -45,7 +45,7 @@ def onBone(scene, item, held):
   item.rotation_euler = (0.0, 0.0, 0.0)
 
 
-def beforePalm(scene, held):
+def beforePalm(scene, held, place):
   """A place before the palm, between the fingers, as an offset from the far end of the wrist bone in its axes."""
   bones, side = scene.objects[held["rig"]].data.bones, held["side"]
   wrist = bones[f"wrist.{side}"]
@@ -55,7 +55,8 @@ def beforePalm(scene, held):
     out = -out
   knuckles = (first.head_local + last.head_local) / 2.0
   forward = (knuckles - wrist.head_local).normalized()
-  place = knuckles + out * held["before"] + forward * held["beyond"]
+  towardIndex = (first.head_local - last.head_local).normalized()
+  place = knuckles + out * place["before"] + forward * place["beyond"] + towardIndex * place["aside"]
   return wrist.matrix_local.inverted() @ place - Vector((0.0, wrist.length, 0.0))
 
 
@@ -86,12 +87,17 @@ def starObject(ones, name, starData):
 
 def heldLight(scene, ones, lightData):
   """Puts the room's white light and its star in the hand that holds it."""
-  held = {"rig": lightData["rig"], "bone": f"wrist.{lightData['side']}", "offset": beforePalm(scene, lightData), "size": lightData["size"], "hidden": False, "clear": 0.0}
+  held = {"rig": lightData["rig"], "bone": f"wrist.{lightData['side']}", "offset": (0.0, 0.0, 0.0), "size": lightData["size"], "hidden": False, "clear": 0.0}
   onBone(scene, scene.objects[rooms.whiteLightName], held)
   star = starObject(ones, "hand", held)
   onBone(scene, star, held)
   lightStates.keyed(star, '["amount"]', lightData["keys"])
   lightStates.keyed(star, '["lamp"]', lightData["lampKeys"])
+  # Each place holds from its frame to the next one's.
+  offsets = [(place["frame"], beforePalm(scene, lightData, place)) for place in lightData["places"]]
+  steps = [step for (first, offset), (following, _) in zip(offsets, offsets[1:]) for step in ((first, offset), (following - 1, offset))] + [offsets[-1]]
+  for item in (scene.objects[rooms.whiteLightName], star):
+    lightStates.keyed(item, "location", steps)
 
 
 def embers(scene, ones, emberData):
@@ -143,6 +149,16 @@ def impact(scene, ones, control, impactData):
   dust(scene, ones, painted, impactData, chance)
 
 
+def flightClearOf(clear, place, chance):
+  """A direction, a speed and a rise for a chip that does not come down where a hand will lie: clear tells places as (x, y, how far to keep away)."""
+  while True:
+    turn, speed, rise = chance.uniform(0.0, 2.0 * math.pi), chance.uniform(0.5, 1.7), chance.uniform(1.6, 3.4)
+    far = speed * 2.0 * rise / 9.8
+    x, y = place[0] + (0.35 + far) * math.cos(turn), place[1] + 0.3 * math.sin(turn) + far * math.sin(turn)
+    if all(math.hypot(x - other[0], y - other[1]) > other[2] for other in clear):
+      return turn, speed, rise
+
+
 def chips(scene, ones, painted, impactData, chance):
   chipData, frame, place = impactData["chips"], impactData["frame"], impactData["at"]
   paint = effectPaint(scene, "chip", chipData)
@@ -154,15 +170,17 @@ def chips(scene, ones, painted, impactData, chance):
     chip[inkLines.innerProperty] = 1.0
     size = chipData["size"] * (1.0 if index < 3 else chance.uniform(0.2, 0.8) ** 1.5)
     chip.scale = (size, size, size)
-    turn = chance.uniform(0.0, 2.0 * math.pi)
-    speed, rise = chance.uniform(0.5, 1.7), chance.uniform(1.6, 3.4)
+    turn, speed, rise = flightClearOf(chipData["clear"], place, chance)
     start = Vector((place[0] + 0.35 * math.cos(turn), place[1] + 0.3 * math.sin(turn), 0.02))
-    spin = Vector((chance.uniform(-9, 9), chance.uniform(-9, 9), chance.uniform(-9, 9)))
     flight = 2.0 * rise / 9.8
+    # Whole turns about the level axes, so that each lands lying on its flat side.
+    level = 2.0 * math.pi / flight
+    spin = Vector((level * chance.choice((-1, 0, 1)), level * chance.choice((-1, 1)), chance.uniform(-9, 9)))
+    lying = -min(vertex.co.z for vertex in mesh.vertices) * size
     places, turns = [(frame - 1, Vector((start.x, start.y, -0.3)))], [(frame - 1, Vector((0.0, 0.0, 0.0)))]
     for step in range(int(flight * 24.0) + 2):
       time = min(step / 24.0, flight)
-      places.append((frame + step, start + Vector((math.cos(turn) * speed * time, math.sin(turn) * speed * time, rise * time - 4.9 * time * time + 0.2 * size))))
+      places.append((frame + step, start + Vector((math.cos(turn) * speed * time, math.sin(turn) * speed * time, rise * time - 4.9 * time * time - 0.02 + lying))))
       turns.append((frame + step, spin * time))
     lightStates.keyed(chip, "location", places)
     lightStates.keyed(chip, "rotation_euler", turns)
@@ -208,6 +226,7 @@ def lineOfLight(scene, ones, control, lineData):
   line.location = (lineData["at"][0], lineData["at"][1], 0.0)
   line.rotation_euler.z = math.radians(lineData["heading"])
   line.visible_shadow = False
+  line["edge"] = 0.75 * width
   variables = {"line": (control, '["line"]')}
   drive(material.node_tree, 'nodes["open"].outputs[0].default_value', "line", variables)
   floor = bpy.data.materials["room.flagstoneOf.floor"].node_tree

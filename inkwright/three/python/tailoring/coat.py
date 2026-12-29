@@ -315,6 +315,16 @@ class CoatPattern:
         mixed[name] = mixed.get(name, 0) + weight * legs * sideShare
     return mixed
 
+  def frontHold(self, row, column):
+    """How far the bodice is held to the body: the fronts of an open coat hang from the chest, more freely the lower
+    down and the nearer their edge."""
+    if "opening" not in self.data["front"]:
+      return 1.0
+    fromEdge = min(column, self.columns - column) / self.columns
+    free = max(0.0, 1 - fromEdge / self.data["hold"]["frontFree"])
+    down = min(max((row - self.data["pinnedRows"]) / (self.waistRow - self.data["pinnedRows"]), 0.0), 1.0)
+    return 1 - min(1.0, 2 * free * down)
+
   def buildBody(self):
     hold = self.data["hold"]
     for row in range(self.rows + 1):
@@ -327,7 +337,7 @@ class CoatPattern:
           if row <= self.data["pinnedRows"] or row in self.beltRows:
             pin = 1.0
           elif row <= self.waistRow:
-            pin = hold["bodice"]
+            pin = hold["bodice"] * self.frontHold(row, column)
           else:
             pin = hold["skirt"]
           weights = self.bodiceWeights(row, worn) if row < self.waistRow else self.skirtWeights(row, worn)
@@ -557,7 +567,7 @@ def coveredSkin(form, pattern, shown, refinement):
   return hidden
 
 
-def trimToShown(shown, pattern, refinement, parts):
+def trimToShown(shown, pattern, refinement, sources, parts):
   """Cuts away what another garment covers for good: keeps the bodice within a distance round from the front centre and
   the sleeves beyond a place down them."""
   pieces = numpy.array(refinement.ofFaces(numpy.array(pattern.pieces)))
@@ -574,7 +584,7 @@ def trimToShown(shown, pattern, refinement, parts):
   work = bmesh.new()
   work.from_mesh(shown.data)
   work.faces.ensure_lookup_table()
-  bmesh.ops.delete(work, geom=[work.faces[index] for index in numpy.nonzero(~keep)[0]], context="FACES_ONLY")
+  bmesh.ops.delete(work, geom=[work.faces[index] for index in numpy.nonzero(~keep[sources])[0]], context="FACES_ONLY")
   work.to_mesh(shown.data)
   work.free()
 
@@ -638,27 +648,25 @@ def cutCoat(form, rig, data, paintColors, colliders):
   shownPoints = refinement.smooth(numpy.array([tuple(point) for point in pattern.worn]))
   mesh = drawing.CutMesh(refinement.faces, refinement.count)
   if "drawing" in data:
-    slots, bias = drawing.drawOn(mesh, shownPoints, *trunkPlaces(pattern, refinement), {side: finePlaces(pattern, refinement, f"sleeve{side}") for side in "LR"}, data["drawing"])
+    slots, bias, painted = drawing.drawOn(mesh, shownPoints, *trunkPlaces(pattern, refinement), {side: finePlaces(pattern, refinement, f"sleeve{side}") for side in "LR"}, data["drawing"])
   cut = riders.mixed(mesh.mixes)
   shown = garments.garmentObject(rig, data["name"], cut.ofVertices(shownPoints), mesh.faces, True)
   cut.store(shown)
   paints = facePaints(pattern, refinement)
-  garments.paintFaces(shown, rig, paintColors, [paints[source] for source in mesh.sources])
+  paints = [paints[source] for source in mesh.sources]
   if "drawing" in data:
-    shown.data.attributes.new("shadeBias", "FLOAT", "FACE").data.foreach_set("value", bias)
-  if "lean" in data:
-    garments.leanToLight(shown, data["lean"])
+    paints = [painted.get(number, paint) for number, paint in enumerate(paints)]
+  garments.paintFaces(shown, rig, paintColors, paints)
+  if "drawing" in data:
+    shown.data.attributes.new("shadeBias", "FLOAT", "FACE").data.foreach_set("value", bias + data["lean"])
   covered = set() if "opening" in data["front"] else coveredSkin(form, pattern, shown, refinement)
-  if "shown" in data:
-    if "cloth" in data:
-      raise ValueError(f"{data['name']}: cloth that is simulated is shown whole")
-    trimToShown(shown, pattern, refinement, data["shown"])
   fineTable = refinement.linear(table)
   garments.skin(shown, rig, garments.weightRows(names, cut.ofVertices(fineTable)))
   items = [shown]
   if data["flaps"] or any(data["folds"][piece] for piece in pattern.places):
     drawn = riders.draw(rig, shown, surfacesOf(pattern, refinement), data, shownPoints, normals(shownPoints, refinement.faces),
       lambda laid: garments.weightRows(names, laid.ofVertices(fineTable)), paintColors)
+    garments.leanToLight(drawn, data["flapLean"])
     shown["drawn"] = drawn
     items.append(drawn)
   if "cloth" in data:
@@ -667,5 +675,9 @@ def cutCoat(form, rig, data, paintColors, colliders):
     drawing.groundNormals(shown, slots, 3 * drawing.quarters)
     for item in items[1:]:
       drawing.wholeGrounds(item, islandsOf(item))
+  if "shown" in data:
+    if "cloth" in data:
+      raise ValueError(f"{data['name']}: cloth that is simulated is shown whole")
+    trimToShown(shown, pattern, refinement, mesh.sources, data["shown"])
   garments.thicken(shown, data["thickness"], garments.liningSlot(shown, rig, paintColors, data["lining"]))
   return pattern, covered

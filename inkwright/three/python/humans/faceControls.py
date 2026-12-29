@@ -1,13 +1,12 @@
 import json
 import numpy
 import bpy
-from . import eyeCracks, makehuman, meshData
+from . import eyeCracks, furrowLight, makehuman, meshData, person, shaping, tornMouth
 
 prefix = "face."
 unitSides = ("left", "right")
 controls = {
   "blink": {"eye-?-closure": 1.0},
-  "eyesWide": {"eye-?-opened-up": 1.0},
   "squint": {"eye-?-slit": 1.0},
   "browDown": {"eyebrows-?-down": 1.0},
   "browUp": {"eyebrows-?-up": 1.0},
@@ -21,36 +20,51 @@ controls = {
   "pout": {"mouth-protusion": 1.0},
   "sneer": {"nose-?-elevation": 1.0, "mouth-elevation": 0.5},
 }
+# Controls that are sliders of the drawn head, carried to these values.
+sliderControls = {"eyesWide": {"eyeStare": 1.0}}
+gapeControls = {"gapeLeft": 1.0, "gapeRight": -1.0}
 browOnLid = "browOnLid"
-ownControls = {"iris": 0.0, "gaze": 0.0, eyeCracks.control: 0.0, browOnLid: 0.0}
+ownControls = {"iris": 0.0, "gaze": 0.0, eyeCracks.control: 0.0, browOnLid: 0.0, furrowLight.control: 0.0}
 controlMaximum = 1.5
 gazeDistance = 2.0
 # The ball under the drawn eye is wider than a real one, so it turns this much less for the iris to go as far.
 eyeTurn = 0.62
 
 
-def build(figure, eyesObject, brows, cracks):
+def build(figure, eyesObject, brows, ink, teeth, furrow, cracks):
   """Face controls as custom properties face.<control> on the rig, each driving a shape of the body and of what lies on its skin."""
   rig, body, shape, who = figure.rig, figure.body, figure.shape, figure.who
   basis = meshData.readCoordinates(body.data)
   body.shape_key_add(name="Basis")
   for follower, _ in figure.followers:
-    follower.shape_key_add(name="Basis")
-  for control, recipe in controls.items():
-    start = shape.start.copy()
-    for unit, gain in recipe.items():
-      for sidedUnit in ([unit.replace("?", side) for side in unitSides] if "?" in unit else [unit]):
-        makehuman.addTargets(start, {f"expression/units/{race}/{sidedUnit}": gain * share for race, share in who.race.items() if share > 0.0})
-    posed = basis + (shape.replay(start) - shape.coordinates)
+    if follower.data.shape_keys is None:
+      follower.shape_key_add(name="Basis")
+  shifts = {control: unitShift(figure, recipe) for control, recipe in controls.items()}
+  for control, side in gapeControls.items():
+    shifts[control] = tornMouth.skinShift(figure, side)
+  for control, values in sliderControls.items():
+    change = {"base": {}, "sliders": values, "targets": {}, "paints": {}, "hair": {}}
+    shifts[control] = shaping.shapeOf(person.varied(who, change), figure.shared, finishLike=shape).coordinates - shape.coordinates
+  for control, shift in shifts.items():
+    posed = basis + shift
     addControl(rig, control)
     addDrivenKey(body, rig, control, posed)
     for follower, binding in figure.followers:
-      shift = binding.follow(posed) - binding.follow(basis)
-      if numpy.abs(shift).max() > 1e-6:
-        addDrivenKey(follower, rig, control, meshData.readCoordinates(follower.data) + shift)
+      moved = meshData.readCoordinates(follower.data) + binding.follow(posed) - binding.follow(basis)
+      if control == "eyesWide" and follower is ink:
+        moved = withoutLidShadow(follower, moved)
+      if control in gapeControls and follower is ink:
+        moved = tornMouth.line(figure, posed, meshData.readCoordinates(follower.data), moved, gapeControls[control])
+      if numpy.abs(moved - meshData.readCoordinates(follower.data)).max() > 1e-6:
+        addDrivenKey(follower, rig, control, moved)
   for control in ownControls:
     addControl(rig, control)
   drive(eyesObject.data.shape_keys.key_blocks["irisSmall"].driver_add("value"), rig, "iris")
+  teeth.shape_key_add(name="Basis")
+  for control, side in gapeControls.items():
+    addDrivenKey(teeth, rig, control, tornMouth.teeth(figure, teeth, side))
+  patches, lit = furrow
+  addDrivenKey(patches, rig, furrowLight.control, lit)
   brow, settled = brows
   addDrivenKey(brow, rig, browOnLid, settled)
   if cracks is not None:
@@ -72,10 +86,31 @@ def build(figure, eyesObject, brows, cracks):
     constraint.track_axis = "TRACK_Y"
     drive(rig.driver_add(f'pose.bones["eye.{side}"].constraints["gaze"].influence'), rig, "gaze", eyeTurn)
   rig["faces"] = json.dumps(who.faces)
+  known = {*controls, *gapeControls, *sliderControls, *ownControls}
   for name, values in who.faces.items():
-    unknown = [control for control in values if control not in controls and control not in ownControls]
+    unknown = [control for control in values if control not in known]
     if unknown:
-      raise KeyError(f"{who.name}: the face {name!r} names the controls {unknown}; the controls are {sorted(controls) + sorted(ownControls)}")
+      raise KeyError(f"{who.name}: the face {name!r} names the controls {unknown}; the controls are {sorted(known)}")
+
+
+def unitShift(figure, recipe):
+  """How far MakeHuman's expression units move this person's body, pushed through the same sliders."""
+  start = figure.shape.start.copy()
+  for unit, gain in recipe.items():
+    for sidedUnit in ([unit.replace("?", side) for side in unitSides] if "?" in unit else [unit]):
+      makehuman.addTargets(start, {f"expression/units/{race}/{sidedUnit}": gain * share for race, share in figure.who.race.items() if share > 0.0})
+  return figure.shape.replay(start) - figure.shape.coordinates
+
+
+def withoutLidShadow(ink, coordinates):
+  """The drawn lines with the lid's shadow on the eyeball drawn up into the lid: eyes torn wide are white to the edge."""
+  mesh = ink.data
+  slots = [index for index, slot in enumerate(ink.material_slots) if slot.material.name.endswith(".eyeShade")]
+  held = numpy.empty(len(mesh.vertices), dtype=numpy.int32)
+  mesh.attributes["heldFirst"].data.foreach_get("value", held)
+  shaded = sorted({vertex for polygon in mesh.polygons if polygon.material_index in slots for vertex in polygon.vertices})
+  coordinates[shaded] = coordinates[held[shaded]]
+  return coordinates
 
 
 def addControl(rig, control):
@@ -112,7 +147,7 @@ def applyFace(rig, name, frame=None):
   faces = json.loads(rig["faces"])
   if name not in faces:
     raise KeyError(f"{rig.name} has no face {name!r}; its faces are {sorted(faces)}")
-  for control in [*controls, *(control for control in ownControls if control != "gaze")]:
+  for control in [*controls, *gapeControls, *sliderControls, *(control for control in ownControls if control != "gaze")]:
     rig[prefix + control] = float(faces[name].get(control, 0.0))
     if frame is not None:
       rig.keyframe_insert(f'["{prefix}{control}"]', frame=frame)

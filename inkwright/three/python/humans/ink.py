@@ -46,6 +46,7 @@ class Strip:
   small: dict = dataclasses.field(default_factory=lambda: droppedSmall)
   straight: object = None
   litFrom: object = None
+  name: str = ""
 
 
 def featurePoints(figure):
@@ -71,11 +72,11 @@ def build(figure, plain):
         edges = [numpy.insert(edge, 0, 1.0, axis=1) for edge in edges]
       onSkin = own.fromSide if fromSide else own.onSkin
       laid = throat if mark.get("view") == "throat" else strips
-      laid += mirroredStrips(Strip(mark["paint"], *edges, onSkin, mark.get("faces"), mark.get("lift", 1.0), tieOf(mark, edges), mark.get("small", droppedSmall), mark.get("straight"), mark.get("litFrom")), mark["mirror"])
-  layMarks(figure, "ink", strips)
+      laid += mirroredStrips(Strip(mark["paint"], *edges, onSkin, mark.get("faces"), mark.get("lift", 1.0), tieOf(mark, edges), mark.get("small", droppedSmall), mark.get("straight"), mark.get("litFrom"), mark["name"]), mark["mirror"])
+  ink = layMarks(figure, "ink", strips)
   if throat:
     layMarks(figure, "throat", throat, onHead=False)
-  return brows, onLids(brows, points, sliders["lidLine"], own)
+  return ink, (brows, onLids(brows, points, sliders["lidLine"], own))
 
 
 def onLids(brows, points, weight, own):
@@ -292,6 +293,8 @@ def layMarks(figure, objectName, strips, onHead=True):
     fullWidth = numpy.linalg.norm(places[:, 0] - places[:, -1], axis=1).max()
     stations = len(upper)
     count = stations * across
+    if strip.name:
+      figure.strokes.setdefault(strip.name, []).append(range(start, start + count))
     for station in range(stations):
       first, last = start + station * across, start + station * across + rows
       ribbons["heldFirst"] += [{"middle": first, "lower": last}[small["holds"]]] * across
