@@ -27,6 +27,7 @@ class LockMesh:
     self.nodes = []
     self.lockCount = 0
     self.partShifts = []
+    self.smallPaints = []
     self.strokes = set()
 
   def addCap(self, scalp, cap):
@@ -46,6 +47,7 @@ class LockMesh:
       under = height < cap["underHeight"] and azimuth > cap["underAzimuth"]
       self.polygonPaints.append(cap["underPaint"] if under else cap["paint"])
       self.partShifts.append(0.0)
+      self.smallPaints.append(None)
 
   def addLock(self, guide):
     """A solid between the lock's two edges: rounded on top, in its paint up to the border and in the dark one beyond, dark and flat below."""
@@ -85,3 +87,4 @@ class LockMesh:
         lit = place < litParts or place == ringSize - 1 or plain or place >= litParts + darkParts and node < rootShare * rings
         self.polygonPaints.append(guide.paint if lit else guide.darkPaint)
         self.partShifts.append(shift if self.polygonPaints[-1] == guide.darkPaint else 0.0)
+        self.smallPaints.append(guide.smallPaint)

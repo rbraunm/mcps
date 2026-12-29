@@ -70,6 +70,7 @@ features = {
   "linePalm": 1.0,
   "cheekPlane": 0.0,
   "socketShade": 0.0,
+  "sideForward": 0.0,
   "fringeShade": 0.0,
   "shadeSmooth": 0.0,
 }

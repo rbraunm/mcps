@@ -2,7 +2,8 @@ from mathutils import Vector
 from locks.scalp import direction, eased
 
 nodeCount = 26
-lockParameters = ("name", "paint", "darkPaint", "knots", "thickness", "ride", "lift", "bias", "mirror", "group", "turned", "strokes", "grows")
+lockParameters = ("name", "paint", "darkPaint", "knots", "thickness", "ride", "lift", "bias", "mirror", "group", "turned", "strokes", "grows", "smallPaint")
+asDrawn = "as drawn"
 rootDepth = 0.12
 rootSpan = 0.3
 rootPoint = 0.14
@@ -27,6 +28,7 @@ class Guide:
     self.darkPaint = settings["darkPaint"]
     self.bias = settings["bias"]
     self.strokes = settings["strokes"]
+    self.smallPaint = None if settings["smallPaint"] == asDrawn else settings["smallPaint"] or self.paint
     side = -1.0 if mirrored else 1.0
 
     def placed(place):

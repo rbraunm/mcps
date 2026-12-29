@@ -125,6 +125,7 @@ def swing(rig, firstFrame, lastFrame, gusts=(), floorHeight=0.0):
     for sample in samples:
       cacheFile.write(sample.tobytes())
   modifier = hair.modifiers.get(cacheModifier) or hair.modifiers.new(cacheModifier, "MESH_CACHE")
+  hair.modifiers.move(hair.modifiers.find(cacheModifier), 0)
   modifier.cache_format = "PC2"
   modifier.filepath = str(cachePath)
   modifier.frame_start = firstFrame

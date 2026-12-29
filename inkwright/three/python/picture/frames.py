@@ -144,9 +144,13 @@ def aimPeople(scene, depsgraph):
     own = peopleData["byCamera"][scene.camera.name]
     amounts = lightAmounts(own)
   skin = lightAmounts(own["skin"]) if "skin" in own else amounts
-  for part, values in (("people", amounts), ("skin", skin)):
+  darkSkin = lightAmounts(own["skin"]["dark"]) if "dark" in own.get("skin", {}) else skin
+  for part, values in (("people", amounts), ("skin", skin), ("darkSkin", darkSkin)):
     for name, amount in zip(compositing.lightAmounts, values):
       nodes[f"{part}{name}"].outputs[0].default_value = amount
+  floor = own.get("skin", {}).get("floor", "#000000")
+  for name, place in (("Red", 1), ("Green", 3), ("Blue", 5)):
+    nodes[f"skinFloor{name}"].outputs[0].default_value = int(floor[place:place + 2], 16) / 255.0
   rise = own.get("skin", {}).get("rise", {"at": [0.0, 0.0], "right": 0.0, "down": 0.0})
   nodes["skinRiseRight"].outputs[0].default_value = rise["right"]
   nodes["skinRiseUp"].outputs[0].default_value = -rise["down"]

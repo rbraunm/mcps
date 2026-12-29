@@ -9,6 +9,11 @@ flareSlots = 4
 partStep = 0.012
 partBorder = 0.04
 edgePixels = 2.6
+# As a share of white in the paints' own scale: between the third skin tone and the near black.
+blackPaint = 0.1
+# In the same scale: between every lit skin and its first shade.
+litSkin = 0.46
+thinnestEdge = 1.8
 lightAmounts = ("Saturation", "Evenness", "Red", "Green", "Blue")
 contourInside = 0.7
 
@@ -64,7 +69,19 @@ class Figure:
     self.bare = layers.outputs["bare"]
     self.edgeLight = graph.math("MULTIPLY", layers.outputs["edgeLight"], share)
     self.nearHere = graph.math("MULTIPLY", near, share)
+    self.border = graph.math("MAXIMUM", besideStep(graph, self.part, (1.0, 0.0)), besideStep(graph, self.part, (0.0, 1.0)))
     self.meeting = graph.math("GREATER_THAN", filtered(graph, self.part, "Sobel"), partBorder)
+
+
+def besideStep(graph, value, offset):
+  """Where the value changes from a pixel to its neighbour: a line one or two pixels wide, the thinnest there is."""
+  neighbour = graph.node("CompositorNodeDisplace")
+  graph.feed(neighbour.inputs["Image"], value)
+  neighbour.inputs["Displacement"].default_value = offset
+  for side in ("Extension X", "Extension Y"):
+    neighbour.inputs[side].default_value = "Extend"
+  change = graph.math("ABSOLUTE", graph.math("SUBTRACT", graph.math("ADD", neighbour.outputs[0], 0.0), value))
+  return graph.math("GREATER_THAN", change, partBorder)
 
 
 def twoTones(graph, layers, figure, keyData, size):
@@ -80,11 +97,14 @@ def twoTones(graph, layers, figure, keyData, size):
 
 
 def inLight(graph, people, figure):
-  """The people's colours as the scene's light leaves them: less colour, more or less even, darker, tinted, by amounts the frame's aim sets; skin has its own, and may pale across the picture. Worked on in the paints' own scale, so that it is as even as mixing paint."""
-  amounts = {name: graph.mixValue(figure.isSkin, graph.value(f"people{name}", 1.0), graph.value(f"skin{name}", 1.0)) for name in lightAmounts}
+  """The people's colours as the scene's light leaves them: less colour, more or less even, darker, tinted, by amounts the frame's aim sets; skin has its own, its darker tones may have others, and it may pale across the picture. Worked on in the paints' own scale, so that it is as even as mixing paint."""
   bare = graph.vectorMath("SCALE", people, scale=graph.math("DIVIDE", 1.0, graph.math("MAXIMUM", figure.covered, 0.004)))
   paint = graph.vectorMath("POWER", bare, (1.0 / 2.2,) * 3)
   grey = graph.vectorMath("DOT_PRODUCT", paint, (0.3, 0.59, 0.11))
+  # Skin's darker tones have amounts of their own: a lamp's colour that suits the lit tone turns them too red or too green.
+  isLit = stepped(graph, grey, litSkin - 0.04, litSkin + 0.04)
+  amounts = {name: graph.mixValue(figure.isSkin, graph.value(f"people{name}", 1.0),
+    graph.mixValue(isLit, graph.value(f"darkSkin{name}", 1.0), graph.value(f"skin{name}", 1.0))) for name in lightAmounts}
   weaker = graph.mixColor(amounts["Saturation"], graph.combine(grey, grey, grey), paint)
   # Below one the evenness brings dark paints nearer to light ones, above one it takes them farther away.
   uneven = graph.vectorMath("POWER", weaker, graph.combine(amounts["Evenness"], amounts["Evenness"], amounts["Evenness"]))
@@ -95,6 +115,10 @@ def inLight(graph, people, figure):
   rising = graph.math("ADD", graph.math("MULTIPLY", x, graph.value("skinRiseRight", 0.0)), graph.math("MULTIPLY", y, graph.value("skinRiseUp", 0.0)))
   rising = graph.math("MINIMUM", graph.math("MAXIMUM", graph.math("ADD", rising, graph.value("skinRiseFrom", 1.0)), 0.85), 1.25)
   left = graph.vectorMath("SCALE", left, scale=graph.mixValue(figure.isSkin, 1.0, rising))
+  # A shot may keep its darker skin tones from sinking below one colour; what is painted as black stays black.
+  floor = graph.combine(*(graph.value(f"skinFloor{name}", 0.0) for name in ("Red", "Green", "Blue")))
+  kept = graph.math("MULTIPLY", figure.isSkin, graph.math("GREATER_THAN", grey, blackPaint))
+  left = graph.mixColor(kept, left, graph.vectorMath("MAXIMUM", left, floor))
   return graph.vectorMath("SCALE", graph.vectorMath("POWER", left, (2.2,) * 3), scale=figure.covered)
 
 
@@ -134,11 +158,14 @@ def inked(graph, image, figure, inkData, size):
   graph.feed(bare.inputs["Mask"], graph.math("GREATER_THAN", figure.bare, 0.01))
   graph.feed(bare.inputs["Size"], graph.math("MULTIPLY", size, 3.0))
   inkable = graph.math("SUBTRACT", 1.0, bare.outputs[0])
-  meeting = graph.math("MULTIPLY", figure.meeting, inkable)
+  meeting = graph.math("MULTIPLY", graph.math("MULTIPLY", figure.border, inkable), figure.covered)
+  # Where borders crowd, on a buckle or among fine locks seen small, a drawing leaves the lines out: they would fill the thing with black.
+  crowded = stepped(graph, blurred(graph, meeting, graph.math("MULTIPLY", size, 6.0)), inkData["crowded"][0], inkData["crowded"][1])
+  meeting = graph.math("MULTIPLY", meeting, graph.math("SUBTRACT", 1.0, crowded))
   outer = graph.math("MULTIPLY", occluding, inkable)
   wide = graph.math("MULTIPLY", inkLines.lineWidth(graph, inkData, pixelsPerMetre), size)
   line = graph.math("MAXIMUM", drawnLine(graph, outer, wide, size),
-    drawnLine(graph, graph.math("MULTIPLY", meeting, figure.covered), graph.math("MULTIPLY", wide, inkData["inner"]), size))
+    drawnLine(graph, meeting, graph.math("MULTIPLY", wide, inkData["inner"]), size))
   line = graph.math("MAXIMUM", line, outline(graph, figure, inkData, size))
   line = graph.math("MAXIMUM", line, contour(graph, figure, size))
   return graph.mixColor(line, image, (*linearFromHex(inkData["colour"]), 1.0))
@@ -197,7 +224,10 @@ def fromHalf(graph, evened, spread):
 
 
 def drawnLine(graph, edge, wide, size):
-  """A one pixel edge spread out and cut at the height that gives the wanted width."""
+  """An edge one or two pixels wide drawn as wide as wanted: up to its own width as it is, only fainter; wider ones spread out and cut at the height that gives the width."""
+  smooth = graph.node("CompositorNodeAntiAliasing")
+  graph.feed(smooth.inputs["Image"], edge)
+  thin = graph.math("MULTIPLY", graph.math("ADD", smooth.outputs[0], 0.0), graph.math("MINIMUM", graph.math("DIVIDE", wide, thinnestEdge), 1.0))
   spread = 0.8
   soft = graph.node("CompositorNodeBlur")
   graph.feed(soft.inputs["Image"], edge)
@@ -205,7 +235,8 @@ def drawnLine(graph, edge, wide, size):
   height = graph.math("MULTIPLY", graph.math("ADD", soft.outputs[0], 0.0), graph.math("MULTIPLY", size, spread * 2.5066 / edgePixels))
   ratio = graph.math("DIVIDE", wide, graph.math("MULTIPLY", size, spread))
   cut = graph.math("EXPONENT", graph.math("MULTIPLY", graph.math("MULTIPLY", ratio, ratio), -0.125))
-  return graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", height, cut), 2.5), 0.5, clamp=True)
+  heavy = graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", height, cut), 2.5), 0.5, clamp=True)
+  return graph.mixValue(stepped(graph, wide, thinnestEdge * 1.2, thinnestEdge * 2.0), thin, heavy)
 
 
 def burning(graph, image, figure, bloomData, size):
@@ -243,6 +274,15 @@ def blurred(graph, value, reach):
   return graph.math("ADD", soft.outputs[0], 0.0)
 
 
+def displaced(graph, value, offset):
+  node = graph.node("CompositorNodeDisplace")
+  graph.feed(node.inputs["Image"], value)
+  graph.feed(node.inputs["Displacement"], offset)
+  for side in ("Extension X", "Extension Y"):
+    node.inputs[side].default_value = "Extend"
+  return graph.math("ADD", node.outputs[0], 0.0)
+
+
 def lightEdge(graph, image, figure, edgeData, inkData, size):
   """A band of paler paint inside every figure edge that faces the light's place on the screen, up against the ink line that is drawn over its outer border; the frame's aim says where the light is and how hard."""
   coordinates = graph.node("CompositorNodeImageCoordinates")
@@ -268,13 +308,12 @@ def lightEdge(graph, image, figure, edgeData, inkData, size):
   farther = graph.math("DIVIDE", graph.math("ADD", beyond.outputs[0], 0.0), graph.math("MAXIMUM", figure.nearHere, 0.0001))
   mask = graph.math("MULTIPLY", graph.math("LESS_THAN", farther, 1.0 - edgeData["step"]), graph.math("GREATER_THAN", figure.part, 0.5 * celLook.partApart))
   mask = graph.math("MULTIPLY", graph.math("MULTIPLY", mask, figure.covered), graph.math("GREATER_THAN", shown, 0.0))
-  # On hair only its outer contour toward the light carries it, not one lock before another.
-  outside = graph.node("CompositorNodeDisplace")
-  graph.feed(outside.inputs["Image"], figure.covered)
-  graph.feed(outside.inputs["Displacement"], graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0)))
-  for side in ("Extension X", "Extension Y"):
-    outside.inputs[side].default_value = "Extend"
-  mask = graph.math("MULTIPLY", mask, graph.math("MAXIMUM", graph.math("SUBTRACT", 1.0, figure.isLocks), graph.math("LESS_THAN", outside.outputs[0], 0.5)))
+  # On hair only its outer contour toward the light carries it, not one lock before another; on skin not where hair lies behind.
+  away = graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0))
+  outside = graph.math("LESS_THAN", displaced(graph, figure.covered, away), 0.5)
+  hairBehind = graph.math("GREATER_THAN", displaced(graph, dilated(graph, graph.math("MULTIPLY", figure.isLocks, figure.covered), graph.math("MULTIPLY", size, 2.0)), away), 0.5)
+  mask = graph.math("MULTIPLY", mask, graph.math("MAXIMUM", graph.math("SUBTRACT", 1.0, figure.isLocks), outside))
+  mask = graph.math("MULTIPLY", mask, graph.math("SUBTRACT", 1.0, graph.math("MULTIPLY", figure.isSkin, hairBehind)))
   smooth = graph.node("CompositorNodeAntiAliasing")
   graph.feed(smooth.inputs["Image"], mask)
   color = graph.mixColor(hard, (*linearFromHex(edgeData["colour"]), 1.0), (*linearFromHex(edgeData["hardColour"]), 1.0))

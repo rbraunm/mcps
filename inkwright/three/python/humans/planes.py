@@ -8,6 +8,7 @@ sourceUV = "UVMap"
 texels = 2048
 bleed = 6
 finer = 4
+shownFrom = 0.5
 # The black line round a head, in half eye distances: the heaviest line of a drawn face.
 contourWidth = 0.09
 faceArea = numpy.array([[0.70, 0.28], [0.995, 0.665]])
@@ -28,7 +29,8 @@ def build(figure, plain):
   corners = layUV(figure)
   vertices = numpy.empty(len(mesh.loops), dtype=numpy.int32)
   mesh.loops.foreach_get("vertex_index", vertices)
-  areas = figure.drawn["planes"]
+  sliders = figure.who.sliders
+  areas = [shaped(area, sliders) for area in figure.drawn["planes"] if "amount" not in area or sliders[area["amount"]] >= shownFrom]
   loops, weights, texelIndices = rasterized(corners)
   places = numpy.einsum("ijk,ij->ik", plain.places.astype(numpy.float32)[vertices[loops]], weights)
   normals = numpy.array([facing(area, figure.who.sliders) for area in areas], dtype=numpy.float32) * outward
@@ -114,6 +116,14 @@ def bled(pixels, drawnOn):
       pixels[near] = numpy.roll(pixels, step, axis=axis)[near]
       known |= near
   return pixels
+
+
+def shaped(area, sliders):
+  """The area with its outline moved toward its other one as far as a slider says."""
+  if "toward" not in area:
+    return area
+  plain, other = (numpy.array(outline, dtype=float) for outline in (area["polygon"], area["toward"]["polygon"]))
+  return {**area, "polygon": plain + (other - plain) * sliders[area["toward"]["by"]]}
 
 
 def facing(area, sliders):

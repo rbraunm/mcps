@@ -9,11 +9,11 @@ fullSize = 1300.0
 fadesFrom, goneAt = 0.2, 0.42
 outlineGrowth = 0.9
 indexAttributes = ("heldFirst", "heldLast", "twin", "before", "after")
-attributes = ("fullWidth", "leastWidth", "growth", "aside", "side", "towardEye", *indexAttributes)
+attributes = ("fullWidth", "leastWidth", "growth", "aside", "nearOnly", "side", "towardEye", *indexAttributes)
 
 
 def build(item, ribbons):
-  """Draws ribbons for the size the camera shows them at: those that carry the face grow heavier than the head shrinks, down to a least width in pixels, away from the place that holds them; the others only say how thin they have become, and the picture leaves them out. A stroke that has a twin on the other side of the face fades when its own side is turned to the camera: there the edge between light and shade says it, and grows on the side turned away, where it is an outline; one that is only an outline shows on that side alone. A stroke may turn its whole width to the camera, as a pen draws it, and then lies a little toward the eye."""
+  """Draws ribbons for the size the camera shows them at: those that carry the face grow heavier than the head shrinks, down to a least width in pixels, away from the place that holds them; the others only say how thin they have become, and the picture leaves them out. A stroke that has a twin on the other side of the face fades when its own side is turned to the camera: there the edge between light and shade says it, and grows on the side turned away, where it is an outline; one that is only an outline shows on that side alone, and one that the turned head hides shows on the near side alone. A stroke may turn its whole width to the camera, as a pen draws it, and then lies a little toward the eye."""
   mesh = item.data
   for name, values in ribbons.items():
     mesh.attributes.new(name, "INT" if name in indexAttributes else "FLOAT", "POINT").data.foreach_set("value", numpy.asarray(values))
@@ -98,7 +98,9 @@ def nodes():
   fading = math("DIVIDE", math("SUBTRACT", goneAt, turned), goneAt - fadesFrom, clamp=True)
   outline = math("DIVIDE", math("SUBTRACT", math("MULTIPLY", turned, -1.0), fadesFrom), goneAt - fadesFrom, clamp=True)
   aside = named("aside")
-  shownShare = math("ADD", math("MULTIPLY", math("SUBTRACT", 1.0, aside), math("ADD", fading, math("MULTIPLY", outline, outlineGrowth))), math("MULTIPLY", aside, outline))
+  nearOnly = named("nearOnly")
+  shownShare = math("ADD", math("ADD", math("MULTIPLY", aside, outline), math("MULTIPLY", nearOnly, math("SUBTRACT", 1.0, outline))),
+    math("MULTIPLY", math("SUBTRACT", math("SUBTRACT", 1.0, aside), nearOnly), math("ADD", fading, math("MULTIPLY", outline, outlineGrowth))))
   drawn = math("MULTIPLY", math("MAXIMUM", grown, least), math("MAXIMUM", shownShare, 0.001))
   held = vector("SCALE", vector("ADD", placeOf(named("heldFirst", "INT")), placeOf(named("heldLast", "INT"))), None, 0.5)
   moved = node("GeometryNodeSetPosition")

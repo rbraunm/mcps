@@ -664,7 +664,7 @@ def cutCoat(form, rig, data, paintColors, colliders):
   if "cloth" in data:
     cloth.clothe(coarse, items, data["cloth"], colliders)
   if "drawing" in data:
-    drawing.groundNormals(shown, slots)
+    drawing.groundNormals(shown, slots, 3 * drawing.quarters)
     for item in items[1:]:
       drawing.wholeGrounds(item, islandsOf(item))
   garments.thicken(shown, data["thickness"], garments.liningSlot(shown, rig, paintColors, data["lining"]))

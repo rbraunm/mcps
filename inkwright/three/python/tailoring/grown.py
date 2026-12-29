@@ -162,7 +162,7 @@ def grow(form, rig, garmentData, paintColors):
   if "lean" in garmentData:
     garments.leanToLight(garment, garmentData["lean"])
   if paintColors[garmentData["paint"]].get("drawn"):
-    drawing.wholeGrounds(garment, legGrounds(garment, legSurfaces(form, points, faces)))
+    drawing.wholeGrounds(garment, legGrounds(garment, legSurfaces(form, points, faces)), 2 * drawing.quarters)
   garments.thicken(garment, garmentData["thickness"])
 
   hidden = set()

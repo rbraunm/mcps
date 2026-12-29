@@ -1,7 +1,7 @@
 import json
 import numpy
 import bpy
-from . import makehuman, meshData
+from . import eyeCracks, makehuman, meshData
 
 prefix = "face."
 unitSides = ("left", "right")
@@ -21,14 +21,14 @@ controls = {
   "pout": {"mouth-protusion": 1.0},
   "sneer": {"nose-?-elevation": 1.0, "mouth-elevation": 0.5},
 }
-ownControls = {"iris": 0.0, "gaze": 0.0}
+ownControls = {"iris": 0.0, "gaze": 0.0, eyeCracks.control: 0.0}
 controlMaximum = 1.5
 gazeDistance = 2.0
 # The ball under the drawn eye is wider than a real one, so it turns this much less for the iris to go as far.
 eyeTurn = 0.62
 
 
-def build(figure, eyesObject):
+def build(figure, eyesObject, cracks):
   """Face controls as custom properties face.<control> on the rig, each driving a shape of the body and of what lies on its skin."""
   rig, body, shape, who = figure.rig, figure.body, figure.shape, figure.who
   basis = meshData.readCoordinates(body.data)
@@ -50,6 +50,9 @@ def build(figure, eyesObject):
   for control in ownControls:
     addControl(rig, control)
   drive(eyesObject.data.shape_keys.key_blocks["irisSmall"].driver_add("value"), rig, "iris")
+  if cracks is not None:
+    item, full = cracks
+    addDrivenKey(item, rig, eyeCracks.control, numpy.array(full))
   gaze = bpy.data.objects.new(f"{who.name}.gaze", None)
   gaze.empty_display_size = 0.05
   for collection in figure.collections():
@@ -106,7 +109,7 @@ def applyFace(rig, name, frame=None):
   faces = json.loads(rig["faces"])
   if name not in faces:
     raise KeyError(f"{rig.name} has no face {name!r}; its faces are {sorted(faces)}")
-  for control in list(controls) + ["iris"]:
+  for control in [*controls, "iris", eyeCracks.control]:
     rig[prefix + control] = float(faces[name].get(control, 0.0))
     if frame is not None:
       rig.keyframe_insert(f'["{prefix}{control}"]', frame=frame)

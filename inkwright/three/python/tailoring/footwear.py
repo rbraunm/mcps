@@ -134,7 +134,7 @@ def boot(form, rig, data, side, paintColors):
   if paintColors[data["paint"]].get("drawn"):
     shaft = next(row for row, height in enumerate(heights) if height >= instep)
     grounds = [(row >= shaft) * drawing.quarters + int((column / columns + 0.5 / drawing.quarters) % 1.0 * drawing.quarters) for row in range(rows - 1) for column in range(columns)]
-    drawing.wholeGrounds(item, grounds + [2 * drawing.quarters] * (len(faces) - len(grounds)))
+    drawing.wholeGrounds(item, grounds + [2 * drawing.quarters] * (len(faces) - len(grounds)), 2 * drawing.quarters)
   garments.inkEdges(item, [(soleRows * columns + column, soleRows * columns + (column + 1) % columns) for column in range(columns)])
 
 

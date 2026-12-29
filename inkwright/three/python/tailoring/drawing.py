@@ -223,11 +223,12 @@ def drawOn(mesh, points, turn, down, sleeves, drawing):
   return slots, bias
 
 
-def groundNormals(garment, slots):
+def groundNormals(garment, slots, quartered):
   """Writes the grounds of a garment's faces and keeps the direction of every ground's cloth as it is posed, live, in
   the face attributes drawnNormal0 to drawnNormal2: the mean of its faces, or of the garment's own part where a slot
   is empty. Beside the garment stands a table of tones, a value per frame and ground that tones.py fills: above 0 the
-  ground is lit, below it is black, 0 leaves it to the light."""
+  ground is lit, below it is black, 0 leaves it to the light. The first quartered grounds are quarters round a trunk or
+  a limb, four by four; the property limbs tells for each ground whose quarter it is, below 0 for none."""
   used, numbered = numpy.unique(slots, return_inverse=True)
   numbered = numbered.reshape(slots.shape)
   if used[0] == noGround:
@@ -244,6 +245,7 @@ def groundNormals(garment, slots):
   garment.users_collection[0].objects.link(table)
   garment["tones"] = table
   garment["grounds"] = count
+  garment["limbs"] = [int(ground) // quarters if ground < quartered else noGround for ground in used if ground != noGround]
   writeTones(garment, 0, numpy.zeros((1, count)))
   modifier = garment.modifiers.new("Grounds", "NODES")
   modifier.node_group = groundGroup(table, count)
@@ -261,11 +263,11 @@ def writeTones(garment, firstFrame, tones):
   mesh.update()
 
 
-def wholeGrounds(garment, grounds):
+def wholeGrounds(garment, grounds, quartered=0):
   """The same for a thing whose faces are each in one ground."""
   slots = numpy.full((slotCount, len(grounds)), noGround)
   slots[0] = grounds
-  groundNormals(garment, slots)
+  groundNormals(garment, slots, quartered)
 
 
 def groundGroup(table, count):

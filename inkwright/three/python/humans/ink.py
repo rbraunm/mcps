@@ -45,11 +45,16 @@ class Strip:
   litFrom: object = None
 
 
+def featurePoints(figure):
+  """The rows of points of brows, eyes and mouth where this person's sliders put them."""
+  return faceMoves.moved(figure.drawn["points"], {name: figure.who.sliders.get(name, 0.0) for name in faceMoves.moves})
+
+
 def build(figure, plain):
   """What is drawn on the face: brows, lash lines, the mouth, nostrils and creases, each a thin shape on the skin that moves with it. Marks are given on the plain head; the skin says where they lie on this person's, and there they are drawn, so that a stroke stays even whatever the sliders did. Brows and eyes lie where the sliders put them."""
   sliders, own = figure.who.sliders, figure.own
-  points = faceMoves.moved(figure.drawn["points"], {name: sliders.get(name, 0.0) for name in faceMoves.moves})
-  layMarks(figure, "brows", mirroredStrips(Strip("brow", *stationed(points["browUpper"], points["browLower"]), own.fromAround, small=browSmall)))
+  points = featurePoints(figure)
+  layMarks(figure, "brows", mirroredStrips(Strip("brow", *stationed(points["browUpper"], points["browLower"]), own.fromAround, small=browSmall)) + browEnds(points["browUpper"], points["browLower"], sliders["lineBrowEnds"], own))
   strips = eyeStrips(points["eyeUpper"][:, [0, 2]], points["eyeLower"][:, [0, 2]], sliders["lidLine"], sliders["lowerLidLine"], own, [figure.topology.lidMargin(side) for side in ("L", "R")])
   throat = []
   for mark in figure.drawn["marks"]:
@@ -75,6 +80,27 @@ def tieOf(mark, edges):
     return None
   middle = (edges[0] + edges[1]) / 2.0 + mark["tiedAbove"]
   return numpy.repeat(middle[:1], len(middle), axis=0) if mark.get("tiedAsOne", False) else middle
+
+
+def browEnds(upper, lower, amount, own):
+  """The brow's frayed ends, grown out of its own shape: strands that run on past the outer tip, and two that curl up beside the thick inner end."""
+  if amount < faintest:
+    return []
+  middle = (upper + lower) / 2.0
+  thick = numpy.linalg.norm(upper[1] - lower[1])
+  outer = middle[-1] - middle[-3]
+  outer /= numpy.linalg.norm(outer)
+  rise = numpy.array([0.0, 0.0, 1.0])
+  strands = [([edge[-4] * 0.8 + middle[-4] * 0.2, edge[-2] * 0.8 + middle[-2] * 0.2, middle[-1] + (outer * reach + rise * lean) * thick], width)
+    for edge, reach, lean, width in ((upper, 0.35, 0.28, 0.2), (middle, 0.62, 0.0, 0.22), (lower, 0.3, -0.24, 0.24))]
+  inward = numpy.array([-1.0, 0.0, 0.0])
+  strands += [([lower[1], lower[0] + inward * thick * 0.12 + rise * thick * 0.3, upper[0] + inward * thick * 0.16 + rise * thick * 0.12], 0.17),
+    ([upper[2], upper[1], upper[0] + inward * thick * 0.02 + rise * thick * 0.26], 0.22)]
+  strips = []
+  for path, width in strands:
+    edges = lineEdges(own, curved(path), width * thick * numpy.sqrt(amount), (0.25, 0.75), (1.0, 1.0))
+    strips += mirroredStrips(Strip("brow", *edges, own.fromAround, raised=1.3))
+  return strips
 
 
 def eyeStrips(upperLid, lowerLid, weight, lowerWeight, own, margins):
@@ -253,19 +279,22 @@ def layMarks(figure, objectName, strips, onHead=True):
       ribbons["before"] += [start + max(station - bearing, 0) * across] * across
       ribbons["after"] += [start + min(station + bearing, stations - 1) * across] * across
       ribbons["side"] += [1.0, -1.0] if toCamera else [0.0] * across
-    other = 0 if not small.get("fades", False) else count if places[0, 0, 0] > 0.0 else -count
+    other = 0 if not (small.get("fades", False) or small.get("nearOnly", False)) else count if places[0, 0, 0] > 0.0 else -count
     ribbons["twin"] += [index + other for index in range(start, start + count)]
-    for name, value in (("fullWidth", fullWidth), ("leastWidth", small["least"]), ("growth", small["grow"]), ("aside", 1.0 if small.get("aside", False) else 0.0), ("towardEye", eyeward * strip.raised if toCamera else 0.0)):
+    for name, value in (("fullWidth", fullWidth), ("leastWidth", small["least"]), ("growth", small["grow"]), ("aside", 1.0 if small.get("aside", False) else 0.0), ("nearOnly", 1.0 if small.get("nearOnly", False) else 0.0), ("towardEye", eyeward * strip.raised if toCamera else 0.0)):
       ribbons[name] += [value] * count
     lit = numpy.array((0.0, 0.0, 1.0) if strip.litFrom is None else strip.litFrom) * (numpy.sign(places[0, 0, 0]), 1.0, 1.0) * outward
     normals += [(lit / numpy.linalg.norm(lit)).tolist()] * count
     if isinstance(tiedTo, LidTies):
       held.update({start + index * across + row: (tiedTo.top if row == 0 else tiedTo.rest)[index] for index in range(len(upper)) for row in range(across)})
     ties += (places if tiedTo is None or isinstance(tiedTo, LidTies) else numpy.repeat([[onSkin(place)[0]] for place in tiedTo], across, axis=1)).reshape(-1, 3).tolist()
+    # Seen from behind, a face's light direction would count reversed; a mirrored ribbon runs the other way round.
+    facesOut = numpy.cross(places[:-1, -1] - places[:-1, 0], places[1:, 0] - places[:-1, 0]).sum(axis=0) @ numpy.broadcast_to(outwards, places.shape).sum(axis=(0, 1))
+    winding = 1 if facesOut > 0.0 else -1
     for station in range(len(upper) - 1):
       for row in range(rows):
         corner = start + station * across + row
-        faces.append((corner, corner + 1, corner + across + 1, corner + across))
+        faces.append((corner, corner + 1, corner + across + 1, corner + across)[::winding])
         facePaints.append(strip.paint)
   binding = figure.skin.bind(ties, figure.coordinates())
   for index, (first, second, share) in held.items():
