@@ -59,6 +59,14 @@ def openFront(form, work, opening):
   bmesh.ops.delete(work, geom=inside, context="FACES")
 
 
+def bloused(form, blouse, height):
+  """How far cloth swells over the edge it is tucked into: nothing at the top, most near the bottom, drawn in at the end."""
+  top = form.along(blouse["top"]).z
+  bottom = form.along(blouse["bottom"]).z
+  share = min(max((top - height) / (top - bottom), 0.0), 1.0)
+  return blouse["depth"] * form.limbGirth("leg", "L", 1.0) * (share / 0.7 if share < 0.7 else (1 - share) / 0.3 * 1.25 - 0.25)
+
+
 def grow(form, rig, garmentData, paintColors):
   """A close garment: the body's own surface over some parts, cut clean, moved outward. Returns it and the skin it hides."""
   covered = partNames(garmentData["parts"])
@@ -90,7 +98,10 @@ def grow(form, rig, garmentData, paintColors):
   work.verts.ensure_lookup_table()
   weights = [form.surfaceWeights(vertex.co) for vertex in work.verts]
   offset = garmentData["offset"]
-  points = [vertex.co + vertex.normal * offset for vertex in work.verts]
+  bulges = [0.0] * len(weights)
+  if "blouse" in garmentData:
+    bulges = [bloused(form, garmentData["blouse"], vertex.co.z) for vertex in work.verts]
+  points = [vertex.co + vertex.normal * (offset + bulge) for vertex, bulge in zip(work.verts, bulges)]
   faces = [[vertex.index for vertex in face.verts] for face in work.faces]
   work.free()
 

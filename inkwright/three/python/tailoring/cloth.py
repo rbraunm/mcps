@@ -27,10 +27,12 @@ def collide(item, settings):
 
 
 def bodyCollider(form, rig, settings):
-  """The body's visible surface as the thing cloth collides with, moved by the body's own weights, and the ground under it."""
-  used = sorted({index for polygon in form.polygons for index in polygon})
+  """The body's visible surface as the thing cloth collides with, moved by the body's own weights, and the ground under
+  it. The hands are left out: a hanging hand would catch in a skirt and lift it."""
+  polygons = [polygon for polygon in form.polygons if not any(form.parts[index] in ("hand.L", "hand.R") for index in polygon)]
+  used = sorted({index for polygon in polygons for index in polygon})
   place = {index: position for position, index in enumerate(used)}
-  item = garments.garmentObject(rig, "collider", [form.points[index] for index in used], [[place[index] for index in polygon] for polygon in form.polygons], True)
+  item = garments.garmentObject(rig, "collider", [form.points[index] for index in used], [[place[index] for index in polygon] for polygon in polygons], True)
   garments.skin(item, rig, [form.weights[index] for index in used])
   collide(item, settings)
   collection = collidersOf(rig)
@@ -56,19 +58,20 @@ def floor(rig, settings):
   return item
 
 
-def clothe(garment, shown, settings, colliders):
-  """Makes a garment cloth, and gives the mesh that shows it the place its finished frames play back from."""
+def clothe(garment, shownItems, settings, colliders):
+  """Makes a garment cloth, and gives the meshes that show it the places their finished frames play back from."""
   garment["cloth"] = settings
   garment["colliders"] = colliders
-  garment["shown"] = shown
-  cache = shown.modifiers.new("Cache", "MESH_CACHE")
-  cache.cache_format = "PC2"
-  cache.deform_mode = "OVERWRITE"
-  cache.interpolation = "NONE"
-  cache.time_mode = "FRAME"
-  cache.play_mode = "SCENE"
-  cache.show_viewport = False
-  cache.show_render = False
+  garment["shown"] = shownItems[0]
+  for item in shownItems:
+    cache = item.modifiers.new("Cache", "MESH_CACHE")
+    cache.cache_format = "PC2"
+    cache.deform_mode = "OVERWRITE"
+    cache.interpolation = "NONE"
+    cache.time_mode = "FRAME"
+    cache.play_mode = "SCENE"
+    cache.show_viewport = False
+    cache.show_render = False
 
 
 def startCloth(garment):

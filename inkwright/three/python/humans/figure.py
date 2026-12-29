@@ -13,6 +13,7 @@ class Figure:
   shape: object
   topology: object
   shared: object
+  drawn: dict
   skin: object
   followers: list
 

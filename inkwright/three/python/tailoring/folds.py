@@ -1,73 +1,120 @@
+import math
 import numpy
 
 finest = 0.012
+stepsAlong = 12
+stepsAcross = 4
 
 
 class Fold:
-  """A groove in cloth with straight sides: widest at its mouth, running out in a point at its tip.
-  Places are (u, v) on a piece of the garment; widths are shares of the piece's girth."""
+  """A fold drawn on a piece of cloth: a long pointed black shape along a line from one place to another, and under it
+  a groove as steep as its slope. Places are (u round the piece, v down it); the width is a share of the piece's girth.
+  A wedge is widest where it starts; a leaf is pointed at both ends."""
 
-  def __init__(self, mouth, tip, width, slope, dark):
-    self.mouth = numpy.array(mouth, dtype=float)
-    self.tip = numpy.array(tip, dtype=float)
+  def __init__(self, start, end, width, bow, shape, slope):
+    if shape not in ("wedge", "leaf"):
+      raise ValueError(f"a fold is a wedge or a leaf, not {shape!r}")
+    self.start = numpy.array(start, dtype=float)
+    self.end = numpy.array(end, dtype=float)
     self.width = width
+    self.bow = bow
+    self.shape = shape
     self.slope = slope
-    self.dark = dark
 
+  def halfWidth(self, along):
+    if self.shape == "wedge":
+      return self.width / 2 * (1 - along) ** 0.9
+    return self.width / 2 * numpy.where(along < 0.35, along / 0.35, (1 - along) / 0.65) ** 0.9
 
-def mirrored(fold):
-  return Fold((-fold.mouth[0], fold.mouth[1]), (-fold.tip[0], fold.tip[1]), fold.width, fold.slope, fold.dark)
+  def mirrored(self):
+    return Fold((-self.start[0], self.start[1]), (-self.end[0], self.end[1]), self.width, -self.bow, self.shape, self.slope)
 
 
 def readFolds(entries):
   made = []
   for entry in entries:
-    fold = Fold(entry["mouth"], entry["tip"], entry["width"], entry["slope"], entry["dark"])
+    fold = Fold(entry["start"], entry["end"], entry["width"], entry["bow"], entry["shape"], entry["slope"])
     made.append(fold)
     if entry["mirror"]:
-      made.append(mirrored(fold))
+      made.append(fold.mirrored())
   return made
 
 
-def carve(u, v, girth, length, folds):
-  """How deep the folds go at each place and how much they darken it. girth is the piece's girth at each place, length
-  its length, both in metres; u runs round the piece and wraps at 1."""
+class Piece:
+  """A piece's measures: its girth at even steps down it, and its length."""
+
+  def __init__(self, girths, length):
+    self.girths = numpy.array(girths, dtype=float)
+    self.length = length
+
+  def girth(self, v):
+    return numpy.interp(v, numpy.linspace(0, 1, len(self.girths)), self.girths)
+
+
+def frame(fold, piece):
+  """The fold's line in metres on the piece laid flat: its start, direction and length, and the girth it is drawn at."""
+  girth = piece.girth(numpy.array([fold.start[1], fold.end[1]])).mean()
+  aim = numpy.array([(fold.end[0] - fold.start[0]) * girth, (fold.end[1] - fold.start[1]) * piece.length])
+  reach = numpy.linalg.norm(aim)
+  return girth, aim / reach, reach
+
+
+def carve(u, v, piece, made):
+  """How deep the grooves are at each place, and how dark (0 to 1) their middles are; u wraps at 1."""
   depth = numpy.zeros_like(u)
-  bias = numpy.zeros_like(u)
-  for fold in folds:
-    girthAt = numpy.interp([fold.mouth[1], fold.tip[1]], *girthCurve(v, girth))
-    middleGirth = girthAt.mean()
-    aim = numpy.array([(fold.tip[0] - fold.mouth[0]) * middleGirth, (fold.tip[1] - fold.mouth[1]) * length])
-    reach = numpy.linalg.norm(aim)
-    aim /= reach
-    turn = (u - fold.mouth[0] + 0.5) % 1.0 - 0.5
-    along = turn * middleGirth * aim[0] + (v - fold.mouth[1]) * length * aim[1]
-    sideways = numpy.abs(-turn * girth * aim[1] + (v - fold.mouth[1]) * length * aim[0])
-    share = numpy.clip(along / reach, 0.0, 1.0)
-    half = fold.width * girthAt[0] / 2 * (1 - share)
-    before = numpy.clip(1 + along / (fold.width * girthAt[0] / 2), 0.0, 1.0)
-    inside = numpy.clip(half - sideways, 0.0, None) * before
+  dark = numpy.zeros_like(u)
+  for fold in made:
+    girth, aim, reach = frame(fold, piece)
+    turn = (u - fold.start[0] + 0.5) % 1.0 - 0.5
+    down = (v - fold.start[1]) * piece.length
+    along = (turn * girth * aim[0] + down * aim[1]) / reach
+    sideways = -turn * piece.girth(v) * aim[1] + down * aim[0]
+    share = numpy.clip(along, 0.0, 1.0)
+    sideways = sideways + fold.bow * reach * 4 * share * (1 - share)
+    half = fold.halfWidth(share) * girth
+    outside = numpy.maximum(numpy.maximum(-along, along - 1), 0) * reach
+    inside = numpy.clip(half - numpy.hypot(sideways, outside), 0.0, None)
     depth = numpy.maximum(depth, inside * fold.slope)
-    fraction = inside / numpy.maximum(half, finest)
-    bias = numpy.minimum(bias, -fold.dark * fraction)
-  return depth, bias
+    dark = numpy.maximum(dark, inside / numpy.maximum(half, finest))
+  return depth, dark
 
 
-def girthCurve(v, girth):
-  order = numpy.argsort(v)
-  return v[order], girth[order]
+def panels(u, v, piece, lines):
+  """How far a round piece moves inward (or out, below 0) to become flat panels between lines that run down it; each line
+  is its u at the top and at the bottom. Light then turns to shadow along straight lines."""
+  if len(lines) < 3:
+    raise ValueError("a piece has at least three panels")
+  places = numpy.sort((numpy.array([line[0] for line in lines])[:, None] * (1 - v) + numpy.array([line[1] for line in lines])[:, None] * v) % 1.0, axis=0)
+  after = (places[None, :, :] > u[None, None, :])[0]
+  following = numpy.where(after.any(axis=0), after.argmax(axis=0), 0)
+  spot = numpy.arange(len(u))
+  right = places[following, spot]
+  left = places[following - 1, spot]
+  span = (right - left) % 1.0
+  half = math.pi * span
+  off = 2 * math.pi * ((u - left) % 1.0) - half
+  if half.max() > 1.2:
+    raise ValueError("a panel is wider than a third of its piece")
+  radius = piece.girth(v) / (2 * math.pi)
+  return radius * ((1 + numpy.cos(half)) / 2 - numpy.cos(half) / numpy.cos(off))
 
 
-def pleats(count, seed, front, starts, width, slope, dark):
-  """Folds that open from under a belt to the hem: count of them round the skirt, clear of the front strip."""
-  random = numpy.random.default_rng(seed)
-  shares = random.uniform(0.7, 1.3, count)
-  edges = numpy.concatenate([[0.0], numpy.cumsum(shares) / shares.sum()])
-  made = []
-  for index in range(count):
-    left, right = (front + edge * (1 - 2 * front) for edge in edges[index:index + 2])
-    place = (left + right) / 2
-    start = starts[index % len(starts)]
-    lean = random.uniform(-0.15, 0.15) * (right - left)
-    made.append(Fold((place, 1.0), (place + lean, start), (right - left) * width, slope, dark))
-  return made
+def drawn(fold, piece):
+  """The fold's black shape as a small grid of places on the piece: (u, v) per vertex, and its quads."""
+  girth, aim, reach = frame(fold, piece)
+  places = []
+  for step in range(stepsAlong + 1):
+    along = step / stepsAlong
+    half = float(fold.halfWidth(numpy.array(along))) * girth
+    middle = -fold.bow * reach * 4 * along * (1 - along)
+    for rung in range(stepsAcross + 1):
+      sideways = middle + half * (2 * rung / stepsAcross - 1)
+      x = aim[0] * along * reach - aim[1] * sideways
+      y = aim[1] * along * reach + aim[0] * sideways
+      v = min(max(fold.start[1] + y / piece.length, 0.0), 1.0)
+      local = girth + (float(piece.girth(v)) - girth) * abs(aim[1])
+      places.append((fold.start[0] + (aim[0] * along * reach) / girth - aim[1] * sideways / local, v))
+  across = stepsAcross + 1
+  faces = [(step * across + rung, step * across + rung + 1, (step + 1) * across + rung + 1, (step + 1) * across + rung)
+           for step in range(stepsAlong) for rung in range(stepsAcross)]
+  return places, faces

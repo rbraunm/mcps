@@ -1,19 +1,23 @@
 import math
+import bmesh
 import numpy
 from mathutils import Vector
 from . import cloth
 from . import folds
 from . import garments
 from . import loops
+from . import riders
 from .subdivision import Refinement, normals
 
 hangParts = ("trunk", "leg.L", "leg.R")
-slab = 0.03
 bowColumns = 3
 sleeveBlendRows = 3
 refinementSteps = 2
 weightSmoothing = 4
 legShareAtHem = 0.6
+skinMargin = 0.004
+panelRise = {"bodice": 0.3, "skirt": 0.12, "sleeve": 0.1}
+cuffMargin = 0.05
 
 
 class CoatPattern:
@@ -33,8 +37,10 @@ class CoatPattern:
     self.places = {"bodice": {}, "skirt": {}, "sleeveL": {}, "sleeveR": {}}
     self.faces = []
     self.pieces = []
+    self.inStrip = []
     self.lengths = {}
     self.measure()
+    self.hipWeights = form.levelWeights(self.waistHeight, ("trunk",))
     self.placeRings()
     self.placeTop()
     self.buildBody()
@@ -74,14 +80,7 @@ class CoatPattern:
     self.frontEdgeR = 3 * self.quarter + half
     self.measureNeck()
     front = data["front"]
-    if "opening" in front:
-      self.gap = round(front["opening"] * chestGirth / 2 / self.columnWidth)
-      self.closedRow = -1
-      if self.gap >= self.neckColumns:
-        raise ValueError("the front opening is wider than the neck")
-    else:
-      self.gap = 0
-      self.closedRow = self.waistRow + round(self.skirtRows * front["closedTo"])
+    self.closedRow = -1 if "opening" in front else self.waistRow + round(self.skirtRows * front["closedTo"])
 
   def measureNeck(self):
     form = self.form
@@ -100,10 +99,25 @@ class CoatPattern:
     steps = 64
     ring = [self.neckPoint(2 * math.pi * step / steps) for step in range(steps)]
     self.neckGirth = sum((first - second).length for first, second in zip(ring, ring[1:] + ring[:1]))
-    self.neckColumns = max(2, round(self.neckGirth / 4 / self.columnWidth))
+    if self.frontEdgeL < 4:
+      raise ValueError(f"{self.frontEdgeL} columns from the front to the armhole are too few; the cells are too large for this body")
+    seam = (self.tip - self.neckSide).length
+    share = self.neckGirth / 4 / (self.neckGirth / 4 + seam)
+    self.neckColumns = min(max(2, round(self.frontEdgeL * share)), self.frontEdgeL - 2)
     self.shoulderColumns = self.frontEdgeL - self.neckColumns
-    if self.shoulderColumns < 2:
-      raise ValueError(f"the shoulder seam has {self.shoulderColumns} columns; the cells are too large for this neck and armhole")
+
+  def turns(self, girth):
+    """Where round a ring each column lies, first and last at the front: on the two edges of an open front, or with the
+    second and the last but one on the edges of a front strip."""
+    front = self.data["front"]
+    if "opening" in front:
+      edge = front["opening"] / 2
+      return [edge + (1 - 2 * edge) * column / self.columns for column in range(self.columns + 1)]
+    if "strip" not in front:
+      return [column / self.columns for column in range(self.columns + 1)]
+    edge = self.stripWidth / 2 / girth
+    step = (1 - 2 * edge) / (self.columns - 2)
+    return [0.0] + [edge + step * column for column in range(self.columns - 1)] + [1.0]
 
   def rowHeight(self, row):
     if row <= self.waistRow:
@@ -111,7 +125,11 @@ class CoatPattern:
     return self.waistHeight + (self.hemHeight - self.waistHeight) * (row - self.waistRow) / self.skirtRows
 
   def outline(self, height, carried):
-    return loops.convexLoop(self.form.slabPoints(height - slab / 2, height + slab / 2, hangParts) + carried)
+    return loops.convexLoop(self.form.levelPoints(height, hangParts) + carried)
+
+  def leastGirth(self, body):
+    """The girth at which cloth clears a body outline all round, however narrow the body."""
+    return loops.perimeter(body) + 2 * math.pi * self.clearance * 1.05
 
   def placeRings(self):
     """The rings from the chest down. The skirt widens evenly from the waist to the hem, clear of the hips."""
@@ -122,6 +140,8 @@ class CoatPattern:
     hipGirth = max(loops.perimeter(self.outline(self.waistHeight - step * 0.02, [])) for step in range(1, 16))
     waistBody = loops.perimeter(self.outline(self.waistHeight, []))
     waistGirth = waistBody * (1 + data["waist"]["ease"])
+    if "strip" in data["front"]:
+      self.stripWidth = data["front"]["strip"]["width"] * waistBody
     hemGirth = hipGirth * data["hem"]["fullness"]
     carried = []
     for row in range(self.yokeRows, self.rows + 1):
@@ -131,20 +151,25 @@ class CoatPattern:
         body = self.outline(height, [])
         ease = data["chest"]["ease"] + (data["waist"]["ease"] - data["chest"]["ease"]) * share
         carried = body
-        girth = loops.perimeter(body) * (1 + ease)
+        girth = max(loops.perimeter(body) * (1 + ease), self.leastGirth(body))
       else:
         share = (row - self.waistRow) / self.skirtRows
         carried = self.outline(height, carried)
-        least = loops.perimeter(carried) + 2 * math.pi * self.clearance * 1.05
-        girth = max(waistGirth + (hemGirth - waistGirth) * share, least)
+        girth = max(waistGirth + (hemGirth - waistGirth) * share, self.leastGirth(carried))
       self.ringGirths[row] = girth
-      self.rings[row] = loops.ringOfGirth(carried, girth, self.columns, self.clearance)
+      self.rings[row] = loops.ringOfGirth(carried, girth, self.turns(girth), self.clearance)
     self.beltRows = []
     if "belt" in data:
       self.beltRows = [self.waistRow]
       body = self.outline(self.waistHeight, [])
-      drawn = loops.ringOfGirth(body, waistBody * (1 + data["belt"]["ease"]), self.columns, 0.0)
+      beltGirth = waistBody * (1 + data["belt"]["ease"])
+      drawn = loops.ringOfGirth(body, beltGirth, self.turns(beltGirth), 0.0)
       self.wornRings[self.waistRow] = drawn
+
+  def neckStart(self):
+    """The angle round the neckline at which the front edge starts: 0 for a closed front."""
+    front = self.data["front"]
+    return front["neckOpening"] * math.pi if "opening" in front else 0.0
 
   def neckPoint(self, angle):
     """The neckline: angle 0 is the front centre, a quarter turn the left side, a half turn the back."""
@@ -170,11 +195,19 @@ class CoatPattern:
       self.top[self.backEdgeL + step] = left
       self.top[self.frontEdgeR + step] = right
       self.top[self.backEdgeR - step] = right
+    open_ = self.neckStart()
     for step in range(self.neckColumns + 1):
-      self.top[step] = self.neckPoint(math.pi / 2 * step / self.neckColumns)
-      self.top[self.frontEdgeR + seam + step] = self.neckPoint(math.pi * 1.5 + math.pi / 2 * step / self.neckColumns)
+      angle = open_ + (math.pi / 2 - open_) * step / self.neckColumns
+      self.top[step] = self.neckPoint(angle)
+      self.top[self.columns - step] = self.neckPoint(-angle)
     for step in range(2 * self.neckColumns + 1):
       self.top[self.backEdgeL + seam + step] = self.neckPoint(math.pi / 2 + math.pi * step / (2 * self.neckColumns))
+    if "strip" in self.data["front"]:
+      share = self.stripWidth / 2 / self.neckSide.x
+      if share >= 1:
+        raise ValueError("the front strip is wider than the neck")
+      self.top[1] = self.neckPoint(math.asin(share))
+      self.top[self.columns - 1] = self.neckPoint(-math.asin(share))
     for column, point in self.top.items():
       self.top[column] = self.form.standOff(point, self.clearance)
 
@@ -192,8 +225,6 @@ class CoatPattern:
   def cellExists(self, row, column):
     if not (0 <= row < self.rows and 0 <= column < self.columns):
       return False
-    if column < self.gap or column >= self.columns - self.gap:
-      return False
     if row < self.yokeRows and (self.frontEdgeL <= column < self.backEdgeL or self.backEdgeR <= column < self.frontEdgeR):
       return False
     return True
@@ -206,7 +237,7 @@ class CoatPattern:
     self.weights.append(weights)
 
   def ringPoint(self, rings, row, column):
-    x, y = rings[row][column % self.columns]
+    x, y = rings[row][column]
     return Vector((x, y, self.rowHeight(row)))
 
   def bodyPoint(self, row, column):
@@ -226,15 +257,20 @@ class CoatPattern:
     point = self.form.standOff(point, self.clearance)
     return point, point
 
+  def weightsNear(self, point):
+    """The coat's own bone weights at the place of its cloth nearest to a point."""
+    nearest = min(range(len(self.worn)), key=lambda index: (self.worn[index] - point).length_squared)
+    return self.skinning[nearest]
+
   def skirtWeights(self, row, point):
     """The skirt goes with the hips at the waist and partly with the nearer leg at the hem."""
     share = (row - self.waistRow) / self.skirtRows
-    hips = self.form.levelWeights(self.waistHeight, ("trunk",))
+    hips = self.hipWeights
     if share <= 0:
       return hips
     knee = self.form.joint("lowerleg01.L")[0]
     toLeft = min(max(0.5 + point.x / (2 * knee.x), 0.0), 1.0)
-    height = max(point.z, self.form.joint("foot.L")[0].z)
+    height = max(self.rowHeight(row), self.form.joint("foot.L")[0].z)
     legs = legShareAtHem * share
     mixed = {name: weight * (1 - legs) for name, weight in hips.items()}
     for side, sideShare in (("L", toLeft), ("R", 1 - toLeft)):
@@ -262,7 +298,7 @@ class CoatPattern:
           weights = self.form.surfaceWeights(worn) if row < self.waistRow else self.skirtWeights(row, worn)
           self.add(key, cut, worn, pin, weights)
         vertex = self.index[key]
-        turn = column / self.columns
+        turn = self.turns(self.ringGirths[max(row, self.yokeRows)])[column]
         if row <= self.waistRow:
           self.places["bodice"][vertex] = (turn, row / self.waistRow)
         if row >= self.waistRow:
@@ -274,6 +310,7 @@ class CoatPattern:
         if self.cellExists(row, column):
           self.faces.append([self.index[self.canonical(*place)] for place in ((row, column), (row + 1, column), (row + 1, column + 1), (row, column + 1))])
           self.pieces.append("bodice" if row < self.waistRow else "skirt")
+          self.inStrip.append("strip" in self.data["front"] and column in (0, self.columns - 1))
 
   def armholeKeys(self, side):
     """The armhole's vertices in order: the shoulder tip, down the front edge, along the bottom, up the back edge."""
@@ -355,8 +392,15 @@ class CoatPattern:
       for spot in range(count):
         self.faces.append([self.index[key(*corner)] for corner in ((row, spot), (row, spot + 1), (row + 1, spot + 1), (row + 1, spot))])
         self.pieces.append(piece)
+        self.inStrip.append(False)
 
-  def pieceGirth(self, piece):
+  def foldsOf(self, piece):
+    return folds.readFolds(self.data["folds"][piece])
+
+  def piece(self, piece):
+    return folds.Piece(self.pieceGirths(piece), self.lengths[piece])
+
+  def pieceGirths(self, piece):
     """The girth of a piece at even steps down it."""
     if piece == "bodice":
       return [self.ringGirths[self.yokeRows]] * 2 + [self.ringGirths[self.waistRow]]
@@ -405,22 +449,25 @@ def finePlaces(pattern, refinement, piece):
 
 
 def carveFolds(pattern, refinement):
-  """The depth of the designed folds and the darkness in them, per fine vertex."""
+  """The depth of the designed folds per fine vertex."""
   depth = numpy.zeros(refinement.count)
-  bias = numpy.zeros(refinement.count)
-  data = pattern.data["folds"]
   for piece in pattern.places:
     u, v = finePlaces(pattern, refinement, piece)
     on = ~numpy.isnan(v)
-    entries = folds.readFolds(data["sleeve" if piece.startswith("sleeve") else piece])
-    if piece == "skirt":
-      entries += folds.pleats(**data["pleats"])
-    steps = pattern.pieceGirth(piece)
-    girth = numpy.interp(v[on], numpy.linspace(0, 1, len(steps)), steps)
-    pieceDepth, pieceBias = folds.carve(u[on], v[on], girth, pattern.lengths[piece], entries)
-    depth[on] = numpy.maximum(depth[on], pieceDepth)
-    bias[on] = numpy.minimum(bias[on], pieceBias)
-  return depth, bias
+    pieceDepth, dark = folds.carve(u[on], v[on], pattern.piece(piece), pattern.foldsOf(piece))
+    if pattern.data["panels"][piece]:
+      pieceDepth = pieceDepth + folds.panels(u[on], v[on], pattern.piece(piece), pattern.data["panels"][piece]) * settling(piece, v[on])
+    shared = depth[on] != 0
+    depth[on] = numpy.where(shared, (depth[on] + pieceDepth) / 2, pieceDepth)
+  return depth
+
+
+def settling(piece, v):
+  """How far the panels have formed at a place: none on the shoulders, the armhole and the waist, all a little below."""
+  rise = numpy.clip(v / panelRise[piece.rstrip("LR")], 0.0, 1.0)
+  if piece == "bodice":
+    return rise * numpy.clip((1 - v) / 0.08, 0.0, 1.0)
+  return rise
 
 
 def facePaints(pattern, refinement):
@@ -428,15 +475,8 @@ def facePaints(pattern, refinement):
   data = pattern.data
   pieces = numpy.array(refinement.ofFaces(numpy.array(pattern.pieces)))
   paints = numpy.full(len(refinement.faces), data["paint"], dtype=object)
-  strip = data["front"].get("strip")
-  if strip:
-    for piece in ("bodice", "skirt"):
-      u, v = finePlaces(pattern, refinement, piece)
-      steps = pattern.pieceGirth(piece)
-      width = strip["width"] * pattern.ringGirths[pattern.waistRow] / numpy.interp(v, numpy.linspace(0, 1, len(steps)), steps)
-      signed = (u + 0.5) % 1.0 - 0.5
-      middle = numpy.abs(signed[refinement.faces]).mean(axis=1)
-      paints[(pieces == piece) & (middle < width[refinement.faces].mean(axis=1) / 2)] = strip["paint"]
+  if "strip" in data["front"]:
+    paints[refinement.ofFaces(numpy.array(pattern.inStrip))] = data["front"]["strip"]["paint"]
   for band in data["sleeves"]["bands"]:
     for side in ("L", "R"):
       piece = f"sleeve{side}"
@@ -444,6 +484,59 @@ def facePaints(pattern, refinement):
       middle = (1 - v[refinement.faces].mean(axis=1)) * pattern.lengths[piece] / pattern.armGirth
       paints[(pieces == piece) & (middle >= band["from"]) & (middle < band["to"])] = band["paint"]
   return list(paints)
+
+
+def surfacesOf(pattern, refinement):
+  """The coat's pieces as surfaces that folds and flaps can be laid on."""
+  pieces = numpy.array(refinement.ofFaces(numpy.array(pattern.pieces)))
+  surfaces = {}
+  for name in pattern.places:
+    u, v = finePlaces(pattern, refinement, name)
+    surfaces[name] = riders.Surface(u, v, refinement.faces[pieces == name], pattern.piece(name))
+  return surfaces
+
+
+def foldRoom(form, points, thickness):
+  """How deep a fold can go at each point before it meets the body."""
+  distances = numpy.array([form.tree.find_nearest(point)[3] for point in points])
+  return numpy.maximum(distances - thickness - skinMargin, 0.0)
+
+
+def coveredSkin(form, pattern):
+  """The body's vertices a closed coat covers for good: the trunk down to the hips and the arms up to near the cuffs."""
+  hidden = set()
+  for index, part in enumerate(form.parts):
+    point = form.points[index]
+    if part == "trunk" and point.z < pattern.neckFront.z - cuffMargin:
+      hidden.add(index)
+    elif part in ("arm.L", "arm.R"):
+      side = part[-1]
+      end = min(pattern.data["sleeves"]["end"][side], 2.0)
+      if (point - form.limbPoint("arm", side, end)).dot(form.limbDirection("arm", side, end)) < -cuffMargin:
+        hidden.add(index)
+  return hidden
+
+
+def trimToShown(shown, pattern, refinement, parts):
+  """Cuts away what another garment covers for good: keeps the bodice within a distance round from the front centre and
+  the sleeves beyond a place down them."""
+  pieces = numpy.array(refinement.ofFaces(numpy.array(pattern.pieces)))
+  keep = numpy.zeros(len(refinement.faces), dtype=bool)
+  for name in pattern.places:
+    u, v = finePlaces(pattern, refinement, name)
+    if name == "bodice":
+      wanted = numpy.abs((u + 0.5) % 1.0 - 0.5) < parts["bodiceWithin"]
+    elif name == "skirt":
+      wanted = numpy.zeros(len(u), dtype=bool)
+    else:
+      wanted = v > parts["sleeveFrom"]
+    keep |= (pieces == name) & wanted[refinement.faces].all(axis=1)
+  work = bmesh.new()
+  work.from_mesh(shown.data)
+  work.faces.ensure_lookup_table()
+  bmesh.ops.delete(work, geom=[work.faces[index] for index in numpy.nonzero(~keep)[0]], context="FACES_ONLY")
+  work.to_mesh(shown.data)
+  work.free()
 
 
 class CoatSurface:
@@ -455,8 +548,12 @@ class CoatSurface:
     self.depth = numpy.empty(len(shown.data.vertices))
     shown.data.attributes["foldDepth"].data.foreach_get("value", self.depth)
 
+    self.riders = riders.stored(shown["drawn"])
+
   def points(self, coarsePoints):
-    return foldedPoints(self.refinement, self.depth, coarsePoints)
+    """The shown coat and what is drawn on it."""
+    points = foldedPoints(self.refinement, self.depth, coarsePoints)
+    return points, self.riders.points(points, normals(points, self.refinement.faces))
 
 
 def foldedPoints(refinement, depth, coarsePoints):
@@ -476,7 +573,8 @@ def cutCoat(form, rig, data, paintColors, colliders):
     worn.data[index].co = point
   worn.value = 1.0
   names, table = smoothedWeights(pattern.weights, pattern.faces, weightSmoothing)
-  garments.skin(coarse, rig, weightRows(names, table))
+  pattern.skinning = weightRows(names, table)
+  garments.skin(coarse, rig, pattern.skinning)
   pin = coarse.vertex_groups.new(name="pin")
   for index, weight in enumerate(pattern.pins):
     if weight > 0:
@@ -484,13 +582,26 @@ def cutCoat(form, rig, data, paintColors, colliders):
 
   faces = [tuple(polygon.vertices) for polygon in coarse.data.polygons]
   refinement = Refinement(faces, len(pattern.cut), refinementSteps)
-  depth, bias = carveFolds(pattern, refinement)
+  depth = carveFolds(pattern, refinement)
+  depth = numpy.minimum(depth, foldRoom(form, refinement.smooth(numpy.array([tuple(point) for point in pattern.worn])), data["thickness"]))
   shownPoints = foldedPoints(refinement, depth, numpy.array([tuple(point) for point in pattern.worn]))
   shown = garments.garmentObject(rig, data["name"], shownPoints, refinement.faces, True)
   shown.data.attributes.new("foldDepth", "FLOAT", "POINT").data.foreach_set("value", depth)
-  shown.data.attributes.new("shadeBias", "FLOAT", "POINT").data.foreach_set("value", bias)
-  garments.skin(shown, rig, weightRows(names, refinement.linear(table)))
   garments.paintFaces(shown, rig, paintColors, facePaints(pattern, refinement))
-  cloth.clothe(coarse, shown, data["cloth"], colliders)
+  if "shown" in data:
+    if "cloth" in data:
+      raise ValueError(f"{data['name']}: cloth that is simulated is shown whole")
+    trimToShown(shown, pattern, refinement, data["shown"])
+  fineTable = refinement.linear(table)
+  garments.skin(shown, rig, weightRows(names, fineTable))
+  onCoat, drawnFaces, drawnPaints, inked = riders.lay(surfacesOf(pattern, refinement), data)
+  drawn = garments.garmentObject(rig, f"{data['name']}.drawn", onCoat.points(shownPoints, normals(shownPoints, refinement.faces)), drawnFaces, True)
+  onCoat.store(drawn)
+  garments.inkEdges(drawn, inked)
+  garments.skin(drawn, rig, weightRows(names, onCoat.ofVertices(fineTable)))
+  garments.paintFaces(drawn, rig, paintColors, drawnPaints)
+  shown["drawn"] = drawn
+  if "cloth" in data:
+    cloth.clothe(coarse, [shown, drawn], data["cloth"], colliders)
   garments.thicken(shown, data["thickness"], garments.liningSlot(shown, rig, paintColors, data["lining"]))
   return pattern, shown

@@ -3,6 +3,7 @@ import bpy
 
 normalMapProperty = "normalMap"
 normalMapUVProperty = "normalMapUV"
+deepProperty = "deep"
 hexColor = re.compile(r"#[0-9a-fA-F]{6}")
 
 

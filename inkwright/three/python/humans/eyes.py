@@ -7,7 +7,10 @@ whiteReach = math.radians(78.0)
 whiteRings = 7
 irisLift = 0.0002
 smallIris = 0.62
-lidClearance = 0.0003
+lightPlace = 9
+lightReach = 0.6
+lidClearance = 0.0005
+socketDepth = 0.6
 
 
 def ballOf(coordinates, groups, side):
@@ -16,20 +19,31 @@ def ballOf(coordinates, groups, side):
   return coordinates[groups[f"joint-{side}-eye"]].mean(axis=0), (helper[:, 0].max() - helper[:, 0].min()) / 2.0
 
 
-def lidsOffBalls(shape):
-  """Keeps the skin of the lids outside the eyeballs, whatever the sliders did to the opening."""
+def lidsOffBalls(shape, sockets):
+  """Keeps the skin of the lids outside the eyeballs, whatever the sliders did to the opening, and the inside of the sockets deep in them, where no opening shows it."""
   balls = [ballOf(shape.coordinates, shape.groups, side) for side in ("l", "r")]
+  inSocket = numpy.zeros(len(shape.coordinates), dtype=bool)
+  for socket in sockets:
+    inSocket[socket] = True
   skin = shape.groups["body"]
+  skin = skin[~inSocket[skin]]
 
   def operation(coordinates):
     moved = coordinates.copy()
-    for center, radius in balls:
+    for (center, radius), socket in zip(balls, sockets):
       spokes = moved[skin] - center
       distances = numpy.linalg.norm(spokes, axis=1)
       inside = distances < radius + lidClearance
       moved[skin[inside]] = center + spokes[inside] / distances[inside, None] * (radius + lidClearance)
+      spokes = moved[socket] - center
+      distances = numpy.linalg.norm(spokes, axis=1)[:, None]
+      moved[socket] = center + spokes / distances * numpy.minimum(distances, socketDepth * radius)
     return moved
   return operation
+
+
+def unitVector(vector):
+  return vector / numpy.linalg.norm(vector)
 
 
 def build(figure):
@@ -71,17 +85,26 @@ def build(figure):
     ringCount = 3 + whiteRings
     for segment in range(segments):
       following = (segment + 1) % segments
-      faces.append((start, start + 1 + segment, start + 1 + following))
+      faces.append((start, start + 1 + following, start + 1 + segment))
       bands.append("pupil")
       for ring in range(ringCount - 1):
         low = start + 1 + ring * segments
         high = low + segments
-        faces.append((low + segment, high + segment, high + following, low + following))
+        faces.append((low + segment, low + following, high + following, high + segment))
         bands.append(("iris", "irisRim", "eyeWhite")[min(ring, 2)])
+    turn = 2.0 * math.pi * lightPlace / segments
+    # The light in the eye sits on the same side of both, as one lamp would make it.
+    toLight = numpy.array([math.cos(turn), 0.0, math.sin(turn)])
+    dot = [center + (radius + 2.0 * irisLift) * unitVector(forward * math.cos(iris) + toLight * math.sin(iris) * lightReach + spoke * math.sin(iris) * sliders["eyeLight"])
+      for spoke in [numpy.array([math.cos(angle), 0.0, math.sin(angle)]) for angle in numpy.linspace(0.0, 2.0 * math.pi, segments, endpoint=False)]]
+    faces.append(tuple(range(len(vertices), len(vertices) + segments)))
+    bands.append("eyeLight")
+    vertices += dot
+    smallVertices += dot
     count = len(vertices) - start
     normals += [forward.tolist()] * count
     groups[bone.name] = list(range(start, start + count))
-  paintNames = ["eyeWhite", "iris", "irisRim", "pupil"]
+  paintNames = ["eyeWhite", "iris", "irisRim", "pupil", "eyeLight"]
   item = skinDecal.meshObject(f"{figure.who.name}.eyes", vertices, faces, [figure.paint(name) for name in paintNames], figure.collections(), figure.rig)
   item.data.polygons.foreach_set("material_index", [paintNames.index(band) for band in bands])
   item.data.normals_split_custom_set_from_vertices(normals)
@@ -89,5 +112,6 @@ def build(figure):
     item.vertex_groups.new(name=boneName).add(members, 1.0, "REPLACE")
   item.shape_key_add(name="Basis")
   key = item.shape_key_add(name="irisSmall")
+  key.value = 0.0
   key.data.foreach_set("co", numpy.asarray(smallVertices).reshape(-1))
   return item

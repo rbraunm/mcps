@@ -2,12 +2,18 @@ import json
 import os
 import pathlib
 
+releaseVariable = "inkwrightThreeRelease"
+
+
+def folderFrom(variable):
+  value = os.environ.get(variable)
+  if not value:
+    raise RuntimeError(f"environment variable {variable} is not set")
+  return pathlib.Path(value)
+
 
 def workRoot():
-  value = os.environ.get("inkwrightThreeRoot")
-  if not value:
-    raise RuntimeError("environment variable inkwrightThreeRoot is not set")
-  return pathlib.Path(value)
+  return folderFrom("inkwrightThreeRoot")
 
 
 def workFolder(name):
@@ -17,7 +23,14 @@ def workFolder(name):
   return folder
 
 
+def dataFolder(kind):
+  """The folder of a kind of data: the released copy when a run works from a release that holds it, the one being worked on otherwise."""
+  if releaseVariable in os.environ and (folderFrom(releaseVariable) / kind).is_dir():
+    return folderFrom(releaseVariable) / kind
+  return workFolder(kind)
+
+
 def readData(kind, name):
-  """The JSON data file <work root>/<kind>/<name>.json."""
-  with open(workFolder(kind) / f"{name}.json", encoding="utf-8-sig") as dataFile:
+  """The JSON data file <kind>/<name>.json."""
+  with open(dataFolder(kind) / f"{name}.json", encoding="utf-8-sig") as dataFile:
     return json.load(dataFile)

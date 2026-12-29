@@ -1,6 +1,8 @@
 from . import bodyForm
 from . import cloth
 from . import coat
+from . import fittings
+from . import footwear
 from . import garments
 from . import grown
 from . import simulation
@@ -14,13 +16,25 @@ def dress(rig, costumeData):
   colliders = cloth.collidersOf(rig)
   cloth.bodyCollider(form, rig, costumeData["collider"])
   hidden = set()
+  patterns = {}
   for garmentData in costumeData["garments"]:
     kind = garmentData["kind"]
     if kind == "grown":
       garment, covered = grown.grow(form, rig, garmentData, paintColors)
       hidden |= covered
+    elif kind == "boots":
+      hidden |= footwear.boots(form, rig, garmentData, paintColors)
     elif kind == "coat":
-      coat.cutCoat(form, rig, garmentData, paintColors, colliders)
+      pattern, garment = coat.cutCoat(form, rig, garmentData, paintColors, colliders)
+      patterns[garmentData["name"]] = pattern
+      if "opening" not in garmentData["front"]:
+        hidden |= coat.coveredSkin(form, pattern)
+    elif kind == "standCollar":
+      fittings.standCollar(form, rig, garmentData, patterns[garmentData["on"]], paintColors)
+    elif kind == "fallCollar":
+      fittings.fallCollar(form, rig, garmentData, patterns[garmentData["on"]], paintColors)
+    elif kind == "belt":
+      fittings.belt(form, rig, garmentData, paintColors)
     else:
       raise ValueError(f"{garmentData['name']}: there is no kind of garment {kind!r}")
   garments.hideSkin(rig, hidden)

@@ -113,10 +113,14 @@ class BodyForm:
         shares[part] = shares.get(part, 0) + weight
       self.parts.append(max(shares, key=shares.get) if shares else None)
     self.polygons = [tuple(polygon.vertices) for polygon in whole.polygons if all(self.visible[index] for index in polygon.vertices)]
-    self.normals = [Vector(vertex.normal) for vertex in whole.vertices]
+    pairs = numpy.array([(polygon[corner - 1], polygon[corner]) for polygon in self.polygons for corner in range(len(polygon))])
+    self.edges = numpy.unique(numpy.sort(pairs, axis=1), axis=0)
+    self.partNames = numpy.array([part or "" for part in self.parts])
     self.tree = BVHTree.FromPolygons(self.points, self.polygons)
     self.joints = {bone.name: (bone.head_local.copy(), bone.tail_local.copy()) for bone in rig.data.bones}
-    self.heights = numpy.array([point.z for point in self.points])
+    self.coordinates = numpy.array([tuple(point) for point in self.points])
+    self.heights = self.coordinates[:, 2]
+    self.sections = {}
     bpy.data.meshes.remove(whole)
     bpy.data.meshes.remove(shownMesh)
 
@@ -131,10 +135,19 @@ class BodyForm:
     head, tail = self.joint(boneName)
     return head.lerp(tail, fraction)
 
-  def slabPoints(self, low, high, parts):
-    """The (x, y) of the visible vertices of some parts between two heights."""
-    chosen = numpy.nonzero((self.heights >= low) & (self.heights <= high))[0]
-    return [(self.points[index].x, self.points[index].y) for index in chosen if self.visible[index] and self.parts[index] in parts]
+  def planePoints(self, point, direction, parts):
+    """Where a plane cuts the surface of some parts, as points."""
+    beyond = (self.coordinates - numpy.array(point)) @ numpy.array(direction)
+    first, second = self.edges[:, 0], self.edges[:, 1]
+    inParts = numpy.isin(self.partNames, parts)
+    crossing = numpy.nonzero(((beyond[first] < 0) != (beyond[second] < 0)) & inParts[first] & inParts[second])[0]
+    first, second = first[crossing], second[crossing]
+    share = (beyond[first] / (beyond[first] - beyond[second]))[:, None]
+    return self.coordinates[first] * (1 - share) + self.coordinates[second] * share
+
+  def levelPoints(self, height, parts):
+    """The (x, y) where a level plane cuts the surface of some parts."""
+    return [(x, y) for x, y, z in self.planePoints((0, 0, height), (0, 0, 1), parts)]
 
   def surfaceWeights(self, point):
     """Bone weights of the body's surface nearest to a point."""
@@ -163,28 +176,34 @@ class BodyForm:
 
   def limbSection(self, limb, side, place):
     """The body's vertices in a thin slab across a limb."""
+    if (limb, side, place) in self.sections:
+      return self.sections[limb, side, place]
     point = self.limbPoint(limb, side, place)
     direction = self.limbDirection(limb, side, place)
     parts = (f"{limb}.{side}", f"{limbEnds[limb]}.{side}")
-    found = [index for index, position in enumerate(self.points) if self.visible[index] and self.parts[index] in parts and abs((position - point).dot(direction)) < limbSlab]
+    near = numpy.nonzero(numpy.abs((self.coordinates - numpy.array(point)) @ numpy.array(direction)) < limbSlab)[0]
+    found = [index for index in near if self.visible[index] and self.parts[index] in parts]
     if len(found) < 3:
       raise RuntimeError(f"{self.rig.name} has no {limb}.{side} at {place}")
-    return point, direction, found
+    self.sections[limb, side, place] = found
+    return found
 
   def limbGirth(self, limb, side, place):
-    point, direction, found = self.limbSection(limb, side, place)
+    point = self.limbPoint(limb, side, place)
+    direction = self.limbDirection(limb, side, place)
     across = direction.orthogonal().normalized()
     upward = direction.cross(across)
-    return loops.perimeter(loops.convexLoop([((self.points[index] - point).dot(across), (self.points[index] - point).dot(upward)) for index in found]))
+    found = self.planePoints(point, direction, (f"{limb}.{side}", f"{limbEnds[limb]}.{side}")) - numpy.array(point)
+    return loops.perimeter(loops.convexLoop([(offset @ numpy.array(across), offset @ numpy.array(upward)) for offset in found]))
 
   def limbWeights(self, limb, side, place):
     """The mean bone weights of a limb at a place along it."""
-    point, direction, found = self.limbSection(limb, side, place)
+    found = self.limbSection(limb, side, place)
     return meanWeights([self.weights[index] for index in found])
 
   def levelWeights(self, height, parts):
     """The mean bone weights of some parts at a height."""
-    found = [index for index, position in enumerate(self.points) if self.visible[index] and self.parts[index] in parts and abs(position.z - height) < limbSlab]
+    found = [index for index in numpy.nonzero(numpy.abs(self.heights - height) < limbSlab)[0] if self.visible[index] and self.parts[index] in parts]
     if not found:
       raise RuntimeError(f"{self.rig.name} has nothing of {parts} at the height {height:.3f}")
     return meanWeights([self.weights[index] for index in found])

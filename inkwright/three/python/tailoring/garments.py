@@ -1,5 +1,6 @@
 import bmesh
 import bpy
+from mathutils import Vector
 from common import paints
 from . import bodyForm
 
@@ -35,6 +36,9 @@ def garmentObject(rig, garmentName, points, faces, smooth):
   work = bmesh.new()
   work.from_mesh(mesh)
   bmesh.ops.recalc_face_normals(work, faces=work.faces)
+  middle = sum((vertex.co for vertex in work.verts), Vector()) / len(work.verts)
+  if sum((face.calc_center_median() - middle).dot(face.normal) * face.calc_area() for face in work.faces) < 0:
+    bmesh.ops.reverse_faces(work, faces=work.faces)
   work.to_mesh(mesh)
   work.free()
   for polygon in mesh.polygons:
@@ -44,6 +48,19 @@ def garmentObject(rig, garmentName, points, faces, smooth):
   garment.parent = rig
   rig.users_collection[0].objects.link(garment)
   return garment
+
+
+def garmentNamed(rig, garmentName):
+  name = f"{bodyForm.personName(rig)}.{garmentName}"
+  garment = bpy.data.objects.get(name)
+  if garment is None:
+    raise LookupError(f"{name} is not worn yet; a thing worn over it comes after it in the costume")
+  return garment
+
+
+def trunkReach(form):
+  """How far from the middle a garment at rest is still on the trunk and not on an arm."""
+  return form.joint("upperarm01.L")[0].x + 0.02
 
 
 def skin(garment, rig, weightsPerVertex):

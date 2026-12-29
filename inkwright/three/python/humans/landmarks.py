@@ -24,6 +24,7 @@ features = {
     "browInner": (0.55, None, 0.45),
     "browOver": (1.1, None, 0.5),
     "browOuter": (1.65, None, 0.42),
+    "browTail": (None, -0.65, 0.5),
   },
   "nose": {
     "nasion": (0.0, None, 0.0),
@@ -82,7 +83,7 @@ chains = (
   ("jaw", "jawBack", "jawCorner", 1), ("jaw", "jawCorner", "jawHigh", 1), ("jaw", "jawHigh", "jawEar", 1),
   ("jaw", "chinFrontSide", "chinCorner", 1), ("jaw", "chinUnder", "throatFront", 1), ("jaw", "throatFront", "throat", 2),
 )
-held = ((0.0, -2.0, 3.3), (1.6, -1.5, 2.4), (2.2, -3.0, 1.6), (0.0, -5.6, 1.0), (1.4, -5.0, 0.0), (0.0, -4.8, -1.2), (1.7, -3.2, -2.6), (1.85, -2.2, -3.6), (0.0, -1.35, -4.8))
+held = ((0.0, -2.0, 3.3), (1.6, -1.5, 2.4), (2.2, -3.0, 1.6), (0.0, -5.6, 1.0), (1.4, -5.0, 0.0), (0.0, -4.8, -1.2), (1.7, -3.2, -2.6), (1.85, -2.2, -4.2), (0.0, -1.35, -5.2))
 farAway = 10.0
 middleReach = 0.02
 names = {name: feature for feature, places in features.items() for name in places}
@@ -101,7 +102,7 @@ class Anchors:
       elif across is None:
         point, _ = skin.project(frame.point(farAway, forward, up), (-1.0, 0.0, 0.0))
       else:
-        point = skin.nearest(frame.point(across, forward, up))
+        point, _ = skin.nearest(frame.point(across, forward, up))
       return point
 
     marks = {name: onHead(place) for places in features.values() for name, place in places.items()}
@@ -111,11 +112,11 @@ class Anchors:
     for feature, first, last, between in chains:
       for step in range(1, between + 1):
         share = step / (between + 1)
-        points.append(skin.nearest(marks[first] * (1.0 - share) + marks[last] * share))
+        points.append(skin.nearest(marks[first] * (1.0 - share) + marks[last] * share)[0])
         self.features.append(feature)
         self.recipes.append(((first, 1.0 - share), (last, share)))
     for place in held:
-      points.append(skin.nearest(frame.point(*place)))
+      points.append(skin.nearest(frame.point(*place))[0])
       self.features.append("held")
       self.recipes.append(())
     points = numpy.array(points)

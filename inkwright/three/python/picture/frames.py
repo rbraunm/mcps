@@ -1,6 +1,8 @@
 import math
 import pathlib
 import bpy
+import numpy
+from mathutils import Vector
 from bpy_extras.object_utils import world_to_camera_view
 from common import renderLock
 from . import celLook, compositing, inkLines, lightStates, rooms, stageEffects
@@ -38,7 +40,7 @@ def holdPeople(scene):
   depsgraph.update()
   heldCollection = bpy.data.collections.new(heldName)
   scene.collection.children.link(heldCollection)
-  sharedCollections = [bpy.data.collections[name] for name in (rooms.paintedName, inkLines.fullName, inkLines.outlineName)]
+  sharedCollections = [bpy.data.collections[name] for name in (rooms.paintedName,)]
   hidden = []
   for collection in bpy.data.collections:
     if not collection.name.startswith(personPrefix) or collection.hide_render:
@@ -56,6 +58,7 @@ def holdPeople(scene):
       copy.matrix_world = evaluated.matrix_world.copy()
       copy.visible_shadow = item.visible_shadow
       copy.visible_camera = item.visible_camera
+      copy[inkLines.innerProperty] = item[inkLines.innerProperty] if inkLines.innerProperty in item else 1.0
       heldCollection.objects.link(copy)
       for shared in sharedCollections:
         if item.name in shared.objects:
@@ -79,9 +82,42 @@ def releasePeople(held):
 def aim(scene):
   """Sets what depends on the camera and the frame: the key light's direction, the light edge's source, the stars of light."""
   depsgraph = bpy.context.evaluated_depsgraph_get()
-  celLook.aimKey(scene)
+  aimSizes(scene)
+  aimPeople(scene, depsgraph)
   aimLightEdge(scene, depsgraph)
   aimFlares(scene, depsgraph)
+  celLook.aimKey(scene)
+
+
+def aimSizes(scene):
+  """How large this picture is beside the 960 wide one its drawing is sized for, and how many of those pixels a metre covers at one metre."""
+  longer = max(scene.render.resolution_x, scene.render.resolution_y) * scene.render.resolution_percentage / 100.0
+  camera = scene.camera.data
+  nodes = bpy.data.node_groups[compositing.treeName].nodes
+  nodes["pictureSize"].outputs[0].default_value = longer / inkLines.drawnWidth
+  flat = camera.type == "ORTHO"
+  nodes["perspective"].outputs[0].default_value = 0.0 if flat else 1.0
+  nodes["focal"].outputs[0].default_value = inkLines.drawnWidth / camera.ortho_scale if flat else camera.lens / camera.sensor_width * inkLines.drawnWidth
+  scene[celLook.sizeProperty] = nodes["focal"].outputs[0].default_value
+
+
+def aimPeople(scene, depsgraph):
+  """How the scene's light colours the people now: the amounts of the light states mixed as far as each is on, or the camera's own."""
+  peopleData = celLook.lookData(scene)["people"]
+  control = lightStates.control(scene).evaluated_get(depsgraph)
+  amounts = numpy.array(lightAmounts(peopleData["candle"]))
+  for name, state in (("whiteLight", "whiteLight"), ("drain", "drained")):
+    if control[name] > 0.0:
+      amounts += (numpy.array(lightAmounts(peopleData[state])) - amounts) * control[name]
+  if scene.camera.name in peopleData["byCamera"]:
+    amounts = lightAmounts(peopleData["byCamera"][scene.camera.name])
+  nodes = bpy.data.node_groups[compositing.treeName].nodes
+  for name, amount in zip(("peopleSaturation", "peopleEvenness", "peopleRed", "peopleGreen", "peopleBlue"), amounts):
+    nodes[name].outputs[0].default_value = amount
+
+
+def lightAmounts(entry):
+  return [entry["saturation"], entry["evenness"], *(entry["brightness"] * int(entry["tint"][place:place + 2], 16) / 255.0 for place in (1, 3, 5))]
 
 
 def aimLightEdge(scene, depsgraph):
@@ -92,15 +128,22 @@ def aimLightEdge(scene, depsgraph):
     item = scene.objects.get(name)
     if item is not None and amount > 0.5 and amount > hard:
       source, hard = item, amount
-  place = world_to_camera_view(scene, scene.camera, source.evaluated_get(depsgraph).matrix_world.translation)
+  position = source.evaluated_get(depsgraph).matrix_world.translation
+  edgeData = celLook.lookData(scene)["edge"]
+  own = edgeData["byCamera"].get(scene.camera.name, edgeData["hard" if hard > 0.0 else "soft"])
+  if source.name == celLook.edgeSourceName:
+    position = Vector(own["source"])
+  scene[celLook.edgeProperty] = tuple(position)
+  place = world_to_camera_view(scene, scene.camera, position)
   scale = scene.render.resolution_percentage / 100.0
   nodes = bpy.data.node_groups[compositing.treeName].nodes
   nodes["edgeSourceX"].outputs[0].default_value = place.x * scene.render.resolution_x * scale
   nodes["edgeSourceY"].outputs[0].default_value = place.y * scene.render.resolution_y * scale
   # A source behind the camera projects mirrored through the middle of the frame, so the edge then faces away from that point.
   nodes["edgeToward"].outputs[0].default_value = 1.0 if place.z > 0.0 else -1.0
-  nodes["edgeWidth"].outputs[0].default_value = scene["picture.edgeWidth"] * scene.render.resolution_y * scale / 540.0
   nodes["edgeHard"].outputs[0].default_value = hard
+  nodes["edgeWidth"].outputs[0].default_value = own["width"]
+  nodes["edgeStrength"].outputs[0].default_value = own["strength"]
 
 
 def aimFlares(scene, depsgraph):

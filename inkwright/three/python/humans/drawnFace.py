@@ -1,31 +1,32 @@
 import functools
 import numpy
 from common import workFolders
-from . import landmarks, makehuman
+from . import eyes, faceMoves, landmarks, makehuman
 from .shape import Shape, smoothStep
 from .sliders import FaceFrame
 from .skinDecal import Skin
 
-neckFade = (0.05, 0.6)
+neckFade = (-6.0, -4.3)
+neckBones = ("neck01", "neck02", "neck03")
 lidLift = 0.012
 sameSpot = 1e-3
 farAway = 10.0
+axisDepth = -1.2
 mirrored = numpy.array([-1.0, 1.0, 1.0])
 outward = numpy.array([1.0, -1.0, 1.0])
 
 
+rows = ("eyeUpper", "eyeLower", "mouthLine", "browUpper", "browLower")
+
+
 @functools.cache
-def readFace(name):
-  """A drawn face: where the landmarks lie on the drawing, in half distances between the drawn eyes, and the build of the head it was measured for."""
-  face = workFolders.readData("people", f"face.{name}")
-  known = set(landmarks.names)
-  given = set(face["points"])
-  if given - known:
-    raise KeyError(f"the face {name} names the landmarks {sorted(given - known)}; the landmarks are {sorted(known)}")
-  lacking = {landmark for landmark in known - given if landmarks.names[landmark] != "skull"}
-  if lacking:
-    raise KeyError(f"the face {name} lacks the landmarks {sorted(lacking)}")
-  return face
+def readHead(name):
+  """The plain drawn head every person starts from: its landmarks and rows of points in half distances between the eyes (across, forward, up), the build of the head they lie on, the eyeball, and what is drawn on it."""
+  data = workFolders.readData("people", f"drawnHead.{name}")
+  known = {*landmarks.names, *rows}
+  if set(data["points"]) != known:
+    raise KeyError(f"the drawn head {name} has the points {sorted(data['points'])}; it needs {sorted(known)}")
+  return {**data, "points": {point: numpy.array(place, dtype=float) for point, place in data["points"].items()}}
 
 
 class Head:
@@ -36,6 +37,7 @@ class Head:
     self.frame = FaceFrame(self.shape)
     self.anchors = base.anchors
     self.margin = self.inFrame(coordinates[base.margin])
+    self.rim = self.inFrame(coordinates[base.rim])
     self.places = self.inFrame(base.anchors.places(coordinates))
 
   def inFrame(self, coordinates):
@@ -53,6 +55,8 @@ class SharedHead:
     self.groups = groups
     self.polygons = polygons
     self.margin = topology.lidMargin("L")
+    self.rim = topology.mouthRim()
+    self.sockets = [socketInside(topology, side) for side in ("L", "R")]
     self.skinPolygons = topology.polygons
     reference = self.macroHead(landmarks.referenceBase, landmarks.referenceRace)
     self.anchors = landmarks.Anchors(reference, self.skinPolygons, FaceFrame(Shape(reference, groups, polygons)))
@@ -62,47 +66,66 @@ class SharedHead:
     makehuman.addTargets(coordinates, makehuman.macroTargets(base, race))
     return coordinates
 
-  def offsets(self, name):
-    """How far the drawn face's anchors, lid margin and eyeball lie from those of the plain head it was measured for."""
-    face = readFace(name)
-    head = Head(self.macroHead(face["base"], face["race"]), self.groups, self.polygons, self)
-    scale = face["unit"]
-    drawn = {landmark: numpy.array(place) * scale for landmark, place in face["points"].items()}
-    shifts = numpy.zeros((len(self.anchors.recipes), 3))
+  def head(self, coordinates):
+    return Head(coordinates, self.groups, self.polygons, self)
+
+  def shifts(self, drawn, values):
+    """How far the drawn head with these slider values has moved the anchors, the lid margin and the mouth of the undrawn head it was laid on."""
+    head = self.head(self.macroHead(drawn["base"], drawn["race"]))
+    points = {name: places * drawn["unit"] for name, places in faceMoves.moved(drawn["points"], values).items()}
+    places = head.places.copy()
     for index, recipe in enumerate(self.anchors.recipes):
-      if recipe and all(landmark in drawn for landmark, _ in recipe):
-        shifts[index] = sum(drawn[landmark] * share for landmark, share in recipe) - head.places[index]
-    ball = numpy.array(face["eye"]["ball"]) * scale
-    radius = face["eye"]["radius"] * scale
-    upper, lower = (numpy.array(face["eye"][edge]) * scale for edge in ("upper", "lower"))
-    marginShifts = drawnMargin(head.margin, upper, lower, ball, radius) - head.margin
-    return shifts, marginShifts, ball, radius
+      if recipe:
+        places[index] = sum(points[landmark] * share for landmark, share in recipe)
+    ball, radius = eyeball(drawn)
+    margin = drawnMargin(head.margin, points["eyeUpper"], points["eyeLower"], ball, radius)
+    return places - head.places, margin - head.margin, closedMouth(head.rim, points["mouthLine"]) - head.rim
+
+
+def eyeball(drawn):
+  return numpy.array(drawn["eyeball"]["place"]) * drawn["unit"], drawn["eyeball"]["radius"] * drawn["unit"]
+
+
+def socketInside(topology, side):
+  margin = topology.lidMargin(side)
+  return numpy.setdiff1d(topology.polygons[topology.enclosed(margin)], margin)
 
 
 class DrawnHead:
-  """The plain head a drawn face was measured for, carried fully to that drawing: what is drawn on it in the drawing's own units goes with the skin to every other head."""
+  """A finished head as something to draw on, in the drawing's own units."""
 
-  def __init__(self, shared, name):
-    self.face = readFace(name)
-    shape = Shape(shared.macroHead(self.face["base"], self.face["race"]), shared.groups, shared.polygons)
-    self.frame = FaceFrame(shape)
-    self.unit = self.frame.unit * self.face["unit"]
-    shape.apply(warp(shape, shared, {"all": {name: 1.0}}))
-    self.coordinates = shape.coordinates
-    self.skin = Skin(self.coordinates, shared.skinPolygons)
-    self.places = (self.coordinates - self.frame.origin) / self.unit * outward
-    self.balls = [numpy.array(self.face["eye"]["ball"]) * (side, 1.0, 1.0) for side in (1.0, -1.0)]
-    self.ballRadius = self.face["eye"]["radius"]
+  def __init__(self, coordinates, shared, drawn):
+    joints = [coordinates[shared.groups[f"joint-{letter}-eye"]].mean(axis=0) for letter in ("l", "r")]
+    ball = numpy.array(drawn["eyeball"]["place"])
+    self.unit = (joints[0][0] - joints[1][0]) / 2.0 / ball[0]
+    self.origin = (joints[0] + joints[1]) / 2.0 - ball * (0.0, 1.0, 1.0) * outward * self.unit
+    self.coordinates = coordinates
+    self.skin = Skin(coordinates, shared.skinPolygons)
+    self.places = (coordinates - self.origin) / self.unit * outward
+    self.balls = [ball * (side, 1.0, 1.0) for side in (1.0, -1.0)]
+    self.ballRadius = drawn["eyeball"]["radius"]
+
+  def onSkin(self, place):
+    """Where a place of the drawing lies on the head, and the way out of it: a place in the front view (across, up) as seen from there, a place in space (across, forward, up) on the nearest skin."""
+    if len(place) == 2:
+      return self.fromFront(*place)
+    return self.skin.nearest(self.origin + place * outward * self.unit)
+
+  def fromAround(self, place):
+    """The skin at a place's own height, looked at level from outside toward the middle of the head: what goes round from the front to the side keeps its height so."""
+    toward = numpy.array([0.0, axisDepth, place[2]]) - place
+    origin = place - toward / numpy.linalg.norm(toward) * farAway
+    return self.skin.project(self.origin + origin * outward * self.unit, toward * outward)
 
   def fromFront(self, across, up):
     """The nearest skin or eyeball seen from the front at a place of the drawing, and the way out of it."""
-    origin = self.frame.origin + numpy.array([across, -farAway, up]) * self.unit
+    origin = self.origin + numpy.array([across, -farAway, up]) * self.unit
     point, normal = self.skin.project(origin, (0.0, 1.0, 0.0))
     for ball in self.balls:
       away = (across - ball[0]) ** 2 + (up - ball[2]) ** 2
       if away < self.ballRadius ** 2:
         forward = ball[1] + numpy.sqrt(self.ballRadius ** 2 - away)
-        onBall = self.frame.origin + numpy.array([across, -forward, up]) * self.unit
+        onBall = self.origin + numpy.array([across, -forward, up]) * self.unit
         if onBall[1] < point[1]:
           point = onBall
           normal = (numpy.array([across, forward, up]) - ball) * outward / self.ballRadius
@@ -117,13 +140,21 @@ def drawnMargin(margin, upper, lower, ball, radius):
   if margin[paths[0], 2].mean() < margin[paths[1], 2].mean():
     paths.reverse()
   placed = numpy.empty_like(margin)
-  for path, edge in zip(paths, (upper, lower)):
+  for path, edge in zip(paths, (upper[:, [0, 2]], lower[:, [0, 2]])):
     flat = alongPath(edge, lengthShares(margin[path][:, [0, 2]]))
     away = ((flat - ball[[0, 2]]) ** 2).sum(axis=1)
     if (away >= radius * radius).any():
       raise ValueError("the drawn eye opening is wider than the eyeball behind it")
     placed[path, 0], placed[path, 2] = flat[:, 0], flat[:, 1]
     placed[path, 1] = ball[1] + numpy.sqrt(radius * radius - away) + lidLift
+  return placed
+
+
+def closedMouth(rim, line):
+  """The edges of both lips laid on the drawn line of the closed mouth, given from the middle to the corner."""
+  reach = numpy.abs(rim[:, 0])
+  placed = alongPath(line, reach / reach.max())
+  placed[:, 0] *= numpy.sign(rim[:, 0])
   return placed
 
 
@@ -139,41 +170,29 @@ def alongPath(points, shares):
   return numpy.stack([numpy.interp(shares, places, points[:, axis]) for axis in range(points.shape[1])], axis=1)
 
 
-def warp(shape, shared, mix):
-  """The operation that carries the head from its plain build to the drawn faces of the mix ({feature: {face: weight}}, "all" for every feature)."""
-  unknown = set(mix) - set(landmarks.features) - {"all", "eyes"}
-  if unknown:
-    raise KeyError(f"a face mix names the features {sorted(unknown)}; the features are {['all', 'eyes', *landmarks.features]}")
-  head = Head(shape.coordinates, shape.groups, shape.polygons, shared)
-  everywhere = mix.get("all", {})
-  shifts = numpy.zeros_like(head.places)
-  marginShifts = numpy.zeros_like(head.margin)
-  ball, radius, eyeWeight = numpy.zeros(3), 0.0, 0.0
-  for name in sorted({name for faces in mix.values() for name in faces}):
-    faceShifts, faceMargin, faceBall, faceRadius = shared.offsets(name)
-    weights = numpy.array([mix.get(feature, everywhere).get(name, 0.0) for feature in shared.anchors.features])
-    shifts += faceShifts * weights[:, None]
-    weight = mix.get("eyes", everywhere).get(name, 0.0)
-    marginShifts += faceMargin * weight
-    ball += faceBall * weight
-    radius += faceRadius * weight
-    eyeWeight += weight
-  if abs(eyeWeight - 1.0) > 1e-6:
-    raise ValueError(f"the weights of the drawn eyes add up to {eyeWeight}; an eyeball needs a sum of 1")
+def warp(shape, shared, drawn, values):
+  """The operation that carries a head from its undrawn build to the drawn head with these slider values, smoothly for everything between the drawn points."""
+  head = shared.head(shape.coordinates)
+  shifts, marginShifts, rimShifts = shared.shifts(drawn, values)
+  ball, radius = eyeball(drawn)
   isMiddle = shared.anchors.isMiddle
   shifts[isMiddle, 0] = 0.0
-  sources = numpy.concatenate([head.places, head.places[~isMiddle] * mirrored, head.margin, head.margin * mirrored])
-  moves = numpy.concatenate([shifts, shifts[~isMiddle] * mirrored, marginShifts, marginShifts * mirrored])
-  fade = smoothStep(*neckFade, head.frame.head)
+  sources = numpy.concatenate([head.places, head.places[~isMiddle] * mirrored, head.margin, head.margin * mirrored, head.rim])
+  moves = numpy.concatenate([shifts, shifts[~isMiddle] * mirrored, marginShifts, marginShifts * mirrored, rimShifts])
+  places = head.inFrame(shape.coordinates)
+  headAndNeck = head.frame.head + makehuman.boneMask(len(places), neckBones)
+  fade = smoothStep(0.5, 1.0, headAndNeck) * smoothStep(*neckFade, places[:, 2])
   moving = numpy.nonzero(fade > 0.0)[0]
   displacement = numpy.zeros_like(shape.coordinates)
-  displacement[moving] = spread(sources, moves, head.inFrame(shape.coordinates[moving])) * outward * head.frame.unit * fade[moving, None]
+  displacement[moving] = spread(sources, moves, places[moving]) * outward * head.frame.unit * fade[moving, None]
   for side, letter in ((1.0, "l"), (-1.0, "r")):
+    joint, target, helper = (shape.groups[name.format(letter)] for name in ("joint-{}-eye", "joint-{}-eye-target", "helper-{}-eye"))
+    center = shape.coordinates[joint].mean(axis=0)
     place = head.outOfFrame(ball * (side, 1.0, 1.0))
-    joint = shape.groups[f"joint-{letter}-eye"]
-    displacement[joint] = place - shape.coordinates[joint].mean(axis=0)
-    helper = shape.groups[f"helper-{letter}-eye"]
-    reach = shape.coordinates[helper] - shape.coordinates[joint].mean(axis=0)
+    displacement[joint] = place - center
+    aim = shape.coordinates[target].mean(axis=0)
+    displacement[target] = place + numpy.array([0.0, -numpy.linalg.norm(aim - center), 0.0]) - aim
+    reach = shape.coordinates[helper] - center
     halfWidth = (reach[:, 0].max() - reach[:, 0].min()) / 2.0
     displacement[helper] = place + reach * (radius * head.frame.unit / halfWidth) - shape.coordinates[helper]
   return lambda coordinates: coordinates + displacement
@@ -195,3 +214,11 @@ def spread(sources, moves, points):
   solved = numpy.linalg.solve(system, numpy.concatenate([moves, numpy.zeros((4, 3))]))
   distances = numpy.linalg.norm(points[:, None] - sources[None], axis=2)
   return distances @ solved[:count] + solved[count] + points @ solved[count + 1:]
+
+
+def plainHead(shared, drawn):
+  """The drawn head with every slider at 0, which carries the drawing."""
+  shape = Shape(shared.macroHead(drawn["base"], drawn["race"]), shared.groups, shared.polygons)
+  shape.apply(warp(shape, shared, drawn, {}))
+  shape.apply(eyes.lidsOffBalls(shape, shared.sockets))
+  return DrawnHead(shape.coordinates, shared, drawn)

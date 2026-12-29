@@ -1,10 +1,10 @@
 import numpy
-from . import bodySliders, drawnFace, eyes, makehuman, sliders
+from . import bodySliders, drawnFace, eyes, faceMoves, makehuman, sliders
 from .shape import Shape, scaleUniform
 
 
 def shapeOf(who, shared, finishLike=None):
-  """The base mesh's coordinates shaped into the person: build, MakeHuman targets, body sliders, the person's height and the feet on the ground (or the same finish as another shape of this person), then the head: the drawn face, then the sliders."""
+  """The base mesh's coordinates shaped into the person: build, MakeHuman targets, body sliders, the person's height and the feet on the ground (or the same finish as another shape of this person), then the head: the drawn head with this person's sliders, then its size."""
   groups = shared.groups
   coordinates = shared.baseCoordinates.copy()
   makehuman.addTargets(coordinates, makehuman.macroTargets(who.base, who.race))
@@ -30,12 +30,12 @@ def shapeOf(who, shared, finishLike=None):
     shape.finish = finishLike.finish
   for operation in shape.finish:
     shape.apply(operation)
-  if who.face:
-    shape.apply(drawnFace.warp(shape, shared, who.face))
-  for name, slider in sliders.registry.items():
-    value = who.sliders.get(name, 0.0)
-    sliders.requireReach(who.name, name, value, sliders.reach)
-    if value != 0.0:
-      shape.apply(slider(shape, value))
-  shape.apply(eyes.lidsOffBalls(shape))
+  values = {name: who.sliders.get(name, 0.0) for name in faceMoves.moves}
+  for name, value in values.items():
+    sliders.requireReach(who.name, name, value, faceMoves.reach)
+  shape.apply(drawnFace.warp(shape, shared, drawnFace.readHead(who.drawnHead), values))
+  size = who.sliders.get("headSize", 0.0)
+  sliders.requireReach(who.name, "headSize", size, sliders.headSizeReach)
+  shape.apply(sliders.headSize(shape, size))
+  shape.apply(eyes.lidsOffBalls(shape, shared.sockets))
   return shape

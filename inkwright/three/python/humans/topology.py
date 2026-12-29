@@ -52,6 +52,29 @@ class Topology:
         return loop
       loop.append(following)
 
+  def enclosed(self, loop):
+    """Skin faces behind a closed edge loop: the smaller of the two parts it divides the skin into."""
+    border = {edgeKey(vertex, loop[(index + 1) % len(loop)]) for index, vertex in enumerate(loop)}
+    parts = []
+    for seed in self.edgeFaces[next(iter(border))]:
+      part = {seed}
+      frontier = [seed]
+      while frontier and len(part) < len(self.polygons) // 2:
+        polygon = self.polygons[frontier.pop()].tolist()
+        for corner in range(4):
+          edge = edgeKey(polygon[corner], polygon[(corner + 1) % 4])
+          if edge in border:
+            continue
+          for neighbour in self.edgeFaces[edge]:
+            if neighbour not in part:
+              part.add(neighbour)
+              frontier.append(neighbour)
+      parts.append(part)
+    inside = min(parts, key=len)
+    if len(inside) >= len(self.polygons) // 2:
+      raise ValueError(f"the edge loop through vertex {loop[0]} does not close anything off")
+    return sorted(inside)
+
   def mirrored(self, vertices):
     return [int(self.mirror[vertex]) for vertex in vertices]
 

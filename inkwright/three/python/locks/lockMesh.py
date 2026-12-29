@@ -1,8 +1,19 @@
+import math
+from mathutils import Matrix
+from mathutils.bvhtree import BVHTree
 from locks import guides
+from locks.scalp import direction
 
-section = ((-1.0, 0.0), (-0.5, 0.7), (0.5, 0.7), (1.0, 0.0), (0.5, -0.3), (-0.5, -0.3))
-seams = (0, 3)
-tickSpan = (0.3, 0.75)
+litParts = 8
+darkParts = 5
+cutLength = 30
+cutWidth = 5
+cutHeight = 0.04
+cutReach = 4.0
+bodyDepth = 0.45
+bridgeLimit = 0.25
+darkRoot = math.radians(225)
+slimmest = math.radians(4)
 
 
 class LockMesh:
@@ -15,79 +26,118 @@ class LockMesh:
     self.biases = []
     self.locks = []
     self.nodes = []
-    self.massNormals = []
-    self.ticked = []
+    self.drawn = []
+    self.details = []
 
   def addCap(self, scalp, cap):
-    """The body of the hair: the scalp's own faces raised off the skin, toned by height."""
-    rings = ringsFromEdge(scalp.polygons, len(scalp.points))
+    """The body of the hair: the scalp's own faces raised off the skin, in its paint above, in the under paint near the hairline from an azimuth on."""
     first = len(self.points)
-    for point, normal, ring in zip(scalp.points, scalp.normals, rings):
-      rise = min(1.0, 0.15 + 0.45 * ring)
-      self.points.append(point + normal * (cap["lift"] * scalp.radius * rise))
-      self.biases.append(cap["bias"] if scalp.heightOf(point) >= cap["underHeight"] else cap["underBias"])
+    for point in scalp.points:
+      outward = (point - scalp.centre).normalized()
+      self.points.append(scalp.centre + outward * scalp.massDistance(outward, cap["lift"]))
+      self.biases.append(cap["bias"])
       self.locks.append(-1)
       self.nodes.append(0)
-      self.massNormals.append(normal)
-      self.ticked.append(False)
+      self.drawn.append(False)
+      self.details.append(0.0)
     for polygon in scalp.polygons:
       self.polygons.append(tuple(first + index for index in polygon))
-      self.polygonPaints.append(cap["paint"])
+      corners = [scalp.points[index] - scalp.centre for index in polygon]
+      height = sum(scalp.heightOf(scalp.points[index]) for index in polygon) / len(polygon)
+      azimuth = max(abs(math.degrees(math.atan2(corner.x, -corner.y))) for corner in corners)
+      under = height < cap["underHeight"] and azimuth > cap["underAzimuth"]
+      self.polygonPaints.append(cap["underPaint"] if under else cap["paint"])
 
-  def addLock(self, lockIndex, guide, centre):
+  def addLock(self, lockIndex, guide):
+    """A solid swept along the guide: all in the lock's paint at the root, then its inner side and a band up its under edge in the dark one."""
     first = len(self.points)
-    ringSize = len(section)
+    ringSize = litParts + darkParts
     rings = guides.nodeCount - 1
-    massNormal = (guide.points[rings // 2] - centre).normalized()
-    self.massNormals += [massNormal] * (rings * ringSize + 1)
-    tickedPlace = seams[lockIndex % 2]
+    band = math.acos(1.0 - 2.0 * guide.dark)
     for node in range(rings):
-      self.ticked += [guide.tick and place == tickedPlace and tickSpan[0] <= node / rings <= tickSpan[1] for place in range(ringSize)]
-    self.ticked.append(False)
-    for node in range(rings):
-      for place, (aside, above) in enumerate(section):
-        self.points.append(guide.points[node] + guide.acrosses[node] * (aside * guide.halfWidths[node]) + guide.faces[node] * (above * guide.thicknesses[node]))
-        self.biases.append(guide.bias)
-        self.locks.append(lockIndex)
+      share = guide.darks[node]
+      darkFrom = darkRoot + (math.pi - band - darkRoot) * share
+      darkTo = darkRoot + slimmest + (2.0 * math.pi - guide.rim - darkRoot - slimmest) * share
+      for place in range(ringSize):
+        angle = darkTo - 2.0 * math.pi + (darkFrom - darkTo + 2.0 * math.pi) * place / litParts if place <= litParts else darkFrom + (darkTo - darkFrom) * (place - litParts) / darkParts
+        aside = guide.acrosses[node] * (-math.cos(angle) * guide.under * guide.halfWidths[node])
+        self.points.append(guide.points[node] + aside + guide.faces[node] * (math.sin(angle) * guide.thicknesses[node]))
         self.nodes.append(node)
-    tip = len(self.points)
     self.points.append(guide.points[rings])
-    self.biases.append(guide.bias)
-    self.locks.append(lockIndex)
     self.nodes.append(rings)
-    polygons = [tuple(first + place for place in reversed(range(ringSize)))]
-    for node in range(rings - 1):
+    count = rings * ringSize + 1
+    self.biases += [guide.bias] * count
+    self.locks += [lockIndex] * count
+    self.drawn += [False] * count
+    self.details += [0.0] * count
+    tip = first + count - 1
+    for node in range(rings):
       near = first + node * ringSize
-      far = near + ringSize
       for place in range(ringSize):
         following = (place + 1) % ringSize
-        polygons.append((near + place, near + following, far + following, far + place))
-    last = first + (rings - 1) * ringSize
-    for place in range(ringSize):
-      polygons.append((last + place, last + (place + 1) % ringSize, tip))
-    self.polygons += polygons
-    self.polygonPaints += [guide.paint] * len(polygons)
+        corners = (near + place, near + following, near + ringSize + following, near + ringSize + place) if node < rings - 1 else (near + place, near + following, tip)
+        self.polygons.append(corners if guide.under > 0 else corners[::-1])
+        self.polygonPaints.append(guide.paint if place < litParts or guide.darks[node] == 0.0 else guide.darkPaint)
+    root = tuple(first + place for place in range(ringSize))
+    self.polygons.append(root[::-1] if guide.under > 0 else root)
+    self.polygonPaints.append(guide.paint)
+
+  def addCuts(self, cuts, scalp, lift):
+    """Draws each cut as a blade of dark paint lying on the hair below its free tips: the area between two curves with the same ends."""
+    onBody = [(point - scalp.centre).length < scalp.massDistance((point - scalp.centre).normalized(), lift) + bodyDepth * scalp.radius for point in self.points]
+    body = [polygon for polygon in self.polygons if all(onBody[index] for index in polygon)]
+    tree = BVHTree.FromPolygons(self.points, body)
+    owners = [(self.locks[polygon[0]], min(self.nodes[index] for index in polygon)) for polygon in body]
+    for cut in cuts:
+      self.addCut(cut, scalp, tree, owners)
+
+  def addCut(self, cut, scalp, tree, owners):
+    start, end = direction(*cut["from"]), direction(*cut["tip"])
+    pole = start.cross(end).normalized()
+    length = start.angle(end)
+    first = len(self.points)
+    outwards, heights = [], []
+    for along in range(cutLength + 1):
+      share = along / cutLength
+      edges = [curve(share, length, cut[side]) for side in ("outer", "inner")]
+      for across in range(cutWidth + 1):
+        ahead, aside = (edges[0][axis] + (edges[1][axis] - edges[0][axis]) * across / cutWidth for axis in range(2))
+        onPath = Matrix.Rotation(ahead, 3, pole) @ start
+        outward = onPath * math.cos(aside) + pole * math.sin(aside)
+        point, _, polygon, _ = tree.ray_cast(scalp.centre + outward * (cutReach * scalp.radius), -outward)
+        if point is None:
+          raise ValueError(f"cut {cut['name']} leaves the hair")
+        lock, node = owners[polygon]
+        outwards.append(outward)
+        heights.append((point - scalp.centre).length)
+        self.locks.append(lock)
+        self.nodes.append(node)
+        self.biases.append(cut["bias"])
+        self.drawn.append(True)
+        self.details.append(cut["detail"])
+    for outward, height in zip(outwards, bridged(heights, bridgeLimit * scalp.radius), strict=True):
+      self.points.append(scalp.centre + outward * (height + cutHeight * scalp.radius))
+    row = cutWidth + 1
+    for along in range(cutLength):
+      for across in range(cutWidth):
+        corner = first + along * row + across
+        self.polygons.append((corner, corner + 1, corner + row + 1, corner + row))
+        self.polygonPaints.append(cut["paint"])
 
 
-def ringsFromEdge(polygons, pointCount):
-  """For every point of an open surface, how many edges it is from the surface's boundary."""
-  uses = {}
-  neighbours = [set() for _ in range(pointCount)]
-  for polygon in polygons:
-    for index, following in zip(polygon, polygon[1:] + polygon[:1]):
-      edge = (min(index, following), max(index, following))
-      uses[edge] = uses.get(edge, 0) + 1
-      neighbours[index].add(following)
-      neighbours[following].add(index)
-  rings = [None] * pointCount
-  front = {index for edge, count in uses.items() if count == 1 for index in edge}
-  ring = 0
-  while front:
-    for index in front:
-      rings[index] = ring
-    front = {neighbour for index in front for neighbour in neighbours[index] if rings[neighbour] is None}
-    ring += 1
-  unreached = rings.count(None)
-  if unreached:
-    raise ValueError(f"{unreached} points of the scalp are on no face")
-  return rings
+def curve(share, length, handle):
+  """A point of the quadratic curve from the cut's start to its end: radians along the cut and to its left."""
+  bend = 2.0 * share * (1.0 - share)
+  return bend * handle[0] * length + share * share * length, bend * math.radians(handle[1])
+
+
+def bridged(heights, limit):
+  """The heights of a cut's grid without the dips where it crosses from lock to lock."""
+  row = cutWidth + 1
+  rows = len(heights) // row
+  def near(values, along, across, reach=1):
+    return [values[a * row + b] for a in range(max(0, along - reach), min(rows, along + reach + 1)) for b in range(max(0, across - reach), min(row, across + reach + 1))]
+  raised = [max(near(heights, along, across, 2)) for along in range(rows) for across in range(row)]
+  for _ in range(4):
+    raised = [sum(values) / len(values) for values in (near(raised, along, across) for along in range(rows) for across in range(row))]
+  return [min(max(smoothed, height), height + limit) for smoothed, height in zip(raised, heights)]

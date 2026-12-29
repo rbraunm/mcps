@@ -110,6 +110,14 @@ def shoulderMoving(direction):
   return slider
 
 
+def shoulderRoundness(shape, value, side):
+  """Below zero the shoulder's outer corner stands out square, above zero it falls away in a round."""
+  shoulder = Shoulder(shape, side)
+  corner = shoulder.joint + numpy.array([0.18 * sideSigns[side], 0.0, 0.26]) * shoulder.half
+  weights = bell(shape.coordinates, corner, numpy.array([0.36, 0.45, 0.3]) * shoulder.half)
+  return moving(numpy.outer(weights * -value * 0.16 * shoulder.half, numpy.array([0.6 * sideSigns[side], 0.0, 0.8])))
+
+
 def collarbone(shape, value, side):
   """The ridge of the collarbone, with the hollows above and below it."""
   letter = sideLetters[side]
@@ -265,10 +273,39 @@ class Trunk:
     return (profile(self.up) * (1.0 - self.arms) + profile(self.shoulderUp) * self.arms) * (1.0 - numpy.clip(self.legs, 0.0, 1.0))
 
 
+def trunkScaled(center, spread, axis):
+  """A slider that widens or deepens the trunk round one height without moving the arms."""
+  def slider(shape, value):
+    trunk = Trunk(shape)
+    count = len(shape.coordinates)
+    middle = shape.coordinates.copy()
+    skin = numpy.zeros(count, dtype=bool)
+    skin[shape.groups["body"]] = True
+    own = skin & (trunk.arms + trunk.legs < 0.1)
+    heights = numpy.linspace(0.0, 1.1, 12)
+    depths = []
+    for height in heights:
+      band = shape.coordinates[own & (abs(trunk.up - height) < 0.06), 1]
+      depths.append((band.min() + band.max()) / 2.0)
+    middle[:, 0] = 0.0
+    middle[:, 1] = numpy.interp(trunk.up, heights, depths)
+    head = makehuman.boneMask(count, makehuman.boneFamily("neck01"))
+    weights = numpy.exp(-((trunk.up - center) / spread) ** 2) * (1.0 - numpy.clip(trunk.arms + head, 0.0, 1.0))
+    return moving((shape.coordinates - middle) * numpy.outer(weights * value, axis))
+  return slider
+
+
 def posture(shape, value):
   """Above zero the chest is carried high and the head back, below zero the upper back rounds and the neck hangs forward."""
   trunk = Trunk(shape)
   forward = trunk.carrying(lambda up: 0.05 * numpy.exp(-((up - 0.72) / 0.22) ** 2) - 0.09 * smoothStep(0.72, 1.12, up))
+  return moving(numpy.outer(forward * value * trunk.length, numpy.array([0.0, -1.0, 0.0])))
+
+
+def spineCurve(shape, value):
+  """The S of the spine seen from the side: above zero a hollow small of the back under a rounded upper back, below zero a straight one."""
+  trunk = Trunk(shape)
+  forward = trunk.carrying(lambda up: 0.07 * numpy.exp(-((up - 0.3) / 0.2) ** 2) - 0.05 * numpy.exp(-((up - 0.8) / 0.2) ** 2))
   return moving(numpy.outer(forward * value * trunk.length, numpy.array([0.0, -1.0, 0.0])))
 
 
@@ -283,6 +320,18 @@ def headOnNeck(shape):
   return numpy.clip(head + neck * along, 0.0, 1.0), axis
 
 
+def neckScaled(axis):
+  def slider(shape, value):
+    count = len(shape.coordinates)
+    neck = makehuman.boneMask(count, ("neck01", "neck02", "neck03"))
+    low, high = shape.center("joint-neck"), shape.center("joint-head")
+    along = (shape.coordinates[:, 2] - low[2]) / (high[2] - low[2])
+    middle = low + numpy.outer(numpy.clip(along, 0.0, 1.0), high - low)
+    weights = numpy.clip(neck, 0.0, 1.0) * smoothStep(-0.35, 0.35, along)
+    return moving((shape.coordinates - middle) * numpy.outer(weights * value, axis))
+  return slider
+
+
 def neckLength(shape, value):
   carried, axis = headOnNeck(shape)
   return moving(numpy.outer(carried * value, axis))
@@ -295,19 +344,16 @@ def neckForward(shape, value):
 
 sided = {
   "shoulderWidth": (shoulderMoving(outer), 0.3),
-  "shoulderHeight": (shoulderMoving((0.0, 0.0, 1.0)), 0.3),
+  "shoulderHeight": (shoulderMoving((0.0, 0.0, 1.0)), 0.35),
   "shoulderForward": (shoulderMoving(front), 0.25),
+  "shoulderRoundness": (shoulderRoundness, 1.0),
   "shoulderCap": (pair("arms/?-upperarm-shoulder-muscle"), 1.5),
   "collarbone": (collarbone, 1.0),
   "trapezius": (trapezius, 0.35),
-  "upperArmMuscle": (pair("arms/?-upperarm-muscle"), 1.5),
-  "upperArmFat": (pair("arms/?-upperarm-fat"), 1.5),
   "bicep": (girth("upperArm", 0.55, 0.24, front), 0.5),
   "tricep": (girth("upperArm", 0.45, 0.28, back), 0.5),
   "upperArmGirth": (girth("upperArm", 0.55, 0.4), 0.4),
   "elbow": (girth("forearm", 0.0, 0.14), 0.3),
-  "forearmMuscle": (pair("arms/?-lowerarm-muscle"), 1.5),
-  "forearmFat": (pair("arms/?-lowerarm-fat"), 1.5),
   "forearm": (girth("forearm", 0.26, 0.24), 0.5),
   "forearmGirth": (girth("forearm", 0.5, 0.45), 0.4),
   "wrist": (girth("forearm", 1.0, 0.16), 0.35),
@@ -320,16 +366,12 @@ sided = {
   "fingerTaper": (fingersThick(fingers, 0.3, -1.0), 0.5),
   "thumbLength": (fingersLong((thumb,)), 0.35),
   "thumbThickness": (fingersThick((thumb,), 1.0, 1.0), 0.4),
-  "thighMuscle": (pair("legs/?-upperleg-muscle"), 1.5),
-  "thighFat": (pair("legs/?-upperleg-fat"), 1.5),
   "thigh": (girth("thigh", 0.4, 0.35), 0.3),
   "thighFront": (girth("thigh", 0.5, 0.3, front), 0.5),
   "thighBack": (girth("thigh", 0.45, 0.32, back), 0.5),
   "thighInner": (girth("thigh", 0.3, 0.28, inner), 0.4),
   "thighOuter": (girth("thigh", 0.35, 0.32, outer), 0.5),
   "knee": (girth("shin", 0.0, 0.12), 0.3),
-  "calfMuscle": (pair("legs/?-lowerleg-muscle"), 1.5),
-  "calfFat": (pair("legs/?-lowerleg-fat"), 1.5),
   "calf": (girth("shin", 0.3, 0.22, back), 0.6),
   "shinGirth": (girth("shin", 0.5, 0.45), 0.35),
   "ankle": (girth("shin", 0.95, 0.12), 0.3),
@@ -345,8 +387,11 @@ sided = {
 unsided = {
   "chest": (pair("torso/torso-muscle-pectoral"), 1.5),
   "backWidth": (pair("torso/torso-muscle-dorsi"), 1.5),
-  "ribCage": (recipeOf({"torso/torso-scale-depth-incr": 0.6, "torso/measure-underbust-circ-incr": 1.0}, {"torso/torso-scale-depth-decr": 0.6, "torso/measure-underbust-circ-decr": 1.0}), 1.5),
-  "waist": (pair("torso/measure-waist-circ"), 1.5),
+  "chestWidth": (trunkScaled(0.72, 0.26, (1.0, 0.0, 0.0)), 0.3),
+  "chestDepth": (trunkScaled(0.74, 0.26, (0.0, 1.0, 0.0)), 0.3),
+  "lowerRibs": (trunkScaled(0.5, 0.16, (1.0, 0.5, 0.0)), 0.3),
+  "waistWidth": (trunkScaled(0.3, 0.17, (1.0, 0.0, 0.0)), 0.3),
+  "waistDepth": (trunkScaled(0.3, 0.17, (0.0, 1.0, 0.0)), 0.35),
   "belly": (recipeOf({"stomach/stomach-pregnant-incr": 0.35, "stomach/stomach-tone-decr": 0.6}, {"stomach/stomach-tone-incr": 1.0}), 1.5),
   "hips": (recipeOf({"hip/hip-scale-horiz-incr": 1.0, "torso/measure-hips-circ-incr": 0.5}, {"hip/hip-scale-horiz-decr": 1.0, "torso/measure-hips-circ-decr": 0.5}), 1.5),
   "buttocks": (pair("buttocks/buttocks-volume"), 1.5),
@@ -355,8 +400,10 @@ unsided = {
   "breastSpacing": (pair("breast/breast-dist"), 1.0),
   "breastHeight": (recipeOf({"breast/breast-trans-up": 1.0}, {"breast/breast-trans-down": 1.0}), 1.0),
   "breastFullness": (recipeOf({"breast/breast-volume-vert-up": 1.0}, {"breast/breast-volume-vert-down": 1.0}), 1.0),
-  "neckWidth": (recipeOf({"neck/neck-scale-horiz-incr": 1.0, "neck/neck-scale-depth-incr": 1.0}, {"neck/neck-scale-horiz-decr": 1.0, "neck/neck-scale-depth-decr": 1.0}), 1.5),
+  "neckWidth": (neckScaled((1.0, 0.0, 0.0)), 0.4),
+  "neckDepth": (neckScaled((0.0, 1.0, 0.0)), 0.5),
   "neckLength": (neckLength, 0.8),
   "neckForward": (neckForward, 0.5),
   "posture": (posture, 1.0),
+  "spineCurve": (spineCurve, 1.0),
 }

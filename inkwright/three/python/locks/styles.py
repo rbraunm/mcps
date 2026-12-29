@@ -2,7 +2,9 @@ import copy
 from common import workFolders
 
 personSliders = ("length", "volume", "clump", "mess")
-personParts = ("style", "strand", "paints", "locks") + personSliders
+personParts = ("style", "strand", "paints", "locks", "cuts") + personSliders
+cutParameters = ("from", "tip", "outer", "inner", "paint", "bias", "detail")
+cutDefaults = {"paint": "dark", "bias": -1.0, "detail": 0.0}
 sliderRange = (0.2, 3.0)
 
 
@@ -22,6 +24,7 @@ def hairOf(personHair):
     "swing": style["swing"],
     "defaults": {**style["defaults"], **strand["defaults"]},
     "locks": [],
+    "cuts": [cut for entry in style["cuts"] + personHair["cuts"] for cut in cutsOf(entry)],
   }
   hair["defaults"] = scaled(hair["defaults"], personHair)
   for entry in style["locks"] + personHair["locks"]:
@@ -35,6 +38,28 @@ def hairOf(personHair):
   return hair
 
 
+def cutsOf(entry):
+  unknown = set(entry) - {"name", "mirror"} - set(cutParameters)
+  missing = set(cutParameters) - set(entry) - set(cutDefaults)
+  if unknown or missing:
+    raise ValueError(f"cut {entry.get('name')}: unknown {sorted(unknown)}, missing {sorted(missing)}")
+  cut = {**cutDefaults, **entry}
+  if not entry.get("mirror", False):
+    return [cut]
+  other = {**cut, "name": f"{entry['name']}.mirror"}
+  for end in ("from", "tip"):
+    other[end] = [-cut[end][0], cut[end][1]]
+  for side in ("outer", "inner"):
+    other[side] = [cut[side][0], -cut[side][1]]
+  return [cut, other]
+
+
 def scaled(values, personHair):
-  scales = {"length": personHair["length"], "rise": personHair["volume"], "width": personHair["clump"]}
-  return {name: value * scales[name] if name in scales else value for name, value in values.items()}
+  values = dict(values)
+  for name, scale in (("ride", "volume"), ("width", "clump")):
+    if name in values:
+      values[name] *= personHair[scale]
+  if "tip" in values:
+    azimuth, elevation, reach = values["tip"]
+    values["tip"] = [azimuth, elevation, 1.0 + (reach - 1.0) * personHair["length"]]
+  return values

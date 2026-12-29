@@ -36,15 +36,15 @@ def frontStart(loop):
   return best[1]
 
 
-def resample(loop, count, start=0):
-  """count points evenly spaced by arc length round a closed loop, from the arc length start."""
+def resample(loop, fractions, start=0):
+  """Points at rising fractions of the arc length round a closed loop, counted from the arc length start."""
   lengths = [math.dist(first, second) for first, second in zip(loop, loop[1:] + loop[:1])]
   total = sum(lengths)
   samples = []
   edge = 0
   edgeStart = 0
-  for index in range(count):
-    target = (start + total * index / count) % total
+  for along in fractions:
+    target = (start + total * along) % total
     if target < edgeStart:
       edge = 0
       edgeStart = 0
@@ -72,11 +72,15 @@ def grown(loop, distance):
   return moved
 
 
-def ringOfGirth(outline, girth, count, leastClearance):
-  """count points from the front centre round a convex outline grown until its perimeter is the girth."""
-  dense = resample(outline, denseCount)
+def evenly(count):
+  return [index / count for index in range(count)]
+
+
+def ringOfGirth(outline, girth, fractions, leastClearance):
+  """Points at fractions of the way from the front centre round a convex outline grown until its perimeter is the girth."""
+  dense = resample(outline, evenly(denseCount))
   distance = (girth - perimeter(dense)) / (2 * math.pi)
   if distance < leastClearance:
     raise ValueError(f"a girth of {girth:.3f} leaves {distance:.3f} round a body of {perimeter(dense):.3f}; the least is {leastClearance:.3f}")
   wide = grown(dense, distance)
-  return resample(wide, count, frontStart(wide))
+  return resample(wide, fractions, frontStart(wide))

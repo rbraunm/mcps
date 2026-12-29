@@ -77,7 +77,7 @@ class Figure:
     elbow = self.rest[f"lowerarm01.{side}"].translation
     wrist = self.rest[f"wrist.{side}"].translation
     reach = (elbow - shoulder).length + (wrist - elbow).length
-    return shoulder + Vector((sign * 0.05, -0.04, -0.98 * reach))
+    return shoulder + Vector((sign * 0.155 * reach, -0.04, -0.97 * reach))
 
   def matrixOf(self, pose, name):
     if name in pose:

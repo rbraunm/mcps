@@ -42,7 +42,8 @@ def main():
   environment["BLENDER_USER_RESOURCES"] = str(workRoot / "blenderUser")
   environment["TEMP"] = str(workRoot / "tmp")
   environment["TMP"] = str(workRoot / "tmp")
-  environment["PYTHONPATH"] = str(packages)
+  released = os.environ.get("inkwrightThreeRelease")
+  environment["PYTHONPATH"] = os.pathsep.join(([str(pathlib.Path(released) / "python")] if released else []) + [str(packages)])
   command = [str(blender), "--background"]
   if blendFile:
     command.append(blendFile)

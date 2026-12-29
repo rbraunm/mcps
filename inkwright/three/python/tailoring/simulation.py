@@ -74,35 +74,42 @@ def settle(rig, frameCount):
     garment.data.shape_keys.key_blocks["worn"].data.foreach_set("co", hung)
     garment.data.update()
     shown = garment["shown"]
-    shown.data.vertices.foreach_set("co", CoatSurface(garment, shown).points(hung.reshape(-1, 3)).reshape(-1))
-    shown.data.update()
+    for item, points in zip((shown, shown["drawn"]), CoatSurface(garment, shown).points(hung.reshape(-1, 3))):
+      item.data.vertices.foreach_set("co", points.reshape(-1))
+      item.data.update()
 
 
 def simulate(rig, firstFrame, lastFrame):
-  """Simulates a person's cloth over the frames, from its hung shape on the first, and bakes it to the scene's cache
-  folder. Returns the seconds one simulated frame cost."""
+  """Simulates a person's cloth over the frames, from its hung shape on the first, and bakes what is shown of it to the
+  scene's cache folder. Returns the seconds one frame cost."""
   scene = bpy.context.scene
   clothes = cloth.clothGarments(rig)
   if not clothes:
     raise LookupError(f"{rig.name} wears no cloth")
-  paths = {garment.name: cacheFile(scene, garment["shown"]) for garment in clothes}
   frameBefore = scene.frame_current
   started = time.perf_counter()
   try:
     positions = run(clothes, list(range(firstFrame, lastFrame + 1)))
   finally:
     scene.frame_set(frameBefore)
-  secondsPerFrame = (time.perf_counter() - started) / (lastFrame - firstFrame + 1)
   for garment in clothes:
     shown = garment["shown"]
     surface = CoatSurface(garment, shown)
-    with open(paths[garment.name], "wb") as cacheOut:
-      cacheOut.write(struct.pack("<12siiffi", b"POINTCACHE2", 1, len(shown.data.vertices), 0.0, 1.0, len(positions[garment.name])))
+    items = (shown, shown["drawn"])
+    files = [open(cacheFile(scene, item), "wb") for item in items]
+    try:
+      for item, cacheOut in zip(items, files):
+        cacheOut.write(struct.pack("<12siiffi", b"POINTCACHE2", 1, len(item.data.vertices), 0.0, 1.0, len(positions[garment.name])))
       for flat in positions[garment.name]:
-        cacheOut.write(surface.points(flat.reshape(-1, 3)).astype(numpy.float32).tobytes())
-    cache = shown.modifiers["Cache"]
-    cache.filepath = str(paths[garment.name])
-    cache.frame_start = firstFrame
-    cache.show_viewport = True
-    cache.show_render = True
-  return secondsPerFrame
+        for points, cacheOut in zip(surface.points(flat.reshape(-1, 3)), files):
+          cacheOut.write(points.astype(numpy.float32).tobytes())
+    finally:
+      for cacheOut in files:
+        cacheOut.close()
+    for item in items:
+      cache = item.modifiers["Cache"]
+      cache.filepath = str(cacheFile(scene, item))
+      cache.frame_start = firstFrame
+      cache.show_viewport = True
+      cache.show_render = True
+  return (time.perf_counter() - started) / (lastFrame - firstFrame + 1)

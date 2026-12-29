@@ -1,53 +1,59 @@
 import json
-import math
 import bpy
 from mathutils import Vector
-from common.paints import linearFromHex
-from . import compositing, inkLines, lightStates
+from common.paints import deepProperty, linearFromHex, normalMapProperty, normalMapUVProperty
+from . import clothFolds, compositing, inkLines, lightStates
 from .nodeGraphs import Graph, emptiedTree, requiredCollection, socketByIdentifier
 from .rooms import paintedName
 
 keyName = "picture.key"
 edgeSourceName = "picture.edgeSource"
-figureAOV = "figure"
 lookProperty = "picture.look"
-restAttribute = "restPosition"
-fallAttribute = "fall"
-armBones = ("clavicle", "shoulder", "upperarm", "lowerarm", "wrist", "finger", "metacarpal")
+keyProperty = "pictureKeyDirection"
+edgeProperty = "pictureEdgeSource"
+sizeProperty = "picturePixelsPerMetre"
+farProperty = "far"
+farBelow = 700.0
+passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE"}
 
 
 def look(scene, lightData):
-  """Turns every paint.* material into two flat tones with one hard edge, and sets up key light, ink lines and the finishing of the frame."""
+  """Turns every paint.* material into two flat tones with one clean edge, and sets up key light, ink lines and the finishing of the frame."""
   scene[lookProperty] = json.dumps(lightData)
+  scene[keyProperty] = (0.0, 0.0, 1.0)
+  scene[edgeProperty] = (0.0, 0.0, 0.0)
+  scene[sizeProperty] = 1000.0
   renderSettings(scene, lightData["ground"])
   ones = lightStates.ones(scene)
   control = lightStates.control(scene)
   painted = requiredCollection(paintedName)
-  foldData = lightData["folds"]
-  folded = set()
-  for material in bpy.data.materials:
-    if material.name.startswith("paint."):
-      amount = foldData["amounts"].get(material.name.rsplit(".", 1)[1], 0.0)
-      celMaterial(material, lightData["key"]["cut"], amount, foldData)
-      if amount > 0.0:
-        folded.add(material.name)
+  materials = sorted((material for material in bpy.data.materials if material.name.startswith("paint.")), key=lambda material: material.name)
+  amounts = {}
+  for number, material in enumerate(materials):
+    amounts[material.name] = lightData["folds"]["amounts"].get(material.name.rsplit(".", 1)[1], 0.0)
+    material["part"] = (number + 1) / (len(materials) + 1)
+    celMaterial(material, lightData, amounts[material.name])
+  inkLines.strokeMaterial(lightData["ink"])
   for item in scene.objects:
     if not usesPaint(item):
       continue
     if item.name not in painted.objects:
       painted.objects.link(item)
-    inkLines.sort(item)
-    if item.type == "MESH" and any(slot.material is not None and slot.material.name in folded for slot in item.material_slots):
-      foldable(item)
+    clothFolds.cleared(item)
+    if item.type == "MESH" and any(amounts.get(slot.material.name, 0.0) > 0.0 for slot in item.material_slots if slot.material is not None):
+      clothFolds.foldable(item, lightData["folds"])
+    inkLines.strokes(item, lightData["ink"])
   keyLight(ones, painted)
   edgeSource(ones, lightData["edge"])
   viewLayer = scene.view_layers[0]
-  viewLayer.use_pass_z = True
-  if figureAOV not in viewLayer.aovs:
-    aov = viewLayer.aovs.add()
-    aov.name = figureAOV
-    aov.type = "VALUE"
-  inkLines.setUp(scene, lightData["ink"])
+  for name in passes:
+    if name in viewLayer.aovs:
+      viewLayer.aovs.remove(viewLayer.aovs[name])
+  # EEVEE mixes up its passes unless all colour passes are registered before any value pass.
+  for name, kind in sorted(passes.items(), key=lambda entry: entry[1]):
+    made = viewLayer.aovs.add()
+    made.name = name
+    made.type = kind
   compositing.setUp(scene, control, lightData)
 
 
@@ -63,6 +69,7 @@ def renderSettings(scene, ground):
   render.fps = 24
   render.fps_base = 1.0
   render.use_motion_blur = False
+  render.use_freestyle = False
   render.film_transparent = False
   render.filter_size = 1.1
   render.image_settings.file_format = "PNG"
@@ -93,71 +100,76 @@ def usesPaint(item):
     slot.material is not None and slot.material.name.startswith("paint.") for slot in item.material_slots)
 
 
-def celMaterial(material, cut, folds, foldData):
+def celMaterial(material, lightData, folds):
+  """Writes what the finishing cuts into two tones: how far the light is above the cut, the drawn folds, which paint it is, and both of its colours.
+
+  The surface itself renders cut as each sample finds it: rough, but right where two paints share a pixel; the finishing keeps it there and draws the rest anew.
+  """
   tree = emptiedTree(material)
   graph = Graph(tree)
-  diffuse = graph.node("ShaderNodeBsdfDiffuse")
-  diffuse.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
-  light = graph.node("ShaderNodeShaderToRGB")
-  tree.links.new(diffuse.outputs[0], light.inputs[0])
-  brightness = graph.node("ShaderNodeRGBToBW")
-  tree.links.new(light.outputs[0], brightness.inputs[0])
-  bias = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="shadeBias")
-  biased = graph.math("ADD", brightness.outputs[0], socketByIdentifier(bias.outputs, "Fac"))
+  toward = graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=keyProperty).outputs["Vector"]
+  drawn = normalMapProperty in material
   if folds > 0.0:
-    biased = graph.math("ADD", biased, graph.math("MULTIPLY", shards(graph, foldData), 2.0 * foldData["depth"] * folds))
-  lit = graph.math("GREATER_THAN", biased, cut)
-  color = graph.mixColor(lit, (*linearFromHex(material["shade"]), 1.0), (*linearFromHex(material["lit"]), 1.0))
-  emission = graph.node("ShaderNodeEmission")
-  tree.links.new(color, emission.inputs["Color"])
-  output = graph.node("ShaderNodeOutputMaterial")
-  tree.links.new(emission.outputs[0], output.inputs["Surface"])
-  mark = graph.node("ShaderNodeOutputAOV", aov_name=figureAOV)
-  mark.inputs["Value"].default_value = 1.0
+    normal = clothFolds.softNormal(graph)
+  elif drawn:
+    normal, deep = drawnNormal(graph, material[normalMapProperty], material[normalMapUVProperty])
+  else:
+    normal = graph.node("ShaderNodeNewGeometry").outputs["Normal"]
+  facing = graph.vectorMath("DOT_PRODUCT", normal, toward)
+  light = facing if drawn else graph.math("MINIMUM", facing, shadowed(graph, toward))
+  bias = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="shadeBias")
+  above = graph.math("SUBTRACT", graph.math("ADD", light, socketByIdentifier(bias.outputs, "Fac")), lightData["key"]["cut"])
+  fold = clothFolds.folds(graph, lightData["folds"], folds) if folds > 0.0 else 0.0
+  source = graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=edgeProperty).outputs["Vector"]
+  toEdgeLight = graph.vectorMath("NORMALIZE", graph.vectorMath("SUBTRACT", source, graph.node("ShaderNodeNewGeometry").outputs["Position"]))
+  written = graph.node("ShaderNodeOutputAOV", aov_name="edgeLight")
+  graph.feed(written.inputs["Value"], graph.vectorMath("DOT_PRODUCT", normal, toEdgeLight))
+  colors = [(*linearFromHex(material[tone]), 1.0) for tone in ("lit", "shade")]
+  if drawn:
+    colors = [graph.mixColor(deep, tone, (*linearFromHex(material[deepProperty]), 1.0)) for tone in colors]
+  if farProperty in material:
+    # How many pixels of a 960 wide picture a metre covers here.
+    shown = graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=sizeProperty)
+    covers = graph.math("DIVIDE", socketByIdentifier(shown.outputs, "Fac"), graph.node("ShaderNodeCameraData").outputs["View Z Depth"])
+    colors = [graph.mixColor(graph.math("LESS_THAN", covers, farBelow), tone, (*linearFromHex(material[farProperty]), 1.0)) for tone in colors]
+  writeFigure(graph, above, fold, material["part"], *colors)
   material.use_backface_culling = False
 
 
-def shards(graph, foldData):
-  """A value from -0.5 to 0.5 per long flat-sided shard of cloth, lying along the cloth's fall: near the shadow's edge single shards go dark or light, so the edge is cut in wedges."""
-  rest = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=restAttribute).outputs["Vector"]
-  fall = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=fallAttribute).outputs["Vector"]
-  across, along = 1.0 / foldData["width"], 1.0 / foldData["length"]
-  down = graph.vectorMath("DOT_PRODUCT", rest, fall)
-  flattened = graph.vectorMath("ADD", graph.vectorMath("SCALE", rest, scale=across),
-    graph.vectorMath("SCALE", fall, scale=graph.math("MULTIPLY", down, along - across)))
-  cells = graph.node("ShaderNodeTexVoronoi", voronoi_dimensions="3D", feature="F1")
-  graph.feed(cells.inputs["Vector"], flattened)
-  cells.inputs["Scale"].default_value = 1.0
-  cells.inputs["Randomness"].default_value = 1.0
-  value = graph.node("ShaderNodeRGBToBW")
-  graph.feed(value.inputs[0], cells.outputs["Color"])
-  return graph.math("SUBTRACT", value.outputs[0], 0.5)
+def shadowed(graph, toward):
+  """Below zero where something stands between the surface and the light."""
+  # Lit straight on whatever its slope, a surface shows nothing but whether something stands between it and the light.
+  diffuse = graph.node("ShaderNodeBsdfDiffuse")
+  diffuse.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+  graph.feed(diffuse.inputs["Normal"], toward)
+  arriving = graph.node("ShaderNodeShaderToRGB")
+  graph.feed(arriving.inputs[0], diffuse.outputs[0])
+  reached = graph.node("ShaderNodeRGBToBW")
+  graph.feed(reached.inputs[0], arriving.outputs[0])
+  return graph.math("SUBTRACT", graph.math("MULTIPLY", reached.outputs[0], 2.0), 1.0)
 
 
-def foldable(item):
-  """Gives a cloth mesh what the shards need: smooth normals, each point's place at rest, and the direction its cloth falls in (along the arm on a sleeve, down elsewhere)."""
-  mesh = item.data
-  mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
-  for name in (restAttribute, fallAttribute):
-    if name in mesh.attributes:
-      mesh.attributes.remove(mesh.attributes[name])
-  positions = [0.0] * (3 * len(mesh.vertices))
-  mesh.vertices.foreach_get("co", positions)
-  mesh.attributes.new(restAttribute, "FLOAT_VECTOR", "POINT").data.foreach_set("vector", positions)
-  rig = item.parent if item.parent is not None and item.parent.type == "ARMATURE" else None
-  directions = {}
-  if rig is not None:
-    toItem = (item.matrix_world.inverted() @ rig.matrix_world).to_3x3()
-    for group in item.vertex_groups:
-      bone = rig.data.bones.get(group.name)
-      if bone is not None and bone.name.startswith(armBones):
-        directions[group.index] = tuple((toItem @ (bone.tail_local - bone.head_local)).normalized())
-  falls = []
-  for vertex in mesh.vertices:
-    strongest = max(vertex.groups, key=lambda element: element.weight, default=None)
-    falls.extend(directions.get(strongest.group, (0.0, 0.0, -1.0)) if strongest is not None else (0.0, 0.0, -1.0))
-  mesh.attributes.new(fallAttribute, "FLOAT_VECTOR", "POINT").data.foreach_set("vector", falls)
-  mesh.update()
+def drawnNormal(graph, image, uvName):
+  """The normals a face's shadow planes were drawn with, and where its map says the third, deep tone lies. Such a paint takes no thrown shadows: its shadows are the drawn ones."""
+  places = graph.node("ShaderNodeUVMap", uv_map=uvName)
+  picturing = graph.node("ShaderNodeTexImage", image=image, interpolation="Linear", extension="EXTEND")
+  graph.feed(picturing.inputs["Vector"], places.outputs[0])
+  bent = graph.node("ShaderNodeNormalMap", space="TANGENT", uv_map=uvName)
+  graph.feed(bent.inputs["Color"], picturing.outputs["Color"])
+  return bent.outputs[0], graph.math("LESS_THAN", picturing.outputs["Alpha"], 0.5)
+
+
+def writeFigure(graph, above, fold, part, lit, shade):
+  nearness = graph.math("DIVIDE", 1.0, graph.node("ShaderNodeCameraData").outputs["View Z Depth"])
+  inner = graph.node("ShaderNodeAttribute", attribute_type="OBJECT", attribute_name=inkLines.innerProperty)
+  cut = graph.mixColor(graph.math("GREATER_THAN", graph.math("SUBTRACT", above, fold), 0.0), shade, lit)
+  for name, value in (("form", graph.combine(above, fold, part)), ("litPaint", lit), ("shadePaint", shade), ("roughCut", cut),
+      ("figure", graph.combine(1.0, nearness, socketByIdentifier(inner.outputs, "Fac")))):
+    written = graph.node("ShaderNodeOutputAOV", aov_name=name)
+    graph.feed(written.inputs["Color"], value)
+  emission = graph.node("ShaderNodeEmission")
+  graph.feed(emission.inputs["Color"], cut)
+  graph.feed(graph.node("ShaderNodeOutputMaterial").inputs["Surface"], emission.outputs[0])
 
 
 def keyLight(ones, painted):
@@ -165,13 +177,13 @@ def keyLight(ones, painted):
   if light is None:
     light = bpy.data.objects.new(keyName, bpy.data.lights.new(keyName, "SUN"))
     ones.objects.link(light)
-  # A white diffuse surface facing a sun of energy pi reads exactly 1, so the cut is a cosine.
-  light.data.energy = math.pi
+  # A white diffuse surface facing a sun of energy pi reads exactly 1.
+  light.data.energy = 3.14159265
   light.data.color = (1.0, 1.0, 1.0)
   light.data.angle = 0.0
   light.data.use_shadow = True
   light.data.use_shadow_jitter = False
-  light.data.shadow_filter_radius = 0.5
+  light.data.shadow_filter_radius = 1.0
   light.light_linking.receiver_collection = painted
   light.light_linking.blocker_collection = painted
   return light
@@ -182,12 +194,19 @@ def aimKey(scene):
   keyData = lookData(scene)["key"]
   camera = scene.camera
   entry = keyData["byCamera"].get(camera.name, keyData)
-  direction = Vector(entry["from"])
+  direction = Vector(entry["from"]).normalized()
   if entry["space"] == "camera":
-    direction = camera.matrix_world.to_3x3() @ direction
+    direction = camera.matrix_world.to_3x3().normalized() @ direction
   elif entry["space"] != "world":
     raise ValueError(f"the key light's space is {entry['space']!r}; it is world or camera")
+  pointKey(scene, direction)
+
+
+def pointKey(scene, direction):
+  """Turns the key light toward a world direction, for the shadows it throws and for the materials that ask where it is."""
   scene.objects[keyName].rotation_euler = direction.to_track_quat("Z", "Y").to_euler()
+  scene[keyProperty] = tuple(direction.normalized())
+  scene.update_tag()
 
 
 def edgeSource(ones, edgeData):
@@ -195,5 +214,5 @@ def edgeSource(ones, edgeData):
   if source is None:
     source = bpy.data.objects.new(edgeSourceName, None)
     ones.objects.link(source)
-    source.location = edgeData["source"]
+  source.location = edgeData["soft"]["source"]
   return source

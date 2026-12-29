@@ -10,6 +10,7 @@ from .nodeGraphs import drive, requiredCollection
 flarePrefix = "picture.flare."
 lineName = "picture.lineOfLight"
 dustPrefix = "picture.dust."
+dustPart = 0.99
 ownPrefixes = (flarePrefix, lineName, dustPrefix)
 
 
@@ -71,15 +72,15 @@ def impact(scene, ones, control, impactData):
   lightStates.keyed(control, '["crack"]', [(frame - 1, 0.0), (frame, 0.45), (frame + 3, 1.0)])
   dustData = impactData["dust"]
   paint = paintMaterial("room", "dust", dustData["lit"], dustData["shade"])
-  look = celLook.lookData(scene)
-  celLook.celMaterial(paint, look["key"]["cut"], 0.0, look["folds"])
+  paint["part"] = dustPart
+  celLook.celMaterial(paint, celLook.lookData(scene), 0.0)
   painted = requiredCollection(rooms.paintedName)
   chance = random.Random(impactData["frame"])
   for index in range(dustData["puffs"]):
     puff = puffObject(f"{dustPrefix}{index}", paint, chance)
     ones.objects.link(puff)
     painted.objects.link(puff)
-    inkLines.sort(puff)
+    puff[inkLines.innerProperty] = 0.0
     turn = chance.uniform(0.0, 2.0 * math.pi)
     start = frame + index % 3
     size = chance.uniform(0.6, 1.0) * dustData["size"]

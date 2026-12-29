@@ -6,8 +6,9 @@ from mathutils.bvhtree import BVHTree
 scalpGroup = "scalp"
 centreDepth = 1.2
 hairlineStep = 2.0
-normalSpread = 5.0
 skinReach = 2.5
+neckReach = 1.5
+massEdge = 30.0
 
 
 def bodyOf(rig):
@@ -41,12 +42,25 @@ class Scalp:
     self.tree = BVHTree.FromPolygons(self.points, self.polygons)
     self.skinTree = BVHTree.FromPolygons(skinPoints, skinPolygons)
     self.hairlines = {}
+    self.heads = {}
 
   def skinDistance(self, outward):
     """How far the outside of the head is from the skull's centre in a direction, or None where the head has ended."""
     reach = skinReach * self.radius
     point, _, _, _ = self.skinTree.ray_cast(self.centre + outward * reach, -outward, reach)
     return None if point is None else (point - self.centre).length
+
+  def massDistance(self, outward, lift):
+    """How far the body of the hair is from the skull's centre in a direction: the head, plus the lift where the scalp is under it, sinking to the skin round the hairline."""
+    key = (round(outward.x, 3), round(outward.y, 3), round(outward.z, 3))
+    if key not in self.heads:
+      azimuth = math.degrees(math.atan2(outward.x, -outward.y))
+      elevation = math.degrees(math.asin(max(-1.0, min(1.0, outward.z))))
+      above = min(1.0, max(0.0, (elevation - self.hairlineElevation(round(azimuth))) / massEdge + 0.1))
+      skin = self.skinDistance(outward)
+      self.heads[key] = (self.radius if skin is None else min(skin, neckReach * self.radius), above * (2.0 - above))
+    head, share = self.heads[key]
+    return head + lift * self.radius * share
 
   def cast(self, azimuth, elevation):
     point, normal, _, _ = self.tree.ray_cast(self.centre, direction(azimuth, elevation))
@@ -78,28 +92,6 @@ class Scalp:
     elevation = math.degrees(math.asin(max(-1.0, min(1.0, outward.z))))
     hairline = self.hairlineElevation(round(azimuth))
     return max(0.0, min(1.0, (elevation - hairline) / (90.0 - hairline)))
-
-  def root(self, azimuth, height):
-    """A place on the scalp: height 0 is the hairline at this azimuth, 1 the top. Returns point, normal, down, side."""
-    if not 0.0 <= height <= 1.0:
-      raise ValueError(f"root height {height} is outside 0 to 1")
-    hairline = self.hairlineElevation(azimuth)
-    elevation = hairline + (90.0 - hairline) * height
-    point, _ = self.cast(azimuth, elevation)
-    radial = direction(azimuth, elevation)
-    normal = Vector((0.0, 0.0, 0.0))
-    for azimuthOffset, elevationOffset in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
-      _, nearNormal = self.cast(azimuth + azimuthOffset * normalSpread, min(90.0, max(hairline, elevation + elevationOffset * normalSpread)))
-      if nearNormal is not None:
-        normal += nearNormal if nearNormal.dot(radial) > 0 else -nearNormal
-    normal.normalize()
-    azimuthAngle = math.radians(azimuth)
-    side = Vector((math.cos(azimuthAngle), math.sin(azimuthAngle), 0.0))
-    side = (side - normal * side.dot(normal)).normalized()
-    down = side.cross(normal)
-    if down.dot(direction(azimuth, elevation - 90.0)) < 0:
-      down = -down
-    return point, normal, down, side
 
 
 def restSkin(rig, body):

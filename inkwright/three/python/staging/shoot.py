@@ -47,7 +47,7 @@ def hidePeople(shot):
   for who, person in shot["people"].items():
     if "until" not in person:
       continue
-    for item in bpy.data.collections[f"person.{who}"].all_objects:
+    for item in list(bpy.data.collections[f"person.{who}"].objects):
       if item.hide_render:
         continue
       for frame, hidden in ((person["until"], False), (person["until"] + 1, True)):

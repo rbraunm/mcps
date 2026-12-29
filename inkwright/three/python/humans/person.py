@@ -19,8 +19,7 @@ class Person:
   marks: list
   changes: list
   faces: dict
-  face: dict
-  drawing: str
+  drawnHead: str
 
 
 def requireKeys(data, keys, what):
@@ -36,13 +35,11 @@ def resolve(personData):
   requireKeys(personData["base"], baseKeys, f"the base of {name}")
   style = workFolders.readData("people", f"style.{personData['style']}")
   heritage = workFolders.readData("people", f"heritage.{personData['heritage']}")
-  requireKeys(style, ("drawing",), f"the style {personData['style']}")
+  requireKeys(style, ("drawnHead",), f"the style {personData['style']}")
   requireKeys(heritage, ("race",), f"heritage {personData['heritage']}")
   sliderValues = dict(sliders.features)
   targetWeights = {}
   paints = {}
-  face = {}
-  drawing = style["drawing"]
   for what, layer in (("the style", style), ("the heritage", heritage), (f"the individual layer of {name}", personData["individual"])):
     requireKeys(layer, layerKeys, what)
     for preset, weight in layer.get("presets", {}).items():
@@ -52,16 +49,14 @@ def resolve(personData):
         sliderValues[slider] = sliderValues.get(slider, 0.0) + value * weight
     for slider, value in layer["sliders"].items():
       if not sliders.known(slider):
-        raise KeyError(f"{what} names the slider {slider!r}; the sliders are {sorted(sliders.registry) + sorted(bodySliders.sided) + sorted(bodySliders.unsided) + sorted(sliders.features)}")
+        raise KeyError(f"{what} names the slider {slider!r}; the sliders are {sorted(bodySliders.sided) + sorted(bodySliders.unsided) + sorted(sliders.features)}")
       sliderValues[slider] = sliderValues.get(slider, 0.0) + value
     for target, weight in layer["targets"].items():
       targetWeights[target] = targetWeights.get(target, 0.0) + weight
     paints.update(layer["paints"])
-    face.update(layer.get("face", {}))
-    drawing = layer.get("drawing", drawing)
   requireKeys(personData["condition"], ("dials",), f"the condition of {name}")
   return Person(name, personData["base"], heritage["race"], sliderValues, targetWeights, paints,
-    personData["condition"], personData["marks"], personData["changes"], personData["faces"], face, drawing)
+    personData["condition"], personData["marks"], personData["changes"], personData["faces"], style["drawnHead"])
 
 
 def varied(who, change):

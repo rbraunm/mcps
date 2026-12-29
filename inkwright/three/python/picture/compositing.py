@@ -1,35 +1,136 @@
 import bpy
 from common.paints import linearFromHex
+from . import inkLines
 from .nodeGraphs import Graph, drive
 
 treeName = "picture.finish"
 flareSlots = 4
+partStep = 0.006
+edgePixels = 2.0
 
 
 def setUp(scene, control, lightData):
-  """The finishing of a frame: bloom from real lights, light edge on the figures, ink lines, stars of light, the drained grade, film grain."""
+  """The finishing of a frame: figures cut into two tones, bloom from real lights, ink lines, light edge, stars of light, the drained grade, film grain."""
   group = bpy.data.node_groups.get(treeName) or bpy.data.node_groups.new(treeName, "CompositorNodeTree")
   group.nodes.clear()
   group.interface.clear()
   group.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
   scene.compositing_node_group = group
-  scene["picture.edgeWidth"] = float(lightData["edge"]["width"])
   scene.render.use_compositing = True
+  scene.render.compositor_device = "GPU"
   graph = Graph(group)
   layers = graph.node("CompositorNodeRLayers")
   layers.scene = scene
-  image = bloomed(graph, layers.outputs["Image"], lightData["bloom"])
-  image = lightEdge(graph, image, layers.outputs["Depth"], layers.outputs["figure"], lightData["edge"])
-  inked = graph.node("CompositorNodeAlphaOver")
-  graph.feed(inked.inputs["Background"], image)
-  graph.feed(inked.inputs["Foreground"], layers.outputs["Freestyle"])
-  image = inked.outputs[0]
+  figure = Figure(graph, layers)
+  # A line, a cleaned shadow edge and a light edge are sized for a picture 960 wide; the frame's aim says how much larger this one is.
+  size = graph.value("pictureSize", 1.0)
+  people = inLight(graph, twoTones(graph, layers, figure, lightData["key"], size), figure)
+  image = graph.vectorMath("ADD", graph.vectorMath("SUBTRACT", layers.outputs["Image"], layers.outputs["roughCut"]), people)
+  image = bloomed(graph, image, lightData["bloom"])
+  image = inked(graph, image, figure, lightData["ink"], size)
+  image = lightEdge(graph, image, figure, lightData["edge"], size)
   for slot in range(flareSlots):
     image = flare(graph, image, slot, lightData["flare"])
-  image = drained(graph, group, control, image, layers.outputs["figure"], lightData["drained"])
+  image = drained(graph, group, control, image, figure.covered, lightData["drained"])
   image = grained(graph, image, lightData["grain"])
   output = graph.node("NodeGroupOutput")
   graph.feed(output.inputs[0], image)
+
+
+class Figure:
+  """What the figures' materials wrote, evened for pixels a figure covers only partly."""
+
+  def __init__(self, graph, layers):
+    self.covered, near, inner = graph.separate(layers.outputs["figure"])
+    share = graph.math("DIVIDE", 1.0, graph.math("MAXIMUM", self.covered, 0.004))
+    self.near = near
+    self.inner = graph.math("MULTIPLY", inner, share)
+    form = graph.separate(graph.vectorMath("SCALE", layers.outputs["form"], scale=share))
+    self.above, self.fold, self.part = form
+    self.edgeLight = graph.math("MULTIPLY", layers.outputs["edgeLight"], share)
+    self.nearHere = graph.math("MULTIPLY", near, share)
+    self.meeting = graph.math("GREATER_THAN", filtered(graph, self.part, "Sobel"), partStep * 2.0)
+
+
+def twoTones(graph, layers, figure, keyData, size):
+  """Cuts the light into lit and shade: evened a little inside each paint, minus the drawn folds, cut hard, then specks taken out and the edge drawn clean by asking each pixel's neighbours."""
+  evened = sameParts(graph, figure.above, figure, graph.math("MULTIPLY", size, keyData["evening"]))
+  lit = graph.math("GREATER_THAN", graph.math("SUBTRACT", evened, figure.fold), 0.0)
+  asked = sameParts(graph, lit, figure, graph.math("MULTIPLY", size, keyData["cleaning"]))
+  steepness = graph.math("MULTIPLY", size, keyData["cleaning"] * 1.2)
+  tone = graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", asked, 0.5), steepness), 0.5, clamp=True)
+  clean = graph.mixColor(tone, layers.outputs["shadePaint"], layers.outputs["litPaint"])
+  return graph.mixColor(figure.meeting, clean, layers.outputs["roughCut"])
+
+
+def inLight(graph, people, figure):
+  """The people's colours as the scene's light leaves them: less colour, darker, tinted, by amounts the frame's aim sets. Worked on in the paints' own scale, so that it is as even as mixing paint."""
+  bare = graph.vectorMath("SCALE", people, scale=graph.math("DIVIDE", 1.0, graph.math("MAXIMUM", figure.covered, 0.004)))
+  paint = graph.vectorMath("POWER", bare, (1.0 / 2.2,) * 3)
+  grey = graph.vectorMath("DOT_PRODUCT", paint, (0.3, 0.59, 0.11))
+  weaker = graph.mixColor(graph.value("peopleSaturation", 1.0), graph.combine(grey, grey, grey), paint)
+  tint = graph.combine(graph.value("peopleRed", 1.0), graph.value("peopleGreen", 1.0), graph.value("peopleBlue", 1.0))
+  # Below one the evenness brings dark paints nearer to light ones, as a painter's palette for the night does.
+  evenness = graph.value("peopleEvenness", 1.0)
+  left = graph.vectorMath("POWER", graph.vectorMath("MULTIPLY", graph.vectorMath("POWER", weaker, graph.combine(evenness, evenness, evenness)), tint), (2.2,) * 3)
+  return graph.vectorMath("SCALE", left, scale=figure.covered)
+
+
+def sameParts(graph, value, figure, reach):
+  blurred = graph.node("CompositorNodeBilateralblur")
+  graph.feed(blurred.inputs["Image"], value)
+  graph.feed(blurred.inputs["Determinator"], figure.part)
+  graph.feed(blurred.inputs["Size"], reach)
+  blurred.inputs["Threshold"].default_value = partStep
+  return graph.math("ADD", blurred.outputs[0], 0.0)
+
+
+def filtered(graph, value, kind):
+  node = graph.node("CompositorNodeFilter")
+  graph.feed(node.inputs["Image"], value)
+  node.inputs["Type"].default_value = kind
+  return graph.math("ADD", node.outputs[0], 0.0)
+
+
+def stepped(graph, value, low, high):
+  return graph.math("DIVIDE", graph.math("SUBTRACT", value, low), high - low, clamp=True)
+
+
+def inked(graph, image, figure, inkData, size):
+  """The outlines: where a figure ends, where one part stands in front of another, where paints meet. The line is as wide as its place's size on the screen asks, and thins out where the step behind it dies."""
+  near = figure.nearHere
+  pixelsPerMetre = graph.math("MULTIPLY", graph.mixValue(graph.value("perspective", 1.0), 1.0, near), graph.value("focal", 1.0))
+  # On a flat surface one over the depth changes evenly over the picture, so its Laplacian is nothing there and the size of the step at an edge.
+  bend = graph.math("MULTIPLY", filtered(graph, figure.near, "Laplace"), 8.0 / 3.0)
+  step = graph.math("DIVIDE", bend, graph.math("MAXIMUM", graph.math("MULTIPLY", near, near), 0.0001))
+  occluding = stepped(graph, step, inkData["step"][0], inkData["step"][1])
+  # Where a surface only turns away steeply the depth slopes on both sides of the pixel; at a true edge all of the slope is the jump.
+  jump = graph.math("DIVIDE", graph.math("MULTIPLY", bend, 4.0), graph.math("MAXIMUM", filtered(graph, figure.near, "Sobel"), 0.00001))
+  occluding = graph.math("MULTIPLY", occluding, stepped(graph, jump, 0.5, 0.75))
+  ending = stepped(graph, filtered(graph, figure.covered, "Laplace"), 0.05, 0.25)
+  occluding = graph.math("MULTIPLY", occluding, graph.math("MAXIMUM", figure.inner, figure.meeting))
+  bare = graph.node("CompositorNodeDilateErode")
+  graph.feed(bare.inputs["Mask"], graph.math("LESS_THAN", figure.inner, -0.05))
+  graph.feed(bare.inputs["Size"], graph.math("MULTIPLY", size, 3.0))
+  inkable = graph.math("SUBTRACT", 1.0, bare.outputs[0])
+  meeting = graph.math("MULTIPLY", figure.meeting, inkable)
+  outer = graph.math("MULTIPLY", graph.math("MAXIMUM", ending, occluding), inkable)
+  wide = graph.math("MULTIPLY", inkLines.lineWidth(graph, inkData, pixelsPerMetre), size)
+  line = graph.math("MAXIMUM", drawnLine(graph, outer, wide, size),
+    drawnLine(graph, graph.math("MULTIPLY", meeting, figure.covered), graph.math("MULTIPLY", wide, inkData["inner"]), size))
+  return graph.mixColor(line, image, (*linearFromHex(inkData["colour"]), 1.0))
+
+
+def drawnLine(graph, edge, wide, size):
+  """A one pixel edge spread out and cut at the height that gives the wanted width."""
+  spread = 0.8
+  soft = graph.node("CompositorNodeBlur")
+  graph.feed(soft.inputs["Image"], edge)
+  graph.feed(soft.inputs["Size"], graph.combine(graph.math("MULTIPLY", size, spread * 3.0), graph.math("MULTIPLY", size, spread * 3.0), 0.0))
+  height = graph.math("MULTIPLY", graph.math("ADD", soft.outputs[0], 0.0), graph.math("MULTIPLY", size, spread * 2.5066 / edgePixels))
+  ratio = graph.math("DIVIDE", wide, graph.math("MULTIPLY", size, spread))
+  cut = graph.math("EXPONENT", graph.math("MULTIPLY", graph.math("MULTIPLY", ratio, ratio), -0.125))
+  return graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", height, cut), 2.5), 0.5, clamp=True)
 
 
 def bloomed(graph, image, bloomData):
@@ -43,27 +144,25 @@ def bloomed(graph, image, bloomData):
   return glare.outputs["Image"]
 
 
-def lightEdge(graph, image, depth, figure, edgeData):
+def lightEdge(graph, image, figure, edgeData, size):
   """A thin line of light inside every figure edge that faces the light's place on the screen; the frame's aim says where that is and how hard the light."""
   coordinates = graph.node("CompositorNodeImageCoordinates")
   graph.feed(coordinates.inputs[0], image)
   source = graph.combine(graph.value("edgeSourceX", 0.0), graph.value("edgeSourceY", 0.0), 0.0)
   toward = graph.vectorMath("NORMALIZE", graph.vectorMath("SUBTRACT", source, coordinates.outputs["Pixel"]))
-  reach = graph.math("MULTIPLY", graph.value("edgeWidth", edgeData["width"]), graph.value("edgeToward", 1.0))
+  hard = graph.value("edgeHard", 0.0)
+  reach = graph.math("MULTIPLY", graph.math("MULTIPLY", size, graph.value("edgeWidth", 1.0)), graph.value("edgeToward", 1.0))
   # Displace shows at each pixel the picture from the other side of the vector, hence the minus.
-  offset = graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0))
   beyond = graph.node("CompositorNodeDisplace")
-  graph.feed(beyond.inputs["Image"], depth)
-  graph.feed(beyond.inputs["Displacement"], offset)
-  step = graph.math("SUBTRACT", beyond.outputs[0], depth)
-  facing = graph.math("GREATER_THAN", step, graph.math("MULTIPLY", depth, edgeData["step"]))
-  mask = graph.math("MULTIPLY", facing, figure)
+  graph.feed(beyond.inputs["Image"], figure.near)
+  graph.feed(beyond.inputs["Displacement"], graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0)))
+  farther = graph.math("DIVIDE", graph.math("ADD", beyond.outputs[0], 0.0), graph.math("MAXIMUM", figure.nearHere, 0.0001))
+  turned = graph.math("GREATER_THAN", figure.edgeLight, edgeData["turned"])
+  mask = graph.math("MULTIPLY", graph.math("MULTIPLY", graph.math("LESS_THAN", farther, 1.0 - edgeData["step"]), turned), figure.covered)
   smooth = graph.node("CompositorNodeAntiAliasing")
   graph.feed(smooth.inputs["Image"], mask)
-  hard = graph.value("edgeHard", 0.0)
   color = graph.mixColor(hard, (*linearFromHex(edgeData["colour"]), 1.0), (*linearFromHex(edgeData["hardColour"]), 1.0))
-  strength = graph.mixValue(hard, edgeData["strength"], edgeData["hardStrength"])
-  return graph.mixColor(graph.math("MULTIPLY", smooth.outputs[0], strength), image, color)
+  return graph.mixColor(graph.math("MULTIPLY", smooth.outputs[0], graph.value("edgeStrength", 1.0)), image, color)
 
 
 def flare(graph, image, slot, flareData):
@@ -90,13 +189,13 @@ def flare(graph, image, slot, flareData):
 
 
 def drained(graph, group, control, image, figure, drainedData):
-  """The drained grade: the place loses most of its colour, the figures less, and all of it turns cold."""
+  """The drained grade: the place loses most of its colour and turns cold; the people have their own amounts."""
   amount = graph.value("drain", 0.0)
   drive(group, 'nodes["drain"].outputs[0].default_value', "amount", {"amount": (control, '["drain"]')})
-  left = graph.mixValue(figure, drainedData["saturation"], drainedData["figureSaturation"])
+  amount = graph.math("MULTIPLY", amount, graph.math("SUBTRACT", 1.0, figure))
   saturation = graph.node("CompositorNodeHueSat")
   graph.feed(saturation.inputs["Image"], image)
-  graph.feed(saturation.inputs["Saturation"], graph.mixValue(amount, 1.0, left))
+  graph.feed(saturation.inputs["Saturation"], graph.mixValue(amount, 1.0, drainedData["saturation"]))
   tint = graph.mixColor(amount, (1.0, 1.0, 1.0, 1.0), (*linearFromHex(drainedData["tint"]), 1.0))
   return graph.mixColor(1.0, saturation.outputs[0], tint, blend="MULTIPLY")
 

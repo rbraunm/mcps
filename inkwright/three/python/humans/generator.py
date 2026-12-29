@@ -5,8 +5,8 @@ from .skinDecal import Skin
 from .topology import Topology
 
 
-def build(personData):
-  """Builds the person the data describes into the open scene and returns its rig."""
+def build(personData, faceOnly=False):
+  """Builds the person the data describes into the open scene and returns its rig; faceOnly leaves out what a look at the resting face does not need (marks, face controls, dials)."""
   who = person.resolve(personData)
   for name in (f"{who.name}.rig", f"{who.name}.body"):
     if name in bpy.data.objects:
@@ -29,18 +29,21 @@ def build(personData):
     for other in list(part.users_collection):
       other.objects.unlink(part)
     collection.objects.link(part)
-  figure = Figure(who, rig, body, shape, topology, shared, None, [])
+  figure = Figure(who, rig, body, shape, topology, shared, drawnFace.readHead(who.drawnHead), None, [])
   figure.bodySlot("skin")
   changes.apply(who, rig, body)
   figure.skin = Skin(figure.coordinates(), topology.polygons)
   eyesObject = eyes.build(figure)
-  drawn = drawnFace.DrawnHead(shared, who.drawing)
-  ink.build(figure, drawn)
+  plain = drawnFace.plainHead(shared, figure.drawn)
+  own = drawnFace.DrawnHead(shape.coordinates, shared, figure.drawn)
+  ink.build(figure, plain, own)
+  rig["drawing.origin"], rig["drawing.unit"] = own.origin.tolist(), float(own.unit)
   mouthParts.build(figure)
   shading.smoothNormals(figure)
-  planes.build(figure, drawn)
-  marks.build(figure)
-  faceControls.build(figure, eyesObject)
-  condition.build(figure)
+  planes.build(figure, plain)
+  if not faceOnly:
+    marks.build(figure)
+    faceControls.build(figure, eyesObject)
+    condition.build(figure)
   makehuman.keepTargets()
   return rig
