@@ -98,10 +98,10 @@ def blocks(surface, courses, lengths, roughness):
   return distance, block, above
 
 
-def painted(width, height, density, seed, courses, lengths, joint, blackFrom=None, runs=0.7, roughness=0.05, dark=None, opening=None):
+def painted(width, height, density, seed, courses, lengths, joint, blackFrom=None, runs=0.7, roughness=0.05, dark=None, blackest=None, opening=None):
   """The four values of a stone face at every point, 0 to 1: how light its paint is, where a brush leaves the light first, how much of it is drawn line or black, and its pale broken edges.
 
-  blackFrom is the height from which the face is black, its lower edge hanging down in runs. dark is the share of the face that sinks into black here and there. opening tells a window: low and high corners, the width of its left and right jambs, of its sill, the height of a jamb's stones, and it may tell a ledge beside it (left, right, top).
+  blackFrom is the height from which the face is black, its lower edge hanging down in runs. dark is the share of the face that sinks into black here and there, blackest a place (its middle, its reach) round which it does so most. opening tells a window: low and high corners, the width of its left and right jambs, of its sill, the height of a jamb's stones, and it may tell a ledge beside it (left, right, top).
   """
   surface = Surface(width, height, density, seed)
   distance, block, above = blocks(surface, courses, lengths, roughness)
@@ -132,7 +132,11 @@ def painted(width, height, density, seed, courses, lengths, joint, blackFrom=Non
   black = numpy.maximum(black, 0.85 * damp)
   if dark is not None:
     # Large blacks from which single stones come out: whole blocks sink, with soft worked borders.
-    sunk = soft(0.62 * spread(surface.noise(1.9, 1.3, 2)) + 0.38 * block + 0.16 * (hatch - 0.5), 1.0 - dark - 0.13, 1.0 - dark + 0.13)
+    nearness = 0.0
+    if blackest is not None:
+      (x, y), wide = blackest
+      nearness = 0.9 * numpy.exp(-((surface.x - x) ** 2 + (surface.y - y) ** 2) / wide ** 2)
+    sunk = soft(0.62 * spread(surface.noise(1.9, 1.3, 2)) + 0.38 * block+ 0.16 * (hatch - 0.5) + nearness, 1.0 - dark - 0.13, 1.0 - dark + 0.13)
     black, pale, tone = numpy.maximum(black, 0.94 * sunk), pale * (1.0 - sunk) * 0.6, tone * 0.72
   if opening is not None:
     tone, black, pale = framed(surface, opening, tone, black, pale, speckle, hatch, mottle)
@@ -163,9 +167,9 @@ def framed(surface, opening, tone, black, pale, speckle, hatch, mottle):
   if "ledge" in opening:
     first, last, top = opening["ledge"]
     inside = numpy.minimum(numpy.minimum(x - first, last - x), top - y)
-    tone = numpy.where(inside > 0.0, tone * 0.7 + 0.22, tone)
+    tone = numpy.where(inside > 0.0, tone * 0.6 + 0.5, tone)
     black = numpy.where(inside > 0.02, black * 0.5, numpy.where(inside > -0.012, 1.0, black))
-    pale = numpy.where((inside > 0.02) & (top - y < 0.045), 0.8 * worn + 0.2, numpy.where(inside > 0.0, 0.0, pale))
+    pale = numpy.where((inside > 0.02) & (top - y < 0.045), 1.0, numpy.where(inside > 0.0, 0.0, pale))
   return tone, black, pale
 
 

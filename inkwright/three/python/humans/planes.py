@@ -8,6 +8,8 @@ sourceUV = "UVMap"
 texels = 2048
 bleed = 6
 finer = 4
+# The black line round a head, in half eye distances: the heaviest line of a drawn face.
+contourWidth = 0.09
 faceArea = numpy.array([[0.70, 0.28], [0.995, 0.665]])
 faceShare = 0.7
 neckReach = numpy.radians(115.0)
@@ -75,6 +77,7 @@ def build(figure, plain):
   skin[paints.planeMapProperty] = packedImage(f"{figure.who.name}.{uvName}", bled(pixels, drawnOn))
   skin[paints.normalMapUVProperty] = uvName
   skin[paints.deepProperty] = figure.who.paints["skinDeep"]["shade"]
+  skin[paints.contourProperty] = contourWidth * float(figure.own.unit)
   skin[paints.duskProperty] = figure.who.paints["skinDusk"]["shade"]
   skin[paints.toneMapProperty] = packedImage(f"{figure.who.name}.tones", bled(toneMap, drawnOn))
   skin[paints.bandMapProperty] = packedImage(f"{figure.who.name}.band", bled(band, drawnOn))

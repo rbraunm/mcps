@@ -112,9 +112,6 @@ class DrawnHead:
       return self.fromFront(*place)
     return self.skin.nearest(self.origin + place * outward * self.unit)
 
-  def asPlaced(self, place):
-    return self.origin + place * outward * self.unit, numpy.array([1.0, 0.0, 0.0])
-
   def onBall(self, place):
     """A place of the front view on the eyeball behind it, a little above the white."""
     ball = self.balls[0 if place[0] > 0.0 else 1]

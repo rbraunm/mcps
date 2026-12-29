@@ -10,6 +10,8 @@ duskProperty = "dusk"
 toneMapProperty = "toneMap"
 bandMapProperty = "bandMap"
 farProperty = "far"
+unshadowedProperty = "unshadowed"
+contourProperty = "contour"
 hexColor = re.compile(r"#[0-9a-fA-F]{6}")
 
 

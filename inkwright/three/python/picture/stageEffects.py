@@ -124,6 +124,7 @@ def embers(scene, ones, emberData):
 def effectPaint(scene, name, paintData):
   paint = paintMaterial("room", name, paintData["lit"], paintData["shade"])
   paint["part"] = ownParts[name]
+  paint[celLook.contourHere] = 0.0
   celLook.celMaterial(paint, celLook.lookData(scene), 0.0)
   return paint
 

@@ -133,6 +133,7 @@ def aimPeople(scene, depsgraph):
   """How the scene's light colours the people now: the amounts of the light states mixed as far as each is on, or the camera's own."""
   peopleData = celLook.lookData(scene)["people"]
   control = lightStates.control(scene).evaluated_get(depsgraph)
+  own = {}
   amounts = numpy.array(lightAmounts(peopleData["candle"]))
   for name, state in (("whiteLight", "whiteLight"), ("drain", "drained")):
     if control[name] > 0.0:
@@ -140,9 +141,16 @@ def aimPeople(scene, depsgraph):
   nodes = bpy.data.node_groups[compositing.treeName].nodes
   nodes["placeBrightness"].outputs[0].default_value = celLook.lookData(scene)["placeBrightness"].get(scene.camera.name, 1.0)
   if scene.camera.name in peopleData["byCamera"]:
-    amounts = lightAmounts(peopleData["byCamera"][scene.camera.name])
-  for name, amount in zip(("peopleSaturation", "peopleEvenness", "peopleRed", "peopleGreen", "peopleBlue"), amounts):
-    nodes[name].outputs[0].default_value = amount
+    own = peopleData["byCamera"][scene.camera.name]
+    amounts = lightAmounts(own)
+  skin = lightAmounts(own["skin"]) if "skin" in own else amounts
+  for part, values in (("people", amounts), ("skin", skin)):
+    for name, amount in zip(compositing.lightAmounts, values):
+      nodes[f"{part}{name}"].outputs[0].default_value = amount
+  rise = own.get("skin", {}).get("rise", {"at": [0.0, 0.0], "right": 0.0, "down": 0.0})
+  nodes["skinRiseRight"].outputs[0].default_value = rise["right"]
+  nodes["skinRiseUp"].outputs[0].default_value = -rise["down"]
+  nodes["skinRiseFrom"].outputs[0].default_value = 1.0 - rise["at"][0] * rise["right"] + (1.0 - rise["at"][1]) * rise["down"]
 
 
 def lightAmounts(entry):

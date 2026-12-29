@@ -22,7 +22,8 @@ lidOverlap = 0.006
 eyeStations = 40
 cornerReach, cornerPoint = 0.08, 0.03
 evening = 10
-finRoot = 0.02
+eyeward = 0.003
+bearing = 3
 # What carries a face seen small: the least width in pixels, how much heavier it grows than the head shrinks, and which edge stays in place.
 browSmall = {"least": 2.6, "grow": 0.65, "holds": "middle"}
 lashSmall = {"least": 2.0, "grow": 0.8, "holds": "lower"}
@@ -31,7 +32,7 @@ droppedSmall = {"least": 0.0, "grow": 0.0, "holds": "middle"}
 
 @dataclasses.dataclass
 class Strip:
-  """One ribbon: its two edges, how a place on them comes to lie on the head, which way it faces (along the skin when None), how far above the skin, what it moves with, how it changes with size, and between which shares of its length it is straight in depth."""
+  """One ribbon: its two edges, how a place on them comes to lie on the head, which way it faces (along the skin when None, or the camera), how far above the skin, what it moves with, how it changes with size, between which shares of its length it is straight in depth, and the direction of the light that lights it."""
   paint: str
   upper: object
   lower: object
@@ -41,6 +42,7 @@ class Strip:
   tiedTo: object = None
   small: dict = dataclasses.field(default_factory=lambda: droppedSmall)
   straight: object = None
+  litFrom: object = None
 
 
 def build(figure, plain):
@@ -59,9 +61,9 @@ def build(figure, plain):
       edges = edgesOf(plain, own, mark, amount, fromSide)
       if fromSide:
         edges = [numpy.insert(edge, 0, 1.0, axis=1) for edge in edges]
-      onSkin = own.fromSide if fromSide else own.asPlaced if mark.get("stands", False) else own.onSkin
+      onSkin = own.fromSide if fromSide else own.onSkin
       laid = throat if mark.get("view") == "throat" else strips
-      laid += mirroredStrips(Strip(mark["paint"], *edges, onSkin, mark.get("faces"), mark.get("lift", 1.0), tieOf(mark, edges), mark.get("small", droppedSmall), mark.get("straight")), mark["mirror"])
+      laid += mirroredStrips(Strip(mark["paint"], *edges, onSkin, mark.get("faces"), mark.get("lift", 1.0), tieOf(mark, edges), mark.get("small", droppedSmall), mark.get("straight"), mark.get("litFrom")), mark["mirror"])
   layMarks(figure, "ink", strips)
   if throat:
     layMarks(figure, "throat", throat, onHead=False)
@@ -139,7 +141,7 @@ def edgesOf(plain, own, mark, amount, fromSide):
     path = curved(mark["line"]) if mark["curved"] else numpy.array(mark["line"], dtype=float)
     path = alongPath(path, numpy.linspace(0.0, min(1.0, amount), 2 * stationCount(path)))
     path, width, swell = carried(plain, own, path, fromSide), mark["width"] * numpy.sqrt(amount), mark.get("swell", (1.0, 1.0))
-    return standingEdges(path, width, mark["taper"], swell) if mark.get("stands", False) else lineEdges(own, path, width, mark["taper"], swell)
+    return lineEdges(own, path, width, mark["taper"], swell)
   upper, lower = (carried(plain, own, edge, fromSide) for edge in stationed(*(numpy.array(mark[edge], dtype=float) for edge in ("upper", "lower"))))
   return lower + (upper - lower) * amount, lower
 
@@ -201,15 +203,6 @@ def lineEdges(drawn, path, width, taper, swell):
   return points + half, points - half
 
 
-def standingEdges(path, width, taper, swell):
-  """Both edges of a stroke that stands on the skin like a fin along the middle of the face, told from above downward: an outline seen from the side, nothing from the front."""
-  points = alongPath(path, numpy.linspace(0.0, 1.0, stationCount(path) * 2))
-  along = evened(numpy.gradient(points, axis=0))
-  rise = numpy.stack([numpy.zeros(len(points)), -along[:, 2], along[:, 1]], axis=1)
-  rise /= numpy.linalg.norm(rise, axis=1)[:, None]
-  return points + rise * (width * pressure(len(points), taper, swell))[:, None], points - rise * finRoot
-
-
 def pressure(count, taper, swell):
   """How thick a stroke is along it: swelling as told at even steps, thinned to a point over the given share of its length at each end."""
   shares = numpy.linspace(0.0, 1.0, count)
@@ -224,14 +217,19 @@ def layMarks(figure, objectName, strips, onHead=True):
   """One object of all the strips, tied to the skin; what is not on the head bends with the body."""
   points, ties, faces, facePaints = [], [], [], []
   held = {}
-  widths, holds, leasts, growths, twins, asides = [], [], [], [], [], []
+  ribbons = {name: [] for name in bySize.attributes}
+  normals = []
   for strip in strips:
     upper, lower, onSkin, tiedTo, small = strip.upper, strip.lower, strip.onSkin, strip.tiedTo, strip.small
-    rows = max(1, int(numpy.ceil(numpy.linalg.norm(upper - lower, axis=1).max() / stationSpacing)))
+    toCamera = strip.facing == "camera"
+    rows = 1 if toCamera else max(1, int(numpy.ceil(numpy.linalg.norm(upper - lower, axis=1).max() / stationSpacing)))
     shares = numpy.linspace(0.0, 1.0, rows + 1)
     found = [[onSkin(high + (low - high) * share) for share in shares] for high, low in zip(upper, lower)]
     places, outwards = (numpy.array([[each[part] for each in row] for row in found]) for part in (0, 1))
-    if strip.facing is None:
+    if toCamera:
+      # Its width turns with the line's own direction, so every small wave of the skin would show at its edges.
+      places = evened(evened(places))
+    if strip.facing is None or toCamera:
       outwards = evened(outwards)
       outwards /= numpy.linalg.norm(outwards, axis=2)[:, :, None]
     else:
@@ -246,16 +244,21 @@ def layMarks(figure, objectName, strips, onHead=True):
     start, across = len(points), rows + 1
     points += (places + outwards * lift * strip.raised).reshape(-1, 3).tolist()
     fullWidth = numpy.linalg.norm(places[:, 0] - places[:, -1], axis=1).max()
-    for station in range(len(upper)):
+    stations = len(upper)
+    count = stations * across
+    for station in range(stations):
       first, last = start + station * across, start + station * across + rows
-      holds += [{"middle": (first, last), "lower": (last, last)}[small["holds"]]] * across
-    widths += [fullWidth] * (len(upper) * across)
-    leasts += [small["least"]] * (len(upper) * across)
-    growths += [small["grow"]] * (len(upper) * across)
-    count = len(upper) * across
-    asides += [1.0 if small.get("aside", False) else 0.0] * count
+      ribbons["heldFirst"] += [{"middle": first, "lower": last}[small["holds"]]] * across
+      ribbons["heldLast"] += [last] * across
+      ribbons["before"] += [start + max(station - bearing, 0) * across] * across
+      ribbons["after"] += [start + min(station + bearing, stations - 1) * across] * across
+      ribbons["side"] += [1.0, -1.0] if toCamera else [0.0] * across
     other = 0 if not small.get("fades", False) else count if places[0, 0, 0] > 0.0 else -count
-    twins += [index + other for index in range(start, start + count)]
+    ribbons["twin"] += [index + other for index in range(start, start + count)]
+    for name, value in (("fullWidth", fullWidth), ("leastWidth", small["least"]), ("growth", small["grow"]), ("aside", 1.0 if small.get("aside", False) else 0.0), ("towardEye", eyeward * strip.raised if toCamera else 0.0)):
+      ribbons[name] += [value] * count
+    lit = numpy.array((0.0, 0.0, 1.0) if strip.litFrom is None else strip.litFrom) * (numpy.sign(places[0, 0, 0]), 1.0, 1.0) * outward
+    normals += [(lit / numpy.linalg.norm(lit)).tolist()] * count
     if isinstance(tiedTo, LidTies):
       held.update({start + index * across + row: (tiedTo.top if row == 0 else tiedTo.rest)[index] for index in range(len(upper)) for row in range(across)})
     ties += (places if tiedTo is None or isinstance(tiedTo, LidTies) else numpy.repeat([[onSkin(place)[0]] for place in tiedTo], across, axis=1)).reshape(-1, 3).tolist()
@@ -277,4 +280,5 @@ def layMarks(figure, objectName, strips, onHead=True):
     figure.followers.append((item, binding))
   else:
     figure.carry(item, points)
-  bySize.build(item, widths, holds, leasts, growths, twins, asides)
+  item.data.normals_split_custom_set_from_vertices(normals)
+  bySize.build(item, ribbons)

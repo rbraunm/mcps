@@ -42,18 +42,15 @@ def swing(rig, firstFrame, lastFrame, gusts=(), floorHeight=0.0):
   nodeOf = numpy.empty(pointCount, dtype=numpy.int32)
   mesh.attributes["lock"].data.foreach_get("value", lockOf)
   mesh.attributes["lockNode"].data.foreach_get("value", nodeOf)
-  drawn = numpy.empty(pointCount, dtype=bool)
-  mesh.attributes["drawn"].data.foreach_get("value", drawn)
   inLock = lockOf >= 0
-  spines = inLock & ~drawn
   lockCount = int(lockOf.max()) + 1
   nodeCount = int(nodeOf.max()) + 1
   restNodes = numpy.zeros((lockCount, nodeCount, 3))
   members = numpy.zeros((lockCount, nodeCount, 1))
-  numpy.add.at(restNodes, (lockOf[spines], nodeOf[spines]), rest[spines])
-  numpy.add.at(members, (lockOf[spines], nodeOf[spines]), 1.0)
+  numpy.add.at(restNodes, (lockOf[inLock], nodeOf[inLock]), rest[inLock])
+  numpy.add.at(members, (lockOf[inLock], nodeOf[inLock]), 1.0)
   restNodes /= members
-  cap = rest[~inLock & ~drawn]
+  cap = rest[~inLock]
   skullCentre = (cap.min(axis=0) + cap.max(axis=0)) / 2
   skullAxes = (cap.max(axis=0) - cap.min(axis=0)) / 2
   radius = skullAxes[0]
@@ -63,7 +60,7 @@ def swing(rig, firstFrame, lastFrame, gusts=(), floorHeight=0.0):
   loose = numpy.clip(alongs / (settings["looseLength"] * radius), 0.0, 1.0)[:, :, None]
   pull = (2 * math.pi * stiffFrequency ** (1.0 - loose) * settings["frequency"] ** loose) ** 2
   resistance = 2 * settings["damping"] * numpy.sqrt(pull)
-  phases = (numpy.arange(lockCount) * goldenAngle)[:, None, None]
+  phases = (numpy.array(hair["groups"]) * goldenAngle)[:, None, None]
   timeStep = 1.0 / (scene.render.fps * stepsPerFrame)
 
   def headAt(frame):
@@ -128,7 +125,6 @@ def swing(rig, firstFrame, lastFrame, gusts=(), floorHeight=0.0):
     for sample in samples:
       cacheFile.write(sample.tobytes())
   modifier = hair.modifiers.get(cacheModifier) or hair.modifiers.new(cacheModifier, "MESH_CACHE")
-  hair.modifiers.move(hair.modifiers.find(cacheModifier), 0)
   modifier.cache_format = "PC2"
   modifier.filepath = str(cachePath)
   modifier.frame_start = firstFrame

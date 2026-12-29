@@ -1,200 +1,104 @@
-import math
-import random
-from mathutils import Matrix
-from locks.scalp import direction
+from mathutils import Vector
+from locks.scalp import direction, eased
 
-nodeCount = 24
-settlingPasses = 3
-rootHandle = 0.58
-tipHandle = 0.34
-sinkSpan = 0.6
-curlStart = 0.5
-skinGap = 0.05
-openSpan = 0.35
-lockParameters = ("from", "tip", "arc", "turn", "width", "thickness", "roll", "ride", "hook", "kick", "curl", "wave", "notch", "point", "base", "dark", "open", "rim", "darkPole", "under", "bias", "paint", "darkPaint")
-fanParameters = ("name", "to", "count", "jitter", "seed", "mirror", "fork")
-forkParameters = ("aside", "along", "reach", "width", "hook", "kick")
-
-
-def lockSpecifications(hairData):
-  """Every lock of a head of hair as a flat set of parameters; fans, jitter, mirrors and forks are spread out here."""
-  specifications = []
-  for entry in hairData["locks"]:
-    unknown = set(entry) - set(lockParameters) - set(fanParameters)
-    if unknown:
-      raise ValueError(f"lock {entry.get('name')}: unknown parameters {sorted(unknown)}")
-    first = {**hairData["defaults"], **{name: entry[name] for name in lockParameters if name in entry}}
-    missing = [name for name in lockParameters if name not in first]
-    if missing:
-      raise ValueError(f"lock {entry['name']}: no value for {missing}")
-    last = {**first, **entry.get("to", {})}
-    count = entry.get("count", 1)
-    for index in range(count):
-      share = index / (count - 1) if count > 1 else 0.0
-      for mirrored in (False, True) if entry.get("mirror", False) else (False,):
-        name = f"{entry['name']}.{index}" + (".mirror" if mirrored else "")
-        specification = {parameter: between(first[parameter], last[parameter], share) for parameter in lockParameters}
-        scatter(specification, entry.get("jitter", {}), random.Random(f"{name}/{entry.get('seed', 0)}"))
-        if mirrored:
-          specification["tip"][0] = -specification["tip"][0]
-          specification["from"][0] = -specification["from"][0]
-          for parameter in ("turn", "hook", "wave", "roll", "under"):
-            specification[parameter] = -specification[parameter]
-        specification["name"] = name
-        specifications.append(specification)
-        for forkIndex, tine in enumerate(entry.get("fork", [])):
-          specifications.append(forked(specification, tine, mirrored, f"{name}.fork{forkIndex}"))
-  return specifications
-
-
-def forked(specification, tine, mirrored, name):
-  """A further tip of the same clump: the parent's lock from the same root to a tip moved aside (degrees across the flow) and along it."""
-  unknown = set(tine) - set(forkParameters)
-  if unknown:
-    raise ValueError(f"{name}: unknown parameters {sorted(unknown)}")
-  child = dict(specification)
-  child["name"] = name
-  child["aside"] = tine.get("aside", 0.0) * (-1 if mirrored else 1)
-  child["along"] = tine.get("along", 0.0)
-  child["tip"] = specification["tip"][:2] + [specification["tip"][2] * tine.get("reach", 1.0)]
-  child["width"] = specification["width"] * tine.get("width", 1.0)
-  child["hook"] = specification["hook"] + tine.get("hook", 0.0) * (-1 if mirrored else 1)
-  child["kick"] = specification["kick"] + tine.get("kick", 0.0)
-  return child
-
-
-def between(first, last, share):
-  if isinstance(first, str):
-    return first
-  if isinstance(first, list):
-    return [between(firstPart, lastPart, share) for firstPart, lastPart in zip(first, last, strict=True)]
-  return first + (last - first) * share
-
-
-def scatter(specification, jitter, chance):
-  for parameter, reach in jitter.items():
-    if isinstance(reach, list):
-      specification[parameter] = [value + chance.uniform(-part, part) for value, part in zip(specification[parameter], reach, strict=True)]
-    elif parameter == "width":
-      specification[parameter] *= 1.0 + chance.uniform(-reach, reach)
-    else:
-      specification[parameter] += chance.uniform(-reach, reach)
-
-
-def smooth(share):
-  share = min(1.0, max(0.0, share))
-  return share * share * (3.0 - 2.0 * share)
-
-
-def evenly(start, startHandle, endHandle, end):
-  """A cubic curve as nodeCount points at even distances along it."""
-  fine = [start * (1 - t) ** 3 + startHandle * (3 * t * (1 - t) ** 2) + endHandle * (3 * t * t * (1 - t)) + end * t ** 3 for t in (index / 100 for index in range(101))]
-  lengths = [0.0]
-  for near, far in zip(fine, fine[1:]):
-    lengths.append(lengths[-1] + (far - near).length)
-  points = []
-  index = 0
-  for node in range(nodeCount):
-    wanted = lengths[-1] * node / (nodeCount - 1)
-    while index < 99 and lengths[index + 1] < wanted:
-      index += 1
-    points.append(fine[index].lerp(fine[index + 1], (wanted - lengths[index]) / (lengths[index + 1] - lengths[index])))
-  return points
-
-
-def curled(points, across, bend):
-  """The curve with its last part turned over by the bend about the axis across it (positive: away from the head), ends kept where they are."""
-  steps = len(points) - 1
-  bent = [points[0]]
-  for node in range(steps):
-    turn = Matrix.Rotation(-bend * smooth((node / steps - curlStart) / (1.0 - curlStart)), 3, across)
-    bent.append(bent[-1] + turn @ (points[node + 1] - points[node]))
-  missed = points[-1] - bent[-1]
-  return [point + missed * (node / steps) ** 2 for node, point in enumerate(bent)]
+nodeCount = 26
+lockParameters = ("name", "paint", "darkPaint", "knots", "thickness", "ride", "lift", "bias", "mirror", "group", "turned", "strokes", "grows")
+rootDepth = 0.12
+rootSpan = 0.3
+rootPoint = 0.14
+# A lock wider than this (head radii) bulges no further, or it would come up through the locks lying over it.
+widestBulge = 0.45
 
 
 class Guide:
-  """One lock's centre line at rest in the rig's space, with the frame and the size of its section at every node."""
+  """One drawn lock at rest in the rig's space: at every node its outer edge, its inner edge, how much of it between them is dark, and which way its top faces."""
 
-  def __init__(self, specification, scalp, lift):
-    self.name = specification["name"]
-    self.paint = specification["paint"]
-    self.darkPaint = specification["darkPaint"]
-    self.dark = specification["dark"]
-    self.rim = math.radians(specification["rim"])
-    self.bias = specification["bias"]
-    steps = nodeCount - 1
-    shares = [node / steps for node in range(nodeCount)]
-    radius = scalp.radius
-    tipAzimuth, tipElevation, tipReach = specification["tip"]
-    toTip = direction(tipAzimuth, tipElevation)
-    source = direction(*specification["from"])
-    axis = toTip.cross(source)
-    if axis.length < 1e-4:
-      raise ValueError(f"lock {self.name}: its tip lies on the point it flows from or straight opposite")
-    axis = Matrix.Rotation(math.radians(specification["turn"]), 3, toTip) @ axis.normalized()
-    arc = math.radians(specification["arc"]) if specification["arc"] else toTip.angle(source)
-    toRoot = Matrix.Rotation(arc, 3, axis) @ toTip
-    if "aside" in specification:
-      turn = Matrix.Rotation(math.radians(specification["aside"]), 3, toRoot)
-      toTip = turn @ toTip
-      axis = turn @ axis
-      arc += math.radians(specification["along"])
-      toTip = Matrix.Rotation(-arc, 3, axis) @ toRoot
-    root = scalp.centre + toRoot * (scalp.massDistance(toRoot, lift) - specification["width"] * specification["thickness"] * radius * 0.5)
-    tip = scalp.centre + toTip * (tipReach * radius)
-    setting = (toTip - toRoot * toTip.dot(toRoot)).normalized()
-    leaving = Matrix.Rotation(math.radians(specification["wave"]), 3, toRoot) @ setting
-    chord = tip - root
-    ahead = chord.normalized()
-    outward = (toTip - ahead * toTip.dot(ahead)).normalized()
-    leftward = outward.cross(ahead)
-    kick, hook = math.radians(specification["kick"]), math.radians(specification["hook"])
-    arriving = math.cos(kick) * (math.cos(hook) * ahead + math.sin(hook) * leftward) + math.sin(kick) * outward
-    points = curled(evenly(root, root + leaving * (chord.length * rootHandle), tip - arriving * (chord.length * tipHandle), tip), leftward, math.radians(specification["curl"]))
-    for node in range(1, steps):
-      share = shares[node]
-      away = points[node] - scalp.centre
-      towards = away.normalized()
-      sunk = specification["width"] * specification["thickness"] * 0.5 * (1.0 - smooth(share / sinkSpan))
-      body = scalp.massDistance(towards, lift)
-      floor = max(body + (specification["ride"] * smooth(share / sinkSpan) - sunk) * radius, scalp.massDistance(towards, 0.0) + skinGap * radius)
-      if away.length < floor:
-        points[node] = scalp.centre + towards * floor
-    for _ in range(settlingPasses):
-      points[1:-1] = [(points[node - 1] + points[node] * 2.0 + points[node + 1]) / 4.0 for node in range(1, steps)]
-    self.points = points
-    self.faces = []
-    self.acrosses = []
-    self.halfWidths = []
-    self.thicknesses = []
-    self.darks = []
-    tangents = [(points[min(steps, node + 1)] - points[max(0, node - 1)]).normalized() for node in range(nodeCount)]
-    face = toRoot
-    for node, tangent in enumerate(tangents):
-      if node:
-        face = tangents[node - 1].rotation_difference(tangent) @ face
-      face = (face - tangent * face.dot(tangent)).normalized()
-      share = shares[node]
-      turned = Matrix.Rotation(math.radians(specification["roll"]) * smooth(share), 3, tangent) @ face
-      size = profile(share, specification)
-      self.faces.append(turned)
-      self.acrosses.append(tangent.cross(turned))
-      self.halfWidths.append(specification["width"] * radius * size / 2.0)
-      self.thicknesses.append(specification["width"] * radius * specification["thickness"] * size / 2.0)
-      self.darks.append(smooth((share - specification["open"]) / openSpan) if specification["open"] > 0 else 1.0)
-    middle = nodeCount * 2 // 3
-    if specification["under"]:
-      self.under = math.copysign(1.0, specification["under"])
-    else:
-      poleAzimuth, poleElevation = specification["darkPole"]
-      pole = scalp.centre + direction(math.copysign(poleAzimuth, tipAzimuth), poleElevation) * (tipReach * radius)
-      self.under = math.copysign(1.0, self.acrosses[middle].dot(pole - points[middle]))
+  def __init__(self, entry, hairData, scalp, order, mirrored):
+    unknown = set(entry) - set(lockParameters)
+    if unknown:
+      raise ValueError(f"lock {entry.get('name')}: unknown parameters {sorted(unknown)}")
+    settings = {**hairData["defaults"], **entry}
+    missing = [name for name in lockParameters if name not in settings]
+    if missing:
+      raise ValueError(f"lock {entry.get('name')}: no value for {missing}")
+    self.name = settings["name"] + (".mirror" if mirrored else "")
+    self.group = settings["group"] + (".mirror" if mirrored else "")
+    self.paint = settings["paint"]
+    self.darkPaint = settings["darkPaint"]
+    self.bias = settings["bias"]
+    self.strokes = settings["strokes"]
+    side = -1.0 if mirrored else 1.0
+
+    def placed(place):
+      azimuth, elevation, reach = place
+      return direction(side * azimuth, elevation) * (1.0 + (reach - 1.0) * hairData["volume"])
+
+    knots = settings["knots"]
+    if len(knots) < 3:
+      raise ValueError(f"lock {self.name}: {len(knots)} knots are no curve")
+    outers, inners = lengthened(through([placed(knot[0]) for knot in knots]), through([placed(knot[1]) for knot in knots]), 1.0 + (hairData["length"] - 1.0) * settings["grows"])
+    darks = through([Vector((knot[2], 0.0, 0.0)) for knot in knots])
+    self.outers, self.inners, self.darks, self.tops, self.points = [], [], [], [], []
+    for node, (outer, inner, dark) in enumerate(zip(outers, inners, darks, strict=True)):
+      share = node / (nodeCount - 1)
+      raised = settings["ride"] + settings["lift"] * share * share + order - rootDepth * (1.0 - eased(share / rootSpan))
+      outer, inner = (edge + edge.normalized() * raised for edge in (outer, inner))
+      slack = 0.5 * (1.0 - eased(share / rootPoint))
+      outer, inner = outer.lerp(inner, slack), inner.lerp(outer, slack)
+      self.outers.append(scalp.centre + outer * scalp.radius)
+      self.inners.append(scalp.centre + inner * scalp.radius)
+      self.darks.append(min(1.0, max(0.0, dark.x)))
+      self.points.append((self.outers[-1] + self.inners[-1]) / 2.0)
+    facing = (self.points[nodeCount // 4] - scalp.centre) * (-1.0 if settings["turned"] else 1.0)
+    turns = []
+    for node in range(nodeCount):
+      along = self.points[min(nodeCount - 1, node + 1)] - self.points[max(0, node - 1)]
+      across = self.inners[node] - self.outers[node]
+      top = across.cross(along)
+      # Where a lock has no width, at its root and its tip, its top faces as it does beside it.
+      if top.length < 1e-9:
+        top = facing.copy()
+      turns.append(top.dot(facing))
+      if top.dot(facing) < 0:
+        top.negate()
+      top.normalize()
+      facing = top
+      self.tops.append(top * (min(across.length, widestBulge * scalp.radius) * settings["thickness"]))
+    self.flipped = turns[nodeCount // 4] < 0
 
 
-def profile(share, specification):
-  """The share of its full width a lock has along its length: from the base out to the notch, then narrowing to the point."""
-  notch = specification["notch"]
-  if share <= notch:
-    return specification["base"] + (1.0 - specification["base"]) * smooth(share / notch)
-  return (1.0 - (share - notch) / (1.0 - notch)) ** specification["point"]
+def lengthened(outers, inners, length):
+  """The two edges of a lock grown longer or cut shorter: its middle line ends earlier or later on the same curve, and it still narrows to its point there."""
+  middles = [(outer + inner) / 2.0 for outer, inner in zip(outers, inners, strict=True)]
+  grownOuters, grownInners = [], []
+  for node, (outer, inner) in enumerate(zip(outers, inners, strict=True)):
+    where = node * length
+    before = min(nodeCount - 2, int(where))
+    middle = middles[before] + (middles[before + 1] - middles[before]) * (where - before)
+    half = (inner - outer) / 2.0
+    grownOuters.append(middle - half)
+    grownInners.append(middle + half)
+  return grownOuters, grownInners
+
+
+def through(places):
+  """A smooth curve through the places, as nodeCount points evenly spread between the first and the last."""
+  last = len(places) - 1
+  slopes = [(places[min(last, index + 1)] - places[max(0, index - 1)]) / (min(last, index + 1) - max(0, index - 1)) for index in range(last + 1)]
+  points = []
+  for node in range(nodeCount):
+    where = last * node / (nodeCount - 1)
+    index = min(last - 1, int(where))
+    t = where - index
+    points.append(places[index] * (2 * t ** 3 - 3 * t ** 2 + 1) + slopes[index] * (t ** 3 - 2 * t ** 2 + t) + places[index + 1] * (3 * t ** 2 - 2 * t ** 3) + slopes[index + 1] * (t ** 3 - t ** 2))
+  return points
+
+
+def locksOf(hairData, scalp):
+  """Every lock of a head of hair; a later one lies over an earlier one."""
+  guides = []
+  for index, entry in enumerate(hairData["locks"]):
+    order = hairData["step"] * index
+    for mirrored in (False, True) if entry.get("mirror", hairData["defaults"].get("mirror")) else (False,):
+      guides.append(Guide(entry, hairData, scalp, order, mirrored))
+  return guides

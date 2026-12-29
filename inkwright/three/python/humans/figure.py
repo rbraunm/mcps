@@ -25,6 +25,8 @@ class Figure:
     material = paints.paintMaterial(self.who.name, name, colors["lit"], colors["shade"])
     if "far" in colors:
       material[paints.farProperty] = colors["far"]
+    if colors.get("unshadowed", False):
+      material[paints.unshadowedProperty] = 1
     return material
 
   def bodySlot(self, name):

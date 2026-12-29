@@ -1,8 +1,8 @@
 import json
 import bpy
 from mathutils import Vector
-from common.paints import (bandMapProperty, deepProperty, farProperty, linearFromHex, normalMapUVProperty,
-  planeMapProperty, skullAxisAttributes)
+from common.paints import (bandMapProperty, contourProperty, deepProperty, farProperty, linearFromHex, normalMapUVProperty,
+  planeMapProperty, skullAxisAttributes, unshadowedProperty)
 from . import clothFolds, compositing, inkLines, lightStates
 from .nodeGraphs import Graph, emptiedTree, requiredCollection, socketByIdentifier
 from .rooms import paintedName
@@ -28,6 +28,7 @@ harderProperty = "pictureHarderCut"
 partApart = 0.25
 duskProperty = "dusk"
 toneMapProperty = "toneMap"
+contourHere = "pictureContour"
 toneAttribute = "tone"
 # What a face's tone attribute says: 1 and 2 choose which dark it takes when the light leaves it, 3 to 5 hold in any light.
 faceTones = {1: ("shade", "dusk"), 2: ("shade", "deep"), 3: ("any", "shade"), 4: ("any", "dusk"), 5: ("any", "deep")}
@@ -38,7 +39,7 @@ starProperty = "pictureStarLight"
 starAmountProperty = "pictureStarLightAmount"
 goneProperty = "pictureGoneBeyond"
 nothingGone = -1000.0
-passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE", "bare": "VALUE", "asDrawn": "VALUE", "isSkin": "VALUE"}
+passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE", "bare": "VALUE", "asDrawn": "VALUE", "isSkin": "VALUE", "contour": "VALUE"}
 
 
 def look(scene, lightData):
@@ -65,6 +66,8 @@ def look(scene, lightData):
   for number, material in enumerate(materials):
     amounts[material.name] = lightData["folds"]["amounts"].get(material.name.rsplit(".", 1)[1], 0.0)
     material["part"] = (number + 1) * partApart
+  giveContours(scene, materials)
+  for material in materials:
     celMaterial(material, lightData, amounts[material.name])
   inkLines.strokeMaterial(lightData["ink"])
   for item in scene.objects:
@@ -88,6 +91,18 @@ def look(scene, lightData):
     made.name = name
     made.type = kind
   compositing.setUp(scene, control, lightData)
+
+
+def giveContours(scene, materials):
+  """The heavy contour a paint asks for goes round the whole mesh it is on: other paints of that mesh, such as a mouth's inside, lie within it."""
+  for material in materials:
+    material[contourHere] = float(material.get(contourProperty, 0.0))
+  for item in scene.objects:
+    if usesPaint(item):
+      worn = [slot.material for slot in item.material_slots if slot.material in materials]
+      widest = max(material[contourHere] for material in worn)
+      for material in worn:
+        material[contourHere] = widest
 
 
 def lookData(scene):
@@ -153,7 +168,7 @@ def celMaterial(material, lightData, folds):
     told, light = areaLight(graph, toward)
   else:
     facing = graph.vectorMath("DOT_PRODUCT", normal, toward)
-    light = facing if drawn else graph.math("MINIMUM", facing, shadowed(graph, toward))
+    light = facing if drawn or material.get(unshadowedProperty, 0) else graph.math("MINIMUM", facing, shadowed(graph, toward))
   bias = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="shadeBias")
   above = graph.math("SUBTRACT", graph.math("ADD", light, socketByIdentifier(bias.outputs, "Fac")), lightData["key"]["cut"])
   if not drawn:
@@ -195,8 +210,11 @@ def celMaterial(material, lightData, folds):
   # Drawn areas have the borders they were given; only what the light finds on a surface needs its edge evened.
   written = graph.node("ShaderNodeOutputAOV", aov_name="isSkin")
   written.inputs["Value"].default_value = 1.0 if material.name.rsplit(".", 1)[1] in lightData["edge"]["skins"] else 0.0
+  # How wide, in metres, the line is that parts this paint from everything else, where it is wider than others.
+  written = graph.node("ShaderNodeOutputAOV", aov_name="contour")
+  written.inputs["Value"].default_value = material[contourHere]
   written = graph.node("ShaderNodeOutputAOV", aov_name="asDrawn")
-  written.inputs["Value"].default_value = 1.0 if drawn or material.get(drawnNormalsProperty, 0) else 0.0
+  written.inputs["Value"].default_value = 1.0 if drawn or material.get(drawnNormalsProperty, 0) or material.get(unshadowedProperty, 0) else 0.0
   writeFigure(graph, above, fold, graph.math("ADD", material["part"], socketByIdentifier(shift.outputs, "Fac")), *colors)
   material.use_backface_culling = False
 

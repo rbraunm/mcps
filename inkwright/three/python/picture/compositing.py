@@ -9,6 +9,8 @@ flareSlots = 4
 partStep = 0.012
 partBorder = 0.04
 edgePixels = 2.6
+lightAmounts = ("Saturation", "Evenness", "Red", "Green", "Blue")
+contourInside = 0.7
 
 
 def setUp(scene, control, lightData):
@@ -57,6 +59,8 @@ class Figure:
     self.above, self.fold, self.part = form
     self.isSkin = graph.math("GREATER_THAN", graph.math("MULTIPLY", layers.outputs["isSkin"], share), 0.5)
     self.isLocks = graph.math("COMPARE", self.inner, 0.0, 0.3)
+    # Told in tenths of a millimetre, for the half precision of a pass.
+    self.contour = graph.math("MULTIPLY", layers.outputs["contour"], 10000.0)
     self.bare = layers.outputs["bare"]
     self.edgeLight = graph.math("MULTIPLY", layers.outputs["edgeLight"], share)
     self.nearHere = graph.math("MULTIPLY", near, share)
@@ -76,16 +80,22 @@ def twoTones(graph, layers, figure, keyData, size):
 
 
 def inLight(graph, people, figure):
-  """The people's colours as the scene's light leaves them: less colour, darker, tinted, by amounts the frame's aim sets. Worked on in the paints' own scale, so that it is as even as mixing paint."""
+  """The people's colours as the scene's light leaves them: less colour, more or less even, darker, tinted, by amounts the frame's aim sets; skin has its own, and may pale across the picture. Worked on in the paints' own scale, so that it is as even as mixing paint."""
+  amounts = {name: graph.mixValue(figure.isSkin, graph.value(f"people{name}", 1.0), graph.value(f"skin{name}", 1.0)) for name in lightAmounts}
   bare = graph.vectorMath("SCALE", people, scale=graph.math("DIVIDE", 1.0, graph.math("MAXIMUM", figure.covered, 0.004)))
   paint = graph.vectorMath("POWER", bare, (1.0 / 2.2,) * 3)
   grey = graph.vectorMath("DOT_PRODUCT", paint, (0.3, 0.59, 0.11))
-  weaker = graph.mixColor(graph.value("peopleSaturation", 1.0), graph.combine(grey, grey, grey), paint)
-  tint = graph.combine(graph.value("peopleRed", 1.0), graph.value("peopleGreen", 1.0), graph.value("peopleBlue", 1.0))
-  # Below one the evenness brings dark paints nearer to light ones, as a painter's palette for the night does.
-  evenness = graph.value("peopleEvenness", 1.0)
-  left = graph.vectorMath("POWER", graph.vectorMath("MULTIPLY", graph.vectorMath("POWER", weaker, graph.combine(evenness, evenness, evenness)), tint), (2.2,) * 3)
-  return graph.vectorMath("SCALE", left, scale=figure.covered)
+  weaker = graph.mixColor(amounts["Saturation"], graph.combine(grey, grey, grey), paint)
+  # Below one the evenness brings dark paints nearer to light ones, above one it takes them farther away.
+  uneven = graph.vectorMath("POWER", weaker, graph.combine(amounts["Evenness"], amounts["Evenness"], amounts["Evenness"]))
+  left = graph.vectorMath("MULTIPLY", uneven, graph.combine(amounts["Red"], amounts["Green"], amounts["Blue"]))
+  coordinates = graph.node("CompositorNodeImageCoordinates")
+  graph.feed(coordinates.inputs[0], people)
+  x, y, _ = graph.separate(coordinates.outputs["Normalized"])
+  rising = graph.math("ADD", graph.math("MULTIPLY", x, graph.value("skinRiseRight", 0.0)), graph.math("MULTIPLY", y, graph.value("skinRiseUp", 0.0)))
+  rising = graph.math("MINIMUM", graph.math("MAXIMUM", graph.math("ADD", rising, graph.value("skinRiseFrom", 1.0)), 0.85), 1.25)
+  left = graph.vectorMath("SCALE", left, scale=graph.mixValue(figure.isSkin, 1.0, rising))
+  return graph.vectorMath("SCALE", graph.vectorMath("POWER", left, (2.2,) * 3), scale=figure.covered)
 
 
 def sameParts(graph, value, figure, reach):
@@ -130,6 +140,7 @@ def inked(graph, image, figure, inkData, size):
   line = graph.math("MAXIMUM", drawnLine(graph, outer, wide, size),
     drawnLine(graph, graph.math("MULTIPLY", meeting, figure.covered), graph.math("MULTIPLY", wide, inkData["inner"]), size))
   line = graph.math("MAXIMUM", line, outline(graph, figure, inkData, size))
+  line = graph.math("MAXIMUM", line, contour(graph, figure, size))
   return graph.mixColor(line, image, (*linearFromHex(inkData["colour"]), 1.0))
 
 
@@ -146,11 +157,43 @@ def outline(graph, figure, inkData, size):
   evened, near = blurred(graph, figure.covered, reach), blurred(graph, figure.near, reach)
   near = graph.math("DIVIDE", near, graph.math("MAXIMUM", evened, 0.02))
   pixelsPerMetre = onScreen(graph, near)
-  away = graph.math("MINIMUM", graph.math("MULTIPLY", graph.math("ABSOLUTE", graph.math("SUBTRACT", evened, 0.5)), 2.0), 0.998)
-  # The slope of an evened edge is close to a hyperbolic tangent; this is its inverse, in pixels of a 960 wide picture.
-  distance = graph.math("MULTIPLY", graph.math("LOGARITHM", graph.math("DIVIDE", graph.math("ADD", 1.0, away), graph.math("SUBTRACT", 1.0, away)), math.e), 0.5 * spread / 0.849)
   wide = inkLines.lineWidth(graph, inkData, pixelsPerMetre)
-  return graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", graph.math("MULTIPLY", wide, 0.5), distance), size), 0.5, clamp=True)
+  return graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", graph.math("MULTIPLY", wide, 0.5), fromHalf(graph, evened, spread)), size), 0.5, clamp=True)
+
+
+def contour(graph, figure, size):
+  """The heavier line round a paint that asks for one, against hair, cloth and what lies behind. The paint and all that is drawn on it are one shape; most of the line lies inside it, so that thin locks before it are not swallowed."""
+  largest = graph.math("MULTIPLY", size, 34.0)
+  metres = graph.math("MULTIPLY", dilated(graph, figure.contour, largest), 0.0001)
+  wide = graph.math("MULTIPLY", metres, onScreen(graph, dilated(graph, figure.near, largest)))
+  shape = graph.math("MAXIMUM", graph.math("GREATER_THAN", figure.contour, 0.5), graph.math("GREATER_THAN", figure.bare, 0.01))
+  shape = graph.math("MULTIPLY", shape, figure.covered)
+  # An evened edge tells distances of up to about four times its spread; a fine one keeps thin locks, a broad one reaches across heavy lines.
+  fine, broad = (alongEdge(graph, shape, wide, spread, size) for spread in (2.0, 9.0))
+  line = graph.mixValue(graph.math("GREATER_THAN", wide, 7.0), fine, broad)
+  return graph.math("MULTIPLY", line, graph.math("GREATER_THAN", metres, 0.00005))
+
+
+def alongEdge(graph, shape, wide, spread, size):
+  evened = blurred(graph, shape, graph.math("MULTIPLY", size, spread * 3.0))
+  inside = graph.math("MULTIPLY", fromHalf(graph, evened, spread), graph.math("SIGN", graph.math("SUBTRACT", evened, 0.5)))
+  away = graph.math("ABSOLUTE", graph.math("SUBTRACT", inside, graph.math("MULTIPLY", wide, contourInside - 0.5)))
+  line = graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", graph.math("MULTIPLY", wide, 0.5), away), size), 0.5, clamp=True)
+  nearEdge = graph.math("LESS_THAN", graph.math("ABSOLUTE", graph.math("SUBTRACT", evened, 0.5)), 0.497)
+  return graph.math("MULTIPLY", line, nearEdge)
+
+
+def dilated(graph, value, reach):
+  node = graph.node("CompositorNodeDilateErode")
+  graph.feed(node.inputs["Mask"], value)
+  graph.feed(node.inputs["Size"], reach)
+  return node.outputs[0]
+
+
+def fromHalf(graph, evened, spread):
+  """How far a place is from an edge, in pixels of a 960 wide picture, told by what evening the edge has left there: one half on it. The slope of an evened edge is close to a hyperbolic tangent; this is its inverse."""
+  away = graph.math("MINIMUM", graph.math("MULTIPLY", graph.math("ABSOLUTE", graph.math("SUBTRACT", evened, 0.5)), 2.0), 0.998)
+  return graph.math("MULTIPLY", graph.math("LOGARITHM", graph.math("DIVIDE", graph.math("ADD", 1.0, away), graph.math("SUBTRACT", 1.0, away)), math.e), 0.5 * spread / 0.849)
 
 
 def drawnLine(graph, edge, wide, size):
@@ -211,6 +254,8 @@ def lightEdge(graph, image, figure, edgeData, inkData, size):
   facing = sameParts(graph, figure.edgeLight, figure, graph.math("MULTIPLY", size, 5.0))
   shown = stepped(graph, facing, edgeData["turned"], edgeData["turned"] + edgeData["thinning"])
   underInk = graph.math("MULTIPLY", inkLines.lineWidth(graph, inkData, onScreen(graph, figure.nearHere)), 0.5)
+  own = graph.math("MULTIPLY", graph.math("MULTIPLY", figure.contour, 0.0001 * contourInside), onScreen(graph, figure.nearHere))
+  underInk = graph.math("MAXIMUM", underInk, own)
   widest = graph.math("MULTIPLY", graph.value("edgeWidth", 1.0), graph.mixValue(graph.math("MAXIMUM", figure.isSkin, figure.isLocks), edgeData["clothWidth"], 1.0))
   reach = graph.math("MULTIPLY", size, graph.math("ADD", underInk, graph.math("MULTIPLY", widest, shown)))
   reach = graph.math("MULTIPLY", reach, graph.value("edgeToward", 1.0))

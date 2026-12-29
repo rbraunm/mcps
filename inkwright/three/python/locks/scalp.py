@@ -9,6 +9,14 @@ hairlineStep = 2.0
 skinReach = 2.5
 neckReach = 1.5
 massEdge = 30.0
+# Azimuth and elevation at which the hair begins to stand off the head, and where it stands off in full.
+swellFrom = (60.0, 75.0)
+swellFull = (105.0, 30.0)
+
+
+def eased(share):
+  share = min(1.0, max(0.0, share))
+  return share * share * (3.0 - 2.0 * share)
 
 
 def bodyOf(rig):
@@ -61,6 +69,17 @@ class Scalp:
       self.heads[key] = (self.radius if skin is None else min(skin, neckReach * self.radius), above * (2.0 - above))
     head, share = self.heads[key]
     return head + lift * self.radius * share
+
+  def flowDistance(self, outward, lift, swell):
+    """How far the surface the locks flow over is from the skull's centre: the body of the hair, standing off the head by the swell at the sides and by its second value at the back, down to the nape."""
+    skin = self.skinDistance(outward)
+    head = self.radius if skin is None else min(skin, neckReach * self.radius)
+    azimuth = abs(math.degrees(math.atan2(outward.x, -outward.y)))
+    elevation = math.degrees(math.asin(max(-1.0, min(1.0, outward.z))))
+    share = eased((azimuth - swellFrom[0]) / (swellFull[0] - swellFrom[0])) * eased((swellFrom[1] - elevation) / (swellFrom[1] - swellFull[1]))
+    beside, behind = swell
+    stands = beside + (behind - beside) * eased((azimuth - swellFull[0]) / (180.0 - swellFull[0]))
+    return max(self.massDistance(outward, lift), head + (lift + stands) * share * self.radius)
 
   def cast(self, azimuth, elevation):
     """The scalp's point in a direction from the skull's centre, or None where there is no scalp."""

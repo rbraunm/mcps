@@ -8,14 +8,15 @@ fullSize = 1300.0
 # How far (as a cosine) a side may be turned to the camera before its stroke begins to fade, and where it is gone.
 fadesFrom, goneAt = 0.2, 0.42
 outlineGrowth = 0.9
+indexAttributes = ("heldFirst", "heldLast", "twin", "before", "after")
+attributes = ("fullWidth", "leastWidth", "growth", "aside", "side", "towardEye", *indexAttributes)
 
 
-def build(item, widths, holds, leasts, growths, twins, asides):
-  """Draws ribbons for the size the camera shows them at: those that carry the face grow heavier than the head shrinks, down to a least width in pixels, away from the place that holds them; the others only say how thin they have become, and the picture leaves them out. A stroke that has a twin on the other side of the face fades when its own side is turned to the camera: there the edge between light and shade says it, and grows on the side turned away, where it is an outline; one that is only an outline shows on that side alone."""
+def build(item, ribbons):
+  """Draws ribbons for the size the camera shows them at: those that carry the face grow heavier than the head shrinks, down to a least width in pixels, away from the place that holds them; the others only say how thin they have become, and the picture leaves them out. A stroke that has a twin on the other side of the face fades when its own side is turned to the camera: there the edge between light and shade says it, and grows on the side turned away, where it is an outline; one that is only an outline shows on that side alone. A stroke may turn its whole width to the camera, as a pen draws it, and then lies a little toward the eye."""
   mesh = item.data
-  for name, kind, values in (("fullWidth", "FLOAT", widths), ("leastWidth", "FLOAT", leasts), ("growth", "FLOAT", growths), ("aside", "FLOAT", asides),
-      ("heldFirst", "INT", numpy.asarray(holds)[:, 0]), ("heldLast", "INT", numpy.asarray(holds)[:, 1]), ("twin", "INT", twins)):
-    mesh.attributes.new(name, kind, "POINT").data.foreach_set("value", numpy.asarray(values))
+  for name, values in ribbons.items():
+    mesh.attributes.new(name, "INT" if name in indexAttributes else "FLOAT", "POINT").data.foreach_set("value", numpy.asarray(values))
   item.modifiers.new(nodesName, "NODES").node_group = nodes()
 
 
@@ -55,7 +56,7 @@ def nodes():
       feed(made.inputs[1], second)
     if scale is not None:
       feed(shown(made.inputs, "Scale"), scale)
-    return made.outputs["Value"] if operation in ("DISTANCE", "DOT_PRODUCT") else made.outputs[0]
+    return made.outputs["Value"] if operation in ("DISTANCE", "DOT_PRODUCT", "LENGTH") else made.outputs[0]
 
   def named(name, kind="FLOAT"):
     made = node("GeometryNodeInputNamedAttribute", data_type=kind)
@@ -102,7 +103,14 @@ def nodes():
   held = vector("SCALE", vector("ADD", placeOf(named("heldFirst", "INT")), placeOf(named("heldLast", "INT"))), None, 0.5)
   moved = node("GeometryNodeSetPosition")
   feed(moved.inputs["Geometry"], given)
-  feed(moved.inputs["Position"], vector("ADD", held, vector("SCALE", vector("SUBTRACT", position, held), None, math("DIVIDE", drawn, width))))
+  ratio = math("DIVIDE", drawn, width)
+  spoke = vector("SUBTRACT", position, held)
+  side = named("side")
+  along = vector("SUBTRACT", placeOf(named("after", "INT")), placeOf(named("before", "INT")))
+  wide = vector("SCALE", vector("NORMALIZE", vector("CROSS_PRODUCT", along, toCamera), None), None, math("MULTIPLY", side, vector("LENGTH", spoke, None)))
+  onSkin = math("COMPARE", side, 0.0, 0.5)
+  spread = vector("ADD", vector("SCALE", spoke, None, onSkin), wide)
+  feed(moved.inputs["Position"], vector("ADD", vector("ADD", held, vector("SCALE", spread, None, ratio)), vector("SCALE", toCamera, None, named("towardEye"))))
   stored = node("GeometryNodeStoreNamedAttribute", data_type="FLOAT", domain="POINT")
   stored.inputs["Name"].default_value = "strokeWidth"
   feed(stored.inputs["Geometry"], moved.outputs[0])
