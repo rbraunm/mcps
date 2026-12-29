@@ -3,10 +3,11 @@ import bpy
 from mathutils import Vector
 from common.paints import linearFromHex
 from . import lightStates, roomPaints
-from .nodeGraphs import drive
+from .nodeGraphs import drive, requiredCollection
 from .shapes import Pieces, archHalfWidth, meshObject, pierced, pointedArch
 
 whiteLightName = "picture.whiteLight"
+paintedName = "picture.painted"
 
 
 def room(placeData):
@@ -34,17 +35,22 @@ def cleared(name):
   for prefix in (f"{name}.", whiteLightName):
     for item in [item for item in bpy.data.objects if item.name.startswith(prefix)]:
       bpy.data.objects.remove(item)
-  existing = bpy.data.collections.get(name)
-  if existing is not None:
-    bpy.data.collections.remove(existing)
+  for collectionName in (name, f"{name}.windowBlockers"):
+    existing = bpy.data.collections.get(collectionName)
+    if existing is not None:
+      bpy.data.collections.remove(existing)
 
 
 def shell(placeData, collection, paints):
   name = collection.name
   halfWidth, halfDepth, height = placeData["width"] / 2.0, placeData["depth"] / 2.0, placeData["height"]
   front = -halfDepth - placeData["stage"]
-  wall = roomPaints.stone(f"{name}.stone", paints["stone"], 0.95, 0.45, stained=True)
-  flags = roomPaints.stone(f"{name}.flagstone", paints["flagstone"], 1.25, 1.0, stained=False)
+  opening = placeData["window"]
+  sides = roomPaints.stone(f"{name}.stone", paints["stone"], 0.95, 0.45, top=height)
+  windowStone = roomPaints.stone(f"{name}.windowStone", paints["stone"], 0.95, 0.45, top=height,
+    sill=(opening["centerX"], opening["sill"], opening["width"] / 2.0 + 0.3))
+  plainStone = roomPaints.stone(f"{name}.revealStone", paints["stone"], 0.95, 0.45)
+  flags = roomPaints.stone(f"{name}.flagstone", paints["flagstone"], 1.25, 1.0)
   floor = Pieces()
   floor.face([(-halfWidth, front, 0.0), (halfWidth, front, 0.0), (halfWidth, halfDepth, 0.0), (-halfWidth, halfDepth, 0.0)],
     [(-halfWidth, front), (halfWidth, front), (halfWidth, halfDepth), (-halfWidth, halfDepth)])
@@ -55,11 +61,10 @@ def shell(placeData, collection, paints):
       [(front + side, 0.0), (halfDepth + side, 0.0), (halfDepth + side, height), (front + side, height)])
   walls.face([(-halfWidth, front, height), (halfWidth, front, height), (halfWidth, halfDepth, height), (-halfWidth, halfDepth, height)],
     [(-halfWidth, front), (halfWidth, front), (halfWidth, halfDepth), (-halfWidth, halfDepth)])
-  walls.build(f"{name}.walls", collection, wall)
-  opening = placeData["window"]
+  walls.build(f"{name}.walls", collection, sides)
   outline = pointedArch(opening["centerX"], opening["sill"], opening["width"], opening["height"])
   points, faces = pierced([(-halfWidth, 0.0), (halfWidth, 0.0), (halfWidth, height), (-halfWidth, height)], outline)
-  meshObject(f"{name}.windowWall", [(x, halfDepth, z) for x, z in points], faces, points, collection, wall)
+  meshObject(f"{name}.windowWall", [(x, halfDepth, z) for x, z in points], faces, points, collection, windowStone)
   reveal = Pieces()
   along = 0.0
   for index, (x1, z1) in enumerate(outline):
@@ -68,27 +73,16 @@ def shell(placeData, collection, paints):
     reveal.face([(x1, halfDepth, z1), (x2, halfDepth, z2), (x2, halfDepth + opening["reveal"], z2), (x1, halfDepth + opening["reveal"], z1)],
       [(along, 0.0), (along + length, 0.0), (along + length, opening["reveal"]), (along, opening["reveal"])])
     along += length
-  reveal.build(f"{name}.windowReveal", collection, wall)
+  reveal.build(f"{name}.windowReveal", collection, plainStone)
 
 
 def window(placeData, collection, ones, paints):
   name = collection.name
   opening = placeData["window"]
-  bar = opening["bar"]
-  centerX, sill, width, height = opening["centerX"], opening["sill"], opening["width"], opening["height"]
-  inner = placeData["depth"] / 2.0 + opening["reveal"] - 2.0 * bar
-  columns, rows = opening["panes"]
+  centerX, width = opening["centerX"], opening["width"]
   bars = Pieces()
-  for column in range(1, columns):
-    x = centerX - width / 2.0 + width * column / columns
-    top = sill + height
-    while archHalfWidth(width, sill, height, top) < abs(x - centerX):
-      top -= 0.01
-    bars.box((x - bar / 2.0, inner, sill), (x + bar / 2.0, inner + bar, top), 2)
-  for row in range(1, rows):
-    z = sill + height * row / rows
-    half = archHalfWidth(width, sill, height, z + bar / 2.0)
-    bars.box((centerX - half, inner, z - bar / 2.0), (centerX + half, inner + bar, z + bar / 2.0), 0)
+  for low, high, grain in windowBars(opening, placeData["depth"] / 2.0 + opening["reveal"] - 2.0 * opening["bar"]):
+    bars.box(low, high, grain)
   bars.build(f"{name}.windowBars", collection, roomPaints.plain(f"{name}.windowFrame", paints["frame"]))
   behind = placeData["depth"] / 2.0 + opening["reveal"] + opening["skyBehind"]
   low, high, half = -2.0, placeData["height"] + 4.0, width / 2.0 + 4.0
@@ -211,14 +205,7 @@ def smokeObject(name, height, collection, material):
 def lights(placeData, collection, ones, control):
   name = collection.name
   lightData = placeData["lights"]
-  windowData = lightData["window"]
-  if windowData["from"] != "+Y":
-    raise ValueError(f"the window's light comes from {windowData['from']!r}; only +Y is built so far")
-  elevation = math.radians(windowData["elevation"])
-  windowLight = lightObject(f"{name}.windowLight", "SUN", ones, collection, windowData["colour"])
-  windowLight.data.energy = windowData["strength"]
-  windowLight.data.angle = 0.0
-  windowLight.rotation_euler = Vector((0.0, math.cos(elevation), math.sin(elevation))).to_track_quat("Z", "Y").to_euler()
+  windowLight(placeData, collection, ones)
   candleData = lightData["candle"]
   candleLight = lightObject(f"{name}.candleLight", "POINT", ones, collection, candleData["colour"])
   candleLight.location = candleData["at"]
@@ -231,9 +218,67 @@ def lights(placeData, collection, ones, control):
   drive(whiteLight.data, "energy", f"{reachPower(whiteData['reach'])} * whiteLight", {"whiteLight": (control, '["whiteLight"]')})
 
 
+def windowLight(placeData, collection, ones):
+  """The window's pale shape on the floor, and the night's glow on the window's own stone.
+
+  The shape is thrown by a sun through an unseen copy of the opening that stands behind the wall, so it can begin at the
+  wall's foot and be as long as the data says, which light through the real opening cannot do.
+  """
+  name = collection.name
+  opening = placeData["window"]
+  windowData = placeData["lights"]["window"]
+  if windowData["from"] != "+Y":
+    raise ValueError(f"the window's light comes from {windowData['from']!r}; only +Y is built so far")
+  halfDepth = placeData["depth"] / 2.0
+  slope = opening["height"] / windowData["poolLength"]
+  behind = halfDepth - windowData["poolStart"] + opening["sill"] / slope
+  centerX, sill, width, height = opening["centerX"], opening["sill"], opening["width"], opening["height"]
+  reachX, reachZ = placeData["width"], placeData["height"] + 12.0
+  points, faces = pierced([(centerX - reachX, -1.0), (centerX + reachX, -1.0), (centerX + reachX, reachZ), (centerX - reachX, reachZ)],
+    pointedArch(centerX, sill, width, height))
+  shade = Pieces()
+  for face in faces:
+    shade.face([(points[index][0], behind, points[index][1]) for index in face], [points[index] for index in face])
+  for low, high, grain in windowBars(opening, behind):
+    shade.box(low, high, grain)
+  shadeObject = shade.build(f"{name}.windowShade", collection, roomPaints.flat(f"{name}.unseen", "#000000"))
+  shadeObject.visible_camera = False
+  blockers = bpy.data.collections.new(f"{name}.windowBlockers")
+  blockers.objects.link(shadeObject)
+  for item in (f"{name}.table", f"{name}.chair", f"{name}.candleDish", f"{name}.candleWax"):
+    blockers.objects.link(bpy.data.objects[item])
+  blockers.children.link(requiredCollection(paintedName))
+  light = lightObject(f"{name}.windowLight", "SUN", ones, collection, windowData["colour"])
+  light.data.energy = windowData["strength"]
+  light.data.angle = 0.0
+  light.rotation_euler = Vector((0.0, 1.0, slope)).to_track_quat("Z", "Y").to_euler()
+  light.light_linking.blocker_collection = blockers
+  glow = lightObject(f"{name}.windowGlow", "POINT", ones, collection, windowData["colour"])
+  glow.location = (centerX, halfDepth + opening["reveal"] + 0.5 * opening["skyBehind"], sill + 0.6 * height)
+  glow.data.energy = reachPower(windowData["glowReach"])
+  glow.data.shadow_soft_size = 0.3
+
+
+def windowBars(opening, inner):
+  """The boxes of the window's bars (low corner, high corner, long axis), their inner faces at that Y."""
+  bar = opening["bar"]
+  centerX, sill, width, height = opening["centerX"], opening["sill"], opening["width"], opening["height"]
+  columns, rows = opening["panes"]
+  for column in range(1, columns):
+    x = centerX - width / 2.0 + width * column / columns
+    top = sill + height
+    while archHalfWidth(width, sill, height, top) < abs(x - centerX):
+      top -= 0.01
+    yield (x - bar / 2.0, inner, sill), (x + bar / 2.0, inner + bar, top), 2
+  for row in range(1, rows):
+    z = sill + height * row / rows
+    half = archHalfWidth(width, sill, height, z + bar / 2.0)
+    yield (centerX - half, inner, z - bar / 2.0), (centerX + half, inner + bar, z + bar / 2.0), 0
+
+
 def reachPower(reach):
-  """The power of a point light whose last band of light ends at that distance."""
-  return roomPaints.bandStarts[0] * 4.0 * math.pi ** 2 * reach ** 2
+  """The power of a point light whose middle band of light ends at that distance."""
+  return roomPaints.bandStarts[1] * 4.0 * math.pi ** 2 * reach ** 2
 
 
 def lightObject(name, kind, ones, receivers, hexColor):

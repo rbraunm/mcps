@@ -22,6 +22,8 @@ def collide(item, settings):
   item.collision.thickness_inner = settings["thickness"]
   item.collision.cloth_friction = settings["friction"]
   item.collision.damping = settings["damping"]
+  item.collision.use_normal = settings.get("useNormal", False)
+  item.collision.use_culling = settings.get("useCulling", False)
   item.hide_render = True
   item.display_type = "WIRE"
 

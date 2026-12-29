@@ -3,11 +3,11 @@ import bpy
 from mathutils import Vector
 from common.paints import linearFromHex
 from . import compositing, inkLines, lightStates
+from .rooms import paintedName
 from .nodeGraphs import Graph, emptiedTree, requiredCollection
 
 keyName = "picture.key"
 edgeSourceName = "picture.edgeSource"
-paintedName = "picture.painted"
 figureAOV = "figure"
 
 

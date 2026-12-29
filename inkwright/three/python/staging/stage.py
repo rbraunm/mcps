@@ -2,6 +2,7 @@
 
 Run in Blender: stage.py <shot data name> <target .blend> [suffix of the built files, such as .dressed]
 """
+import pathlib
 import random
 import sys
 import bpy
@@ -120,6 +121,7 @@ def main():
   scene = bpy.context.scene
   scene.render.fps = 24
   scene.frame_start, scene.frame_end = data["frames"]
+  scene["cacheName"] = pathlib.Path(target).stem
   keyPeople(scene, data, buildSuffix)
   keyCameras(scene, data)
   keyThings(scene, data)

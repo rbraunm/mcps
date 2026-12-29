@@ -64,11 +64,20 @@ class Figure:
     world = placeMatrix(controls["place"])
     ankleHeight = {side: self.rest[f"foot.{side}"].translation.z for side in "LR"}
     targets = {}
-    for side in "LR":
-      targets[f"hand{side}"] = list(world @ Vector(controls[f"hand{side}"]))
+    for side, sign in (("L", 1.0), ("R", -1.0)):
+      hand = controls[f"hand{side}"]
+      targets[f"hand{side}"] = list(world @ (self.hanging(side, sign) if hand == "hang" else Vector(hand)))
       x, y, lift = controls[f"foot{side}"]
       targets[f"foot{side}"] = list(world @ Vector((x, y, ankleHeight[side] + lift)))
     return targets
+
+  def hanging(self, side, sign):
+    """Where the wrist is when the arm hangs at the side, in figure space."""
+    shoulder = self.rest[f"upperarm01.{side}"].translation
+    elbow = self.rest[f"lowerarm01.{side}"].translation
+    wrist = self.rest[f"wrist.{side}"].translation
+    reach = (elbow - shoulder).length + (wrist - elbow).length
+    return shoulder + Vector((sign * 0.05, -0.04, -0.98 * reach))
 
   def matrixOf(self, pose, name):
     if name in pose:

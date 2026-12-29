@@ -1,10 +1,10 @@
 import numpy
 import bpy
-from . import brows, changes, eyes, lines, makehuman, meshData, person, skin, sliders
+from . import brows, changes, eyes, lines, makehuman, meshData, person, shading, sliders
 from .figure import Figure
 from .skinDecal import Skin
 from .topology import Topology
-from .shape import Shape, displace, scaleUniform
+from .shape import Shape, scaleUniform
 
 
 def shapeOf(who, baseCoordinates, groups, polygons):
@@ -17,10 +17,10 @@ def shapeOf(who, baseCoordinates, groups, polygons):
     value = who.sliders.get(name, 0.0)
     if value != 0.0:
       shape.apply(slider(shape, value))
+  shape.apply(eyes.lidsOffBalls(shape))
   heights = shape.coordinates[groups["body"], 2]
   shape.apply(scaleUniform(who.base["height"] / (heights.max() - heights.min())))
-  everywhere = numpy.ones(len(coordinates))
-  shape.apply(displace(everywhere, (0.0, 0.0, -shape.coordinates[groups["body"], 2].min())))
+  shape.apply(sliders.moved(numpy.ones(len(coordinates)), (0.0, 0.0, -shape.coordinates[groups["body"], 2].min())))
   return shape
 
 
@@ -53,4 +53,6 @@ def build(personData):
   eyes.lidLines(figure)
   brows.build(figure)
   lines.mouth(figure)
+  shading.smoothNormals(figure)
+  shading.shadowShapes(figure)
   return rig

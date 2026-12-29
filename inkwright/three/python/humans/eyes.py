@@ -9,6 +9,31 @@ irisLift = 0.0002
 smallIris = 0.62
 
 
+lidClearance = 0.0003
+
+
+def ballOf(coordinates, groups, side):
+  """Center and radius of the eyeball that fits the socket."""
+  helper = coordinates[groups[f"helper-{side}-eye"]]
+  return coordinates[groups[f"joint-{side}-eye"]].mean(axis=0), (helper[:, 0].max() - helper[:, 0].min()) / 2.0
+
+
+def lidsOffBalls(shape):
+  """Keeps the skin of the lids outside the eyeballs, whatever the sliders did to the opening."""
+  balls = [ballOf(shape.coordinates, shape.groups, side) for side in ("l", "r")]
+  skin = shape.groups["body"]
+
+  def operation(coordinates):
+    moved = coordinates.copy()
+    for center, radius in balls:
+      spokes = moved[skin] - center
+      distances = numpy.linalg.norm(spokes, axis=1)
+      inside = distances < radius + lidClearance
+      moved[skin[inside]] = center + spokes[inside] / distances[inside, None] * (radius + lidClearance)
+    return moved
+  return operation
+
+
 def build(figure):
   """Drawn eyes: a white ball in each socket with a flat iris, its dark rim and a pupil, turning with the eye bones."""
   sliders = figure.who.sliders
@@ -19,7 +44,7 @@ def build(figure):
   normals = []
   groups = {}
   coordinates = figure.coordinates()
-  for side, helper in (("L", "helper-l-eye"), ("R", "helper-r-eye")):
+  for side, helper in (("L", "l"), ("R", "r")):
     bone = figure.rig.data.bones[f"eye.{side}"]
     center = numpy.array(bone.head_local)
     forward = numpy.array(bone.tail_local - bone.head_local)
@@ -27,8 +52,7 @@ def build(figure):
     across = numpy.cross(forward, (0.0, 0.0, 1.0))
     across /= numpy.linalg.norm(across)
     up = numpy.cross(across, forward)
-    helperCoordinates = coordinates[figure.shape.groups[helper]]
-    radius = (helperCoordinates[:, 0].max() - helperCoordinates[:, 0].min()) / 2.0
+    _, radius = ballOf(coordinates, figure.shape.groups, helper)
     iris = math.asin(sliders["irisSize"])
     rim = iris * (1.0 + sliders["irisRim"])
     pupil = iris * sliders["pupilSize"]

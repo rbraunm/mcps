@@ -36,20 +36,5 @@ def bell(coordinates, center, radius):
   return numpy.exp(-(scaled * scaled).sum(axis=1))
 
 
-def mirrored(point):
-  return numpy.array([-point[0], point[1], point[2]])
-
-
-def displace(weights, offset):
-  step = weights[:, None] * numpy.asarray(offset, dtype=float)
-  return lambda coordinates: coordinates + step
-
-
-def scaleAbout(weights, pivot, factors):
-  pivot = numpy.asarray(pivot, dtype=float)
-  gain = weights[:, None] * (numpy.asarray(factors, dtype=float) - 1.0)
-  return lambda coordinates: coordinates + (coordinates - pivot) * gain
-
-
 def scaleUniform(factor):
   return lambda coordinates: coordinates * factor

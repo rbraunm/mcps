@@ -1,15 +1,13 @@
-"""Shoots frames of a staged scene: the room, simulated clothes and hair, the look, light states on their frames.
+"""Shoots frames of a staged and simulated scene: the room, the look, light states on their frames.
 
-Run in Blender on a staged scene: shoot.py <shot data name> <place data name> <frames folder> <frames, such as 1-45 or 1,67,79>
+Run in Blender on a simulated scene: shoot.py <shot data name> <place data name> <frames folder> <frames, such as 1-45 or 1,67,79>
 """
 import pathlib
 import sys
 import time
 import bpy
 
-import locks
 import picture
-import tailoring
 from common.workFolders import readData
 
 
@@ -28,6 +26,22 @@ def framesOf(text):
   return frames
 
 
+def keyLights(scene, look, keys):
+  """Light states on their frames; a key with "over" arrives over that many frames, the others at once."""
+  control = picture.lightStates.control(scene)
+  held = look["states"][keys[0]["state"]]
+  for key in keys:
+    arriving = look["states"][key["state"]]
+    for frame, values in ((key["frame"] - (0 if "over" in key else 1), held), (key["frame"] + key.get("over", 0), arriving)):
+      for name, value in values.items():
+        control[name] = float(value)
+        control.keyframe_insert(f'["{name}"]', frame=frame)
+    held = arriving
+  for curve in picture.lightStates.animationCurves(control):
+    for point in curve.keyframe_points:
+      point.interpolation = "LINEAR"
+
+
 def main():
   shotName, placeName, folder, frameText = sys.argv[sys.argv.index("--") + 1:][:4]
   frames = framesOf(frameText)
@@ -36,18 +50,9 @@ def main():
   scene = bpy.context.scene
   picture.room(place)
   bpy.data.objects["room.chair"].parent = bpy.data.objects["thing.chair"]
-  firstFrame = shot["frames"][0] - shot["leadIn"]
-  for who in shot["people"]:
-    rig = bpy.data.objects[f"{who}.rig"]
-    started = time.time()
-    tailoring.simulate(rig, firstFrame, max(frames))
-    print(f"SIMULATED {who} clothes frames {firstFrame} to {max(frames)} in {time.time() - started:.0f} s", flush=True)
-    started = time.time()
-    locks.swing(rig, firstFrame, max(frames))
-    print(f"SWUNG {who} hair in {time.time() - started:.0f} s", flush=True)
   picture.look(scene, place["look"])
-  for key in shot["lights"]:
-    picture.lightState(scene, place["look"], key["state"], key["frame"])
+  scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = shot["size"][0], shot["size"][1], 100
+  keyLights(scene, place["look"], shot["lights"])
   started = time.time()
   picture.renderFrames(scene, frames, pathlib.Path(folder))
   print(f"SHOT {len(frames)} frames in {time.time() - started:.0f} s into {folder}", flush=True)

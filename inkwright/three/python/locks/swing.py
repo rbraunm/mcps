@@ -50,6 +50,7 @@ def swing(rig, firstFrame, lastFrame, gusts=(), floorHeight=0.0):
   skullCentre = (cap.min(axis=0) + cap.max(axis=0)) / 2
   skullAxes = (cap.max(axis=0) - cap.min(axis=0)) / 2
   radius = skullAxes[0]
+  shallowest = numpy.minimum(1.0, numpy.linalg.norm((restNodes - skullCentre) / skullAxes, axis=2, keepdims=True))
   strides = numpy.linalg.norm(restNodes[:, 1:] - restNodes[:, :-1], axis=2)
   alongs = numpy.concatenate([numpy.zeros((lockCount, 1)), numpy.cumsum(strides, axis=1)], axis=1)
   loose = numpy.clip(alongs / (settings["looseLength"] * radius), 0.0, 1.0)[:, :, None]
@@ -99,7 +100,7 @@ def swing(rig, firstFrame, lastFrame, gusts=(), floorHeight=0.0):
         local = (moved[:, node] - head[:3, 3]) @ head[:3, :3]
         scaled = (local - skullCentre) / skullAxes
         depth = numpy.linalg.norm(scaled, axis=1, keepdims=True)
-        local = numpy.where(depth < 1.0, skullCentre + scaled / numpy.maximum(depth, 1e-9) * skullAxes, local)
+        local = numpy.where(depth < shallowest[:, node], skullCentre + scaled / numpy.maximum(depth, 1e-9) * shallowest[:, node] * skullAxes, local)
         moved[:, node] = local @ head[:3, :3].T + head[:3, 3]
         moved[:, node, 2] = numpy.maximum(moved[:, node, 2], floorHeight + floorMargin)
         link = moved[:, node] - moved[:, node - 1]
@@ -108,9 +109,9 @@ def swing(rig, firstFrame, lastFrame, gusts=(), floorHeight=0.0):
       places = moved
     localNodes = (places - head[:3, 3]) @ numpy.linalg.inv(head[:3, :3]).T
     samples.append(pointsOn(localNodes, restNodes, rest, lockOf, nodeOf, inLock))
-  folder = workFolders.workFolder("cache") / "hair"
+  folder = workFolders.workFolder("cache") / who
   folder.mkdir(exist_ok=True)
-  cachePath = folder / f"{who}.pc2"
+  cachePath = folder / "hair.pc2"
   with open(cachePath, "wb") as cacheFile:
     cacheFile.write(struct.pack("<12siiffi", b"POINTCACHE2\0", 1, pointCount, float(firstFrame), 1.0, len(samples)))
     for sample in samples:

@@ -1,6 +1,6 @@
 import numpy
 from . import makehuman
-from .shape import displace, scaleAbout
+from .shape import bell, smoothStep
 
 
 def targetRecipe(positive, negative):
@@ -17,9 +17,173 @@ def targetRecipe(positive, negative):
   return slider
 
 
+class FaceFrame:
+  """Places on a head measured from the point between the eyes, in units of half the distance between them: across (to the person's left), forward, up."""
+
+  def __init__(self, shape):
+    left = shape.center("joint-l-eye")
+    right = shape.center("joint-r-eye")
+    self.origin = (left + right) / 2.0
+    self.unit = (left[0] - right[0]) / 2.0
+    self.head = makehuman.boneMask(len(shape.coordinates), makehuman.boneFamily("head"))
+    self.coordinates = shape.coordinates
+
+  def point(self, across, forward, up):
+    return self.origin + numpy.array([across, -forward, up]) * self.unit
+
+  def around(self, place, radius):
+    """Weights of the head's vertices around a place; the radius is per axis."""
+    return bell(self.coordinates, self.point(*place), numpy.asarray(radius) * self.unit) * self.head
+
+  def below(self, high, low):
+    """Weights growing from 0 at the height high to 1 at low and under it."""
+    heights = (self.coordinates[:, 2] - self.origin[2]) / self.unit
+    return smoothStep(-high, -low, -heights) * self.head
+
+  def ahead(self, back, front):
+    """Weights growing from 0 at the depth back to 1 at front and before it."""
+    depths = (self.origin[1] - self.coordinates[:, 1]) / self.unit
+    return smoothStep(back, front, depths)
+
+
+def moved(weights, offset):
+  step = weights[:, None] * numpy.asarray(offset, dtype=float)
+  return lambda coordinates: coordinates + step
+
+
+def scaled(weights, pivot, gain):
+  """Moves vertices away from the pivot by gain times their offset from it, per axis."""
+  pivot = numpy.asarray(pivot, dtype=float)
+  spread = weights[:, None] * numpy.asarray(gain, dtype=float)
+  return lambda coordinates: coordinates + (coordinates - pivot) * spread
+
+
+def chained(*operations):
+  def operation(coordinates):
+    for step in operations:
+      coordinates = step(coordinates)
+    return coordinates
+  return operation
+
+
+def bothSides(frame, place, radius, offset):
+  """The same push on the left and, mirrored, on the right."""
+  across, forward, up = place
+  left = frame.around((across, forward, up), radius)
+  right = frame.around((-across, forward, up), radius)
+  shift = numpy.array([offset[0], -offset[1], offset[2]]) * frame.unit
+  mirroredShift = shift * numpy.array([-1.0, 1.0, 1.0])
+  step = left[:, None] * shift + right[:, None] * mirroredShift
+  return lambda coordinates: coordinates + step
+
+
+def eyePlace(shape, side):
+  return shape.center(f"joint-{side}-eye")
+
+
+def aroundEyes(shape, frame, radius):
+  return [(bell(shape.coordinates, eyePlace(shape, side), numpy.asarray(radius) * frame.unit) * frame.head, eyePlace(shape, side)) for side in ("l", "r")]
+
+
+def eyeSpacing(shape, value):
+  frame = FaceFrame(shape)
+  return bothSides(frame, (1.0, 0.75, 0.1), (1.0, 1.4, 1.0), (value, 0.0, 0.0))
+
+
+def eyeWidth(shape, value):
+  frame = FaceFrame(shape)
+  return chained(*(scaled(weights, center, (value, 0.0, 0.0)) for weights, center in aroundEyes(shape, frame, (1.1, 1.3, 0.8))))
+
+
+def eyeNarrow(shape, value):
+  frame = FaceFrame(shape)
+  return chained(*(scaled(weights, center, (0.0, 0.0, -value)) for weights, center in aroundEyes(shape, frame, (1.1, 1.3, 0.55))))
+
+
+def eyeSlant(shape, value):
+  frame = FaceFrame(shape)
+  operations = []
+  for (weights, center), sign in zip(aroundEyes(shape, frame, (1.1, 1.3, 0.8)), (1.0, -1.0)):
+    lift = weights[:, None] * numpy.array([0.0, 0.0, value * sign])
+    operations.append(lambda coordinates, lift=lift, center=center: coordinates + (coordinates[:, [0]] - center[0]) * lift)
+  return chained(*operations)
+
+
+def browRidge(shape, value):
+  frame = FaceFrame(shape)
+  return bothSides(frame, (1.0, 0.9, 0.75), (1.5, 0.9, 0.5), (0.0, 0.35 * value, -0.12 * value))
+
+
+def noseBridge(shape, value):
+  frame = FaceFrame(shape)
+  return moved(frame.around((0.0, 1.0, -0.45), (0.45, 0.9, 0.8)), numpy.array([0.0, -0.3 * value, 0.0]) * frame.unit)
+
+
+def noseForward(shape, value):
+  frame = FaceFrame(shape)
+  return moved(frame.around((0.0, 1.4, -1.35), (0.75, 0.8, 0.75)), numpy.array([0.0, -0.4 * value, 0.0]) * frame.unit)
+
+
+def noseLength(shape, value):
+  frame = FaceFrame(shape)
+  return moved(frame.around((0.0, 1.3, -1.6), (0.9, 0.9, 0.65)), numpy.array([0.0, 0.0, -0.4 * value]) * frame.unit)
+
+
+def noseWidth(shape, value):
+  frame = FaceFrame(shape)
+  return scaled(frame.around((0.0, 1.2, -1.5), (1.0, 0.9, 0.8)), frame.origin, (value, 0.0, 0.0))
+
+
+def faceLength(shape, value):
+  frame = FaceFrame(shape)
+  drop = frame.head[:, None] * numpy.array([0.0, 0.0, value])
+  eyeHeight = frame.origin[2]
+  return lambda coordinates: coordinates + numpy.minimum(coordinates[:, [2]] - eyeHeight, 0.0) * drop
+
+
+def chinLength(shape, value):
+  frame = FaceFrame(shape)
+  return moved(frame.below(-2.5, -3.7) * frame.ahead(-3.4, -1.2), numpy.array([0.0, 0.0, -value]) * frame.unit)
+
+
+def chinForward(shape, value):
+  frame = FaceFrame(shape)
+  return moved(frame.around((0.0, 0.8, -3.5), (1.6, 1.2, 0.8)), numpy.array([0.0, -0.5 * value, 0.0]) * frame.unit)
+
+
+def chinWidth(shape, value):
+  frame = FaceFrame(shape)
+  return scaled(frame.around((0.0, 0.6, -3.8), (1.7, 1.3, 0.8)), frame.origin, (value, 0.0, 0.0))
+
+
+def jawWidth(shape, value):
+  frame = FaceFrame(shape)
+  return bothSides(frame, (2.0, -1.9, -2.7), (0.9, 1.4, 1.0), (0.5 * value, 0.0, 0.0))
+
+
+def jawCorner(shape, value):
+  frame = FaceFrame(shape)
+  return bothSides(frame, (1.95, -2.1, -2.9), (0.8, 1.2, 0.8), (0.0, -0.2 * value, -0.5 * value))
+
+
+def cheekHollow(shape, value):
+  frame = FaceFrame(shape)
+  return bothSides(frame, (1.75, -0.3, -2.0), (0.7, 1.0, 0.8), (-0.4 * value, -0.15 * value, 0.0))
+
+
+def cheekbone(shape, value):
+  frame = FaceFrame(shape)
+  return bothSides(frame, (2.0, -0.3, -0.9), (0.6, 1.0, 0.5), (0.3 * value, 0.15 * value, 0.0))
+
+
+def faceFlat(shape, value):
+  frame = FaceFrame(shape)
+  return bothSides(frame, (1.75, 0.1, -0.6), (0.7, 0.9, 1.3), (0.0, 0.4 * value, 0.0))
+
+
 def headSize(shape, value):
-  mask = makehuman.boneMask(len(shape.coordinates), makehuman.boneFamily("head"))
-  return scaleAbout(mask, shape.center("joint-head"), 1.0 + value)
+  frame = FaceFrame(shape)
+  return scaled(frame.head, shape.center("joint-head"), (value, value, value))
 
 
 def shoulderWidth(shape, value):
@@ -32,26 +196,31 @@ def shoulderWidth(shape, value):
 
 
 registry = {
-  "faceLength": targetRecipe({"head/head-rectangular": 1.0, "chin/chin-height-incr": 0.5}, {"head/head-round": 1.0, "chin/chin-height-decr": 0.5}),
-  "jawWidth": targetRecipe({"head/head-square": 1.0, "chin/chin-bones-incr": 0.5}, {"head/head-triangular": 1.0, "chin/chin-bones-decr": 0.5}),
-  "chinWidth": targetRecipe({"chin/chin-width-incr": 1.0}, {"chin/chin-width-decr": 1.0}),
-  "chinForward": targetRecipe({"chin/chin-prominent-incr": 1.0}, {"chin/chin-prominent-decr": 1.0}),
-  "cheekbone": targetRecipe({"cheek/?-cheek-bones-incr": 1.0}, {"cheek/?-cheek-bones-decr": 1.0}),
-  "cheekHollow": targetRecipe({"cheek/?-cheek-volume-decr": 1.0, "cheek/?-cheek-inner-decr": 0.5}, {"cheek/?-cheek-volume-incr": 1.0, "cheek/?-cheek-inner-incr": 0.5}),
-  "browRidge": targetRecipe({"eyebrows/eyebrows-trans-forward": 1.0, "eyebrows/eyebrows-trans-down": 0.6}, {"eyebrows/eyebrows-trans-backward": 1.0, "eyebrows/eyebrows-trans-up": 0.6}),
-  "eyeNarrow": targetRecipe({"eyes/?-eye-height1-decr": 1.0, "eyes/?-eye-height2-decr": 1.0, "eyes/?-eye-height3-decr": 1.0}, {"eyes/?-eye-height1-incr": 1.0, "eyes/?-eye-height2-incr": 1.0, "eyes/?-eye-height3-incr": 1.0}),
-  "eyeSize": targetRecipe({"eyes/?-eye-scale-incr": 1.0}, {"eyes/?-eye-scale-decr": 1.0}),
-  "eyeSlant": targetRecipe({"eyes/?-eye-corner2-up": 1.0}, {"eyes/?-eye-corner2-down": 1.0}),
-  "noseLength": targetRecipe({"nose/nose-scale-vert-incr": 1.0}, {"nose/nose-scale-vert-decr": 1.0}),
-  "noseStraight": targetRecipe({"nose/nose-hump-decr": 0.5, "nose/nose-greek-incr": 1.0}, {"nose/nose-hump-incr": 0.5, "nose/nose-greek-decr": 1.0}),
-  "noseWidth": targetRecipe({"nose/nose-scale-horiz-incr": 1.0}, {"nose/nose-scale-horiz-decr": 1.0}),
-  "noseForward": targetRecipe({"nose/nose-scale-depth-incr": 1.0}, {"nose/nose-scale-depth-decr": 1.0}),
   "mouthWidth": targetRecipe({"mouth/mouth-scale-horiz-incr": 1.0}, {"mouth/mouth-scale-horiz-decr": 1.0}),
   "lipFullness": targetRecipe(
     {"mouth/mouth-upperlip-volume-incr": 1.0, "mouth/mouth-lowerlip-volume-incr": 1.0, "mouth/mouth-upperlip-height-incr": 0.5, "mouth/mouth-lowerlip-height-incr": 0.5},
     {"mouth/mouth-upperlip-volume-decr": 1.0, "mouth/mouth-lowerlip-volume-decr": 1.0, "mouth/mouth-upperlip-height-decr": 0.5, "mouth/mouth-lowerlip-height-decr": 0.5}),
+  "noseStraight": targetRecipe({"nose/nose-hump-decr": 0.5, "nose/nose-greek-incr": 1.0}, {"nose/nose-hump-incr": 0.5, "nose/nose-greek-decr": 1.0}),
   "neckWidth": targetRecipe({"neck/neck-scale-horiz-incr": 1.0, "neck/neck-scale-depth-incr": 1.0}, {"neck/neck-scale-horiz-decr": 1.0, "neck/neck-scale-depth-decr": 1.0}),
   "chestTaper": targetRecipe({"torso/torso-vshape-incr": 1.0}, {"torso/torso-vshape-decr": 1.0}),
+  "eyeSpacing": eyeSpacing,
+  "eyeWidth": eyeWidth,
+  "eyeNarrow": eyeNarrow,
+  "eyeSlant": eyeSlant,
+  "browRidge": browRidge,
+  "noseBridge": noseBridge,
+  "noseForward": noseForward,
+  "noseLength": noseLength,
+  "noseWidth": noseWidth,
+  "cheekbone": cheekbone,
+  "cheekHollow": cheekHollow,
+  "faceFlat": faceFlat,
+  "jawWidth": jawWidth,
+  "jawCorner": jawCorner,
+  "chinWidth": chinWidth,
+  "chinForward": chinForward,
+  "chinLength": chinLength,
+  "faceLength": faceLength,
   "headSize": headSize,
   "shoulderWidth": shoulderWidth,
 }
@@ -66,4 +235,10 @@ features = {
   "browSlant": 0.1,
   "browArch": 0.04,
   "browLength": 1.3,
+  "shadeSmooth": 0.0,
+  "shadeUnderBrow": 0.0,
+  "shadeNoseSide": 0.0,
+  "shadeCheek": 0.0,
+  "shadeUnderLip": 0.0,
+  "shadeUnderNose": 0.0,
 }
