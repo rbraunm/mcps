@@ -3,7 +3,7 @@ from mathutils.bvhtree import BVHTree
 from locks.scalp import direction, eased
 
 nodeCount = 26
-lockParameters = ("name", "paint", "darkPaint", "knots", "thickness", "ride", "lift", "bias", "mirror", "group", "turned", "strokes", "grows", "smallPaint", "seen")
+lockParameters = ("name", "paint", "darkPaint", "knots", "thickness", "ride", "lift", "bias", "mirror", "group", "turned", "strokes", "grows", "smallPaint")
 asDrawn = "as drawn"
 # A lock higher than this above another (head radii) stands off it and is not lain on.
 lyingReach = 0.25
@@ -32,8 +32,6 @@ class Guide:
     self.darkPaint = settings["darkPaint"]
     self.bias = settings["bias"]
     self.strokes = settings["strokes"]
-    begins, ends = settings["seen"]
-    self.seen = (-ends, -begins) if mirrored else (begins, ends)
     self.smallPaint = None if settings["smallPaint"] == asDrawn else settings["smallPaint"] or self.paint
     side = -1.0 if mirrored else 1.0
 
@@ -115,7 +113,7 @@ def locksOf(hairData, scalp):
 
 
 def stack(guides, scalp, clearance):
-  """Lifts every lock clear of the earlier ones it lies on, so that none of another paint comes up through it; locks never seen together do not touch."""
+  """Lifts every lock clear of the earlier ones it lies on, so that none of another paint comes up through it."""
   lying = []
   for guide in guides:
     raises = []
@@ -125,9 +123,8 @@ def stack(guides, scalp, clearance):
         away = place - scalp.centre
         outward = away.normalized()
         reach = lyingReach * scalp.radius
-        for earlier, tree in lying:
-          sameSheet = earlier.paint == guide.paint and max(guide.darks) == 0.0
-          if sameSheet or earlier.seen[1] <= guide.seen[0] or guide.seen[1] <= earlier.seen[0]:
+        for paint, tree in lying:
+          if paint == guide.paint and max(guide.darks) == 0.0:
             continue
           point, _, _, _ = tree.ray_cast(scalp.centre + outward * (away.length + reach), -outward, reach + clearance)
           if point is not None:
@@ -141,4 +138,4 @@ def stack(guides, scalp, clearance):
         edges[node] = edges[node] + (edges[node] - scalp.centre).normalized() * raised
     surface = [place for outer, inner, top in zip(guide.outers, guide.inners, guide.tops, strict=True) for place in (outer, outer.lerp(inner, 0.25) + top * 0.75, outer.lerp(inner, 0.5) + top, outer.lerp(inner, 0.75) + top * 0.75, inner)]
     faces = [(row * 5 + place, row * 5 + place + 1, row * 5 + place + 6, row * 5 + place + 5) for row in range(nodeCount - 1) for place in range(4)]
-    lying.append((guide, BVHTree.FromPolygons(surface, faces)))
+    lying.append((guide.paint, BVHTree.FromPolygons(surface, faces)))

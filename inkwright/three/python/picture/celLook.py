@@ -43,7 +43,8 @@ starProperty = "pictureStarLight"
 starAmountProperty = "pictureStarLightAmount"
 goneProperty = "pictureGoneBeyond"
 goneDepthProperty = "pictureGoneDepth"
-nothingGone = -1000.0
+# Far enough below anything that a camera looking along the line's own direction, which divides by nearly nothing, still finds nobody beyond it.
+nothingGone = -1.0e7
 beatProperty = "pictureBeat"
 # In metres: how far into a figure the line of light burns, more or less by its torn edge. The paint there is so bright that no grade brings it under what glows.
 burnWidth = 0.022
