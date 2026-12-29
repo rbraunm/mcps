@@ -5,8 +5,9 @@ from . import headFrame
 
 uvName = "planes"
 sourceUV = "UVMap"
-texels = 1024
-bleed = 4
+texels = 2048
+bleed = 6
+finer = 4
 faceArea = numpy.array([[0.70, 0.28], [0.995, 0.665]])
 faceShare = 0.7
 neckReach = numpy.radians(115.0)
@@ -16,10 +17,11 @@ belowNeck = 0.03
 offFace = (0.5 / texels, 0.5 / texels)
 outward = numpy.array([1.0, -1.0, 1.0])
 tones = ("plane", "deep")
+darks = ("shade", "dusk", "black")
 
 
 def build(figure, plain):
-  """The head's designed planes as a map of normals: each area drawn on the face has one normal, told along the skull's axes, so it goes from light to shade as a whole, with a clean edge, whatever an expression does to the skin. Grey is no plane: the skin's own normal holds. Where an area is deep, the map's alpha is 0. A second map holds the band of shadow that a light from below leaves over the eyes."""
+  """The head's designed planes as a map of normals: each area drawn on the face has one normal, told along the skull's axes, so it goes from light to shade as a whole, with a clean edge, whatever an expression does to the skin. Grey is no plane: the skin's own normal holds. Where an area is deep, the map's alpha is 0. A map of tones says which places are darker than the shade when they are in it: dusk in red, black in green. Another map holds the band of shadow that a light from below leaves over the eyes."""
   mesh = figure.body.data
   corners = layUV(figure)
   vertices = numpy.empty(len(mesh.loops), dtype=numpy.int32)
@@ -29,28 +31,40 @@ def build(figure, plain):
   places = numpy.einsum("ijk,ij->ik", plain.places.astype(numpy.float32)[vertices[loops]], weights)
   normals = numpy.array([facing(area, figure.who.sliders) for area in areas], dtype=numpy.float32) * outward
   normals /= numpy.linalg.norm(normals, axis=1)[:, None]
+  for area in areas:
+    if area.get("dark", "shade") not in darks:
+      raise ValueError(f"the area {area['name']} takes {area['dark']!r} in shade; it is one of {darks}")
   isDeep = numpy.array([area.get("tone", "plane") == "deep" for area in areas], dtype=numpy.float32)
+  isDusk, isBlack = (numpy.array([area.get("dark", "shade") == name for area in areas], dtype=numpy.float32) for name in ("dusk", "black"))
   bandAreas = figure.drawn["band"]
   isDark = numpy.array([area["dark"] for area in bandAreas] + [False], dtype=numpy.float32)
-  wanted = numpy.zeros((len(places), 3), dtype=numpy.float32)
-  covered, deep, dark = (numpy.zeros(len(places), dtype=numpy.float32) for _ in range(3))
-  # Four samples a texel give the areas soft borders one texel wide, which the shader's hard cut turns back into a clean slanted edge.
-  toRight, toTop = texelSteps(places, texelIndices)
-  for right, top in ((-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)):
-    sample = places + toRight * right + toTop * top
-    chosen = areaOf(sample, areas)
-    onArea = chosen >= 0
-    found = normals[chosen[onArea]]
-    found[:, 0] *= numpy.where(sample[onArea, 0] < 0.0, -1.0, 1.0)
-    wanted[onArea] += found
-    covered += onArea
-    deep[onArea] += isDeep[chosen[onArea]] / 4.0
-    dark += isDark[areaOf(sample, bandAreas)] / 4.0
-  kept = covered >= 2
   drawnOn = numpy.zeros(texels * texels, dtype=bool)
   drawnOn[texelIndices] = True
-  band = numpy.tile(numpy.array([0.0, 0.0, 0.0, 1.0], dtype=numpy.float32), (texels * texels, 1))
+  chosen, banded = areaOf(places, areas), areaOf(places, bandAreas)
+  onArea = chosen >= 0
+  told = [normals[chosen] * onArea[:, None], onArea.astype(numpy.float32), *(value[chosen] * onArea for value in (isDeep, isDusk, isBlack)), isDark[banded]]
+  told[0][:, 0] *= numpy.where(places[:, 0] < 0.0, -1.0, 1.0)
+  # Where areas meet, many samples a texel give a border one texel wide, which the shader's hard cut turns back into a clean slanted edge.
+  border = meeting(chosen, texelIndices) | meeting(banded, texelIndices)
+  toRight, toTop = (step[border] for step in texelSteps(places, texelIndices))
+  sums = [numpy.zeros_like(value[border]) for value in told]
+  steps = (numpy.arange(finer) + 0.5) / finer - 0.5
+  for right in steps:
+    for top in steps:
+      sample = places[border] + toRight * right + toTop * top
+      found, bandFound = areaOf(sample, areas), areaOf(sample, bandAreas)
+      on = found >= 0
+      facingHere = normals[found] * on[:, None]
+      facingHere[:, 0] *= numpy.where(sample[:, 0] < 0.0, -1.0, 1.0)
+      for total, value in zip(sums, (facingHere, on, isDeep[found] * on, isDusk[found] * on, isBlack[found] * on, isDark[bandFound])):
+        total += value / finer ** 2
+  for value, total in zip(told, sums):
+    value[border] = total
+  wanted, covered, deep, dusk, black, dark = told
+  band, toneMap = (numpy.tile(numpy.array([0.0, 0.0, 0.0, 1.0], dtype=numpy.float32), (texels * texels, 1)) for _ in range(2))
   band[texelIndices, :3] = dark[:, None]
+  toneMap[texelIndices, 0], toneMap[texelIndices, 1] = dusk, black
+  kept = covered >= 0.5
   texelIndices, wanted, deep = texelIndices[kept], wanted[kept], deep[kept]
   pixels = numpy.empty((texels * texels, 4), dtype=numpy.float32)
   pixels[:] = (0.5, 0.5, 0.5, 1.0)
@@ -61,7 +75,22 @@ def build(figure, plain):
   skin[paints.planeMapProperty] = packedImage(f"{figure.who.name}.{uvName}", bled(pixels, drawnOn))
   skin[paints.normalMapUVProperty] = uvName
   skin[paints.deepProperty] = figure.who.paints["skinDeep"]["shade"]
+  skin[paints.duskProperty] = figure.who.paints["skinDusk"]["shade"]
+  skin[paints.toneMapProperty] = packedImage(f"{figure.who.name}.tones", bled(toneMap, drawnOn))
   skin[paints.bandMapProperty] = packedImage(f"{figure.who.name}.band", bled(band, drawnOn))
+
+
+def meeting(chosen, texelIndices):
+  """Which texels have a neighbour in another area."""
+  grid = numpy.full(texels * texels, -2, dtype=numpy.int32)
+  grid[texelIndices] = chosen
+  grid = grid.reshape(texels, texels)
+  differs = numpy.zeros_like(grid, dtype=bool)
+  for axis in (0, 1):
+    for step in (1, -1):
+      other = numpy.roll(grid, step, axis=axis)
+      differs |= (other != grid) & (other != -2)
+  return differs.reshape(-1)[texelIndices]
 
 
 def packedImage(name, pixels):
@@ -135,7 +164,7 @@ def texelSteps(places, texelIndices):
 
 def rasterized(corners):
   """Every texel on the face: the three face corners (loops) of the triangle it lies in, their weights, and its index in the image. The shared mesh gives the same answer for everybody, so it is kept in the cache folder."""
-  path = workFolders.workFolder("cache") / f"facePlanes.npz"
+  path = workFolders.workFolder("cache") / "facePlanes.npz"
   if path.is_file():
     with numpy.load(path) as stored:
       if numpy.array_equal(stored["corners"], corners, equal_nan=True):

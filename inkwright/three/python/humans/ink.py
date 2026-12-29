@@ -2,14 +2,22 @@ import numpy
 from . import bySize, faceMoves, skinDecal
 from .drawnFace import alongPath, curved, outward
 
-stationSpacing = 0.05
+stationSpacing = 0.03
 lift = 0.0008
 faintest = 0.05
-lashTail = (0.16, 0.04)
-lashShares = (0.0, 0.1, 0.22, 0.38, 0.55, 0.72, 0.85, 0.93, 1.0)
-lashThickness = (0.006, 0.022, 0.038, 0.048, 0.05, 0.05, 0.045, 0.028, 0.0)
-lidOverlap = 0.016
-thinnest = 0.12
+# The lines of an eye, along its own opening from the nose outward: how far along, and how thick there.
+lashTail = (0.14, 0.045)
+lashAlong = (0.0, 0.06, 0.16, 0.3, 0.55, 0.8, 0.9, 0.95, 1.0)
+lashThickness = (0.012, 0.034, 0.045, 0.043, 0.047, 0.05, 0.046, 0.032, 0.0)
+lowerAlong = (0.0, 0.1, 0.35, 0.6, 0.8, 0.92, 1.0)
+lowerThickness = (0.0, 0.016, 0.03, 0.034, 0.05, 0.066, 0.05)
+foldAlong = (0.0, 0.12, 0.3, 0.55, 0.8, 1.0, 1.1)
+foldAbove = (0.08, 0.075, 0.075, 0.11, 0.12, 0.11, 0.09)
+foldThickness = (0.0, 0.026, 0.026, 0.02, 0.02, 0.014, 0.0)
+shadowAlong = (0.0, 0.1, 0.4, 0.8, 1.0)
+shadowDepth = (0.02, 0.07, 0.07, 0.065, 0.02)
+lidOverlap = 0.012
+eyeStations = 40
 evening = 4
 # What carries a face seen small: the least width in pixels, how much heavier it grows than the head shrinks, and which edge stays in place.
 browSmall = {"least": 2.6, "grow": 0.65, "holds": "middle"}
@@ -49,19 +57,29 @@ def tieOf(mark, edges):
 
 
 def eyeStrips(upperLid, lowerLid, weight, own, margins):
-  """The lines of the eye, drawn along this person's own opening: the heavy upper lash line running out past the corner, the thin lower one, and the fold of the lid."""
+  """The lines of the eye, drawn along this person's own opening: the heavy upper lash line running out past the corner, the lower one that thickens toward it, the fold of the lid, and the shadow the lid throws on the ball."""
   upperLid, lowerLid = curved(upperLid), curved(lowerLid)
-  lash = alongPath(numpy.concatenate([upperLid, upperLid[-1:] + lashTail]), lashShares)
-  strips = [stationed(lash + numpy.outer(lashThickness, (0.0, weight)), lash - (0.0, lidOverlap)),
-    lineEdges(own, lowerLid - (0.0, lidOverlap / 2.0), 0.028, (0.35, 0.2)),
-    lineEdges(own, alongPath(upperLid, numpy.linspace(0.12, 1.0, 12)) + (0.02, 0.07 + 0.05 * weight), 0.018, (0.4, 0.4))]
-  # The lash line hangs on the lid's edge as a whole; tied to the skin it covers, it would stretch over the eye when the lid comes down.
-  hanging = alongPath(lash, numpy.linspace(0.0, 1.0, len(strips[0][0])))
+  shares = numpy.linspace(0.0, 1.0, eyeStations)
+
+  def along(ends, values, scale=1.0):
+    return numpy.stack([numpy.zeros(eyeStations), numpy.interp(shares, ends, values) * scale], axis=1)
+
+  lash = alongPath(numpy.concatenate([upperLid, upperLid[-1:] + lashTail]), shares)
+  lower = alongPath(lowerLid, shares)
+  fold = alongPath(numpy.concatenate([upperLid, upperLid[-1:] + (lashTail[0], 0.0)]), shares) + along(foldAlong, foldAbove) + along(lashAlong, lashThickness, weight)
+  upper = alongPath(upperLid, shares)
+  shadow = upper - along(shadowAlong, shadowDepth)
+  shadow[:, 1] = numpy.maximum(shadow[:, 1], numpy.interp(shadow[:, 0], lowerLid[:, 0], lowerLid[:, 1]))
+  strips = [("ink", lash + along(lashAlong, lashThickness, weight), lash - (0.0, lidOverlap), own.onSkin, lashSmall, 1.0),
+    ("ink", lower + (0.0, lidOverlap), lower - along(lowerAlong, lowerThickness, 0.4 + 0.6 * weight), own.onSkin, droppedSmall, 1.0),
+    ("ink", fold + along(foldAlong, foldThickness, 0.5), fold - along(foldAlong, foldThickness, 0.5), own.onSkin, droppedSmall, 1.0),
+    ("eyeShade", upper + (0.0, 0.03), shadow, own.onBall, droppedSmall, 0.0)]
+  # The lash line and the shadow hang on the lid's edge as a whole; tied to the skin they cover, they would stretch over the eye when the lid comes down.
   made = []
   for side, margin in zip((1.0, -1.0), margins):
-    for index, (upper, lower) in enumerate(strips):
-      ties = LidTies(own, margin, hanging) if index == 0 else None
-      made += mirroredStrips("ink", upper * (side, 1.0), lower * (side, 1.0), own.onSkin, mirror=False, tiedTo=ties, small=lashSmall if index == 0 else droppedSmall)
+    for index, (paint, above, below, onSkin, small, raised) in enumerate(strips):
+      ties = {0: LidTies(own, margin, lash), 3: LidTies(own, margin, upper)}.get(index)
+      made += mirroredStrips(paint, above * (side, 1.0), below * (side, 1.0), onSkin, mirror=False, raised=raised, tiedTo=ties, small=small)
   return made
 
 
@@ -87,7 +105,7 @@ def edgesOf(plain, own, mark, amount, fromSide):
   if "line" in mark:
     path = curved(mark["line"]) if mark["curved"] else numpy.array(mark["line"], dtype=float)
     path = alongPath(path, numpy.linspace(0.0, min(1.0, amount), 2 * stationCount(path)))
-    return lineEdges(own, carried(plain, own, path, fromSide), mark["width"] * numpy.sqrt(amount), mark["taper"])
+    return lineEdges(own, carried(plain, own, path, fromSide), mark["width"] * numpy.sqrt(amount), mark["taper"], mark.get("swell", (1.0, 1.0)))
   upper, lower = (carried(plain, own, edge, fromSide) for edge in stationed(*(numpy.array(mark[edge], dtype=float) for edge in ("upper", "lower"))))
   return lower + (upper - lower) * amount, lower
 
@@ -135,8 +153,8 @@ def stationCount(path):
   return max(2, int(numpy.ceil(pathLength(path) / stationSpacing)) + 1)
 
 
-def lineEdges(drawn, path, width, taper):
-  """Both edges of a stroke that swells to its width and thins to nothing over the given share of its length at each end."""
+def lineEdges(drawn, path, width, taper, swell=(1.0, 1.0)):
+  """Both edges of a stroke that thins to a point over the given share of its length at each end; its thickness in between may swell, told at even steps along it."""
   shares = numpy.linspace(0.0, 1.0, stationCount(path) * 2)
   points = alongPath(path, shares)
   along = numpy.gradient(points, axis=0)
@@ -146,10 +164,10 @@ def lineEdges(drawn, path, width, taper):
   else:
     across = numpy.cross([drawn.onSkin(point)[1] * outward for point in points], along)
     across /= numpy.linalg.norm(across, axis=1)[:, None]
-  thickness = numpy.ones(len(shares))
+  thickness = numpy.interp(shares, numpy.linspace(0.0, 1.0, len(swell)), swell)
   for share, amount in ((shares, taper[0]), (1.0 - shares, taper[1])):
     if amount > 0.0:
-      thickness *= numpy.sqrt(numpy.clip(share / amount, thinnest, 1.0))
+      thickness *= numpy.sin(numpy.clip(share / amount, 0.0, 1.0) * numpy.pi / 2.0)
   half = across * (width / 2.0 * thickness)[:, None]
   return points + half, points - half
 
@@ -158,7 +176,7 @@ def layMarks(figure, objectName, strips, onHead=True):
   """One object of all the strips, tied to the skin; what is not on the head bends with the body."""
   points, ties, faces, facePaints = [], [], [], []
   held = {}
-  widths, holds, leasts, growths = [], [], [], []
+  widths, holds, leasts, growths, twins = [], [], [], [], []
   for paint, upper, lower, onSkin, facing, raised, tiedTo, small in strips:
     rows = max(1, int(numpy.ceil(numpy.linalg.norm(upper - lower, axis=1).max() / stationSpacing)))
     shares = numpy.linspace(0.0, 1.0, rows + 1)
@@ -181,6 +199,9 @@ def layMarks(figure, objectName, strips, onHead=True):
     widths += [fullWidth] * (len(upper) * across)
     leasts += [small["least"]] * (len(upper) * across)
     growths += [small["grow"]] * (len(upper) * across)
+    count = len(upper) * across
+    other = 0 if not small.get("fades", False) else count if places[0, 0, 0] > 0.0 else -count
+    twins += [index + other for index in range(start, start + count)]
     if isinstance(tiedTo, LidTies):
       held.update({start + index * across + row: tie for index, tie in enumerate(tiedTo.held) for row in range(across)})
     ties += (places if tiedTo is None or isinstance(tiedTo, LidTies) else numpy.repeat([[onSkin(place)[0]] for place in tiedTo], across, axis=1)).reshape(-1, 3).tolist()
@@ -202,4 +223,4 @@ def layMarks(figure, objectName, strips, onHead=True):
     figure.followers.append((item, binding))
   else:
     figure.carry(item, points)
-  bySize.build(item, widths, holds, leasts, growths)
+  bySize.build(item, widths, holds, leasts, growths, twins)

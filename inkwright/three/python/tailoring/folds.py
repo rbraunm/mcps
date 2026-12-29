@@ -1,4 +1,3 @@
-import math
 import numpy
 
 finest = 0.012
@@ -9,10 +8,9 @@ stepAcross = 0.012
 class Fold:
   """A fold drawn on a piece of cloth: a long pointed black shape along a line from one place to another, and under it
   a groove as steep as its slope. Places are (u round the piece, v down it); the width is a share of the piece's girth.
-  A wedge is widest where it starts; a leaf is pointed at both ends. Tone 0 is black in any light; below 0 the fold is
-  the cloth's own paint turned from the light by so much, so that it goes black except where the light is full on it."""
+  A wedge is widest where it starts; a leaf is pointed at both ends."""
 
-  def __init__(self, start, end, width, bow, shape, slope, tone):
+  def __init__(self, start, end, width, bow, shape, slope):
     if shape not in ("wedge", "leaf"):
       raise ValueError(f"a fold is a wedge or a leaf, not {shape!r}")
     self.start = numpy.array(start, dtype=float)
@@ -21,7 +19,6 @@ class Fold:
     self.bow = bow
     self.shape = shape
     self.slope = slope
-    self.tone = tone
 
   def halfWidth(self, along):
     if self.shape == "wedge":
@@ -29,13 +26,13 @@ class Fold:
     return self.width / 2 * numpy.where(along < 0.35, along / 0.35, (1 - along) / 0.65) ** 0.9
 
   def mirrored(self):
-    return Fold((-self.start[0], self.start[1]), (-self.end[0], self.end[1]), self.width, -self.bow, self.shape, self.slope, self.tone)
+    return Fold((-self.start[0], self.start[1]), (-self.end[0], self.end[1]), self.width, -self.bow, self.shape, self.slope)
 
 
 def readFolds(entries):
   made = []
   for entry in entries:
-    fold = Fold(entry["start"], entry["end"], entry["width"], entry["bow"], entry["shape"], entry["slope"], entry["tone"])
+    fold = Fold(entry["start"], entry["end"], entry["width"], entry["bow"], entry["shape"], entry["slope"])
     made.append(fold)
     if entry["mirror"]:
       made.append(fold.mirrored())
@@ -81,29 +78,8 @@ def carve(u, v, piece, made):
   return depth, dark
 
 
-def panels(u, v, piece, lines):
-  """How far a round piece moves inward (or out, below 0) to become flat panels between lines that run down it; each line
-  is its u at the top and at the bottom. Light then turns to shadow along straight lines."""
-  if len(lines) < 3:
-    raise ValueError("a piece has at least three panels")
-  places = numpy.sort((numpy.array([line[0] for line in lines])[:, None] * (1 - v) + numpy.array([line[1] for line in lines])[:, None] * v) % 1.0, axis=0)
-  after = (places[None, :, :] > u[None, None, :])[0]
-  following = numpy.where(after.any(axis=0), after.argmax(axis=0), 0)
-  spot = numpy.arange(len(u))
-  right = places[following, spot]
-  left = places[following - 1, spot]
-  span = (right - left) % 1.0
-  half = math.pi * span
-  off = 2 * math.pi * ((u - left) % 1.0) - half
-  if half.max() > 1.2:
-    raise ValueError("a panel is wider than a third of its piece")
-  radius = piece.girth(v) / (2 * math.pi)
-  return radius * ((1 + numpy.cos(half)) / 2 - numpy.cos(half) / numpy.cos(off))
-
-
 def drawn(fold, piece):
-  """The fold's black shape as a small grid of places on the piece: (u, v) per vertex, its quads, and how many
-  vertices a row across it has."""
+  """The fold's black shape as a small grid of places on the piece: (u, v) per vertex, and its quads."""
   girth, aim, reach = frame(fold, piece)
   stepsAlong = max(8, round(reach / stepAlong))
   stepsAcross = 2 * max(2, round(fold.width * girth / stepAcross / 2))
@@ -122,4 +98,4 @@ def drawn(fold, piece):
   across = stepsAcross + 1
   faces = [(step * across + rung, step * across + rung + 1, (step + 1) * across + rung + 1, (step + 1) * across + rung)
            for step in range(stepsAlong) for rung in range(stepsAcross)]
-  return places, faces, across
+  return places, faces

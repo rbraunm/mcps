@@ -3,6 +3,7 @@ import bmesh
 from mathutils import Vector
 from . import bodyForm
 import numpy
+from . import drawing
 from . import folds
 from . import garments
 from . import riders
@@ -93,6 +94,19 @@ def legSurfaces(form, points, faces):
   return surfaces
 
 
+def legGrounds(garment, surfaces):
+  """A ground for every face of trousers: the quarter of the leg it is on."""
+  corners = [tuple(polygon.vertices) for polygon in garment.data.polygons]
+  middles = numpy.array([garment.data.polygons[index].center[0] for index in range(len(corners))])
+  grounds = []
+  for face, middle in zip(corners, middles):
+    leg = "legL" if middle > 0 else "legR"
+    around = surfaces[leg].laid[list(face)].mean(axis=0)
+    turn = math.atan2(around[1], around[0]) / (2 * math.pi)
+    grounds.append((0 if leg == "legL" else drawing.quarters) + math.floor((turn + 0.5 / drawing.quarters) % 1.0 * drawing.quarters))
+  return grounds
+
+
 def grow(form, rig, garmentData, paintColors):
   """A close garment: the body's own surface over some parts, cut clean, moved outward. Returns it and the skin it hides."""
   covered = partNames(garmentData["parts"])
@@ -147,6 +161,8 @@ def grow(form, rig, garmentData, paintColors):
       numpy.array([tuple(vertex.normal) for vertex in garment.data.vertices]), lambda laid: garments.weightRows(names, laid.ofVertices(table)), paintColors)
   if "lean" in garmentData:
     garments.leanToLight(garment, garmentData["lean"])
+  if paintColors[garmentData["paint"]].get("drawn"):
+    drawing.wholeGrounds(garment, legGrounds(garment, legSurfaces(form, points, faces)))
   garments.thicken(garment, garmentData["thickness"])
 
   hidden = set()

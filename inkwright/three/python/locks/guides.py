@@ -8,9 +8,10 @@ settlingPasses = 3
 rootHandle = 0.58
 tipHandle = 0.34
 sinkSpan = 0.6
+curlStart = 0.5
 skinGap = 0.05
 openSpan = 0.35
-lockParameters = ("from", "tip", "arc", "turn", "width", "thickness", "roll", "ride", "hook", "kick", "wave", "notch", "point", "base", "dark", "open", "rim", "darkPole", "under", "bias", "paint", "darkPaint")
+lockParameters = ("from", "tip", "arc", "turn", "width", "thickness", "roll", "ride", "hook", "kick", "curl", "wave", "notch", "point", "base", "dark", "open", "rim", "darkPole", "under", "bias", "paint", "darkPaint")
 fanParameters = ("name", "to", "count", "jitter", "seed", "mirror", "fork")
 forkParameters = ("aside", "along", "reach", "width", "hook", "kick")
 
@@ -101,6 +102,17 @@ def evenly(start, startHandle, endHandle, end):
   return points
 
 
+def curled(points, across, bend):
+  """The curve with its last part turned over by the bend about the axis across it (positive: away from the head), ends kept where they are."""
+  steps = len(points) - 1
+  bent = [points[0]]
+  for node in range(steps):
+    turn = Matrix.Rotation(-bend * smooth((node / steps - curlStart) / (1.0 - curlStart)), 3, across)
+    bent.append(bent[-1] + turn @ (points[node + 1] - points[node]))
+  missed = points[-1] - bent[-1]
+  return [point + missed * (node / steps) ** 2 for node, point in enumerate(bent)]
+
+
 class Guide:
   """One lock's centre line at rest in the rig's space, with the frame and the size of its section at every node."""
 
@@ -139,7 +151,7 @@ class Guide:
     leftward = outward.cross(ahead)
     kick, hook = math.radians(specification["kick"]), math.radians(specification["hook"])
     arriving = math.cos(kick) * (math.cos(hook) * ahead + math.sin(hook) * leftward) + math.sin(kick) * outward
-    points = evenly(root, root + leaving * (chord.length * rootHandle), tip - arriving * (chord.length * tipHandle), tip)
+    points = curled(evenly(root, root + leaving * (chord.length * rootHandle), tip - arriving * (chord.length * tipHandle), tip), leftward, math.radians(specification["curl"]))
     for node in range(1, steps):
       share = shares[node]
       away = points[node] - scalp.centre

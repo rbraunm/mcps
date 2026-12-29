@@ -63,9 +63,22 @@ def strokeGroup(inkData):
   given = graph.node("NodeGroupInput").outputs[0]
   marked = graph.node("GeometryNodeInputNamedAttribute", data_type="BOOLEAN")
   marked.inputs["Name"].default_value = markAttribute
+  part = graph.node("GeometryNodeInputNamedAttribute", data_type="FLOAT")
+  part.inputs["Name"].default_value = partAttribute
+  known = graph.node("GeometryNodeCaptureAttribute", domain="EDGE")
+  known.capture_items.new("BOOLEAN", "marked")
+  known.capture_items.new("FLOAT", "part")
+  graph.feed(known.inputs["Geometry"], given)
+  graph.feed(known.inputs["marked"], marked.outputs["Attribute"])
+  graph.feed(known.inputs["part"], part.outputs["Attribute"])
+  # A stroke must not take the mesh's attributes along: it would carry them per point, and joining would then turn the mesh's own from faces to points.
+  bare = graph.node("GeometryNodeRemoveAttribute")
+  graph.feed(bare.inputs["Geometry"], known.outputs["Geometry"])
+  bare.inputs["Pattern Mode"].default_value = "Wildcard"
+  bare.inputs["Name"].default_value = "*"
   chains = graph.node("GeometryNodeMeshToCurve")
-  graph.feed(chains.inputs["Mesh"], given)
-  graph.feed(chains.inputs["Selection"], marked.outputs["Attribute"])
+  graph.feed(chains.inputs["Mesh"], bare.outputs[0])
+  graph.feed(chains.inputs["Selection"], known.outputs["marked"])
   position = graph.node("GeometryNodeInputPosition").outputs[0]
   evened = graph.node("GeometryNodeBlurAttribute", data_type="FLOAT_VECTOR")
   graph.feed(evened.inputs["Value"], position)
@@ -101,7 +114,11 @@ def strokeGroup(inkData):
   graph.feed(tubes.inputs["Profile Curve"], round.outputs["Curve"])
   graph.feed(tubes.inputs["Scale"], radius)
   inked = graph.node("GeometryNodeSetMaterial")
-  graph.feed(inked.inputs["Geometry"], tubes.outputs[0])
+  painted = graph.node("GeometryNodeStoreNamedAttribute", data_type="FLOAT", domain="FACE")
+  graph.feed(painted.inputs["Geometry"], tubes.outputs[0])
+  painted.inputs["Name"].default_value = partAttribute
+  graph.feed(painted.inputs["Value"], known.outputs["part"])
+  graph.feed(inked.inputs["Geometry"], painted.outputs[0])
   inked.inputs["Material"].default_value = bpy.data.materials[strokeName]
   joined = graph.node("GeometryNodeJoinGeometry")
   graph.feed(joined.inputs[0], inked.outputs[0])

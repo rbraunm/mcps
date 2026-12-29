@@ -1,5 +1,6 @@
 import math
 from mathutils import Vector
+from . import drawing
 from . import folds
 from . import garments
 from . import loops
@@ -130,6 +131,10 @@ def boot(form, rig, data, side, paintColors):
   item.data.attributes.new("shadeBias", "FLOAT", "POINT").data.foreach_set("value", bias)
   garments.skin(item, rig, weights)
   garments.paintFaces(item, rig, paintColors, paints)
+  if paintColors[data["paint"]].get("drawn"):
+    shaft = next(row for row, height in enumerate(heights) if height >= instep)
+    grounds = [(row >= shaft) * drawing.quarters + int((column / columns + 0.5 / drawing.quarters) % 1.0 * drawing.quarters) for row in range(rows - 1) for column in range(columns)]
+    drawing.wholeGrounds(item, grounds + [2 * drawing.quarters] * (len(faces) - len(grounds)))
   garments.inkEdges(item, [(soleRows * columns + column, soleRows * columns + (column + 1) % columns) for column in range(columns)])
 
 

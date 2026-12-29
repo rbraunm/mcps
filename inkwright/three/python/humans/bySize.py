@@ -5,13 +5,15 @@ nodesName = "drawnBySize"
 drawnWidth = 960.0
 # Pixels a metre covers, in a picture 960 wide, from which on a face is drawn as it is measured; below it is drawn simpler.
 fullSize = 1300.0
+# How far (as a cosine) a side may be turned to the camera before its stroke begins to fade, and where it is gone.
+fadesFrom, goneAt = 0.2, 0.42
 
 
-def build(item, widths, holds, leasts, growths):
-  """Draws ribbons for the size the camera shows them at: those that carry the face grow heavier than the head shrinks, down to a least width in pixels, away from the place that holds them; the others only say how thin they have become, and the picture leaves them out."""
+def build(item, widths, holds, leasts, growths, twins):
+  """Draws ribbons for the size the camera shows them at: those that carry the face grow heavier than the head shrinks, down to a least width in pixels, away from the place that holds them; the others only say how thin they have become, and the picture leaves them out. A stroke that has a twin on the other side of the face fades when its own side is turned to the camera: there the edge between light and shade says it."""
   mesh = item.data
   for name, kind, values in (("fullWidth", "FLOAT", widths), ("leastWidth", "FLOAT", leasts), ("growth", "FLOAT", growths),
-      ("heldFirst", "INT", numpy.asarray(holds)[:, 0]), ("heldLast", "INT", numpy.asarray(holds)[:, 1])):
+      ("heldFirst", "INT", numpy.asarray(holds)[:, 0]), ("heldLast", "INT", numpy.asarray(holds)[:, 1]), ("twin", "INT", twins)):
     mesh.attributes.new(name, kind, "POINT").data.foreach_set("value", numpy.asarray(values))
   item.modifiers.new(nodesName, "NODES").node_group = nodes()
 
@@ -52,7 +54,7 @@ def nodes():
       feed(made.inputs[1], second)
     if scale is not None:
       feed(shown(made.inputs, "Scale"), scale)
-    return made.outputs["Value"] if operation == "DISTANCE" else made.outputs[0]
+    return made.outputs["Value"] if operation in ("DISTANCE", "DOT_PRODUCT") else made.outputs[0]
 
   def named(name, kind="FLOAT"):
     made = node("GeometryNodeInputNamedAttribute", data_type=kind)
@@ -86,7 +88,13 @@ def nodes():
   width = named("fullWidth")
   grown = math("MULTIPLY", width, math("ADD", 1.0, math("MULTIPLY", named("growth"), smallness)))
   least = math("DIVIDE", math("MULTIPLY", named("leastWidth"), math("MULTIPLY", smallness, 2.0, clamp=True)), pixelsPerMetre)
-  drawn = math("MAXIMUM", grown, least)
+  index = node("GeometryNodeInputIndex").outputs[0]
+  twin = named("twin", "INT")
+  apart = vector("NORMALIZE", vector("SUBTRACT", position, placeOf(twin)), None)
+  toCamera = vector("NORMALIZE", vector("SUBTRACT", placed.outputs["Location"], position), None)
+  turned = math("MULTIPLY", math("SUBTRACT", 1.0, math("COMPARE", twin, index, 0.5)), vector("DOT_PRODUCT", apart, toCamera))
+  shownShare = math("DIVIDE", math("SUBTRACT", goneAt, turned), goneAt - fadesFrom, clamp=True)
+  drawn = math("MULTIPLY", math("MAXIMUM", grown, least), math("MAXIMUM", shownShare, 0.001))
   held = vector("SCALE", vector("ADD", placeOf(named("heldFirst", "INT")), placeOf(named("heldLast", "INT"))), None, 0.5)
   moved = node("GeometryNodeSetPosition")
   feed(moved.inputs["Geometry"], given)

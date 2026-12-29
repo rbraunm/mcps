@@ -78,7 +78,8 @@ def settle(rig, frameCount):
     garment.data.shape_keys.key_blocks["worn"].data.foreach_set("co", hung)
     garment.data.update()
     shown = garment["shown"]
-    for item, points in zip((shown, shown["drawn"]), CoatSurface(garment, shown).points(hung.reshape(-1, 3))):
+    surface = CoatSurface(garment, shown)
+    for item, points in zip(surface.items, surface.points(hung.reshape(-1, 3))):
       item.data.vertices.foreach_set("co", points.reshape(-1))
       item.data.update()
 
@@ -131,7 +132,7 @@ def simulate(rig, firstFrame, lastFrame, gusts=()):
   for garment in clothes:
     shown = garment["shown"]
     surface = CoatSurface(garment, shown)
-    items = (shown, shown["drawn"])
+    items = surface.items
     files = [open(cacheFile(scene, item), "wb") for item in items]
     try:
       for item, cacheOut in zip(items, files):

@@ -46,9 +46,9 @@ def requireReach(who, name, value, furthest):
 # What is drawn on the head rather than shaped: the neutral value the data's layers add to.
 features = {
   "irisSize": 0.26,
-  "irisRim": 0.14,
-  "pupilSize": 0.36,
-  "eyeLight": 0.3,
+  "irisRim": 0.16,
+  "pupilSize": 0.3,
+  "eyeLight": 1.0,
   "lidLine": 1.0,
   "lineForehead": 0.0,
   "lineFurrow": 0.0,

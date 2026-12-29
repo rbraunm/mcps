@@ -112,6 +112,13 @@ class DrawnHead:
       return self.fromFront(*place)
     return self.skin.nearest(self.origin + place * outward * self.unit)
 
+  def onBall(self, place):
+    """A place of the front view on the eyeball behind it, a little above the white."""
+    ball = self.balls[0 if place[0] > 0.0 else 1]
+    away = numpy.array([place[0] - ball[0], 0.0, place[1] - ball[2]]) / self.ballRadius
+    away[1] = numpy.sqrt(max(0.0, 1.0 - away @ away))
+    return self.origin + (ball + away * (self.ballRadius + eyes.shadowLift / self.unit)) * outward * self.unit, away * outward
+
   def fromSide(self, place):
     """The skin seen from the side the place is on, at its (forward, up)."""
     origin = self.origin + place * outward * self.unit + numpy.array([numpy.sign(place[0]) * farAway * self.unit, 0.0, 0.0])
