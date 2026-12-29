@@ -296,7 +296,8 @@ that slope, each sleeve a shape of its own with a dark line where it leaves the 
 then the shadows as a few long shapes lying on them, thin pale shapes on the edges a light catches, thin lines last. The whole
 figure as one lit outline with dark wedges on it, or as one dark mass with lit bands, reads as cut paper, and so do mirrored
 halves. Leave the knots unmarked and let `corners` find the corners (about 40 for cloth): an outline that turns a corner at every
-knot reads as shards beside a head whose outline flows. A thing a figure stands behind and touches, a chair, is a drawing of the
+knot reads as shards beside a head whose outline flows. A body typed for one shot has not passed a reader yet, whatever its
+construction; what passes is a sheet, as heads have: the body drawn once, large, in parts with their joints, and posed by a shot. A thing a figure stands behind and touches, a chair, is a drawing of the
 shot and not part of its place. An edge of light that a light in the shot gives is a drawing of its own, shown as that light grows.
 
 ```json
@@ -383,8 +384,7 @@ The other changes: `put`, `set` (to, times, plus), `remove`, `copy`, `sway` (con
 move hair or cloth as one field), `locks` (hair or torn cloth as named locks: each a tongue from
 its root to its tip in an arc, its dark under it as a wedge, painted in their order so that each lies
 on the one before; `wind` names controls that carry the tips, the longer the lock the farther; `clip` names shapes of the part they lie
-within and nowhere else: the folds of cloth are locks without a `style`, their roots where the cloth is gathered, at an armpit, an elbow, a belt,
-their tips along its fall, clipped to the cloth's own shape),
+within and nowhere else, as dark tongues on a sleeve stay within the sleeve),
 `bring` (things of another project with all they need).
 
 ## Fire

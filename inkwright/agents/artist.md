@@ -45,9 +45,13 @@ dark line where it leaves the body, legs with a lit side, boots with a foot; the
 lines. One lit outline with dark wedges on it, and one dark mass with lit bands, were both refused as cut paper, three times.
 Leave knots unmarked and give `draw` its `corners` (about 40 for cloth): a corner at every knot reads as shards beside a head
 whose outline flows. Shadow shapes laid on cloth where they seemed to belong were refused as shards, stripes and stars however
-they were read: a fold starts where cloth is gathered. Draw the cloth's shape with its contour, then its folds as `locks` without a
-style, their roots at the armpit, the elbow, the belt, the shoulder, their tips along the cloth's fall, `clip` to that shape. Hands
-come from the sheet's hand parts as heads do; a hand typed for one shot read as a paddle, a box or a mitten every time. What a figure stands behind and touches is a drawing of the shot, laid over him, not part of the place. A
+exactly they were read off the concept, and folds drawn by rule (`locks` without a style, rooted where the cloth is gathered and
+clipped to it) were refused as teeth and stripes: four readers, two constructions, one answer. A body typed for one shot has not
+passed a reader. What passes is what heads have: a SHEET. Draw each person's body once, large, toward one concept of the whole
+man standing with his arms clear, each limb a part of its own with its joint at its 0,0, placed in its parent and turned by a
+control (keys on `marks.<id>.turn`, forwarded by `marks.<id>.set.<control>`); a shot poses the sheet and types nothing below the
+neck. Hands come from the sheet's hand parts as heads do; a hand typed for one shot read as a paddle, a box or a mitten every
+time. What a figure stands behind and touches is a drawing of the shot, laid over him, not part of the place. A
 rim that a light of the shot gives is its own drawing, shown as that light grows; a rim before its light reads as a sticker's edge.
 Then the light table, one correction, and a reader's closed question. Between two drawings you cannot join well, cut.
 A light that comes onto a whole thing is its column passing: `toward` a dim style and the move `passed`.
