@@ -57,6 +57,7 @@ def starObject(scene, ones, name, starData):
   star = bpy.data.objects.new(f"{flarePrefix}{name}", None)
   ones.objects.link(star)
   star["amount"] = 0.0
+  star["lamp"] = 0.0
   star["size"] = float(starData["size"])
   star["hidden"] = bool(starData["hidden"])
   onBone(scene, star, starData)
@@ -67,15 +68,14 @@ def heldLight(scene, ones, lightData):
   """Puts the room's white light and its star in the hand that holds it."""
   held = {"rig": lightData["rig"], "bone": f"wrist.{lightData['side']}", "offset": beforePalm(scene, lightData), "size": lightData["size"], "hidden": False}
   onBone(scene, scene.objects[rooms.whiteLightName], held)
-  lightStates.keyed(starObject(scene, ones, "hand", held), '["amount"]', lightData["keys"])
+  star = starObject(scene, ones, "hand", held)
+  lightStates.keyed(star, '["amount"]', lightData["keys"])
+  lightStates.keyed(star, '["lamp"]', lightData["lampKeys"])
 
 
 def embers(scene, ones, emberData):
-  """A few sparks that drift up from where the held light was when it goes out."""
+  """Sparks that leave the hand one after another when its light goes out, each from where the hand is then, and drift up."""
   current = scene.frame_current
-  scene.frame_set(emberData["frame"])
-  start = scene.objects[rooms.whiteLightName].evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.translation.copy()
-  scene.frame_set(current)
   chance = random.Random(emberData["frame"])
   paint = roomPaints.glowing("picture.ember", emberData["colour"], emberData["brightness"])
   for index in range(emberData["count"]):
@@ -83,7 +83,9 @@ def embers(scene, ones, emberData):
     ember = bpy.data.objects.new(mesh.name, mesh)
     ones.objects.link(ember)
     ember.visible_shadow = False
-    first = emberData["frame"] + chance.randint(0, 5)
+    first = emberData["frame"] + int(emberData["during"] * (index / emberData["count"]) ** 1.5)
+    scene.frame_set(first)
+    start = scene.objects[rooms.whiteLightName].evaluated_get(bpy.context.evaluated_depsgraph_get()).matrix_world.translation.copy()
     last = first + chance.randint(9, emberData["frames"])
     away = Vector((chance.uniform(-1.0, 1.0), chance.uniform(-0.4, 0.4), chance.uniform(0.2, 0.9))) * emberData["spread"]
     sway = chance.uniform(0.0, 6.0)
@@ -95,6 +97,7 @@ def embers(scene, ones, emberData):
       sizes.append((frame, Vector((1.0, 1.0, 1.0)) * size * (1.0 - along) ** 0.5 * (0.75 + 0.25 * math.sin(frame * 2.1 + sway))))
     lightStates.keyed(ember, "location", places)
     lightStates.keyed(ember, "scale", sizes)
+  scene.frame_set(current)
 
 
 def effectPaint(scene, name, paintData):

@@ -56,7 +56,7 @@ def smallWindow(placeData, collection, ones, paints):
     rim.box((lowX, wall - 0.05, lowZ), (highX, wall, highZ), 0)
   shoulders = bpy.data.images[f"{collection.name}.shoulders"]
   halfWidth = placeData["width"] / 2.0
-  made.append(rim.build(f"{name}.rim", collection, roomPaints.stone(f"{name}.stone", paints["band"], shoulders, (-halfWidth, 0.0), (2.0 * halfWidth, placeData["height"]))))
+  made.append(rim.build(f"{name}.rim", collection, roomPaints.stone(f"{name}.stone", paints["smallRim"], shoulders, (-halfWidth, low - 0.6), (2.0 * halfWidth, placeData["height"]))))
   glow = lightObject(f"{name}.glow", "POINT", ones, collection, placeData["lights"]["window"]["colour"])
   glow.location = ((left + right) / 2.0, wall - 0.3, (low + high) / 2.0)
   glow.data.energy = reachPower(smallData["reach"])
@@ -284,12 +284,12 @@ def lights(placeData, collection, ones, control):
   flicker = candleData["flicker"]
   drive(candleLight.data, "energy", f"{reachPower(candleData['reach'])} * candle * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))",
     {"candle": (control, '["candle"]')})
-  # Under the table's edge the candle itself throws no light; the drawn pool on the floor and the wood comes from a second place, lower and in front.
-  spillData = candleData["spill"]
-  spill = lightObject(f"{name}.candleSpill", "POINT", ones, collection, candleData["colour"])
-  spill.location = candleLight.location + Vector(spillData["offset"])
-  spill.data.use_shadow = False
-  drive(spill.data, "energy", f"{reachPower(spillData['reach'])} * candle * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))", {"candle": (control, '["candle"]')})
+  # Under the table's edge the candle itself throws no light; the drawn pools on the floor, the wood and the wall come from places of their own.
+  for number, spillData in enumerate(candleData["spills"]):
+    spill = lightObject(f"{name}.candleSpill.{number}", "POINT", ones, collection, candleData["colour"])
+    spill.location = candleLight.location + Vector(spillData["offset"])
+    spill.data.use_shadow = False
+    drive(spill.data, "energy", f"{reachPower(spillData['reach'])} * candle * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))", {"candle": (control, '["candle"]')})
   whiteData = lightData["whiteLight"]
   whiteLight = lightObject(whiteLightName, "POINT", ones, collection, whiteData["colour"])
   whiteLight.location = whiteData["at"]

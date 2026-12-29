@@ -20,8 +20,9 @@ legShareAtHem = 0.6
 skinMargin = 0.004
 panelRise = {"bodice": 0.3, "skirt": 0.12, "sleeve": 0.1}
 cuffMargin = 0.05
-coverReach = 0.05
-edgeMargin = 0.012
+coverReach = 0.1
+edgeMargin = 0.03
+smoothingSteps = 6
 
 
 class CoatPattern:
@@ -48,6 +49,7 @@ class CoatPattern:
     self.placeRings()
     self.placeTop()
     self.buildBody()
+    self.smoothBodice()
     for side in ("L", "R"):
       self.buildSleeve(side)
 
@@ -351,6 +353,24 @@ class CoatPattern:
     lines = [[self.index[self.canonical(0, column)] for column in range(start, start + self.shoulderColumns + 1)] for start in (self.backEdgeL, self.backEdgeR - self.shoulderColumns)]
     return [pair for line in lines for pair in zip(line, line[1:])]
 
+  def smoothBodice(self):
+    """Evens the bodice out between the shoulder seams and the waist, clear of the body: cloth does not show each muscle."""
+    keys = [key for key in self.index if key[0] == "body" and 0 < key[1] < self.waistRow]
+    beside = {}
+    for key in keys:
+      kind, row, column = key
+      near = [self.canonical(row + down, (column + over) % self.columns if self.closedRow >= row else column + over) for down, over in ((-1, 0), (1, 0), (0, -1), (0, 1))]
+      beside[key] = [self.index[place] for place in near if place in self.index]
+    for step in range(smoothingSteps):
+      moved = {}
+      for key, near in beside.items():
+        here = self.worn[self.index[key]]
+        middle = sum((self.worn[index] for index in near), Vector()) / len(near)
+        moved[key] = self.form.standOff(here.lerp(middle, 0.5) if len(near) == 4 else here, self.clearance)
+      for key, point in moved.items():
+        self.worn[self.index[key]] = point
+        self.cut[self.index[key]] = point
+
   def armholeKeys(self, side):
     """The armhole's vertices in order: the shoulder tip, down the front edge, along the bottom, up the back edge."""
     frontEdge, backEdge, step = (self.frontEdgeL, self.backEdgeL, 1) if side == "L" else (self.frontEdgeR, self.backEdgeR, -1)
@@ -549,7 +569,7 @@ def coveredSkin(form, pattern, shown, refinement):
     point = form.points[index]
     if part in ("trunk", "neck"):
       place, normal, faceIndex, distance = tree.find_nearest(point)
-      if point.z < pattern.chestHeight or (distance < coverReach and edges.find(place)[2] > edgeMargin):
+      if distance < coverReach and edges.find(place)[2] > edgeMargin:
         hidden.add(index)
     elif part in ("arm.L", "arm.R"):
       side = part[-1]

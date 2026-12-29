@@ -150,7 +150,9 @@ def burning(graph, image, figure, bloomData, size):
   graph.feed(coordinates.inputs[0], image)
   spot = graph.vectorMath("SCALE", coordinates.outputs["Pixel"], scale=graph.math("DIVIDE", 1.0, size))
   torn = graph.noise(graph.vectorMath("ADD", spot, graph.combine(0.0, 0.0, graph.math("MULTIPLY", beat(graph), 17.0))), 0.11, detail=2.0, roughness=0.6)
-  bitten = blurred(graph, bright, graph.math("MULTIPLY", size, bloomData["bite"]))
+  # Into a figure it eats much deeper than into the room.
+  bitten = graph.mixValue(figure.covered, blurred(graph, bright, graph.math("MULTIPLY", size, bloomData["bite"])),
+    graph.math("MULTIPLY", blurred(graph, bright, graph.math("MULTIPLY", size, bloomData["figureBite"])), bloomData["figureHunger"]))
   eaten = graph.math("GREATER_THAN", graph.math("ADD", bitten, graph.math("MULTIPLY", graph.math("SUBTRACT", torn, 0.5), 0.9)), 0.42)
   eaten = graph.math("MULTIPLY", eaten, graph.math("GREATER_THAN", bitten, 0.02))
   smooth = graph.node("CompositorNodeAntiAliasing")
@@ -178,28 +180,30 @@ def lightEdge(graph, image, figure, edgeData, size):
   source = graph.combine(graph.value("edgeSourceX", 0.0), graph.value("edgeSourceY", 0.0), 0.0)
   toward = graph.vectorMath("NORMALIZE", graph.vectorMath("SUBTRACT", source, coordinates.outputs["Pixel"]))
   hard = graph.value("edgeHard", 0.0)
-  reach = graph.math("MULTIPLY", graph.math("MULTIPLY", size, graph.value("edgeWidth", 1.0)), graph.value("edgeToward", 1.0))
+  # The line is widest where the surface looks at the light, and thins out to nothing as it turns away; a mesh of flat panels must not break it.
+  facing = sameParts(graph, figure.edgeLight, figure, graph.math("MULTIPLY", size, 5.0))
+  wide = graph.math("MULTIPLY", graph.math("MULTIPLY", size, graph.value("edgeWidth", 1.0)), stepped(graph, facing, edgeData["turned"], edgeData["turned"] + edgeData["thinning"]))
+  reach = graph.math("MULTIPLY", graph.math("MAXIMUM", wide, 1.0), graph.value("edgeToward", 1.0))
   # Displace shows at each pixel the picture from the other side of the vector, hence the minus.
   beyond = graph.node("CompositorNodeDisplace")
   graph.feed(beyond.inputs["Image"], figure.near)
   graph.feed(beyond.inputs["Displacement"], graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0)))
   farther = graph.math("DIVIDE", graph.math("ADD", beyond.outputs[0], 0.0), graph.math("MAXIMUM", figure.nearHere, 0.0001))
-  turned = graph.math("MULTIPLY", graph.math("GREATER_THAN", figure.edgeLight, edgeData["turned"]), graph.math("LESS_THAN", figure.part, 0.95))
-  mask = graph.math("MULTIPLY", graph.math("MULTIPLY", graph.math("LESS_THAN", farther, 1.0 - edgeData["step"]), turned), figure.covered)
+  mask = graph.math("MULTIPLY", graph.math("MULTIPLY", graph.math("LESS_THAN", farther, 1.0 - edgeData["step"]), graph.math("LESS_THAN", figure.part, 0.95)), figure.covered)
   # A lock narrower than a few such lines would shine over its whole width: on locks only the edge of the broad mass counts.
   behind = graph.node("CompositorNodeDisplace")
   graph.feed(behind.inputs["Image"], figure.near)
   graph.feed(behind.inputs["Displacement"], graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, edgeData["lockWidth"])))
   broad = graph.math("GREATER_THAN", graph.math("DIVIDE", graph.math("ADD", behind.outputs[0], 0.0), graph.math("MAXIMUM", figure.nearHere, 0.0001)), 1.0 - edgeData["step"])
   mask = graph.math("MULTIPLY", mask, graph.math("MAXIMUM", broad, graph.math("GREATER_THAN", figure.inner, 0.5)))
-  # A line of light needs some length: single specks lose out to their dark neighbours.
-  mask = graph.math("GREATER_THAN", graph.math("ADD", graph.math("MULTIPLY", mask, 0.42), graph.math("MULTIPLY", blurred(graph, mask, graph.math("MULTIPLY", size, 7.0)), 1.6)), 0.8)
   smooth = graph.node("CompositorNodeAntiAliasing")
   graph.feed(smooth.inputs["Image"], mask)
   color = graph.mixColor(hard, (*linearFromHex(edgeData["colour"]), 1.0), (*linearFromHex(edgeData["hardColour"]), 1.0))
   # Hair and other things with no lines inside take a weaker edge: every lock would shine.
   held = graph.mixValue(graph.math("GREATER_THAN", figure.inner, 0.5), edgeData["onLocks"], 1.0)
-  return graph.mixColor(graph.math("MULTIPLY", graph.math("MULTIPLY", smooth.outputs[0], held), graph.value("edgeStrength", 1.0)), image, color)
+  # Thinner than a pixel it cannot get, only fainter.
+  drawn = graph.math("MULTIPLY", graph.math("MULTIPLY", smooth.outputs[0], held), graph.math("MINIMUM", wide, 1.0))
+  return graph.mixColor(graph.math("MULTIPLY", drawn, graph.value("edgeStrength", 1.0)), image, color)
 
 
 def flare(graph, image, slot, flareData, figure):
@@ -223,7 +227,7 @@ def flare(graph, image, slot, flareData, figure):
   star = graph.math("MULTIPLY", star, graph.math("SUBTRACT", 1.0, before))
   smooth = graph.node("CompositorNodeAntiAliasing")
   graph.feed(smooth.inputs["Image"], star)
-  glow = graph.math("MULTIPLY", glow, graph.math("MULTIPLY", strength, graph.mixValue(before, 1.0, 0.45)))
+  glow = graph.math("MULTIPLY", glow, graph.math("MULTIPLY", graph.value(f"flare{slot}Glow", 0.0), graph.mixValue(before, 1.0, 0.45)))
   glowing = graph.mixColor(glow, image, (*linearFromHex(flareData["glowColour"]), 1.0), blend="ADD")
   return graph.mixColor(graph.math("MULTIPLY", smooth.outputs[0], graph.math("GREATER_THAN", strength, 0.01)), glowing, (*linearFromHex(flareData["colour"]), 1.0))
 

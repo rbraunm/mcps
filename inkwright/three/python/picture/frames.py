@@ -137,7 +137,7 @@ def aimHandLight(scene, depsgraph):
   if star is not None:
     now = star.evaluated_get(depsgraph)
     scene[celLook.lampProperty] = tuple(now.matrix_world.translation)
-    scene[celLook.lampAmountProperty] = float(now["amount"])
+    scene[celLook.lampAmountProperty] = float(now["lamp"])
   line = scene.objects.get(stageEffects.lineName)
   opened = lightStates.control(scene).evaluated_get(depsgraph)["line"]
   scene[celLook.goneProperty] = line.location.x if line is not None and opened > 0.0 else celLook.nothingGone
@@ -182,12 +182,14 @@ def aimFlares(scene, depsgraph):
   nodes = bpy.data.node_groups[compositing.treeName].nodes
   for slot in range(compositing.flareSlots):
     strength = 0.0
+    nodes[f"flare{slot}Glow"].outputs[0].default_value = 0.0
     if slot < len(flares):
       item = flares[slot].evaluated_get(depsgraph)
       position = item.matrix_world.translation
       place = world_to_camera_view(scene, camera, position)
       if place.z > 0.0:
         strength = item["amount"]
+        nodes[f"flare{slot}Glow"].outputs[0].default_value = max(item["amount"], item["lamp"] * 0.6)
         toward = position - eye
         if item["hidden"] and strength > 0.0 and scene.ray_cast(depsgraph, eye, toward.normalized(), distance=toward.length - 0.015)[0]:
           strength = 0.0

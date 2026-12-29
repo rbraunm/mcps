@@ -174,7 +174,7 @@ def mirrored(graph, vector, tone, window):
   ashore = graph.math("ADD", 0.25, graph.math("MULTIPLY", graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", graph.math("SUBTRACT", window["plane"], place[1]), 6.0), clamp=True), 1.1))
   damp = graph.math("ADD", graph.math("MULTIPLY", strokes, 0.75), graph.math("ADD", graph.math("MULTIPLY", tone, 0.35), graph.math("MULTIPLY", puddles, 0.7)))
   broken = graph.math("MULTIPLY", graph.math("SUBTRACT", graph.math("ADD", damp, graph.math("MULTIPLY", aside, 0.3)), 1.09), 4.5, clamp=True)
-  shown = graph.math("MULTIPLY", graph.math("MULTIPLY", inside, ashore), graph.math("ADD", graph.math("MULTIPLY", broken, 0.42), 0.035))
+  shown = graph.math("MULTIPLY", graph.math("MULTIPLY", inside, ashore), graph.math("ADD", graph.math("MULTIPLY", broken, 0.31), 0.03))
   # The line of light stands in the room, so its image lies nearer; three values an effect sets say where and how far open it is.
   opened = graph.value("lineOpen", 0.0)
   nearer = graph.math("DIVIDE", graph.math("SUBTRACT", graph.value("lineY", 0.0), place[1]), onward)

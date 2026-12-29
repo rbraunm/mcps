@@ -19,6 +19,9 @@ farBelow = 700.0
 lampProperty = "pictureHandLight"
 lampAmountProperty = "pictureHandLightAmount"
 lampReach = 0.3
+# Brighter than any paint, so that what the light burns stays bright under every grade.
+burntColor = (2.0, 2.0, 2.1, 1.0)
+harderProperty = "pictureHarderCut"
 bandProperty = "pictureEyeBand"
 goneProperty = "pictureGoneBeyond"
 nothingGone = -1000.0
@@ -36,6 +39,7 @@ def look(scene, lightData):
   scene[lampAmountProperty] = 0.0
   scene[goneProperty] = nothingGone
   scene[bandProperty] = 0.0
+  scene[harderProperty] = 0.0
   renderSettings(scene, lightData["ground"])
   ones = lightStates.ones(scene)
   control = lightStates.control(scene)
@@ -132,7 +136,10 @@ def celMaterial(material, lightData, folds):
   light = facing if drawn else graph.math("MINIMUM", facing, shadowed(graph, toward))
   bias = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="shadeBias")
   above = graph.math("SUBTRACT", graph.math("ADD", light, socketByIdentifier(bias.outputs, "Fac")), lightData["key"]["cut"])
-  above, burnt = besideLamp(graph, normal, above)
+  if not drawn:
+    # A shot may ask for more black on hair and cloth than its light gives; a drawn face keeps its planes.
+    above = graph.math("SUBTRACT", above, viewLayerValue(graph, harderProperty, "Fac"))
+  above, burnt, closeness = besideLamp(graph, normal, above)
   if bandMapProperty in material:
     # In a shot with the band its edge is the only edge of shadow on the face.
     banded = viewLayerValue(graph, bandProperty, "Fac")
@@ -149,7 +156,10 @@ def celMaterial(material, lightData, folds):
   colors = [(*linearFromHex(material[tone]), 1.0) for tone in ("lit", "shade")]
   if bandMapProperty in material:
     colors[1] = graph.mixColor(banded, colors[1], (*linearFromHex(material[deepProperty]), 1.0))
-  colors[0] = graph.mixColor(burnt, colors[0], (0.8, 0.82, 0.88, 1.0))
+  # What is right at the light is pale all over, its turned-away sides too, up to one hard edge.
+  near = graph.math("GREATER_THAN", closeness, 0.42)
+  colors = [graph.mixColor(graph.math("MULTIPLY", near, share), tone, burntColor) for tone, share in zip(colors, (0.4, 0.13))]
+  colors[0] = graph.mixColor(burnt, colors[0], burntColor)
   if drawn:
     colors = [graph.mixColor(deep, tone, (*linearFromHex(material[deepProperty]), 1.0)) for tone in colors]
   if farProperty in material:
@@ -178,8 +188,8 @@ def besideLamp(graph, normal, above):
   facing = graph.math("SUBTRACT", graph.vectorMath("DOT_PRODUCT", normal, graph.vectorMath("NORMALIZE", way)), 0.15)
   beyond = graph.math("MULTIPLY", graph.math("MAXIMUM", graph.math("SUBTRACT", distance, graph.math("MULTIPLY", amount, lampReach)), 0.0), 8.0)
   lit = graph.math("SUBTRACT", graph.math("SUBTRACT", facing, beyond), graph.math("MULTIPLY", graph.math("LESS_THAN", amount, 0.02), 9.0))
-  burnt = graph.math("MULTIPLY", graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", distance, lampReach * 0.8), clamp=True), amount)
-  return graph.math("MAXIMUM", above, lit), graph.math("MULTIPLY", burnt, graph.math("GREATER_THAN", lit, 0.0))
+  closeness = graph.math("MULTIPLY", graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", distance, lampReach * 0.8), clamp=True), amount)
+  return graph.math("MAXIMUM", above, lit), graph.math("MULTIPLY", closeness, graph.math("GREATER_THAN", lit, 0.0)), closeness
 
 
 def shadowed(graph, toward):
@@ -265,6 +275,7 @@ def aimKey(scene):
   elif entry["space"] != "world":
     raise ValueError(f"the key light's space is {entry['space']!r}; it is world or camera")
   scene[bandProperty] = float(entry.get("eyeBand", 0.0))
+  scene[harderProperty] = float(entry.get("harder", 0.0))
   pointKey(scene, direction)
 
 

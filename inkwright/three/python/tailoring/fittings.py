@@ -28,7 +28,8 @@ def outermost(form, rig, height, worn):
 
 
 def belt(form, rig, data, paintColors):
-  """A belt round the waist over the named garments, with a buckle at the front, held stiffly to the hips."""
+  """A belt round the waist over the named garments, with a buckle at the front, held stiffly to the hips. Returns its
+  measures for things tucked into it."""
   height = form.along(data["level"]).z
   waist = loops.perimeter(loops.convexLoop(form.levelPoints(height, hangParts)))
   width = data["width"] * waist
@@ -53,6 +54,7 @@ def belt(form, rig, data, paintColors):
   garments.thicken(item, data["thickness"])
   front = min(ring, key=lambda point: abs(point[0]) + (10 if point[1] > 0 else 0))
   buckle(rig, data["buckle"], width, Vector((0, front[1], height)), weights, paintColors)
+  return {"ring": ring, "top": height + width / 4, "waist": waist, "middleY": sum(y for x, y in ring) / len(ring), "weights": weights}
 
 
 def boxes(corners):

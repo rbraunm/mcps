@@ -1,6 +1,7 @@
 from . import bodyForm
 from . import cloth
 from . import coat
+from . import figurine
 from . import fittings
 from . import footwear
 from . import garments
@@ -17,6 +18,7 @@ def dress(rig, costumeData):
   cloth.bodyCollider(form, rig, costumeData["collider"])
   hidden = set()
   patterns = {}
+  belts = {}
   for garmentData in costumeData["garments"]:
     kind = garmentData["kind"]
     if kind == "grown":
@@ -33,7 +35,9 @@ def dress(rig, costumeData):
     elif kind == "fallCollar":
       fittings.fallCollar(form, rig, garmentData, patterns[garmentData["on"]], paintColors)
     elif kind == "belt":
-      fittings.belt(form, rig, garmentData, paintColors)
+      belts[garmentData["name"]] = fittings.belt(form, rig, garmentData, paintColors)
+    elif kind == "figurine":
+      figurine.figurine(rig, garmentData, belts[garmentData["on"]], paintColors)
     else:
       raise ValueError(f"{garmentData['name']}: there is no kind of garment {kind!r}")
   garments.hideSkin(rig, hidden)

@@ -326,7 +326,8 @@ def trunkScaled(center, spread, axis):
     middle[:, 0] = 0.0
     middle[:, 1] = numpy.interp(trunk.up, heights, depths)
     head = makehuman.boneMask(count, makehuman.boneFamily("neck01"))
-    weights = numpy.exp(-((trunk.up - center) / spread) ** 2) * (1.0 - numpy.clip(trunk.arms + head, 0.0, 1.0))
+    shoulders = sum(Shoulder(shape, side).carried for side in sideLetters)
+    weights = numpy.exp(-((trunk.up - center) / spread) ** 2) * (1.0 - numpy.clip(shoulders + head, 0.0, 1.0))
     return moving((shape.coordinates - middle) * numpy.outer(weights * value, axis))
   return slider
 
@@ -379,7 +380,7 @@ def neckForward(shape, value):
 
 
 sided = {
-  "shoulderWidth": (shoulderMoving(outer), 0.3),
+  "shoulderWidth": (shoulderMoving(outer), 0.26),
   "shoulderHeight": (shoulderMoving((0.0, 0.0, 1.0)), 0.35),
   "shoulderForward": (shoulderMoving(front), 0.25),
   "shoulderRoundness": (shoulderRoundness, 1.0),
@@ -391,7 +392,6 @@ sided = {
   "upperArmGirth": (girth("upperArm", 0.55, 0.4), 0.4),
   "elbow": (girth("forearm", 0.0, 0.14), 0.3),
   "forearm": (girth("forearm", 0.26, 0.24), 0.5),
-  "forearmGirth": (girth("forearm", 0.5, 0.45), 0.4),
   "wrist": (girth("forearm", 1.0, 0.16), 0.35),
   "handSize": (handSize, 0.3),
   "palmWidth": (palmWidth, 0.35),
@@ -401,7 +401,7 @@ sided = {
   "fingerLength": (fingersLong(fingers), 0.35),
   "fingerThickness": (fingersThick(fingers, 1.0, 1.0), 0.4),
   "fingerTaper": (fingersThick(fingers, 0.3, -1.0), 0.5),
-  "thumbLength": (fingersLong((thumb,)), 0.35),
+  "thumbLength": (fingersLong((thumb,)), 0.25),
   "thumbThickness": (fingersThick((thumb,), 1.0, 1.0), 0.4),
   "thigh": (girth("thigh", 0.4, 0.35), 0.3),
   "thighFront": (girth("thigh", 0.5, 0.3, front), 0.5),
@@ -424,14 +424,14 @@ sided = {
 unsided = {
   "chest": (pair("torso/torso-muscle-pectoral"), 1.5),
   "backWidth": (pair("torso/torso-muscle-dorsi"), 1.5),
-  "chestWidth": (trunkScaled(0.72, 0.26, (1.0, 0.0, 0.0)), 0.3),
+  "chestWidth": (trunkScaled(0.72, 0.26, (1.0, 0.0, 0.0)), 0.2),
   "chestDepth": (trunkScaled(0.74, 0.26, (0.0, 1.0, 0.0)), 0.3),
   "lowerRibs": (trunkScaled(0.5, 0.16, (1.0, 0.5, 0.0)), 0.3),
   "waistWidth": (trunkScaled(0.3, 0.17, (1.0, 0.0, 0.0)), 0.3),
   "waistDepth": (trunkScaled(0.3, 0.17, (0.0, 1.0, 0.0)), 0.35),
   "belly": (recipeOf({"stomach/stomach-pregnant-incr": 0.35, "stomach/stomach-tone-decr": 0.6}, {"stomach/stomach-tone-incr": 1.0}), 1.5),
   "hips": (recipeOf({"hip/hip-scale-horiz-incr": 1.0, "torso/measure-hips-circ-incr": 0.5}, {"hip/hip-scale-horiz-decr": 1.0, "torso/measure-hips-circ-decr": 0.5}), 1.5),
-  "buttocks": (pair("buttocks/buttocks-volume"), 1.5),
+  "buttocks": (pair("buttocks/buttocks-volume"), 1.2),
   "torsoLength": (pair("torso/torso-scale-vert"), 1.5),
   "chestTaper": (pair("torso/torso-vshape"), 1.5),
   "breastSpacing": (pair("breast/breast-dist"), 1.0),
@@ -439,7 +439,7 @@ unsided = {
   "breastFullness": (recipeOf({"breast/breast-volume-vert-up": 1.0}, {"breast/breast-volume-vert-down": 1.0}), 1.0),
   "neckWidth": (neckScaled((1.0, 0.0, 0.0)), 0.4),
   "neckDepth": (neckScaled((0.0, 1.0, 0.0)), 0.5),
-  "neckLength": (neckLength, 0.8),
+  "neckLength": (neckLength, 0.45),
   "neckForward": (neckForward, 0.5),
   "posture": (posture, 1.0),
   "spineCurve": (spineCurve, 1.0),
