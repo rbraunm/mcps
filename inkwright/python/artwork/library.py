@@ -239,26 +239,30 @@ class Library:
   def reference(self, name):
     return self.model(f"references/{name}.json", f"reference {name}")
 
-  def style(self, name, palette=None):
-    """A style, in the colour a palette gives it if it names it, and else in the palette's light and shade if it has them."""
+  def style(self, name, palette=None, columnPalette=None):
+    """A style, in the colour a palette gives it if it names it, and else in the palette's light and shade if it has them. The
+    palette of its column or panel is the light it stands in, and comes over the palette that is its own."""
     held = self.model(stylesFile)
-    if palette is not None and palette not in held.palettes:
-      raise DrawingError(f"there is no palette {palette}; the palettes are {', '.join(held.palettes) or 'none yet'}")
-    if palette and name in held.palettes[palette]:
-      return held.styles[name].model_copy(update={"colour": held.palettes[palette][name]})
-    styles = held.styles
-    if name not in styles:
-      raise DrawingError(f"there is no style {name}; the styles are {', '.join(styles) or 'none yet'}")
-    if palette and tonesIn(held.palettes[palette], palette):
-      return styles[name].model_copy(update={"colour": inLight(styles[name].colour, *tonesIn(held.palettes[palette], palette))})
-    return styles[name]
+    if name not in held.styles:
+      raise DrawingError(f"there is no style {name}; the styles are {', '.join(held.styles) or 'none yet'}")
+    style = held.styles[name]
+    for given in (palette, columnPalette):
+      if given is None:
+        continue
+      if given not in held.palettes:
+        raise DrawingError(f"there is no palette {given}; the palettes are {', '.join(held.palettes) or 'none yet'}")
+      if name in held.palettes[given]:
+        style = style.model_copy(update={"colour": held.palettes[given][name]})
+      elif tonesIn(held.palettes[given], given):
+        style = style.model_copy(update={"colour": inLight(style.colour, *tonesIn(held.palettes[given], given))})
+    return style
 
   def looks(self, shape):
     """The style of a shape, in the colour it has on its way toward another: its mark's way first, then its column's."""
-    style = self.style(shape.style, shape.palette)
+    style = self.style(shape.style, shape.palette, shape.columnPalette)
     for toward, passed in ((shape.toward, shape.passed), (shape.columnToward, shape.columnPassed)):
       if toward is not None and passed != 0:
-        ends = [[int(end.colour[place:place + 2], 16) for place in (1, 3, 5)] for end in (style, self.style(toward, shape.palette))]
+        ends = [[int(end.colour[place:place + 2], 16) for place in (1, 3, 5)] for end in (style, self.style(toward, shape.palette, shape.columnPalette))]
         style = style.model_copy(update={"colour": "#" + "".join(f"{round(first + (last - first) * passed):02x}" for first, last
           in zip(*ends))})
     return style

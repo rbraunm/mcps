@@ -85,6 +85,15 @@ class DrawingTests(unittest.TestCase):
     with self.project.library() as library:
       self.assertEqual(len(library.shapes("lamp", [], {}, 0.1)), 1)
 
+  def testAColumnsPaletteComesOverAPartsOwnAsTheLightItStandsIn(self):
+    self.edit({"do": "put", "at": "palettes.pale", "value": {"red": "#ffffff"}}, {"do": "put", "at": "palettes.dusk", "value": {"blue": "#000040"}},
+      {"do": "put", "at": "palettes.candle", "value": {"red": "#ff8000"}}, {"do": "put", "at": "palettes.night", "value": {"light": "#806040", "shade": "#201810"}},
+      {"do": "put", "at": "lamp", "value": {"marks": [{"id": "glass", "kind": "part", "part": "square", "palette": "pale"}]}})
+    with self.project.library() as library:
+      shape = library.shapes("lamp", [], {}, 0.05)[0]
+      colours = [library.looks(shape.lit(palette)).colour for palette in (None, "dusk", "candle", "night")]
+    self.assertEqual(colours, ["#ffffff", "#ffffff", "#ff8000", "#806040"])
+
   def armOfSquares(self):
     blue = {"paths": square["paths"], "marks": [{"id": "area", "kind": "fill", "within": ["outline"], "style": "blue"}]}
     self.edit({"do": "put", "at": "blueSquare", "value": blue},

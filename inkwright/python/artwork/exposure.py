@@ -118,10 +118,10 @@ class ColumnState:
     if self.drawing.fire is not None:
       shapes = [dataclasses.replace(shape, rings=[moved(matrix, ring) for ring in shape.rings], matrix=matrix) for shape in
         fireShapes(library, self.drawing.fire, self.drawing.set, self.number, self.left, self.where, tolerance, f"{columnID}/")]
-      return [shape.coloured(self.palette) for shape in shapes] if self.palette else shapes
+      return [shape.lit(self.palette) for shape in shapes] if self.palette else shapes
     evaluation = evaluated(library, self.drawing.part, [], self.settings, tolerance, self.swaps, self.tracing)
     shapes = evaluation.shapes(matrix, f"{columnID}/")
-    return [shape.coloured(self.palette) for shape in shapes] if self.palette else shapes
+    return [shape.lit(self.palette) for shape in shapes] if self.palette else shapes
 
 
 def cameraAt(shot, frame):

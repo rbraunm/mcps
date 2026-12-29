@@ -97,7 +97,7 @@ def onPaper(picture, ground=None):
 
 def shapesOf(panel, library, tolerance):
   shapes = shapesAsStated(panel, library, tolerance)
-  return [shape.coloured(panel.palette) for shape in shapes] if panel.palette else shapes
+  return [shape.lit(panel.palette) for shape in shapes] if panel.palette else shapes
 
 
 def shapesAsStated(panel, library, tolerance):

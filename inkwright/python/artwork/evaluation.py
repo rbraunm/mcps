@@ -26,6 +26,7 @@ class Shape:
   matrix: numpy.ndarray
   media: str = None
   palette: str = None
+  columnPalette: str = None
   toward: str = None
   passed: float = 0
   columnToward: str = None
@@ -33,6 +34,9 @@ class Shape:
 
   def coloured(self, palette):
     return dataclasses.replace(self, palette=palette)
+
+  def lit(self, palette):
+    return dataclasses.replace(self, columnPalette=palette)
 
   def faded(self, opacity):
     return dataclasses.replace(self, opacity=self.opacity * opacity)
