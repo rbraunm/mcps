@@ -180,7 +180,7 @@ def mirrored(graph, vector, tone, window):
   nearer = graph.math("DIVIDE", graph.math("SUBTRACT", graph.value("lineY", 0.0), place[1]), onward)
   beside = graph.math("SUBTRACT", graph.math("SUBTRACT", place[0], graph.math("MULTIPLY", toEye[0], nearer)), graph.value("lineX", 0.0))
   beside = graph.math("ABSOLUTE", graph.math("ADD", beside, graph.math("MULTIPLY", graph.math("SUBTRACT", strokes, 0.5), 0.5)))
-  line = graph.math("MULTIPLY", graph.math("LESS_THAN", beside, graph.math("MULTIPLY", opened, 0.16)), graph.math("GREATER_THAN", nearer, 0.0))
+  line = graph.math("MULTIPLY", graph.math("LESS_THAN", beside, graph.math("MULTIPLY", opened, 1.6)), graph.math("GREATER_THAN", nearer, 0.0))
   # Wet stone mirrors most where the eye skims over it, little where it looks down on it.
   skimming = graph.math("MINIMUM", graph.math("MULTIPLY", graph.math("POWER", graph.math("SUBTRACT", 1.0, toEye[2]), 3.0), 2.4), 1.0)
   return graph.math("MULTIPLY", skimming, graph.math("MAXIMUM", shown, graph.math("MULTIPLY", line, 2.5)))

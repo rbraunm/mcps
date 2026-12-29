@@ -232,7 +232,7 @@ def lineOfLight(scene, ones, control, lineData):
   floor = bpy.data.materials["room.flagstoneOf.floor"].node_tree
   floor.nodes["lineX"].outputs[0].default_value = lineData["at"][0]
   floor.nodes["lineY"].outputs[0].default_value = lineData["at"][1]
-  drive(floor, 'nodes["lineOpen"].outputs[0].default_value', "line", variables)
+  drive(floor, 'nodes["lineOpen"].outputs[0].default_value', f"line * {width}", variables)
   data = bpy.data.lights.new(f"{lineName}.light", "POINT")
   data.color = linearFromHex(lineData["colour"])
   data.shadow_soft_size = 0.02

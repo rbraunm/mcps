@@ -11,27 +11,27 @@ import uuid
 usage = "usage: benchRun.py <bench name> (--stop | [--keep | --blend file.blend] script.py [script arguments])"
 
 
-def running(folder):
-  alive = folder / "alive"
-  if not alive.exists():
-    return False
-  handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(alive.read_text(encoding="ascii")))
-  if not handle:
-    return False
-  code = ctypes.c_ulong()
-  ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
-  ctypes.windll.kernel32.CloseHandle(handle)
-  return code.value == 259
-
-
 def readWatched(path):
-  """Windows refuses the reading for the instant in which the bench replaces the file."""
+  """Windows refuses the reading for the instant in which the bench replaces or removes the file."""
   for attempt in range(100):
     try:
       return path.read_text(encoding="utf-8")
     except PermissionError:
       time.sleep(0.02)
   raise PermissionError(f"{path} stayed locked")
+
+
+def running(folder):
+  alive = folder / "alive"
+  if not alive.exists():
+    return False
+  handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(readWatched(alive)))
+  if not handle:
+    return False
+  code = ctypes.c_ulong()
+  ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+  ctypes.windll.kernel32.CloseHandle(handle)
+  return code.value == 259
 
 
 def start(folder):

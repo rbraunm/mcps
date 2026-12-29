@@ -42,10 +42,11 @@ bandProperty = "pictureEyeBand"
 starProperty = "pictureStarLight"
 starAmountProperty = "pictureStarLightAmount"
 goneProperty = "pictureGoneBeyond"
+goneDepthProperty = "pictureGoneDepth"
 nothingGone = -1000.0
 beatProperty = "pictureBeat"
 # In metres: how far into a figure the line of light burns, more or less by its torn edge. The paint there is so bright that no grade brings it under what glows.
-burnWidth = 0.045
+burnWidth = 0.022
 burningColor = (14.0, 14.0, 14.6, 1.0)
 passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE", "bare": "VALUE", "asDrawn": "VALUE", "isSkin": "VALUE", "spark": "VALUE", "contour": "VALUE"}
 
@@ -65,6 +66,7 @@ def look(scene, lightData):
   scene[starProperty] = (0.0, 0.0, 0.0)
   scene[starAmountProperty] = 0.0
   scene[goneProperty] = nothingGone
+  scene[goneDepthProperty] = 0.0
   scene[beatProperty] = 0.0
   scene[bandProperty] = 0.0
   scene[harderProperty] = 0.0
@@ -346,7 +348,11 @@ def band(graph, image, uvName):
 def writeFigure(graph, above, fold, part, lit, shade):
   position = graph.node("ShaderNodeNewGeometry").outputs["Position"]
   torn = graph.noise(graph.vectorMath("ADD", position, graph.combine(0.0, 0.0, graph.math("MULTIPLY", viewLayerValue(graph, beatProperty, "Fac"), 3.1))), 11.0, detail=3.0, roughness=0.7)
-  inFront = graph.math("SUBTRACT", graph.separate(position)[0], viewLayerValue(graph, goneProperty, "Fac"))
+  # Seen from the eye: where the look through this place meets the line of light's own depth, so that figure and light meet in the picture however deep he stands.
+  place, toEye = graph.separate(position), graph.separate(graph.node("ShaderNodeNewGeometry").outputs["Incoming"])
+  away = graph.math("DIVIDE", graph.math("SUBTRACT", viewLayerValue(graph, goneDepthProperty, "Fac"), place[1]), graph.math("MINIMUM", toEye[1], -0.0001))
+  seenAt = graph.math("ADD", place[0], graph.math("MULTIPLY", toEye[0], away))
+  inFront = graph.math("SUBTRACT", seenAt, viewLayerValue(graph, goneProperty, "Fac"))
   burning = graph.math("LESS_THAN", inFront, graph.math("MULTIPLY", graph.math("ADD", graph.math("MULTIPLY", torn, 1.6), 0.2), burnWidth))
   lit, shade = (graph.mixColor(burning, tone, burningColor) for tone in (lit, shade))
   nearness = graph.math("DIVIDE", 1.0, graph.node("ShaderNodeCameraData").outputs["View Z Depth"])

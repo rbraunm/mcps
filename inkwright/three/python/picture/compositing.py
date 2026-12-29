@@ -274,9 +274,10 @@ def drawnLine(graph, edge, wide, size):
 def burning(graph, image, figure, bloomData, size):
   """What gives light glows a little into the picture and eats into whatever stands at its edge, in torn bites; figures take less of the glow, so that they keep their colours."""
   bright = graph.math("GREATER_THAN", graph.vectorMath("DOT_PRODUCT", image, (0.3, 0.59, 0.11)), bloomData["threshold"])
+  strength = graph.value("glowHere", 1.0)
   near, wide = (blurred(graph, bright, graph.math("MULTIPLY", size, reach)) for reach in (bloomData["near"], bloomData["wide"]))
   glow = graph.math("ADD", graph.math("MULTIPLY", near, bloomData["nearStrength"]), graph.math("MULTIPLY", wide, bloomData["wideStrength"]))
-  glow = graph.math("MULTIPLY", glow, graph.mixValue(figure.covered, 1.0, bloomData["onFigures"]))
+  glow = graph.math("MULTIPLY", graph.math("MULTIPLY", glow, strength), graph.mixValue(figure.covered, 1.0, bloomData["onFigures"]))
   color = (*linearFromHex(bloomData["colour"]), 1.0)
   lit = graph.mixColor(glow, image, color, blend="ADD")
   coordinates = graph.node("CompositorNodeImageCoordinates")
@@ -285,7 +286,8 @@ def burning(graph, image, figure, bloomData, size):
   torn = graph.noise(graph.vectorMath("ADD", spot, graph.combine(0.0, 0.0, graph.math("MULTIPLY", beat(graph), 17.0))), 0.11, detail=2.0, roughness=0.6)
   bitten = blurred(graph, bright, graph.math("MULTIPLY", size, bloomData["bite"]))
   eaten = graph.math("GREATER_THAN", graph.math("ADD", bitten, graph.math("MULTIPLY", graph.math("SUBTRACT", torn, 0.5), 0.9)), 0.42)
-  eaten = graph.math("MULTIPLY", eaten, graph.math("GREATER_THAN", bitten, 0.02))
+  # Where a figure stands in the light its own paint burns; the glow does not nibble at it.
+  eaten = graph.math("MULTIPLY", graph.math("MULTIPLY", eaten, graph.math("GREATER_THAN", bitten, 0.02)), graph.math("SUBTRACT", 1.0, figure.covered))
   smooth = graph.node("CompositorNodeAntiAliasing")
   graph.feed(smooth.inputs["Image"], eaten)
   return graph.mixColor(smooth.outputs[0], lit, color)

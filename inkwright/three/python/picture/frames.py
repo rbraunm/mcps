@@ -145,6 +145,7 @@ def aimPeople(scene, depsgraph):
   nodes = bpy.data.node_groups[compositing.treeName].nodes
   nodes["placeBrightness"].outputs[0].default_value = celLook.lookData(scene)["placeBrightness"].get(scene.camera.name, 1.0)
   nodes["placeDrains"].outputs[0].default_value = celLook.lookData(scene)["drained"]["byCamera"].get(scene.camera.name, 1.0)
+  nodes["glowHere"].outputs[0].default_value = celLook.lookData(scene)["bloom"]["byCamera"].get(scene.camera.name, 1.0)
   blackest = celLook.lookData(scene)["blackest"]
   nodes["blackest"].outputs[0].default_value = linearFromHex(blackest["byCamera"].get(scene.camera.name, blackest["general"]))[1]
   if scene.camera.name in peopleData["byCamera"]:
@@ -184,6 +185,7 @@ def aimHandLight(scene, depsgraph, lights):
   line = scene.objects.get(stageEffects.lineName)
   opened = lightStates.control(scene).evaluated_get(depsgraph)["line"]
   scene[celLook.goneProperty] = line.location.x + line["edge"] if line is not None and opened > 0.0 else celLook.nothingGone
+  scene[celLook.goneDepthProperty] = line.location.y if line is not None else 0.0
   scene[celLook.beatProperty] = float((scene.frame_current + 1) // 2)
 
 

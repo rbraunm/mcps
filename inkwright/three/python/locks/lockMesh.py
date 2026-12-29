@@ -1,5 +1,6 @@
 import math
 from locks import guides
+from locks.drawnViews import everywhere
 
 litParts = 6
 darkParts = 4
@@ -28,6 +29,7 @@ class LockMesh:
     self.lockCount = 0
     self.partShifts = []
     self.smallPaints = []
+    self.views = []
     self.strokes = set()
 
   def addCap(self, scalp, cap):
@@ -48,6 +50,7 @@ class LockMesh:
       self.polygonPaints.append(cap["underPaint"] if under else cap["paint"])
       self.partShifts.append(0.0)
       self.smallPaints.append(None)
+      self.views.append(everywhere)
 
   def addLock(self, guide):
     """A solid between the lock's two edges: rounded on top, in its paint up to the border and in the dark one beyond, dark and flat below."""
@@ -88,3 +91,4 @@ class LockMesh:
         self.polygonPaints.append(guide.paint if lit else guide.darkPaint)
         self.partShifts.append(shift if self.polygonPaints[-1] == guide.darkPaint else 0.0)
         self.smallPaints.append(guide.smallPaint)
+        self.views.append(guide.seen)

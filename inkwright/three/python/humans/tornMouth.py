@@ -5,9 +5,9 @@ from .skinDecal import Skin
 
 # A mouth torn open toward the person's left, seen from the front, in half eye distances: from the shut corner to the open end.
 # The shut corner hangs low, because on a bowed head the line of a mouth curves up round the jaw and would seem to smile.
-upper = [[-0.6, -2.47], [-0.44, -2.25], [-0.2, -2.09], [0.02, -2.05], [0.24, -2.1]]
-lower = [[-0.6, -2.47], [-0.42, -2.5], [-0.2, -2.52], [0.0, -2.56], [0.16, -2.6], [0.24, -2.1]]
-teethFrom, teethDeep, teethHidden = -0.4, 0.2, 0.08
+upper = [[-0.68, -2.47], [-0.53, -2.24], [-0.3, -2.08], [-0.08, -2.04], [0.13, -2.09]]
+lower = [[-0.68, -2.47], [-0.5, -2.52], [-0.28, -2.56], [-0.08, -2.6], [0.05, -2.64], [0.13, -2.09]]
+teethFrom, teethDeep, teethHidden = -0.48, 0.2, 0.08
 teethBehind = 0.05
 insideBack = 0.4
 lineWidth = 0.8
@@ -15,7 +15,7 @@ lineWidth = 0.8
 lipTop = ((-0.6, -2.08), (-0.25, -1.96), (0.0, -1.99), (0.25, -1.96), (0.6, -2.08))
 underLine = 0.03
 # The dark shape under the lower lip: how far it goes along with the torn mouth, and how much narrower it gets.
-underLipMoves, underLipNarrows = (-0.17, -0.27), 0.85
+underLipMoves, underLipNarrows = (-0.24, -0.3), 0.85
 underLipLift = {"underLip": 0.02, "underLipEdge": 0.015}
 middle = (0.0, -2.2)
 carriedTo, stillFrom = 0.75, 1.35
