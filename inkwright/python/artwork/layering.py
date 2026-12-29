@@ -2,7 +2,7 @@
 import dataclasses
 
 from artwork.curves import DrawingError
-from artwork.painting import painted
+from artwork.edges import columnsPicture
 from landscapes.backdrops import orderOf
 from landscapes.painter import painterOf
 
@@ -66,7 +66,7 @@ def keyOf(shot, state, layer):
 def pictureOf(library, shot, state, layer, window):
   """A layer alone on a frame, its colours multiplied by their alpha."""
   if layer.column is not None:
-    return painted(state.shapes(0.05 / window.scale, [layer.column]), library, window)
+    return columnsPicture(library, state, window, [layer.column])
   picture = painterOf(library, shot.landscape.of).painted(window, state.number, state.standing, shot.rate, state.partsThere(layer.parts), layer.soft,
     state.magnification, state.lights, halos=not layer.isLight)
   if layer.isHaze:

@@ -6,6 +6,7 @@ import math
 import numpy
 
 from artwork.curves import DrawingError
+from artwork.edges import EdgeOfLight
 from artwork.evaluation import checkSwaps, combined, evaluated, moved, placedAt, placing, settingsOf, swapsOf, upright
 from artwork.fire import fireShapes
 from artwork.library import stylesFile
@@ -141,11 +142,14 @@ def standingAt(shot, frame):
   return Camera(**{name: valueAt(keys, frame) for name, keys in shot.camera.items()})
 
 
-def shiningOf(light, frame, rate):
+def breathOf(light, frame, rate):
   held = frame // 2 * 2 / rate
-  breath = 1 + light.flicker * 0.5 * (math.sin(held * 21) * 0.5 + math.sin(held * 34 + 1.7) * 0.5 - 0.4)
+  return 1 + light.flicker * 0.5 * (math.sin(held * 21) * 0.5 + math.sin(held * 34 + 1.7) * 0.5 - 0.4)
+
+
+def shiningOf(light, frame, rate):
   placed = {} if light.x is None else {"at": (valueAt(light.x, frame), valueAt(light.y, frame)), "reach": valueAt(light.reach, frame)}
-  return Shining(tuple(light.of), colourAt(light.colour, frame) * max(valueAt(light.amount, frame), 0) * breath, soft=light.soft, flat=light.flat,
+  return Shining(tuple(light.of), colourAt(light.colour, frame) * max(valueAt(light.amount, frame), 0) * breathOf(light, frame, rate), soft=light.soft, flat=light.flat,
     depth=light.depth, steps=light.steps, name=light.id, **placed)
 
 
@@ -155,7 +159,7 @@ class FrameState:
   def __init__(self, library, shot, frame):
     if not 0 <= frame < shot.length:
       raise DrawingError(f"the shot has the frames 0 to {shot.length - 1}, not {frame}")
-    self.library, self.camera, self.number = library, cameraAt(shot, frame), frame
+    self.library, self.camera, self.number, self.rate = library, cameraAt(shot, frame), frame, shot.rate
     self.columns = [(column, ColumnState(library, column, frame, shot.rate)) for column in shot.columns]
     self.key = tuple(state.key for _, state in self.columns), tuple(self.camera.ravel().round(6))
     if shot.landscape is not None:
@@ -163,6 +167,7 @@ class FrameState:
       self.key, self.standing = (*self.key, frame), standingAt(shot, frame)
       self.magnification, self.during = standingAt(shot, 0).zoom, shot.landscape.during
       self.lights = [shiningOf(light, frame, shot.rate) for light in shot.landscape.lights]
+      self.named = {light.id: light for light in shot.landscape.lights if light.id}
       landscape = library.landscape(shot.landscape.of)
       self.waiting = {part.id for part in landscape.parts if part.waits}
       left, top, width, height = landscape.frame
@@ -175,11 +180,11 @@ class FrameState:
       return first <= self.number and (last is None or self.number < last)
     return [part for part in parts if isThere(part)]
 
-  def standsIn(self, column):
-    """Where a camera that moves through the landscape finds what stands at the column's depth."""
-    if column.depth is None:
+  def standsAt(self, depth):
+    """Where a camera that moves through the landscape finds what stands at a depth."""
+    if depth is None:
       return numpy.eye(2, 3)
-    near = 1 / column.depth
+    near = 1 / depth
     size = 1 / (1 - self.standing.forward * near)
     shift = self.eye - (self.eye + numpy.array([self.standing.aside, self.standing.rise]) * near) * size
     return numpy.array([[size, 0, shift[0]], [0, size, shift[1]]])
@@ -187,7 +192,20 @@ class FrameState:
   def matrixOf(self, index):
     """What lays a column into the shot's frame as the camera sees it, or None if it shows nothing."""
     column, state = self.columns[index]
-    return None if state.key is None else combined(self.camera, combined(self.standsIn(column), state.matrix))
+    return None if state.key is None else combined(self.camera, combined(self.standsAt(column.depth), state.matrix))
+
+  def edgesOf(self, column, window):
+    """The edges of light a column has on this frame, in the pixels of a window."""
+    zoom, edges = float(numpy.hypot(*self.camera[:, 0])), []
+    for edge in column.edges:
+      light = self.named[edge.light]
+      strength = min(max(valueAt(light.amount, self.number), 0) * breathOf(light, self.number, self.rate), 1)
+      at, reach = None, 0.0
+      if light.x is not None:
+        seen = combined(self.camera, self.standsAt(light.depth)) @ [valueAt(light.x, self.number), valueAt(light.y, self.number), 1]
+        at, reach = tuple((seen - window.origin) * window.scale), valueAt(light.reach, self.number) * zoom * window.scale
+      edges.append(EdgeOfLight(colourAt(light.colour, self.number), strength, at, edge.toward, reach, light.soft, max(edge.width * zoom * window.scale, 1)))
+    return edges
 
   def shapes(self, tolerance, only=None):
     """The shapes of all columns, or of only some."""
@@ -248,9 +266,17 @@ def checkShot(library, name, shot):
   moves = [("the camera", way, keys) for way, keys in shot.camera.items()]
   for index, light in enumerate(shot.landscape.lights if shot.landscape else []):
     moves += [(f"the light {index + 1}", way, keys) for way in ("amount", "x", "y", "reach") if (keys := getattr(light, way)) is not None]
+  named = {light.id: light for light in shot.landscape.lights if light.id} if shot.landscape else {}
   for column in shot.columns:
     if column.palette:
       library.style(next(iter(library.model(stylesFile).styles)), column.palette)
+    for edge in column.edges:
+      if edge.light not in named:
+        raise DrawingError(f"the column {column.id} of {name} has an edge of the light {edge.light}; the lights of its landscape that have a name are "
+          f"{', '.join(named) or 'none'}")
+      if (named[edge.light].x is None) != (edge.toward is not None):
+        raise DrawingError(f"the column {column.id} of {name}: the light {edge.light} " + ("has no place, so its edge says toward where it comes from"
+          if edge.toward is None else "has a place, which says where it comes from; its edge has no toward"))
     frames = [drawing.frame for drawing in column.drawings]
     if frames != sorted(set(frames)) or frames[-1] >= shot.length:
       raise DrawingError(f"the column {column.id} of {name}: its drawings follow one another within the shot's "

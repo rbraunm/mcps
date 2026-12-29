@@ -10,6 +10,7 @@ from pydantic import Field
 
 from artwork import models
 from artwork.curves import DrawingError, parseKnot
+from artwork.edges import columnsPicture
 from artwork.evaluation import evaluated, upright
 from artwork.exposure import FrameState
 from artwork.fire import fireShapes
@@ -121,8 +122,8 @@ def groundOf(of, library):
 
 def framePicture(library, shot, state, window, ground):
   if shot.landscape is None:
-    return painted(state.shapes(0.05 / window.scale), library, window, ground)
-  return withLandscape(library, shot, state, window, lambda columns: painted(state.shapes(0.05 / window.scale, columns), library, window))
+    return columnsPicture(library, state, window, None, ground)
+  return withLandscape(library, shot, state, window, lambda columns: columnsPicture(library, state, window, columns))
 
 
 def drawnPicture(panel, library, window):

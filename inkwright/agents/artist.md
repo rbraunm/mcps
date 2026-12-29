@@ -52,7 +52,7 @@ man standing with his arms clear, each limb a part of its own with its joint at 
 control (keys on `marks.<id>.turn`, forwarded by `marks.<id>.set.<control>`); a shot poses the sheet and types nothing below the
 neck. Hands come from the sheet's hand parts as heads do; a hand typed for one shot read as a paddle, a box or a mitten every
 time. What a figure stands behind and touches is a drawing of the shot, laid over him, not part of the place. A
-rim that a light of the shot gives is its own drawing, shown as that light grows; a rim before its light reads as a sticker's edge.
+rim that a light of the shot gives is never typed: the column names the light in `edges`, and the edge follows the figure as it is posed and comes with its light; a rim typed before its light read as a sticker's edge.
 Then the light table, one correction, and a reader's closed question. Between two drawings you cannot join well, cut.
 A light that comes onto a whole thing is its column passing: `toward` a dim style and the move `passed`.
 A thing that moves is two drawings and what the tool makes between them, never one drawing slid by its column: `copy` the

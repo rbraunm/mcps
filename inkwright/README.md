@@ -298,7 +298,7 @@ figure as one lit outline with dark wedges on it, or as one dark mass with lit b
 halves. Leave the knots unmarked and let `corners` find the corners (about 40 for cloth): an outline that turns a corner at every
 knot reads as shards beside a head whose outline flows. A body typed for one shot has not passed a reader yet, whatever its
 construction; what passes is a sheet, as heads have: the body drawn once, large, in parts with their joints, and posed by a shot. A thing a figure stands behind and touches, a chair, is a drawing of the
-shot and not part of its place. An edge of light that a light in the shot gives is a drawing of its own, shown as that light grows.
+shot and not part of its place. An edge of light that a light in the shot gives is not typed: the column names the light in `edges`.
 
 ```json
 {"do": "draw", "at": "smithFace", "seen": [540, 160, 2.969], "layers": [
@@ -437,7 +437,7 @@ A shot takes a place by `"landscape": {"of": "hill", "front": ["fence"], "soft":
 before its columns, those up to the one in `soft` are out of focus; a column with `behind` stands next behind the part it names. `lights` take the place of the light it was painted in: each has a
 `colour`, keys of `amount` and, for one with a place, of `x`, `y` and `reach`, the parts it falls on (`of`), and falls off softly or in
 torn `steps`; what none reaches is black. Its `colour` may be keys too, `[{"frame": 12, "value": "#262834"}, {"frame": 44, "value": "#2b2b2d"}]`,
-for a room whose colour drains. A mark that is `shownBy` a light is there only as far as that light reaches: with
+for a room whose colour drains. A light of the landscape puts its edge on a column that names it in `edges`, `"edges": [{"light": "candle", "width": 4}]`: a band of the light's colour along the column's outline where that turns toward the light, which comes and goes with the light's `amount`, breathes with it and fades as it does toward its `reach`; for a light without a place the edge says `toward` where it comes from, across and down, `[-1, -0.2]`. The edge follows whatever the column shows on that frame, so a posed figure needs none typed for it. A mark that is `shownBy` a light is there only as far as that light reaches: with
 `steps` of 1 and a `reach` that grows, a sky is torn open over a storm painted beneath it, and a second light a little farther
 out shows a white edge that runs before the tear. Such a light names the part it shows in `of`, or it also floods everything
 it passes over. `during`, `{"wall": [0, 40], "rubble": [40, null]}`, says from

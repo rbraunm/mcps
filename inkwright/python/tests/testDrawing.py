@@ -304,6 +304,37 @@ class DrawingTests(unittest.TestCase):
     red = lambda picture, x, y: [round(float(value) * 255) for value in picture[y, x, :3]] == [192, 0, 0]
     self.assertEqual([red(still, 68, 40), red(still, 40, 54), red(turned, 68, 40), red(turned, 40, 54), red(turned, 40, 68)], [True, False, False, True, False])
 
+  def testNoNameOfTheModelsIsGivenTwice(self):
+    import ast
+    from artwork import models
+    with open(models.__file__, encoding="utf-8") as file:
+      tree = ast.parse(file.read())
+    given = [name for node in tree.body for name in ([node.name] if isinstance(node, (ast.ClassDef, ast.FunctionDef)) else
+      [target.id for target in node.targets if isinstance(target, ast.Name)] if isinstance(node, ast.Assign) else [])]
+    self.assertEqual(sorted(name for name in set(given) if given.count(name) > 1), [])
+
+  def litYard(self, edge, **light):
+    lamp = {"id": "lamp", "colour": "#ffffff", "amount": [{"frame": 0, "value": 1}, {"frame": 1, "value": 0}], **light}
+    self.edit({"do": "put", "at": "landscapes.yard", "value": {"frame": [0, 0, 40, 40], "paper": 0, "palette": {"grey": "#808080"}, "parts": [
+      {"id": "air", "depth": 9, "marks": [{"id": "all", "kind": "area", "colour": "grey", "outlines": ["-20,-20 60,-20 60,60 -20,60"]}]}]}},
+      {"do": "put", "at": "shots.lit", "value": {"frame": [0, 0, 40, 40], "length": 2, "landscape": {"of": "yard", "lights": [lamp]}, "columns": [{"id": "box",
+        "drawings": [{"frame": 0, "part": "square"}], "moves": {"x": [{"frame": 0, "value": 10}], "y": [{"frame": 0, "value": 10}]}, "edges": [edge]}]}})
+
+  def testALightOfThePlacePutsAnEdgeOnAColumnWhereItEndsTowardTheLight(self):
+    key = lambda value: [{"frame": 0, "value": value}]
+    self.litYard({"light": "lamp", "width": 2}, x=key(60), y=key(15), reach=key(4000), soft=0.1)
+    with self.project.library() as library:
+      shot = library.shot("lit")
+      shining, out = (pictures.framePicture(library, shot, FrameState(library, shot, frame), Window(0, 0, 40, 40, 1), None) for frame in (0, 1))
+    colour = lambda picture, x: [round(float(value) * 255) for value in picture[15, x, :3]]
+    self.assertEqual([colour(shining, x) for x in (10, 17, 18, 19)] + [colour(out, 19)], [[192, 0, 0], [192, 0, 0], [255, 255, 255], [255, 255, 255], [192, 0, 0]])
+
+  def testAnEdgeIsRefusedOfALightThatIsNotThereOrThatSaysNotWhereItComesFrom(self):
+    with self.assertRaisesRegex(DrawingError, "has an edge of the light sun; the lights of its landscape that have a name are lamp"):
+      self.litYard({"light": "sun"})
+    with self.assertRaisesRegex(DrawingError, "the light lamp has no place, so its edge says toward where it comes from"):
+      self.litYard({"light": "lamp"})
+
   def testAPanelStandsOnTheGroundItNames(self):
     with self.project.library() as library:
       dark, plain = (pictures.drawnPicture(pictures.Panel(of="square", ground=ground), library, Window(0, 0, 20, 10, 1)) for ground in
