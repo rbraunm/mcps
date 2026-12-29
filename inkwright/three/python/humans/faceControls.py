@@ -24,6 +24,8 @@ controls = {
 ownControls = {"iris": 0.0, "gaze": 0.0}
 controlMaximum = 1.5
 gazeDistance = 2.0
+# The ball under the drawn eye is wider than a real one, so it turns this much less for the iris to go as far.
+eyeTurn = 0.62
 
 
 def build(figure, eyesObject):
@@ -62,7 +64,7 @@ def build(figure, eyesObject):
     constraint.name = "gaze"
     constraint.target = gaze
     constraint.track_axis = "TRACK_Y"
-    drive(rig.driver_add(f'pose.bones["eye.{side}"].constraints["gaze"].influence'), rig, "gaze")
+    drive(rig.driver_add(f'pose.bones["eye.{side}"].constraints["gaze"].influence'), rig, "gaze", eyeTurn)
   rig["faces"] = json.dumps(who.faces)
   for name, values in who.faces.items():
     unknown = [control for control in values if control not in controls and control not in ownControls]
@@ -83,7 +85,7 @@ def addDrivenKey(item, rig, control, coordinates):
   drive(key.driver_add("value"), rig, control)
 
 
-def drive(curve, rig, control):
+def drive(curve, rig, control, share=1.0):
   """Makes the curve's property follow the rig's control without a scripted expression, which Blender would refuse to run in a file it does not trust."""
   driver = curve.driver
   driver.type = "AVERAGE"
@@ -92,6 +94,11 @@ def drive(curve, rig, control):
   variable.type = "SINGLE_PROP"
   variable.targets[0].id = rig
   variable.targets[0].data_path = f'["{prefix}{control}"]'
+  if share != 1.0:
+    for modifier in list(curve.modifiers):
+      curve.modifiers.remove(modifier)
+    scaled = curve.modifiers.new("GENERATOR")
+    scaled.mode, scaled.poly_order, scaled.coefficients = "POLYNOMIAL", 1, (0.0, share)
 
 
 def applyFace(rig, name, frame=None):

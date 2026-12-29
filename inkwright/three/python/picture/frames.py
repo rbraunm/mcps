@@ -1,3 +1,4 @@
+import json
 import math
 import pathlib
 import bpy
@@ -80,10 +81,12 @@ def releasePeople(held):
 
 
 def showForCamera(scene):
-  """Things made for one camera only are left out of every other camera's pictures."""
+  """Things made for one camera only are left out of every other camera's pictures, and furniture out of those whose painted background takes its place."""
   for item in scene.objects:
     if rooms.onlyCameraProperty in item:
       item.hide_render = item[rooms.onlyCameraProperty] != scene.camera.name
+    elif rooms.notCamerasProperty in item:
+      item.hide_render = scene.camera.name in json.loads(item[rooms.notCamerasProperty])
 
 
 def carriedLights(scene):
@@ -121,6 +124,7 @@ def aimSizes(scene):
   flat = camera.type == "ORTHO"
   nodes["perspective"].outputs[0].default_value = 0.0 if flat else 1.0
   nodes["focal"].outputs[0].default_value = inkLines.drawnWidth / camera.ortho_scale if flat else camera.lens / camera.sensor_width * inkLines.drawnWidth
+  scene[celLook.pictureSizeProperty] = longer / inkLines.drawnWidth
   scene[celLook.flatProperty] = 1.0 if flat else 0.0
   scene[celLook.sizeProperty] = nodes["focal"].outputs[0].default_value
 
@@ -172,7 +176,7 @@ def aimLightEdge(scene, depsgraph):
   position = source.evaluated_get(depsgraph).matrix_world.translation
   edgeData = celLook.lookData(scene)["edge"]
   own = edgeData["byCamera"].get(scene.camera.name, edgeData["hard" if hard > 0.0 else "soft"])
-  if source.name == celLook.edgeSourceName:
+  if "source" in own:
     position = Vector(own["source"])
   scene[celLook.edgeProperty] = tuple(position)
   place = world_to_camera_view(scene, scene.camera, position)
@@ -185,6 +189,8 @@ def aimLightEdge(scene, depsgraph):
   nodes["edgeHard"].outputs[0].default_value = hard
   nodes["edgeWidth"].outputs[0].default_value = own["width"]
   nodes["edgeStrength"].outputs[0].default_value = own["strength"]
+  nodes["edgeOnLocks"].outputs[0].default_value = own["onLocks"]
+  nodes["edgeOnCloth"].outputs[0].default_value = own["onCloth"]
 
 
 def aimFlares(scene, depsgraph, lights):

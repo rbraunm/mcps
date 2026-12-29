@@ -7,12 +7,13 @@ drawnWidth = 960.0
 fullSize = 1300.0
 # How far (as a cosine) a side may be turned to the camera before its stroke begins to fade, and where it is gone.
 fadesFrom, goneAt = 0.2, 0.42
+outlineGrowth = 0.9
 
 
-def build(item, widths, holds, leasts, growths, twins):
-  """Draws ribbons for the size the camera shows them at: those that carry the face grow heavier than the head shrinks, down to a least width in pixels, away from the place that holds them; the others only say how thin they have become, and the picture leaves them out. A stroke that has a twin on the other side of the face fades when its own side is turned to the camera: there the edge between light and shade says it."""
+def build(item, widths, holds, leasts, growths, twins, asides):
+  """Draws ribbons for the size the camera shows them at: those that carry the face grow heavier than the head shrinks, down to a least width in pixels, away from the place that holds them; the others only say how thin they have become, and the picture leaves them out. A stroke that has a twin on the other side of the face fades when its own side is turned to the camera: there the edge between light and shade says it, and grows on the side turned away, where it is an outline; one that is only an outline shows on that side alone."""
   mesh = item.data
-  for name, kind, values in (("fullWidth", "FLOAT", widths), ("leastWidth", "FLOAT", leasts), ("growth", "FLOAT", growths),
+  for name, kind, values in (("fullWidth", "FLOAT", widths), ("leastWidth", "FLOAT", leasts), ("growth", "FLOAT", growths), ("aside", "FLOAT", asides),
       ("heldFirst", "INT", numpy.asarray(holds)[:, 0]), ("heldLast", "INT", numpy.asarray(holds)[:, 1]), ("twin", "INT", twins)):
     mesh.attributes.new(name, kind, "POINT").data.foreach_set("value", numpy.asarray(values))
   item.modifiers.new(nodesName, "NODES").node_group = nodes()
@@ -93,7 +94,10 @@ def nodes():
   apart = vector("NORMALIZE", vector("SUBTRACT", position, placeOf(twin)), None)
   toCamera = vector("NORMALIZE", vector("SUBTRACT", placed.outputs["Location"], position), None)
   turned = math("MULTIPLY", math("SUBTRACT", 1.0, math("COMPARE", twin, index, 0.5)), vector("DOT_PRODUCT", apart, toCamera))
-  shownShare = math("DIVIDE", math("SUBTRACT", goneAt, turned), goneAt - fadesFrom, clamp=True)
+  fading = math("DIVIDE", math("SUBTRACT", goneAt, turned), goneAt - fadesFrom, clamp=True)
+  outline = math("DIVIDE", math("SUBTRACT", math("MULTIPLY", turned, -1.0), fadesFrom), goneAt - fadesFrom, clamp=True)
+  aside = named("aside")
+  shownShare = math("ADD", math("MULTIPLY", math("SUBTRACT", 1.0, aside), math("ADD", fading, math("MULTIPLY", outline, outlineGrowth))), math("MULTIPLY", aside, outline))
   drawn = math("MULTIPLY", math("MAXIMUM", grown, least), math("MAXIMUM", shownShare, 0.001))
   held = vector("SCALE", vector("ADD", placeOf(named("heldFirst", "INT")), placeOf(named("heldLast", "INT"))), None, 0.5)
   moved = node("GeometryNodeSetPosition")

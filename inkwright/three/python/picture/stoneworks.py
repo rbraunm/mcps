@@ -98,10 +98,10 @@ def blocks(surface, courses, lengths, roughness):
   return distance, block, above
 
 
-def painted(width, height, density, seed, courses, lengths, joint, blackFrom=None, runs=0.7, roughness=0.05):
+def painted(width, height, density, seed, courses, lengths, joint, blackFrom=None, runs=0.7, roughness=0.05, dark=None, opening=None):
   """The four values of a stone face at every point, 0 to 1: how light its paint is, where a brush leaves the light first, how much of it is drawn line or black, and its pale broken edges.
 
-  blackFrom is the height from which the face is black, its lower edge hanging down in runs.
+  blackFrom is the height from which the face is black, its lower edge hanging down in runs. dark is the share of the face that sinks into black here and there. opening tells a window: low and high corners, the width of its left and right jambs, of its sill, the height of a jamb's stones, and it may tell a ledge beside it (left, right, top).
   """
   surface = Surface(width, height, density, seed)
   distance, block, above = blocks(surface, courses, lengths, roughness)
@@ -130,7 +130,43 @@ def painted(width, height, density, seed, courses, lengths, joint, blackFrom=Non
   # Under some joints the damp has run down the stone.
   damp = soft(0.42 * strands * soft(wash, 0.35, 0.8) - above, 0.0, 0.03)
   black = numpy.maximum(black, 0.85 * damp)
+  if dark is not None:
+    # Large blacks from which single stones come out: whole blocks sink, with soft worked borders.
+    sunk = soft(0.62 * spread(surface.noise(1.9, 1.3, 2)) + 0.38 * block + 0.16 * (hatch - 0.5), 1.0 - dark - 0.13, 1.0 - dark + 0.13)
+    black, pale, tone = numpy.maximum(black, 0.94 * sunk), pale * (1.0 - sunk) * 0.6, tone * 0.72
+  if opening is not None:
+    tone, black, pale = framed(surface, opening, tone, black, pale, speckle, hatch, mottle)
+    line = numpy.zeros(surface.shape)
   return numpy.stack((numpy.clip(tone, 0.0, 1.0), brush, numpy.clip(black, 0.0, 1.0), numpy.clip(pale * (1.0 - line), 0.0, 1.0)), axis=-1)
+
+
+def framed(surface, opening, tone, black, pale, speckle, hatch, mottle):
+  """Paler, rougher stones round a window: jambs in short blocks at its sides, a broken bright sill, and the dark they stand out from."""
+  x = surface.x + 0.05 * (surface.noise(0.16, 0.12, 4) - 0.5)
+  y = surface.y + 0.04 * (surface.noise(0.14, 0.2, 4) - 0.5)
+  (left, low), (right, high) = opening["low"], opening["high"]
+  outerLeft, outerRight = left - opening["jambs"][0], right + opening["jambs"][1]
+  bottom = low - opening["sill"]
+  onSides = (((x > outerLeft) & (surface.x < left)) | ((surface.x > right) & (x < outerRight))) & (y > low - 0.02)
+  onSill = (y > bottom) & (surface.y < low + 0.01) & (x > outerLeft - 0.05) & (x < outerRight + 0.05)
+  frame = onSides | onSill
+  nearFrame = (x > outerLeft - 0.022) & (x < outerRight + 0.022) & (y > bottom - 0.03) & ~frame
+  rows = (y - low) / opening["blocks"] + 0.35 * (surface.x > right)
+  joint = numpy.abs(rows - numpy.round(rows)) * opening["blocks"]
+  worn = 0.45 * mottle + 0.3 * speckle + 0.25 * hatch
+  tone = numpy.where(frame, 0.4 + 0.6 * worn, tone)
+  broken = soft(0.6 * surface.noise(0.03, 0.09, 3) + 0.4 * hatch, 0.6, 0.72) * soft(surface.noise(0.3, 0.3), 0.5, 0.7)
+  lines = numpy.where(onSides, 1.0 - soft(joint, 0.006, 0.016), 0.0)
+  black = numpy.where(frame, numpy.maximum(lines, 0.75 * broken), numpy.where(nearFrame, numpy.maximum(black, 0.9), black))
+  lip = onSill & (surface.y > low - 0.35 * opening["sill"])
+  pale = numpy.where(frame, numpy.where(lip, 1.0, 0.8 * soft(worn, 0.6, 0.75)), pale)
+  if "ledge" in opening:
+    first, last, top = opening["ledge"]
+    inside = numpy.minimum(numpy.minimum(x - first, last - x), top - y)
+    tone = numpy.where(inside > 0.0, tone * 0.7 + 0.22, tone)
+    black = numpy.where(inside > 0.02, black * 0.5, numpy.where(inside > -0.012, 1.0, black))
+    pale = numpy.where((inside > 0.02) & (top - y < 0.045), 0.8 * worn + 0.2, numpy.where(inside > 0.0, 0.0, pale))
+  return tone, black, pale
 
 
 def picture(name, **faceData):

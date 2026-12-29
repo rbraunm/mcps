@@ -1,12 +1,12 @@
 import math
 import bpy
 from common.paints import linearFromHex
-from . import inkLines
+from . import celLook, inkLines
 from .nodeGraphs import Graph, drive
 
 treeName = "picture.finish"
 flareSlots = 4
-partStep = 0.006
+partStep = 0.012
 partBorder = 0.04
 edgePixels = 2.6
 
@@ -29,15 +29,18 @@ def setUp(scene, control, lightData):
   people = inLight(graph, twoTones(graph, layers, figure, lightData["key"], size), figure)
   place = graph.vectorMath("SCALE", graph.vectorMath("SUBTRACT", layers.outputs["Image"], layers.outputs["roughCut"]), scale=graph.value("placeBrightness", 1.0))
   image = graph.vectorMath("ADD", place, people)
+  graph.value("perspective", 1.0)
+  graph.value("focal", 1.0)
+  image = lightEdge(graph, image, figure, lightData["edge"], lightData["ink"], size)
   image = inked(graph, image, figure, lightData["ink"], size)
-  image = lightEdge(graph, image, figure, lightData["edge"], size)
   image = drained(graph, group, control, image, figure.covered, lightData["drained"])
   image = burning(graph, image, figure, lightData["bloom"], size)
   for slot in range(flareSlots):
     image = flare(graph, image, slot, lightData["flare"], figure)
   # The darkest a print gets is not black: everything lies on that ground.
   image = graph.mixColor(1.0, image, (*linearFromHex(lightData["blackest"]), 1.0), blend="SCREEN")
-  image = grained(graph, image, lightData["grain"])
+  image = papered(graph, image, figure, lightData["paper"], size)
+  image = grained(graph, image, lightData["grain"], size)
   output = graph.node("NodeGroupOutput")
   graph.feed(output.inputs[0], image)
 
@@ -52,6 +55,8 @@ class Figure:
     self.inner = graph.math("MULTIPLY", inner, share)
     form = graph.separate(graph.vectorMath("SCALE", layers.outputs["form"], scale=share))
     self.above, self.fold, self.part = form
+    self.isSkin = graph.math("GREATER_THAN", graph.math("MULTIPLY", layers.outputs["isSkin"], share), 0.5)
+    self.isLocks = graph.math("COMPARE", self.inner, 0.0, 0.3)
     self.bare = layers.outputs["bare"]
     self.edgeLight = graph.math("MULTIPLY", layers.outputs["edgeLight"], share)
     self.nearHere = graph.math("MULTIPLY", near, share)
@@ -66,7 +71,8 @@ def twoTones(graph, layers, figure, keyData, size):
   steepness = graph.math("MULTIPLY", size, keyData["cleaning"] * 1.2)
   tone = graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", asked, 0.5), steepness), 0.5, clamp=True)
   clean = graph.mixColor(tone, layers.outputs["shadePaint"], layers.outputs["litPaint"])
-  return graph.mixColor(figure.meeting, clean, layers.outputs["roughCut"])
+  asFound = graph.math("MAXIMUM", figure.meeting, graph.math("GREATER_THAN", layers.outputs["asDrawn"], 0.01))
+  return graph.mixColor(asFound, clean, layers.outputs["roughCut"])
 
 
 def inLight(graph, people, figure):
@@ -105,8 +111,6 @@ def stepped(graph, value, low, high):
 def inked(graph, image, figure, inkData, size):
   """The outlines: where a figure ends, where one part stands in front of another, where paints meet. The line is as wide as its place's size on the screen asks, and thins out where the step behind it dies."""
   near = figure.nearHere
-  graph.value("perspective", 1.0)
-  graph.value("focal", 1.0)
   pixelsPerMetre = onScreen(graph, near)
   # On a flat surface one over the depth changes evenly over the picture, so its Laplacian is nothing there and the size of the step at an edge.
   bend = graph.math("MULTIPLY", filtered(graph, figure.near, "Laplace"), 8.0 / 3.0)
@@ -125,7 +129,7 @@ def inked(graph, image, figure, inkData, size):
   wide = graph.math("MULTIPLY", inkLines.lineWidth(graph, inkData, pixelsPerMetre), size)
   line = graph.math("MAXIMUM", drawnLine(graph, outer, wide, size),
     drawnLine(graph, graph.math("MULTIPLY", meeting, figure.covered), graph.math("MULTIPLY", wide, inkData["inner"]), size))
-  line = graph.math("MAXIMUM", line, graph.math("MULTIPLY", outline(graph, figure, inkData, size), inkable))
+  line = graph.math("MAXIMUM", line, outline(graph, figure, inkData, size))
   return graph.mixColor(line, image, (*linearFromHex(inkData["colour"]), 1.0))
 
 
@@ -196,37 +200,42 @@ def blurred(graph, value, reach):
   return graph.math("ADD", soft.outputs[0], 0.0)
 
 
-def lightEdge(graph, image, figure, edgeData, size):
-  """A thin line of light inside every figure edge that faces the light's place on the screen; the frame's aim says where that is and how hard the light."""
+def lightEdge(graph, image, figure, edgeData, inkData, size):
+  """A band of paler paint inside every figure edge that faces the light's place on the screen, up against the ink line that is drawn over its outer border; the frame's aim says where the light is and how hard."""
   coordinates = graph.node("CompositorNodeImageCoordinates")
   graph.feed(coordinates.inputs[0], image)
   source = graph.combine(graph.value("edgeSourceX", 0.0), graph.value("edgeSourceY", 0.0), 0.0)
   toward = graph.vectorMath("NORMALIZE", graph.vectorMath("SUBTRACT", source, coordinates.outputs["Pixel"]))
   hard = graph.value("edgeHard", 0.0)
-  # The line is widest where the surface looks at the light, and thins out to nothing as it turns away; a mesh of flat panels must not break it.
+  # The band is widest where the surface looks at the light, and thins out under the ink as it turns away; a mesh of flat panels must not break it.
   facing = sameParts(graph, figure.edgeLight, figure, graph.math("MULTIPLY", size, 5.0))
-  wide = graph.math("MULTIPLY", graph.math("MULTIPLY", size, graph.value("edgeWidth", 1.0)), stepped(graph, facing, edgeData["turned"], edgeData["turned"] + edgeData["thinning"]))
-  reach = graph.math("MULTIPLY", graph.math("MAXIMUM", wide, 1.0), graph.value("edgeToward", 1.0))
+  shown = stepped(graph, facing, edgeData["turned"], edgeData["turned"] + edgeData["thinning"])
+  underInk = graph.math("MULTIPLY", inkLines.lineWidth(graph, inkData, onScreen(graph, figure.nearHere)), 0.5)
+  widest = graph.math("MULTIPLY", graph.value("edgeWidth", 1.0), graph.mixValue(graph.math("MAXIMUM", figure.isSkin, figure.isLocks), edgeData["clothWidth"], 1.0))
+  reach = graph.math("MULTIPLY", size, graph.math("ADD", underInk, graph.math("MULTIPLY", widest, shown)))
+  reach = graph.math("MULTIPLY", reach, graph.value("edgeToward", 1.0))
   # Displace shows at each pixel the picture from the other side of the vector, hence the minus.
   beyond = graph.node("CompositorNodeDisplace")
   graph.feed(beyond.inputs["Image"], figure.near)
   graph.feed(beyond.inputs["Displacement"], graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0)))
+  for side in ("Extension X", "Extension Y"):
+    beyond.inputs[side].default_value = "Extend"
   farther = graph.math("DIVIDE", graph.math("ADD", beyond.outputs[0], 0.0), graph.math("MAXIMUM", figure.nearHere, 0.0001))
-  mask = graph.math("MULTIPLY", graph.math("MULTIPLY", graph.math("LESS_THAN", farther, 1.0 - edgeData["step"]), graph.math("LESS_THAN", figure.part, 0.95)), figure.covered)
-  # A lock narrower than a few such lines would shine over its whole width: on locks only the edge of the broad mass counts.
-  behind = graph.node("CompositorNodeDisplace")
-  graph.feed(behind.inputs["Image"], figure.near)
-  graph.feed(behind.inputs["Displacement"], graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, edgeData["lockWidth"])))
-  broad = graph.math("GREATER_THAN", graph.math("DIVIDE", graph.math("ADD", behind.outputs[0], 0.0), graph.math("MAXIMUM", figure.nearHere, 0.0001)), 1.0 - edgeData["step"])
-  mask = graph.math("MULTIPLY", mask, graph.math("MAXIMUM", broad, graph.math("GREATER_THAN", figure.inner, 0.5)))
+  mask = graph.math("MULTIPLY", graph.math("LESS_THAN", farther, 1.0 - edgeData["step"]), graph.math("GREATER_THAN", figure.part, 0.5 * celLook.partApart))
+  mask = graph.math("MULTIPLY", graph.math("MULTIPLY", mask, figure.covered), graph.math("GREATER_THAN", shown, 0.0))
+  # On hair only its outer contour toward the light carries it, not one lock before another.
+  outside = graph.node("CompositorNodeDisplace")
+  graph.feed(outside.inputs["Image"], figure.covered)
+  graph.feed(outside.inputs["Displacement"], graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0)))
+  for side in ("Extension X", "Extension Y"):
+    outside.inputs[side].default_value = "Extend"
+  mask = graph.math("MULTIPLY", mask, graph.math("MAXIMUM", graph.math("SUBTRACT", 1.0, figure.isLocks), graph.math("LESS_THAN", outside.outputs[0], 0.5)))
   smooth = graph.node("CompositorNodeAntiAliasing")
   graph.feed(smooth.inputs["Image"], mask)
   color = graph.mixColor(hard, (*linearFromHex(edgeData["colour"]), 1.0), (*linearFromHex(edgeData["hardColour"]), 1.0))
-  # Hair and other things with no lines inside take a weaker edge: every lock would shine.
-  held = graph.mixValue(graph.math("GREATER_THAN", figure.inner, 0.5), edgeData["onLocks"], 1.0)
-  # Thinner than a pixel it cannot get, only fainter.
-  drawn = graph.math("MULTIPLY", graph.math("MULTIPLY", smooth.outputs[0], held), graph.math("MINIMUM", wide, 1.0))
-  return graph.mixColor(graph.math("MULTIPLY", drawn, graph.value("edgeStrength", 1.0)), image, color)
+  # Seen small, every tip of hair would shine as a dot; how much hair and cloth take is the shot's choice.
+  held = graph.mixValue(figure.isLocks, graph.mixValue(figure.isSkin, graph.value("edgeOnCloth", 1.0), 1.0), graph.value("edgeOnLocks", 0.0))
+  return graph.mixColor(graph.math("MULTIPLY", graph.math("MULTIPLY", smooth.outputs[0], held), graph.value("edgeStrength", 1.0)), image, color)
 
 
 def flare(graph, image, slot, flareData, figure):
@@ -267,16 +276,28 @@ def drained(graph, group, control, image, figure, drainedData):
   return graph.mixColor(1.0, saturation.outputs[0], tint, blend="MULTIPLY")
 
 
-def grained(graph, image, amount):
+def papered(graph, image, figure, amount, size):
+  """The tooth of the paper under the figures' flat paint: a few percent lighter and darker, in small specks and slower patches, fixed to the picture. The painted places have their own brush."""
+  coordinates = graph.node("CompositorNodeImageCoordinates")
+  graph.feed(coordinates.inputs[0], image)
+  spot = graph.vectorMath("SCALE", coordinates.outputs["Pixel"], scale=graph.math("DIVIDE", 1.0, size))
+  fine = graph.noise(spot, 0.55, detail=1.0, roughness=0.6, dimensions="2D")
+  slow = graph.noise(spot, 0.06, detail=2.0, roughness=0.6, dimensions="2D")
+  tooth = graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", fine, 0.5), 1.4), graph.math("MULTIPLY", graph.math("SUBTRACT", slow, 0.5), 0.9))
+  change = graph.math("ADD", 1.0, graph.math("MULTIPLY", graph.math("MULTIPLY", tooth, amount), figure.covered))
+  return graph.vectorMath("SCALE", image, scale=change)
+
+
+def grained(graph, image, amount, size):
   coordinates = graph.node("CompositorNodeImageCoordinates")
   graph.feed(coordinates.inputs[0], image)
   time = graph.node("CompositorNodeSceneTime")
   speckle = graph.node("ShaderNodeTexWhiteNoise", noise_dimensions="4D")
-  graph.feed(speckle.inputs["Vector"], coordinates.outputs["Pixel"])
+  graph.feed(speckle.inputs["Vector"], graph.vectorMath("FLOOR", graph.vectorMath("SCALE", coordinates.outputs["Pixel"], scale=graph.math("DIVIDE", 1.0, size))))
   graph.feed(speckle.inputs["W"], time.outputs["Frame"])
   soft = graph.node("CompositorNodeBlur")
   graph.feed(soft.inputs["Image"], speckle.outputs["Value"])
-  graph.feed(soft.inputs["Size"], (0.6, 0.6))
+  graph.feed(soft.inputs["Size"], graph.combine(graph.math("MULTIPLY", size, 0.6), graph.math("MULTIPLY", size, 0.6), 0.0))
   # Film shows its grain in the tones, hardly in the blacks.
   grey = graph.vectorMath("DOT_PRODUCT", image, (0.3, 0.59, 0.11))
   shown = graph.math("ADD", graph.math("MULTIPLY", graph.math("MULTIPLY", grey, 14.0), 0.75, clamp=True), 0.25)

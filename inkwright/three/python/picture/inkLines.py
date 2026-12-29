@@ -102,7 +102,7 @@ def strokeGroup(inkData):
   pixelsPerMetre = graph.math("DIVIDE", drawnWidth, shown.outputs[0])
   wide = graph.math("MULTIPLY", lineWidth(graph, inkData, pixelsPerMetre), inkData["inner"])
   parameter = graph.node("GeometryNodeSplineParameter")
-  swell = graph.math("ADD", graph.math("MULTIPLY", graph.math("SINE", graph.math("MULTIPLY", parameter.outputs["Factor"], 3.14159265)), 0.85), 0.3)
+  swell = graph.math("MULTIPLY", graph.math("POWER", graph.math("SINE", graph.math("MULTIPLY", parameter.outputs["Factor"], 3.14159265)), 0.6), 1.15)
   longOnScreen = graph.math("MULTIPLY", graph.node("GeometryNodeSplineLength").outputs["Length"], pixelsPerMetre)
   kept = graph.math("DIVIDE", graph.math("SUBTRACT", longOnScreen, inkData["shortest"]), inkData["shortest"], clamp=True)
   radius = graph.math("DIVIDE", graph.math("MULTIPLY", graph.math("MULTIPLY", wide, 0.5), graph.math("MULTIPLY", swell, kept)), pixelsPerMetre)

@@ -3,13 +3,14 @@ import math
 import bpy
 from mathutils import Matrix, Vector
 from common.paints import linearFromHex
-from . import lightStates, roomPaints, stoneworks
+from . import backdrops, lightStates, roomPaints, stoneworks
 from .nodeGraphs import drive, requiredCollection
 from .shapes import Pieces, archHalfWidth, meshObject, pierced, pointedArch
 
 whiteLightName = "picture.whiteLight"
 paintedName = "picture.painted"
 onlyCameraProperty = "onlyCamera"
+notCamerasProperty = "notCameras"
 groundLightName = "room.groundLight"
 candleStandName = "room.candleStand"
 
@@ -32,48 +33,18 @@ def room(placeData):
   chair(placeData["chair"], collection, woodPaint)
   candle(placeData, collection, ones, control, paints)
   lights(placeData, collection, ones, control)
-  for camera, smallData in placeData["smallWindows"].items():
-    smallWindow(placeData, collection, ones, paints, camera, smallData)
+  for camera, backdropData in placeData["backdrops"].items():
+    backdrops.backdrop(placeData, ones, paints, camera, backdropData)
+  for item in ("table", "chair"):
+    bpy.data.objects[f"{name}.{item}"][notCamerasProperty] = json.dumps(sorted(placeData["backdrops"]))
   return collection
-
-
-def smallWindow(placeData, collection, ones, paints, camera, smallData):
-  """A small barred window on the wall beside the niche that only one camera sees: a drawn background may hold what the room does not."""
-  name = f"{collection.name}.smallWindow.{camera}"
-  wall = placeData["depth"] / 2.0 - placeData["niche"]["depth"]
-  (left, low), (right, high) = smallData["low"], smallData["high"]
-  corners = [(left, low), (right, low), (right, high), (left, high)]
-  made = [meshObject(f"{name}.sky", [(x, wall - 0.006, z) for x, z in corners], [(0, 1, 2, 3)], corners, ones,
-    roomPaints.nightSky(f"{name}.nightSky", paints["smallSky"], placeData["window"]["rainFall"]))]
-  bars, bar = Pieces(), smallData["bar"]
-  columns, rows = smallData["panes"]
-  for column in range(1, columns):
-    x = left + (right - left) * column / columns
-    bars.box((x - bar / 2.0, wall - 0.03, low), (x + bar / 2.0, wall - 0.01, high), 2)
-  for row in range(1, rows):
-    z = low + (high - low) * row / rows
-    bars.box((left, wall - 0.032, z - bar / 2.0), (right, wall - 0.01, z + bar / 2.0), 0)
-  made.append(bars.build(f"{name}.bars", ones, roomPaints.flat(f"{name}.iron", paints["stone"]["line"])))
-  rim, wide = Pieces(), smallData["rim"]
-  for lowX, highX, lowZ, highZ in ((left - wide, left, low - wide, high + wide), (right, right + wide, low - wide, high + wide), (left, right, high, high + wide), (left - 0.03, right + 0.03, low - wide, low)):
-    rim.box((lowX, wall - 0.05, lowZ), (highX, wall, highZ), 0)
-  shoulders = bpy.data.images[f"{collection.name}.shoulders"]
-  halfWidth = placeData["width"] / 2.0
-  made.append(rim.build(f"{name}.rim", collection, roomPaints.stone(f"{name}.stone", paints["smallRim"], shoulders, (-halfWidth, low - 0.6), (2.0 * halfWidth, placeData["height"]))))
-  glow = lightObject(f"{name}.glow", "POINT", ones, collection, placeData["lights"]["window"]["colour"])
-  glow.location = ((left + right) / 2.0, wall - 0.3, (low + high) / 2.0)
-  glow.data.energy = reachPower(smallData["reach"])
-  glow.data.use_shadow = False
-  made.append(glow)
-  for item in made:
-    item[onlyCameraProperty] = camera
 
 
 def cleared(name):
   for prefix in (f"{name}.", whiteLightName):
     for item in [item for item in bpy.data.objects if item.name.startswith(prefix)]:
       bpy.data.objects.remove(item)
-  for collectionName in (name, f"{name}.windowBlockers", f"{name}.grounds", f"{name}.groundBlockers"):
+  for collectionName in (*[collection.name for collection in bpy.data.collections if collection.name.startswith(f"{name}.backdrop.")], name, f"{name}.windowBlockers", f"{name}.grounds", f"{name}.groundBlockers"):
     existing = bpy.data.collections.get(collectionName)
     if existing is not None:
       bpy.data.collections.remove(existing)
@@ -231,21 +202,22 @@ def candle(placeData, collection, ones, control, paints):
   drive(smoke, "location", f"{top + 0.006} + {candleData['flame']} * candle * (1 - 0.45 * gust)", variables, index=2)
   stand = bpy.data.objects.new(candleStandName, None)
   ones.objects.link(stand)
-  stand["places"] = json.dumps({"": {"at": [x, y], "scale": 1.0}, **candleData["byCamera"]})
-  stand["height"] = base
+  stand.rotation_mode = "QUATERNION"
+  stand["places"] = json.dumps({"": {"at": [x, y, base], "scale": 1.0, "turned": [1.0, 0.0, 0.0, 0.0]}, **candleData["byCamera"]})
   for item in (dishes, waxes, wicks, flame, smoke):
     item.parent = stand
     item.matrix_parent_inverse = Matrix.Translation((-x, -y, -base))
 
 
 def aimCandle(scene):
-  """A drawing puts a candle where it looks right: the camera in use may have it stand elsewhere on the table, and smaller."""
+  """A drawing puts a candle where it looks right: the camera in use may have it stand elsewhere, and smaller."""
   stand = scene.objects.get(candleStandName)
   if stand is None:
     return
   places = json.loads(stand["places"])
   place = places.get(scene.camera.name, places[""])
-  stand.location = (*place["at"], stand["height"])
+  stand.location = place["at"]
+  stand.rotation_quaternion = place["turned"]
   stand.scale = (place["scale"],) * 3
 
 

@@ -25,7 +25,7 @@ eyelids = ("eyeUpper", "eyeLower")
 # Every head slider: which named points of the drawn head it moves, and how far at a value of 1, in half distances between the eyes.
 # A name moves all points of its group (the eyelids, the mouth's line and the drawn brow's edges are rows of points).
 moves = {
-  "faceWidth": {name: along(across, 0.2) for name in (*sides, "browOuter", "foreheadSide", "earTop", "earBack", "earLobe", "jawMiddle")},
+  "faceWidth": {name: along(across, 0.2) for name in (*sides, "browOuter", "outsideEye", "foreheadSide", "earTop", "earBack", "earLobe", "jawMiddle")},
   "faceLength": {name: along(up, 0.15) for name in (*(name for name in profile if not name.startswith(("brow", "fore", "nasion"))), "cheekFront", "cheekLow",
     "edgeMiddle", "edgeLow", "edgeJaw", "jawSide", "jawFront", "jawMiddle", "jawBack", "jawCorner", "jawHigh", "throat", "throatSide")},
   "eyeDepth": {name: (0.0, 0.3, 0.0) for name in profile},
@@ -47,7 +47,7 @@ moves = {
   "noseTipDrop": {"noseTip": (0.0, 0.0, -0.2), "noseTipUnder": (0.0, 0.0, -0.1), "ridgeTip": (0.0, 0.0, -0.2)},
   "noseWidth": {"wing": (0.2, 0.0, 0.0), "wingUnder": (0.15, 0.0, 0.0), "noseSideMiddle": (0.15, 0.0, 0.0), "noseSideTop": (0.1, 0.0, 0.0)},
   "noseRidge": {"ridgeTop": (0.1, 0.0, 0.0), "ridgeTip": (0.12, 0.0, 0.0)},
-  "cheekbone": {"edgeCheekbone": (0.2, 0.1, 0.0), "cheekUnderEye": (0.0, 0.2, 0.0), "sideMiddle": (0.1, 0.0, 0.0)},
+  "cheekbone": {"edgeCheekbone": (0.2, 0.1, 0.0), "cheekUnderEye": (0.0, 0.2, 0.0), "underLid": (0.0, 0.1, 0.0), "sideMiddle": (0.1, 0.0, 0.0)},
   "cheekHollow": {"jawSide": (-0.1, 0.0, 0.0), "edgeMiddle": (-0.25, -0.1, 0.0), "edgeLow": (-0.25, -0.1, 0.0), "cheekFront": (0.0, -0.2, 0.0), "cheekLow": (0.0, -0.25, 0.0)},
   "mouthHeight": {name: (0.0, 0.0, 0.3) for name in mouth},
   "mouthWidth": {"mouthLine": lambda place: numpy.array([0.5 * place[0], -0.3 * place[0] ** 2, 0.0])},

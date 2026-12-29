@@ -6,11 +6,11 @@ segments = 48
 whiteReach = math.radians(78.0)
 whiteRings = 9
 smallIris = 0.62
-lidClearance = 0.0016
+lidClearance = 0.0008
 # What lies on the ball, from the white outward, each this far above the one below: the lid's shadow (drawn with the lids), then the iris.
-shadowLift = 0.0003
-irisLift = 0.0005
-layerLift = 0.0002
+shadowLift = 0.00012
+irisLift = 0.0002
+layerLift = 0.00005
 layerRings = 5
 socketDepth = 0.6
 
@@ -59,17 +59,20 @@ def irisLayers(sliders):
   yield "irisRim", disc(1.0, 1.0)
   yield "iris", disc(inner, inner)
   yield "irisDark", disc(inner, inner, above=0.1)
+  yield "irisRim", disc(inner, inner, above=0.6)
   for side in (-1.0, 1.0):
     wedge = numpy.array([[0.3, 0.3], [0.52, 0.34], [0.72, 0.3], [0.88, 0.12], [0.86, -0.08], [0.72, 0.02], [0.52, 0.04], [0.32, -0.04]])
     yield "eyeLight", ((wedge - (0.58, 0.13)) * (light if side < 0.0 else light * 0.8) + (0.58, 0.13)) * (side * inner, inner)
-  yield "pupil", disc(sliders["pupilSize"] * 0.86, sliders["pupilSize"] * 1.12, (0.0, 0.02))
+  yield "pupil", disc(sliders["pupilSize"] * 0.96, sliders["pupilSize"] * 1.06, (0.0, 0.08))
 
 
 def build(figure):
-  """Drawn eyes: a white ball in each socket with the layers of the iris lying on it, turning with the eye bones."""
+  """Drawn eyes: the white as part of a wide ball that fits the opening and stays, and the layers of the iris lying on it, sliding over it with the eye bones."""
   sliders = figure.who.sliders
   layers = list(irisLayers(sliders))
-  vertices, smallVertices, faces, paints, normals, groups = [], [], [], [], [], {}
+  eyeball = figure.drawn["eyeball"]
+  look = (numpy.array(eyeball["look"]) - (eyeball["place"][0], eyeball["place"][2])) / eyeball["radius"]
+  vertices, smallVertices, faces, paints, normals, whites, groups = [], [], [], [], [], [], {}
   coordinates = figure.coordinates()
   for side, helper in (("L", "l"), ("R", "r")):
     bone = figure.rig.data.bones[f"eye.{side}"]
@@ -99,12 +102,14 @@ def build(figure):
         faces.append((low + segment, low + segments + segment, low + segments + following, low + following))
     paints += ["eyeWhite"] * (segments * whiteRings)
     size = sliders["irisSize"] * (1.0 + sliders["irisRim"])
+    irisStart = len(vertices)
+    middle = look * (1.0 if side == "L" else -1.0, 1.0)
     for number, (paint, shape) in enumerate(layers):
       lift = irisLift + number * layerLift
       filled = [shape.mean(axis=0)[None]] + [shape.mean(axis=0) + (shape - shape.mean(axis=0)) * share for share in numpy.linspace(0.0, 1.0, layerRings + 1)[1:]]
       first, around = len(vertices), len(shape)
       for made, scale in ((vertices, size), (smallVertices, size * smallIris)):
-        made += onBall(numpy.concatenate(filled) * scale, lift).tolist()
+        made += onBall(numpy.concatenate(filled) * scale + middle, lift).tolist()
       for corner in range(around):
         following = (corner + 1) % around
         faces.append((first, first + 1 + corner, first + 1 + following))
@@ -114,7 +119,8 @@ def build(figure):
       paints += [paint] * (around * layerRings)
     count = len(vertices) - start
     normals += [forward.tolist()] * count
-    groups[bone.name] = list(range(start, start + count))
+    groups[bone.name] = list(range(irisStart, start + count))
+    whites += range(start, irisStart)
   paintNames = sorted(set(paints))
   item = skinDecal.meshObject(f"{figure.who.name}.eyes", vertices, faces, [figure.paint(name) for name in paintNames], figure.collections(), figure.rig)
   item.data.polygons.foreach_set("material_index", [paintNames.index(paint) for paint in paints])
@@ -122,6 +128,7 @@ def build(figure):
   item["ink"] = "none"
   for boneName, members in groups.items():
     item.vertex_groups.new(name=boneName).add(members, 1.0, "REPLACE")
+  item.vertex_groups.new(name="head").add(whites, 1.0, "REPLACE")
   item.shape_key_add(name="Basis")
   key = item.shape_key_add(name="irisSmall")
   key.value = 0.0

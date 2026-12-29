@@ -40,6 +40,8 @@ features = {
   },
   "cheek": {
     "cheekUnderEye": (1.05, None, -0.65),
+    "underLid": (1.05, None, -0.36),
+    "outsideEye": (1.68, None, -0.05),
     "cheekFront": (0.95, None, -1.4),
     "cheekLow": (0.95, None, -2.05),
     "edgeHigh": (1.85, None, 0.0),

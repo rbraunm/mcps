@@ -11,7 +11,7 @@ lineName = "picture.lineOfLight"
 followsProperty = "follows"
 paintProperty = "paintFollowed"
 ownPrefixes = (flarePrefix, lineName, "picture.dust.", "picture.chip.", "picture.ember.")
-ownParts = {"dust": 0.985, "chip": 0.97}
+ownParts = {"dust": 0.04, "chip": 0.1}
 
 
 def effects(scene, effectsData):

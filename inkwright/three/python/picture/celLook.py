@@ -14,7 +14,9 @@ keyProperty = "pictureKeyDirection"
 edgeProperty = "pictureEdgeSource"
 sizeProperty = "picturePixelsPerMetre"
 flatProperty = "pictureFlatCamera"
-thinnestStroke = 0.7
+# In pixels of the picture as it is, whatever its size: a thinner ribbon would show as dots.
+thinnestStroke = 0.6
+pictureSizeProperty = "picturePictureSize"
 farBelow = 700.0
 lampProperty = "pictureHandLight"
 lampAmountProperty = "pictureHandLightAmount"
@@ -22,6 +24,13 @@ lampReach = 0.3
 # Brighter than any paint, so that what the light burns stays bright under every grade.
 burntColor = (2.0, 2.0, 2.1, 1.0)
 harderProperty = "pictureHarderCut"
+# A mesh may shift its paint's number by less than this without meeting the next paint's.
+partApart = 0.25
+duskProperty = "dusk"
+toneMapProperty = "toneMap"
+toneAttribute = "tone"
+# What a face's tone attribute says: 1 and 2 choose which dark it takes when the light leaves it, 3 to 5 hold in any light.
+faceTones = {1: ("shade", "dusk"), 2: ("shade", "deep"), 3: ("any", "shade"), 4: ("any", "dusk"), 5: ("any", "deep")}
 drawnNormalsProperty = "drawnNormals"
 drawnNormalAttributes = ("drawnNormal0", "drawnNormal1", "drawnNormal2")
 bandProperty = "pictureEyeBand"
@@ -29,7 +38,7 @@ starProperty = "pictureStarLight"
 starAmountProperty = "pictureStarLightAmount"
 goneProperty = "pictureGoneBeyond"
 nothingGone = -1000.0
-passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE", "bare": "VALUE"}
+passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE", "bare": "VALUE", "asDrawn": "VALUE", "isSkin": "VALUE"}
 
 
 def look(scene, lightData):
@@ -39,6 +48,7 @@ def look(scene, lightData):
   scene[edgeProperty] = (0.0, 0.0, 0.0)
   scene[sizeProperty] = 1000.0
   scene[flatProperty] = 0.0
+  scene[pictureSizeProperty] = 1.0
   scene[lampProperty] = (0.0, 0.0, 0.0)
   scene[lampAmountProperty] = 0.0
   scene[starProperty] = (0.0, 0.0, 0.0)
@@ -54,7 +64,7 @@ def look(scene, lightData):
   amounts = {}
   for number, material in enumerate(materials):
     amounts[material.name] = lightData["folds"]["amounts"].get(material.name.rsplit(".", 1)[1], 0.0)
-    material["part"] = (number + 1) / (len(materials) + 1)
+    material["part"] = (number + 1) * partApart
     celMaterial(material, lightData, amounts[material.name])
   inkLines.strokeMaterial(lightData["ink"])
   for item in scene.objects:
@@ -162,15 +172,16 @@ def celMaterial(material, lightData, folds):
   written = graph.node("ShaderNodeOutputAOV", aov_name="edgeLight")
   # A drawn edge of light breaks off here and there, so what counts is not only how far a place is turned to the light.
   broken = graph.math("MULTIPLY", graph.math("SUBTRACT", graph.noise(place, 2.6, detail=0.0), 0.5), lightData["edge"]["breaks"])
-  graph.feed(written.inputs["Value"], graph.math("ADD", graph.vectorMath("DOT_PRODUCT", normal, toEdgeLight), broken))
+  graph.feed(written.inputs["Value"], graph.math("ADD", graph.vectorMath("DOT_PRODUCT", graph.node("ShaderNodeNewGeometry").outputs["Normal"], toEdgeLight), broken))
   colors = [(*linearFromHex(material[tone]), 1.0) for tone in ("lit", "shade")]
   dim = lightData["starLit"].get(material.name.rsplit(".", 1)[1])
   if dim is not None:
     # Dull until the star it carries shines on it; then its own colour, on the sides turned to the star.
     byStar = besideStar(graph, normal, dim["reach"])
     colors = [graph.mixColor(byStar, (*linearFromHex(dim[tone]), 1.0), colors[0]) for tone in ("lit", "shade")]
+  colors = darkerTones(graph, material, colors)
   if bandMapProperty in material:
-    colors[1] = graph.mixColor(banded, colors[1], (*linearFromHex(material[deepProperty]), 1.0))
+    colors[1] = graph.mixColor(banded, colors[1], (*linearFromHex(material.get(duskProperty, material[deepProperty])), 1.0))
   # What is right at the light is pale all over, its turned-away sides too, up to one hard edge.
   near = graph.math("GREATER_THAN", closeness, 0.42)
   colors = [graph.mixColor(graph.math("MULTIPLY", near, share), tone, burntColor) for tone, share in zip(colors, (0.4, 0.13))]
@@ -181,8 +192,37 @@ def celMaterial(material, lightData, folds):
     colors = [graph.mixColor(graph.math("LESS_THAN", pixelsPerMetre(graph), farBelow), tone, (*linearFromHex(material[farProperty]), 1.0)) for tone in colors]
   # A mesh may shift its paint's number, so that a line is drawn where two parts of one skin meet.
   shift = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="partShift")
+  # Drawn areas have the borders they were given; only what the light finds on a surface needs its edge evened.
+  written = graph.node("ShaderNodeOutputAOV", aov_name="isSkin")
+  written.inputs["Value"].default_value = 1.0 if material.name.rsplit(".", 1)[1] in lightData["edge"]["skins"] else 0.0
+  written = graph.node("ShaderNodeOutputAOV", aov_name="asDrawn")
+  written.inputs["Value"].default_value = 1.0 if drawn or material.get(drawnNormalsProperty, 0) else 0.0
   writeFigure(graph, above, fold, graph.math("ADD", material["part"], socketByIdentifier(shift.outputs, "Fac")), *colors)
   material.use_backface_culling = False
+
+
+def darkerTones(graph, material, colors):
+  """The lit and the dark colour of each place, where a paint has more tones than two: a map or the mesh's faces say which dark a place takes when it is dark, and where it is dark in any light."""
+  hexOf = lambda tone: (*linearFromHex(material[tone]), 1.0)
+  lit, dark = colors
+  if toneMapProperty in material:
+    picturing = graph.node("ShaderNodeTexImage", image=material[toneMapProperty], interpolation="Linear", extension="EXTEND")
+    graph.feed(picturing.inputs["Vector"], graph.node("ShaderNodeUVMap", uv_map=material[normalMapUVProperty]).outputs[0])
+    parts = graph.node("ShaderNodeSeparateColor")
+    graph.feed(parts.inputs[0], picturing.outputs["Color"])
+    isDusk, isDeep, isShade = (graph.math("GREATER_THAN", part, 0.5) for part in parts.outputs)
+    dark = graph.mixColor(isDeep, graph.mixColor(isDusk, dark, hexOf(duskProperty)), hexOf(deepProperty))
+    lit = graph.mixColor(isShade, lit, dark)
+  elif duskProperty in material or deepProperty in material:
+    told = socketByIdentifier(graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=toneAttribute).outputs, "Fac")
+    for number, (when, tone) in faceTones.items():
+      if tone not in material:
+        continue
+      isIt = graph.math("COMPARE", told, float(number), 0.25)
+      dark = graph.mixColor(isIt, dark, hexOf(tone))
+      if when == "any":
+        lit = graph.mixColor(isIt, lit, hexOf(tone))
+  return [lit, dark]
 
 
 def areaLight(graph, toward):
@@ -280,7 +320,7 @@ def writeFigure(graph, above, fold, part, lit, shade):
   there = graph.math("GREATER_THAN", x, viewLayerValue(graph, goneProperty, "Fac"))
   # A drawn ribbon says how wide it is; one too thin for the picture is left out whole, or it would show as dots.
   width = socketByIdentifier(graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="strokeWidth").outputs, "Fac")
-  tooThin = graph.math("MULTIPLY", graph.math("GREATER_THAN", width, 0.0), graph.math("LESS_THAN", graph.math("MULTIPLY", width, pixelsPerMetre(graph)), thinnestStroke))
+  tooThin = graph.math("MULTIPLY", graph.math("GREATER_THAN", width, 0.0), graph.math("LESS_THAN", graph.math("MULTIPLY", graph.math("MULTIPLY", width, pixelsPerMetre(graph)), viewLayerValue(graph, pictureSizeProperty, "Fac")), thinnestStroke))
   graph.feed(here.inputs[0], graph.math("MULTIPLY", there, graph.math("SUBTRACT", 1.0, tooThin)))
   graph.feed(here.inputs[1], graph.node("ShaderNodeBsdfTransparent").outputs[0])
   graph.feed(here.inputs[2], emission.outputs[0])
