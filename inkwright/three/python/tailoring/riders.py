@@ -79,6 +79,18 @@ class Riders:
     item["breadths"] = [float(breadth) for breadth in self.breadths.reshape(-1)]
 
 
+def mixed(mixes):
+  """Vertices that lie in a garment's own surface, each a mix of up to four of its vertices."""
+  corners, shares = [], []
+  for mix in mixes:
+    if len(mix) > 4:
+      raise ValueError(f"a vertex is a mix of {len(mix)} others; four are the most")
+    spare = 4 - len(mix)
+    corners.append([*mix, *[next(iter(mix))] * spare])
+    shares.append([*mix.values(), *[0.0] * spare])
+  return Riders(corners, shares, [0.0] * len(mixes), [(index, index) for index in range(len(mixes))], [0.0] * len(mixes))
+
+
 def stored(item):
   return Riders(item["corners"], item["shares"], item["lifts"], item["ends"], item["breadths"])
 

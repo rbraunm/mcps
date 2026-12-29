@@ -2,6 +2,7 @@ import math
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from . import bodyForm
+from . import drawing
 from . import garments
 from . import loops
 
@@ -151,6 +152,8 @@ def fallCollar(form, rig, data, pattern, paintColors):
   item = garments.garmentObject(rig, data["name"], points, faces, True)
   garments.skin(item, rig, [pattern.weightsNear(place) for place in points])
   garments.paintFaces(item, rig, paintColors, [data["paint"]] * len(faces))
+  if paintColors[data["paint"]].get("drawn"):
+    drawing.wholeGrounds(item, [min(column * 4 // (len(angles) - 1), 3) for column in range(len(angles) - 1) for row in range(rows - 1)])
   last = len(angles) - 1
   rim = [column * rows + rows - 1 for column in range(len(angles))]
   ends = [[column * rows + row for row in range(2, rows)] for column in (0, last)]

@@ -7,6 +7,7 @@ from . import bodyForm
 
 madeHere = "tailoring"
 hiddenSkin = "tailoring.hidden"
+drawnProperty = "drawnNormals"
 
 
 def undress(rig):
@@ -100,14 +101,21 @@ def skin(garment, rig, weightsPerVertex):
   return modifier
 
 
+def paintOf(rig, paintColors, paintName):
+  """The material of one of a costume's paints. A paint that is drawn is lit or black by whole grounds of its garment."""
+  colors = paintColors[paintName]
+  material = paints.paintMaterial(bodyForm.personName(rig), paintName, colors["lit"], colors["shade"])
+  if colors.get("drawn"):
+    material[drawnProperty] = 1
+  return material
+
+
 def paintFaces(garment, rig, paintColors, paintPerFace):
   """Gives each face the paint it names; paintColors maps a paint's name to its lit and shade colours."""
-  owner = bodyForm.personName(rig)
   slots = {}
   for polygon, paintName in zip(garment.data.polygons, paintPerFace, strict=True):
     if paintName not in slots:
-      colors = paintColors[paintName]
-      garment.data.materials.append(paints.paintMaterial(owner, paintName, colors["lit"], colors["shade"]))
+      garment.data.materials.append(paintOf(rig, paintColors, paintName))
       slots[paintName] = len(slots)
     polygon.material_index = slots[paintName]
 
@@ -132,8 +140,7 @@ def inkEdges(garment, vertexPairs):
 
 def liningSlot(garment, rig, paintColors, paintName):
   """Adds the paint of a garment's inside as its last material slot."""
-  colors = paintColors[paintName]
-  garment.data.materials.append(paints.paintMaterial(bodyForm.personName(rig), paintName, colors["lit"], colors["shade"]))
+  garment.data.materials.append(paintOf(rig, paintColors, paintName))
   return len(garment.data.materials) - 1
 
 

@@ -5,6 +5,7 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 from . import cloth
+from . import drawing
 from . import folds
 from . import garments
 from . import loops
@@ -497,6 +498,23 @@ def finePlaces(pattern, refinement, piece):
   return numpy.arctan2(fine[:, 1], fine[:, 0]) / (2 * math.pi) % 1.0, fine[:, 2]
 
 
+def trunkPlaces(pattern, refinement):
+  """Every fine vertex's place round the coat and down it, 0 at the shoulders, 1 at the waist, 2 at the hem; NaN on the sleeves."""
+  turn, down = finePlaces(pattern, refinement, "bodice")
+  below, further = finePlaces(pattern, refinement, "skirt")
+  return numpy.where(numpy.isnan(down), below, turn), numpy.where(numpy.isnan(down), further + 1, down)
+
+
+def sleeveGrounds(pattern, refinement):
+  """The ground of every fine vertex on the sleeves, one for each quarter round the arm; below 0 on the trunk."""
+  ground = numpy.full(refinement.count, -1)
+  for number, piece in enumerate(("sleeveL", "sleeveR")):
+    turn, down = finePlaces(pattern, refinement, piece)
+    on = ~numpy.isnan(down) & (down > 0)
+    ground[on] = len(drawing.grounds) + number * drawing.sleeveSides + numpy.floor((turn[on] + 0.5 / drawing.sleeveSides) % 1.0 * drawing.sleeveSides).astype(int)
+  return ground
+
+
 def carveFolds(pattern, refinement):
   """The depth of the designed folds per fine vertex."""
   depth = numpy.zeros(refinement.count)
@@ -601,21 +619,37 @@ def trimToShown(shown, pattern, refinement, parts):
   work.free()
 
 
+def islandsOf(garment):
+  """A number for every face, the same for all faces that hang together."""
+  together = list(range(len(garment.data.vertices)))
+
+  def root(vertex):
+    while together[vertex] != vertex:
+      together[vertex] = together[together[vertex]]
+      vertex = together[vertex]
+    return vertex
+
+  for polygon in garment.data.polygons:
+    for vertex in polygon.vertices[1:]:
+      together[root(vertex)] = root(polygon.vertices[0])
+  return [root(polygon.vertices[0]) for polygon in garment.data.polygons]
+
+
 class CoatSurface:
   """The coat as shown: the coarse cloth rounded, with the designed folds cut into it."""
 
   def __init__(self, coarse, shown):
     faces = numpy.array([tuple(polygon.vertices) for polygon in coarse.data.polygons])
     self.refinement = Refinement(faces, len(coarse.data.vertices), refinementSteps, numpy.array(coarse["creases"]).reshape(-1, 2))
-    self.depth = numpy.empty(len(shown.data.vertices))
-    shown.data.attributes["foldDepth"].data.foreach_get("value", self.depth)
-
+    self.depth = numpy.array(shown["foldDepth"])
+    self.cut = riders.stored(shown)
     self.riders = riders.stored(shown["drawn"])
 
   def points(self, coarsePoints):
     """The shown coat and what is drawn on it."""
     points = foldedPoints(self.refinement, self.depth, coarsePoints)
-    return points, self.riders.points(points, normals(points, self.refinement.faces))
+    outward = normals(points, self.refinement.faces)
+    return self.cut.points(points, outward), self.riders.points(points, outward)
 
 
 def foldedPoints(refinement, depth, coarsePoints):
@@ -649,9 +683,17 @@ def cutCoat(form, rig, data, paintColors, colliders):
   depth = carveFolds(pattern, refinement)
   depth = numpy.minimum(depth, foldRoom(form, refinement.smooth(numpy.array([tuple(point) for point in pattern.worn])), data["thickness"]))
   shownPoints = foldedPoints(refinement, depth, numpy.array([tuple(point) for point in pattern.worn]))
-  shown = garments.garmentObject(rig, data["name"], shownPoints, refinement.faces, True)
-  shown.data.attributes.new("foldDepth", "FLOAT", "POINT").data.foreach_set("value", depth)
-  garments.paintFaces(shown, rig, paintColors, facePaints(pattern, refinement))
+  mesh = drawing.CutMesh(refinement.faces, refinement.count)
+  if "drawing" in data:
+    slots, bias = drawing.drawOn(mesh, shownPoints, *trunkPlaces(pattern, refinement), sleeveGrounds(pattern, refinement), data["drawing"])
+  cut = riders.mixed(mesh.mixes)
+  shown = garments.garmentObject(rig, data["name"], cut.ofVertices(shownPoints), mesh.faces, True)
+  shown["foldDepth"] = [float(value) for value in depth]
+  cut.store(shown)
+  paints = facePaints(pattern, refinement)
+  garments.paintFaces(shown, rig, paintColors, [paints[source] for source in mesh.sources])
+  if "drawing" in data:
+    shown.data.attributes.new("shadeBias", "FLOAT", "FACE").data.foreach_set("value", bias)
   if "lean" in data:
     garments.leanToLight(shown, data["lean"])
   covered = set() if "opening" in data["front"] else coveredSkin(form, pattern, shown, refinement)
@@ -660,11 +702,14 @@ def cutCoat(form, rig, data, paintColors, colliders):
       raise ValueError(f"{data['name']}: cloth that is simulated is shown whole")
     trimToShown(shown, pattern, refinement, data["shown"])
   fineTable = refinement.linear(table)
-  garments.skin(shown, rig, garments.weightRows(names, fineTable))
+  garments.skin(shown, rig, garments.weightRows(names, cut.ofVertices(fineTable)))
   drawn = riders.draw(rig, shown, surfacesOf(pattern, refinement), data, shownPoints, normals(shownPoints, refinement.faces),
     lambda laid: garments.weightRows(names, laid.ofVertices(fineTable)), paintColors)
   shown["drawn"] = drawn
   if "cloth" in data:
     cloth.clothe(coarse, [shown, drawn], data["cloth"], colliders)
+  if "drawing" in data:
+    drawing.groundNormals(shown, slots)
+    drawing.wholeGrounds(drawn, islandsOf(drawn))
   garments.thicken(shown, data["thickness"], garments.liningSlot(shown, rig, paintColors, data["lining"]))
   return pattern, covered

@@ -1,5 +1,5 @@
 import numpy
-from . import faceMoves, skinDecal
+from . import bySize, faceMoves, skinDecal
 from .drawnFace import alongPath, curved, outward
 
 stationSpacing = 0.05
@@ -11,13 +11,17 @@ lashThickness = (0.006, 0.022, 0.038, 0.048, 0.05, 0.05, 0.045, 0.028, 0.0)
 lidOverlap = 0.016
 thinnest = 0.12
 evening = 4
+# What carries a face seen small: the least width in pixels, how much heavier it grows than the head shrinks, and which edge stays in place.
+browSmall = {"least": 2.6, "grow": 0.65, "holds": "middle"}
+lashSmall = {"least": 2.0, "grow": 0.8, "holds": "lower"}
+droppedSmall = {"least": 0.0, "grow": 0.0, "holds": "middle"}
 
 
 def build(figure, plain):
   """What is drawn on the face: brows, lash lines, the mouth, nostrils and creases, each a thin shape on the skin that moves with it. Marks are given on the plain head; the skin says where they lie on this person's, and there they are drawn, so that a stroke stays even whatever the sliders did. Brows and eyes lie where the sliders put them."""
   sliders, own = figure.who.sliders, figure.own
   points = faceMoves.moved(figure.drawn["points"], {name: sliders.get(name, 0.0) for name in faceMoves.moves})
-  layMarks(figure, "brows", mirroredStrips("brow", *stationed(points["browUpper"], points["browLower"]), own.fromAround))
+  layMarks(figure, "brows", mirroredStrips("brow", *stationed(points["browUpper"], points["browLower"]), own.fromAround, small=browSmall))
   strips = eyeStrips(points["eyeUpper"][:, [0, 2]], points["eyeLower"][:, [0, 2]], sliders["lidLine"], own, [figure.topology.lidMargin(side) for side in ("L", "R")])
   throat = []
   for mark in figure.drawn["marks"]:
@@ -30,7 +34,7 @@ def build(figure, plain):
       if fromSide:
         edges = [numpy.insert(edge, 0, 1.0, axis=1) for edge in edges]
       laid = throat if mark.get("view") == "throat" else strips
-      laid += mirroredStrips(mark["paint"], *edges, own.fromSide if fromSide else own.onSkin, mark["mirror"], mark.get("faces"), mark.get("lift", 1.0), tieOf(mark, edges))
+      laid += mirroredStrips(mark["paint"], *edges, own.fromSide if fromSide else own.onSkin, mark["mirror"], mark.get("faces"), mark.get("lift", 1.0), tieOf(mark, edges), mark.get("small", droppedSmall))
   layMarks(figure, "ink", strips)
   if throat:
     layMarks(figure, "throat", throat, onHead=False)
@@ -57,7 +61,7 @@ def eyeStrips(upperLid, lowerLid, weight, own, margins):
   for side, margin in zip((1.0, -1.0), margins):
     for index, (upper, lower) in enumerate(strips):
       ties = LidTies(own, margin, hanging) if index == 0 else None
-      made += [(paint, high, low, *rest, ties) for paint, high, low, *rest, _ in mirroredStrips("ink", upper * (side, 1.0), lower * (side, 1.0), own.onSkin, mirror=False)]
+      made += mirroredStrips("ink", upper * (side, 1.0), lower * (side, 1.0), own.onSkin, mirror=False, tiedTo=ties, small=lashSmall if index == 0 else droppedSmall)
   return made
 
 
@@ -108,11 +112,11 @@ def stationed(upper, lower):
   return alongPath(upper, shares), alongPath(lower, shares)
 
 
-def mirroredStrips(paint, upper, lower, onSkin, mirror=True, facing=None, raised=1.0, tiedTo=None):
+def mirroredStrips(paint, upper, lower, onSkin, mirror=True, facing=None, raised=1.0, tiedTo=None, small=droppedSmall):
   turned = numpy.ones(upper.shape[1])
   turned[0] = -1.0
   sides = (numpy.ones(upper.shape[1]), turned) if mirror else (numpy.ones(upper.shape[1]),)
-  return [(paint, upper * side, lower * side, onSkin, facing, raised, None if tiedTo is None else tiedTo * side) for side in sides]
+  return [(paint, upper * side, lower * side, onSkin, facing, raised, tiedTo * side if isinstance(tiedTo, numpy.ndarray) else tiedTo, small) for side in sides]
 
 
 def evened(rows):
@@ -154,7 +158,8 @@ def layMarks(figure, objectName, strips, onHead=True):
   """One object of all the strips, tied to the skin; what is not on the head bends with the body."""
   points, ties, faces, facePaints = [], [], [], []
   held = {}
-  for paint, upper, lower, onSkin, facing, raised, tiedTo in strips:
+  widths, holds, leasts, growths = [], [], [], []
+  for paint, upper, lower, onSkin, facing, raised, tiedTo, small in strips:
     rows = max(1, int(numpy.ceil(numpy.linalg.norm(upper - lower, axis=1).max() / stationSpacing)))
     shares = numpy.linspace(0.0, 1.0, rows + 1)
     found = [[onSkin(high + (low - high) * share) for share in shares] for high, low in zip(upper, lower)]
@@ -169,6 +174,13 @@ def layMarks(figure, objectName, strips, onHead=True):
       outwards = numpy.eye(3)[axis] * sign
     start, across = len(points), rows + 1
     points += (places + outwards * lift * raised).reshape(-1, 3).tolist()
+    fullWidth = numpy.linalg.norm(places[:, 0] - places[:, -1], axis=1).max()
+    for station in range(len(upper)):
+      first, last = start + station * across, start + station * across + rows
+      holds += [{"middle": (first, last), "lower": (last, last)}[small["holds"]]] * across
+    widths += [fullWidth] * (len(upper) * across)
+    leasts += [small["least"]] * (len(upper) * across)
+    growths += [small["grow"]] * (len(upper) * across)
     if isinstance(tiedTo, LidTies):
       held.update({start + index * across + row: tie for index, tie in enumerate(tiedTo.held) for row in range(across)})
     ties += (places if tiedTo is None or isinstance(tiedTo, LidTies) else numpy.repeat([[onSkin(place)[0]] for place in tiedTo], across, axis=1)).reshape(-1, 3).tolist()
@@ -190,3 +202,4 @@ def layMarks(figure, objectName, strips, onHead=True):
     figure.followers.append((item, binding))
   else:
     figure.carry(item, points)
+  bySize.build(item, widths, holds, leasts, growths)

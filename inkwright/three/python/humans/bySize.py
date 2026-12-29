@@ -1,0 +1,99 @@
+import bpy
+import numpy
+
+nodesName = "drawnBySize"
+drawnWidth = 960.0
+# Pixels a metre covers, in a picture 960 wide, from which on a face is drawn as it is measured; below it is drawn simpler.
+fullSize = 1300.0
+
+
+def build(item, widths, holds, leasts, growths):
+  """Draws ribbons for the size the camera shows them at: those that carry the face grow heavier than the head shrinks, down to a least width in pixels, away from the place that holds them; the others only say how thin they have become, and the picture leaves them out."""
+  mesh = item.data
+  for name, kind, values in (("fullWidth", "FLOAT", widths), ("leastWidth", "FLOAT", leasts), ("growth", "FLOAT", growths),
+      ("heldFirst", "INT", numpy.asarray(holds)[:, 0]), ("heldLast", "INT", numpy.asarray(holds)[:, 1])):
+    mesh.attributes.new(name, kind, "POINT").data.foreach_set("value", numpy.asarray(values))
+  item.modifiers.new(nodesName, "NODES").node_group = nodes()
+
+
+def nodes():
+  group = bpy.data.node_groups.get(nodesName)
+  if group is not None:
+    return group
+  group = bpy.data.node_groups.new(nodesName, "GeometryNodeTree")
+  group.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+  group.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+
+  def node(kind, **settings):
+    made = group.nodes.new(kind)
+    for name, value in settings.items():
+      setattr(made, name, value)
+    return made
+
+  def feed(socket, source):
+    if isinstance(source, bpy.types.NodeSocket):
+      group.links.new(source, socket)
+    else:
+      socket.default_value = source
+
+  def shown(sockets, name):
+    return next(socket for socket in sockets if socket.name == name and socket.enabled)
+
+  def math(operation, *operands, clamp=False):
+    made = node("ShaderNodeMath", operation=operation, use_clamp=clamp)
+    for socket, operand in zip(made.inputs, operands):
+      feed(socket, operand)
+    return made.outputs[0]
+
+  def vector(operation, first, second, scale=None):
+    made = node("ShaderNodeVectorMath", operation=operation)
+    feed(made.inputs[0], first)
+    if second is not None:
+      feed(made.inputs[1], second)
+    if scale is not None:
+      feed(shown(made.inputs, "Scale"), scale)
+    return made.outputs["Value"] if operation == "DISTANCE" else made.outputs[0]
+
+  def named(name, kind="FLOAT"):
+    made = node("GeometryNodeInputNamedAttribute", data_type=kind)
+    made.inputs["Name"].default_value = name
+    return shown(made.outputs, "Attribute")
+
+  given = node("NodeGroupInput").outputs[0]
+  position = node("GeometryNodeInputPosition").outputs[0]
+
+  def placeOf(index):
+    made = node("GeometryNodeSampleIndex", data_type="FLOAT_VECTOR", domain="POINT")
+    feed(made.inputs["Geometry"], given)
+    feed(shown(made.inputs, "Value"), position)
+    feed(made.inputs["Index"], index)
+    return shown(made.outputs, "Value")
+
+  camera = node("GeometryNodeInputActiveCamera").outputs[0]
+  placed = node("GeometryNodeObjectInfo", transform_space="RELATIVE")
+  feed(placed.inputs["Object"], camera)
+  lens = node("GeometryNodeCameraInfo")
+  feed(lens.inputs["Camera"], camera)
+  sensor = node("ShaderNodeSeparateXYZ")
+  feed(sensor.inputs[0], lens.outputs["Sensor"])
+  across = node("GeometryNodeSwitch", input_type="FLOAT")
+  feed(across.inputs["Switch"], lens.outputs["Is Orthographic"])
+  feed(across.inputs["False"], math("DIVIDE", math("MULTIPLY", vector("DISTANCE", placed.outputs["Location"], position), sensor.outputs[0]), lens.outputs["Focal Length"]))
+  feed(across.inputs["True"], lens.outputs["Orthographic Scale"])
+  pixelsPerMetre = math("DIVIDE", drawnWidth, across.outputs[0])
+
+  smallness = math("SUBTRACT", 1.0, math("DIVIDE", pixelsPerMetre, fullSize), clamp=True)
+  width = named("fullWidth")
+  grown = math("MULTIPLY", width, math("ADD", 1.0, math("MULTIPLY", named("growth"), smallness)))
+  least = math("DIVIDE", math("MULTIPLY", named("leastWidth"), math("MULTIPLY", smallness, 2.0, clamp=True)), pixelsPerMetre)
+  drawn = math("MAXIMUM", grown, least)
+  held = vector("SCALE", vector("ADD", placeOf(named("heldFirst", "INT")), placeOf(named("heldLast", "INT"))), None, 0.5)
+  moved = node("GeometryNodeSetPosition")
+  feed(moved.inputs["Geometry"], given)
+  feed(moved.inputs["Position"], vector("ADD", held, vector("SCALE", vector("SUBTRACT", position, held), None, math("DIVIDE", drawn, width))))
+  stored = node("GeometryNodeStoreNamedAttribute", data_type="FLOAT", domain="POINT")
+  stored.inputs["Name"].default_value = "strokeWidth"
+  feed(stored.inputs["Geometry"], moved.outputs[0])
+  feed(shown(stored.inputs, "Value"), drawn)
+  feed(node("NodeGroupOutput").inputs[0], stored.outputs[0])
+  return group

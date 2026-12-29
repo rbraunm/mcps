@@ -22,6 +22,8 @@ lampReach = 0.3
 # Brighter than any paint, so that what the light burns stays bright under every grade.
 burntColor = (2.0, 2.0, 2.1, 1.0)
 harderProperty = "pictureHarderCut"
+drawnNormalsProperty = "drawnNormals"
+drawnNormalAttributes = ("drawnNormal0", "drawnNormal1", "drawnNormal2")
 bandProperty = "pictureEyeBand"
 starProperty = "pictureStarLight"
 starAmountProperty = "pictureStarLightAmount"
@@ -136,14 +138,18 @@ def celMaterial(material, lightData, folds):
     normal, deep = planeNormal(graph, material[planeMapProperty], material[normalMapUVProperty])
   else:
     normal = graph.node("ShaderNodeNewGeometry").outputs["Normal"]
-  facing = graph.vectorMath("DOT_PRODUCT", normal, toward)
-  light = facing if drawn else graph.math("MINIMUM", facing, shadowed(graph, toward))
+  told = normal
+  if material.get(drawnNormalsProperty, 0):
+    told, light = areaLight(graph, toward)
+  else:
+    facing = graph.vectorMath("DOT_PRODUCT", normal, toward)
+    light = facing if drawn else graph.math("MINIMUM", facing, shadowed(graph, toward))
   bias = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="shadeBias")
   above = graph.math("SUBTRACT", graph.math("ADD", light, socketByIdentifier(bias.outputs, "Fac")), lightData["key"]["cut"])
   if not drawn:
     # A shot may ask for more black on hair and cloth than its light gives; a drawn face keeps its planes.
     above = graph.math("SUBTRACT", above, viewLayerValue(graph, harderProperty, "Fac"))
-  above, burnt, closeness = besideLamp(graph, normal, above)
+  above, burnt, closeness = besideLamp(graph, told, above)
   if bandMapProperty in material:
     # In a shot with the band its edge is the only edge of shadow on the face.
     banded = viewLayerValue(graph, bandProperty, "Fac")
@@ -177,6 +183,17 @@ def celMaterial(material, lightData, folds):
   shift = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="partShift")
   writeFigure(graph, above, fold, graph.math("ADD", material["part"], socketByIdentifier(shift.outputs, "Fac")), *colors)
   material.use_backface_culling = False
+
+
+def areaLight(graph, toward):
+  """For a mesh divided into drawn areas, each lit or dark as a whole: every face carries three directions of its area, and the one turned farthest from the light decides. Gives the first of them, and the light. No shadow is thrown on it, or the areas would be cut."""
+  directions = []
+  for name in drawnNormalAttributes:
+    turned = graph.node("ShaderNodeVectorTransform", vector_type="NORMAL", convert_from="OBJECT", convert_to="WORLD")
+    graph.feed(turned.inputs[0], graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=name).outputs["Vector"])
+    directions.append(graph.vectorMath("NORMALIZE", turned.outputs[0]))
+  first, second, third = (graph.vectorMath("DOT_PRODUCT", direction, toward) for direction in directions)
+  return directions[0], graph.math("MINIMUM", first, graph.math("MINIMUM", second, third))
 
 
 def viewLayerValue(graph, name, socket):
