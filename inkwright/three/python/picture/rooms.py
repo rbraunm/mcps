@@ -1,0 +1,250 @@
+import math
+import bpy
+from mathutils import Vector
+from common.paints import linearFromHex
+from . import lightStates, roomPaints
+from .nodeGraphs import drive
+from .shapes import Pieces, archHalfWidth, meshObject, pierced, pointedArch
+
+whiteLightName = "picture.whiteLight"
+
+
+def room(placeData):
+  """Builds and lights the room in the open scene: collection room with objects room.*, its moving parts and lights in the collection ones."""
+  scene = bpy.context.scene
+  name = "room"
+  cleared(name)
+  collection = bpy.data.collections.new(name)
+  scene.collection.children.link(collection)
+  ones = lightStates.ones(scene)
+  control = lightStates.control(scene)
+  paints = placeData["paints"]
+  roomPaints.gouacheGroup()
+  shell(placeData, collection, paints)
+  window(placeData, collection, ones, paints)
+  woodPaint = roomPaints.wood(f"{name}.wood", paints["wood"], 0.16)
+  table(placeData["table"], collection, woodPaint)
+  chair(placeData["chair"], collection, woodPaint)
+  candle(placeData, collection, ones, control, paints)
+  lights(placeData, collection, ones, control)
+  return collection
+
+
+def cleared(name):
+  for prefix in (f"{name}.", whiteLightName):
+    for item in [item for item in bpy.data.objects if item.name.startswith(prefix)]:
+      bpy.data.objects.remove(item)
+  existing = bpy.data.collections.get(name)
+  if existing is not None:
+    bpy.data.collections.remove(existing)
+
+
+def shell(placeData, collection, paints):
+  name = collection.name
+  halfWidth, halfDepth, height = placeData["width"] / 2.0, placeData["depth"] / 2.0, placeData["height"]
+  front = -halfDepth - placeData["stage"]
+  wall = roomPaints.stone(f"{name}.stone", paints["stone"], 0.95, 0.45, stained=True)
+  flags = roomPaints.stone(f"{name}.flagstone", paints["flagstone"], 1.25, 1.0, stained=False)
+  floor = Pieces()
+  floor.face([(-halfWidth, front, 0.0), (halfWidth, front, 0.0), (halfWidth, halfDepth, 0.0), (-halfWidth, halfDepth, 0.0)],
+    [(-halfWidth, front), (halfWidth, front), (halfWidth, halfDepth), (-halfWidth, halfDepth)])
+  floor.build(f"{name}.floor", collection, flags)
+  walls = Pieces()
+  for side in (-halfWidth, halfWidth):
+    walls.face([(side, front, 0.0), (side, halfDepth, 0.0), (side, halfDepth, height), (side, front, height)],
+      [(front + side, 0.0), (halfDepth + side, 0.0), (halfDepth + side, height), (front + side, height)])
+  walls.face([(-halfWidth, front, height), (halfWidth, front, height), (halfWidth, halfDepth, height), (-halfWidth, halfDepth, height)],
+    [(-halfWidth, front), (halfWidth, front), (halfWidth, halfDepth), (-halfWidth, halfDepth)])
+  walls.build(f"{name}.walls", collection, wall)
+  opening = placeData["window"]
+  outline = pointedArch(opening["centerX"], opening["sill"], opening["width"], opening["height"])
+  points, faces = pierced([(-halfWidth, 0.0), (halfWidth, 0.0), (halfWidth, height), (-halfWidth, height)], outline)
+  meshObject(f"{name}.windowWall", [(x, halfDepth, z) for x, z in points], faces, points, collection, wall)
+  reveal = Pieces()
+  along = 0.0
+  for index, (x1, z1) in enumerate(outline):
+    x2, z2 = outline[(index + 1) % len(outline)]
+    length = math.hypot(x2 - x1, z2 - z1)
+    reveal.face([(x1, halfDepth, z1), (x2, halfDepth, z2), (x2, halfDepth + opening["reveal"], z2), (x1, halfDepth + opening["reveal"], z1)],
+      [(along, 0.0), (along + length, 0.0), (along + length, opening["reveal"]), (along, opening["reveal"])])
+    along += length
+  reveal.build(f"{name}.windowReveal", collection, wall)
+
+
+def window(placeData, collection, ones, paints):
+  name = collection.name
+  opening = placeData["window"]
+  bar = opening["bar"]
+  centerX, sill, width, height = opening["centerX"], opening["sill"], opening["width"], opening["height"]
+  inner = placeData["depth"] / 2.0 + opening["reveal"] - 2.0 * bar
+  columns, rows = opening["panes"]
+  bars = Pieces()
+  for column in range(1, columns):
+    x = centerX - width / 2.0 + width * column / columns
+    top = sill + height
+    while archHalfWidth(width, sill, height, top) < abs(x - centerX):
+      top -= 0.01
+    bars.box((x - bar / 2.0, inner, sill), (x + bar / 2.0, inner + bar, top), 2)
+  for row in range(1, rows):
+    z = sill + height * row / rows
+    half = archHalfWidth(width, sill, height, z + bar / 2.0)
+    bars.box((centerX - half, inner, z - bar / 2.0), (centerX + half, inner + bar, z + bar / 2.0), 0)
+  bars.build(f"{name}.windowBars", collection, roomPaints.plain(f"{name}.windowFrame", paints["frame"]))
+  behind = placeData["depth"] / 2.0 + opening["reveal"] + opening["skyBehind"]
+  low, high, half = -2.0, placeData["height"] + 4.0, width / 2.0 + 4.0
+  corners = [(centerX - half, low), (centerX + half, low), (centerX + half, high), (centerX - half, high)]
+  sky = meshObject(f"{name}.sky", [(x, behind, z) for x, z in corners], [(0, 1, 2, 3)], corners, ones,
+    roomPaints.nightSky(f"{name}.nightSky", paints["sky"], opening["rainFall"]))
+  sky.visible_shadow = False
+
+
+def table(tableData, collection, material):
+  centerX, centerY = tableData["center"]
+  halfX, halfY = tableData["top"][0] / 2.0, tableData["top"][1] / 2.0
+  height, thick, leg, inset = tableData["height"], 0.05, 0.085, 0.07
+  pieces = Pieces()
+  pieces.box((centerX - halfX, centerY - halfY, height - thick), (centerX + halfX, centerY + halfY, height), 0)
+  for index, (signX, signY) in enumerate(((-1, -1), (1, -1), (1, 1), (-1, 1))):
+    x = centerX + signX * (halfX - inset) - leg / 2.0
+    y = centerY + signY * (halfY - inset) - leg / 2.0
+    pieces.box((x, y, 0.0), (x + leg, y + leg, height - thick), 2, shift=(0.37 * index, 0.11 * index))
+  for signY in (-1, 1):
+    y = centerY + signY * (halfY - inset) - 0.015
+    pieces.box((centerX - halfX + inset, y, height - thick - 0.11), (centerX + halfX - inset, y + 0.03, height - thick), 0, shift=(0.5, 0.3))
+  for signX in (-1, 1):
+    x = centerX + signX * (halfX - inset) - 0.015
+    pieces.box((x, centerY - halfY + inset, height - thick - 0.11), (x + 0.03, centerY + halfY - inset, height - thick), 1, shift=(0.2, 0.7))
+  pieces.build(f"{collection.name}.table", collection, material)
+
+
+def chair(chairData, collection, material):
+  """A plain wooden chair as its own object at the world origin: origin on the floor under the seat, front along -Y, to be placed and keyed by its parent."""
+  seat, back = chairData["seat"], chairData["back"]
+  half, leg, thick = 0.21, 0.045, 0.035
+  pieces = Pieces()
+  pieces.box((-half, -half, seat - thick), (half, half, seat), 1)
+  for index, (signX, signY) in enumerate(((-1, -1), (1, -1), (1, 1), (-1, 1))):
+    x = signX * (half - leg / 2.0) - leg / 2.0
+    y = signY * (half - leg / 2.0) - leg / 2.0
+    top = back if signY > 0 else seat - thick
+    pieces.box((x, y, 0.0), (x + leg, y + leg, top), 2, shift=(0.23 * index, 0.31 * index))
+  pieces.box((-half + leg, half - 0.033, back - 0.16), (half - leg, half - 0.008, back - 0.01), 0, shift=(0.4, 0.1))
+  pieces.box((-half + leg, half - 0.033, seat + 0.14), (half - leg, half - 0.008, seat + 0.2), 0, shift=(0.1, 0.6))
+  for signX in (-1, 1):
+    x = signX * (half - leg / 2.0) - 0.012
+    pieces.box((x, -half + leg, 0.16), (x + 0.024, half - leg, 0.2), 1, shift=(0.7, 0.2))
+  return pieces.build(f"{collection.name}.chair", collection, material)
+
+
+def candle(placeData, collection, ones, control, paints):
+  name = collection.name
+  candleData = placeData["candle"]
+  if candleData["on"] != "table":
+    raise ValueError(f"the candle stands on {candleData['on']!r}; only the table is built so far")
+  x, y = candleData["at"]
+  base = placeData["table"]["height"]
+  top = base + 0.012 + candleData["height"]
+  dish = Pieces()
+  dish.cylinder((x, y), 0.07, base, base + 0.012)
+  dish.build(f"{name}.candleDish", collection, roomPaints.plain(f"{name}.dish", paints["dish"]))
+  wax = Pieces()
+  wax.cylinder((x, y), 0.017, base + 0.012, top, segments=10)
+  wax.build(f"{name}.candleWax", collection, roomPaints.plain(f"{name}.wax", paints["wax"]))
+  flame = flameObject(f"{name}.flame", candleData["flame"], ones, roomPaints.flame(f"{name}.flamePaint", paints["flame"]))
+  flame.location = (x, y, top + 0.006)
+  flame.visible_shadow = False
+  variables = {"candle": (control, '["candle"]')}
+  drive(flame, "scale", "candle * (1 + 0.12 * sin(frame * 2.3) * sin(frame * 0.71))", variables, index=2)
+  drive(flame, "scale", "candle * (1 + 0.08 * sin(frame * 1.7 + 1.0))", variables, index=0)
+  drive(flame, "scale", "candle", variables, index=1)
+  drive(flame, "rotation_euler", "0.12 * sin(frame * 1.9) * sin(frame * 0.53 + 2.0)", {}, index=1)
+  smoke = smokeObject(f"{name}.smoke", candleData["smokeHeight"], ones, roomPaints.flat(f"{name}.smokePaint", paints["smoke"]))
+  smoke.location = (x, y, top + 0.006 + candleData["flame"])
+  smoke.visible_shadow = False
+  drive(smoke, "rotation_euler", "-frame * 0.3", {}, index=2)
+  drive(smoke, "location", f"{top + 0.006} + {candleData['flame']} * candle", variables, index=2)
+
+
+def flameObject(name, height, collection, material):
+  rings, segments = 9, 10
+  vertices, faces, uvs = [], [], []
+  for ring in range(rings + 1):
+    along = ring / rings
+    radius = 0.3 * height * math.sin(math.pi * along ** 0.6) * (1.0 - 0.35 * along)
+    for segment in range(segments):
+      angle = 2 * math.pi * segment / segments
+      vertices.append((radius * math.cos(angle), radius * math.sin(angle), height * along))
+      uvs.append((segment / segments, along))
+  for ring in range(rings):
+    for segment in range(segments):
+      following = (segment + 1) % segments
+      faces.append((ring * segments + segment, ring * segments + following, (ring + 1) * segments + following, (ring + 1) * segments + segment))
+  item = meshObject(name, vertices, faces, uvs, collection, material)
+  for polygon in item.data.polygons:
+    polygon.use_smooth = True
+  return item
+
+
+def smokeObject(name, height, collection, material):
+  """One thin thread that curls wider as it rises; turning it about its axis makes the curls climb."""
+  curve = bpy.data.curves.new(name, "CURVE")
+  curve.dimensions = "3D"
+  curve.bevel_depth = 0.0035
+  curve.bevel_resolution = 1
+  spline = curve.splines.new("NURBS")
+  count = 28
+  spline.points.add(count - 1)
+  for index, point in enumerate(spline.points):
+    along = index / (count - 1)
+    spread = 0.11 * height * along ** 1.4
+    turn = 9.0 * along ** 0.8
+    point.co = (spread * math.sin(turn), spread * 0.6 * math.cos(turn * 1.3), height * along, 1.0)
+    point.radius = 1.0 - 0.7 * along
+  spline.use_endpoint_u = True
+  spline.order_u = 4
+  curve.materials.append(material)
+  item = bpy.data.objects.new(name, curve)
+  collection.objects.link(item)
+  return item
+
+
+def lights(placeData, collection, ones, control):
+  name = collection.name
+  lightData = placeData["lights"]
+  windowData = lightData["window"]
+  if windowData["from"] != "+Y":
+    raise ValueError(f"the window's light comes from {windowData['from']!r}; only +Y is built so far")
+  elevation = math.radians(windowData["elevation"])
+  windowLight = lightObject(f"{name}.windowLight", "SUN", ones, collection, windowData["colour"])
+  windowLight.data.energy = windowData["strength"]
+  windowLight.data.angle = 0.0
+  windowLight.rotation_euler = Vector((0.0, math.cos(elevation), math.sin(elevation))).to_track_quat("Z", "Y").to_euler()
+  candleData = lightData["candle"]
+  candleLight = lightObject(f"{name}.candleLight", "POINT", ones, collection, candleData["colour"])
+  candleLight.location = candleData["at"]
+  flicker = candleData["flicker"]
+  drive(candleLight.data, "energy", f"{reachPower(candleData['reach'])} * candle * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))",
+    {"candle": (control, '["candle"]')})
+  whiteData = lightData["whiteLight"]
+  whiteLight = lightObject(whiteLightName, "POINT", ones, collection, whiteData["colour"])
+  whiteLight.location = whiteData["at"]
+  drive(whiteLight.data, "energy", f"{reachPower(whiteData['reach'])} * whiteLight", {"whiteLight": (control, '["whiteLight"]')})
+
+
+def reachPower(reach):
+  """The power of a point light whose middle band of light ends at that distance."""
+  return roomPaints.bandStarts[1] * 4.0 * math.pi ** 2 * reach ** 2
+
+
+def lightObject(name, kind, ones, receivers, hexColor):
+  data = bpy.data.lights.new(name, kind)
+  data.color = linearFromHex(hexColor)
+  data.use_shadow = True
+  data.use_shadow_jitter = False
+  data.shadow_filter_radius = 0.5
+  if kind == "POINT":
+    data.shadow_soft_size = 0.01
+  item = bpy.data.objects.new(name, data)
+  ones.objects.link(item)
+  item.light_linking.receiver_collection = receivers
+  return item
