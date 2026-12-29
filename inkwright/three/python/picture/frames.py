@@ -2,6 +2,7 @@ import math
 import pathlib
 import bpy
 from bpy_extras.object_utils import world_to_camera_view
+from common import renderLock
 from . import celLook, compositing, inkLines, lightStates, rooms, stageEffects
 
 heldName = "picture.held"
@@ -24,7 +25,8 @@ def renderFrames(scene, frames, folder):
       scene.frame_set(frame)
       aim(scene)
       scene.render.filepath = str(folder / f"{frame:04d}.png")
-      bpy.ops.render.render(write_still=True)
+      with renderLock.rendering():
+        bpy.ops.render.render(write_still=True)
     finally:
       if held is not None:
         releasePeople(held)

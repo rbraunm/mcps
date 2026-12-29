@@ -56,11 +56,12 @@ def floor(rig, settings):
   return item
 
 
-def clothe(garment, settings, colliders):
-  """Gives a garment what it needs to be cloth: the settings, and the place its simulated frames play back from."""
+def clothe(garment, shown, settings, colliders):
+  """Makes a garment cloth, and gives the mesh that shows it the place its finished frames play back from."""
   garment["cloth"] = settings
   garment["colliders"] = colliders
-  cache = garment.modifiers.new("Cache", "MESH_CACHE")
+  garment["shown"] = shown
+  cache = shown.modifiers.new("Cache", "MESH_CACHE")
   cache.cache_format = "PC2"
   cache.deform_mode = "OVERWRITE"
   cache.interpolation = "NONE"

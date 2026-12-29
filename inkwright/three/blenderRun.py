@@ -1,10 +1,9 @@
 """Runs a Python script in background Blender: own user folder, temp on the work drive, below-normal priority."""
-import msvcrt
+import contextlib
 import os
 import pathlib
 import subprocess
 import sys
-import time
 
 usage = "usage: blenderRun.py [--render] [--blend file.blend] script.py [script arguments]"
 
@@ -17,21 +16,6 @@ def requiredPath(variable):
   if not path.exists():
     raise SystemExit(f"environment variable {variable} names {path}, which does not exist")
   return path
-
-
-def holdRenderLock(lockPath):
-  lockFile = open(lockPath, "a+b")
-  announced = False
-  while True:
-    try:
-      lockFile.seek(0)
-      msvcrt.locking(lockFile.fileno(), msvcrt.LK_NBLCK, 1)
-      return lockFile
-    except OSError:
-      if not announced:
-        print("blenderRun: waiting for another render to finish", flush=True)
-        announced = True
-      time.sleep(2)
 
 
 def main():
@@ -52,6 +36,8 @@ def main():
   workRoot = requiredPath("inkwrightThreeRoot")
   blender = requiredPath("inkwrightThreeBlender")
   packages = pathlib.Path(__file__).resolve().parent / "python"
+  sys.path.insert(0, str(packages))
+  from common import renderLock
   environment = dict(os.environ)
   environment["BLENDER_USER_RESOURCES"] = str(workRoot / "blenderUser")
   environment["TEMP"] = str(workRoot / "tmp")
@@ -61,12 +47,10 @@ def main():
   if blendFile:
     command.append(blendFile)
   command += ["--python-use-system-env", "--python-exit-code", "1", "--python", arguments[0], "--"] + arguments[1:]
-  lockFile = holdRenderLock(workRoot / "render.lock") if render else None
-  try:
+  with renderLock.rendering() if render else contextlib.nullcontext():
+    if render:
+      environment[renderLock.heldVariable] = "1"
     finished = subprocess.run(command, env=environment, creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS)
-  finally:
-    if lockFile:
-      lockFile.close()
   sys.exit(finished.returncode)
 
 

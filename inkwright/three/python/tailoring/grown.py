@@ -97,7 +97,7 @@ def grow(form, rig, garmentData, paintColors):
   garment = garments.garmentObject(rig, garmentData["name"], points, faces, True)
   garments.skin(garment, rig, weights)
   garments.paintFaces(garment, rig, paintColors, [garmentData["paint"]] * len(faces))
-  garments.thicken(garment, garmentData["thickness"], False)
+  garments.thicken(garment, garmentData["thickness"])
 
   hidden = set()
   for index, part in enumerate(form.parts):

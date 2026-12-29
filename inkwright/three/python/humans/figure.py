@@ -12,6 +12,7 @@ class Figure:
   body: object
   shape: object
   topology: object
+  shared: object
   skin: object
   followers: list
 
@@ -31,10 +32,9 @@ class Figure:
 
   def paintFaces(self, faces, name):
     slot = self.bodySlot(name)
-    indices = numpy.empty(len(self.body.data.polygons), dtype=numpy.int32)
-    self.body.data.polygons.foreach_get("material_index", indices)
-    indices[faces] = slot
-    self.body.data.polygons.foreach_set("material_index", indices)
+    polygons = self.body.data.polygons
+    for face in faces:
+      polygons[int(face)].material_index = slot
 
   def markEdges(self, vertexPairs):
     """Marks the body's edges between the vertex pairs as ink lines."""

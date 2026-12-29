@@ -1,6 +1,6 @@
 """Builds a scene file from shot data: the people in their built form, their performances keyed, cameras and cuts.
 
-Run in Blender: stage.py <shot data name> <target .blend> [suffix of the built files, such as .dressed]
+Run in Blender: stage.py <shot data name> <target .blend> <suffix of the built files, such as .dressed, or bare> [frames, such as 1,67,130: only these, to look at poses]
 """
 import pathlib
 import random
@@ -8,6 +8,7 @@ import sys
 import bpy
 from mathutils import Vector
 
+import humans
 from common.workFolders import readData, workFolder
 from staging.figure import Figure, turning
 from staging.performance import Performance, blended, eased
@@ -29,14 +30,14 @@ def loadPerson(who, build):
   return rig
 
 
-def keyPeople(scene, data, buildSuffix):
+def keyPeople(scene, data, buildSuffix, frames):
   firstFrame, lastFrame = data["frames"]
   leadIn = data["leadIn"]
   for who, person in data["people"].items():
     rig = loadPerson(who, person["build"] + buildSuffix)
     figure = Figure(rig, rig.get("missing", []))
     performance = Performance(figure, person["poses"], person["keys"], firstFrame, leadIn, person["breath"])
-    for frame in range(firstFrame - leadIn, lastFrame + 1):
+    for frame in frames:
       figure.key(performance.controlsAt(frame), frame)
     rig["leadIn"] = leadIn
     worst = {}
@@ -56,7 +57,54 @@ def pointOf(scene, spot, frame):
   return rig.matrix_world @ rig.pose.bones[spot["bone"]].head + Vector(spot.get("offset", (0.0, 0.0, 0.0)))
 
 
-def keyCameras(scene, data):
+def keyExpressions(rig, acting, firstFrame):
+  keys = sorted(acting["keys"], key=lambda key: key["frame"])
+  held = keys[0]["name"]
+  for key in keys:
+    if key["frame"] > firstFrame:
+      humans.applyFace(rig, held, key["frame"] - (0 if "over" in key else 1))
+    humans.applyFace(rig, key["name"], key["frame"] + key.get("over", 0))
+    held = key["name"]
+  curves = {curve.data_path: curve for curve in curvesOf(rig) if curve.data_path.startswith('["face.')}
+  for curve in curves.values():
+    for point in curve.keyframe_points:
+      point.interpolation = "LINEAR"
+  blink = curves['["face.blink"]']
+  unblinking = {frame: blink.evaluate(frame) for start in acting["blinks"] for frame in (start - 1, start + 4)}
+  for frame, value in unblinking.items():
+    blink.keyframe_points.insert(frame, value).interpolation = "LINEAR"
+  for start in acting["blinks"]:
+    for frame in (start, start + 3):
+      blink.keyframe_points.insert(frame, 1.0).interpolation = "LINEAR"
+
+
+def keyFaces(scene, data, frames):
+  """Named faces on their frames, arriving over some frames or at once; blinks; and where the eyes look, followed on every frame."""
+  firstFrame, lastFrame = data["frames"]
+  for who, person in data["people"].items():
+    rig = bpy.data.objects[f"{who}.rig"]
+    acting = person["face"]
+    if acting["keys"]:
+      keyExpressions(rig, acting, firstFrame)
+    looks = sorted(acting["looks"], key=lambda look: look["frame"])
+    if looks[0]["frame"] > firstFrame:
+      raise ValueError(f"{who} looks at nothing on frame {firstFrame}")
+    rig["face.gaze"] = 1.0
+    gaze = bpy.data.objects[f"{who}.gaze"]
+    for frame in (frame for frame in frames if frame >= firstFrame):
+      look = max((entry for entry in looks if entry["frame"] <= frame), key=lambda entry: entry["frame"])
+      point = pointOf(scene, look["at"], frame)
+      scene.frame_set(frame)
+      gaze.location = (rig.matrix_world @ gaze.matrix_parent_inverse).inverted() @ point
+      gaze.keyframe_insert("location", frame=frame)
+
+
+def curvesOf(item):
+  data = item.animation_data
+  return [curve for layer in data.action.layers for strip in layer.strips for curve in strip.channelbag(data.action_slot).fcurves]
+
+
+def keyCameras(scene, data, frames):
   firstFrame, lastFrame = data["frames"]
   cuts = sorted(data["cuts"], key=lambda cut: cut["frame"])
   for name, camera in data["cameras"].items():
@@ -67,7 +115,7 @@ def keyCameras(scene, data):
     item.data.clip_start = 0.05
     keys = sorted(camera["keys"], key=lambda key: key["frame"])
     resolved = [(key["frame"], pointOf(scene, key["at"], key["frame"]), pointOf(scene, key["lookAt"], key["frame"]), key["lens"], key.get("ease", "inOut")) for key in keys]
-    live = [frame for index, cut in enumerate(cuts) if cut["camera"] == name for frame in range(cut["frame"], cuts[index + 1]["frame"] if index + 1 < len(cuts) else lastFrame + 1)]
+    live = [frame for index, cut in enumerate(cuts) if cut["camera"] == name for frame in range(cut["frame"], cuts[index + 1]["frame"] if index + 1 < len(cuts) else lastFrame + 1) if frame in frames]
     lastTurn = None
     for frame in live:
       earlier = max((entry for entry in resolved if entry[0] <= frame), key=lambda entry: entry[0], default=resolved[0])
@@ -115,15 +163,19 @@ def keyThings(scene, data):
 def main():
   arguments = sys.argv[sys.argv.index("--") + 1:]
   shotName, target = arguments[:2]
-  buildSuffix = arguments[2] if len(arguments) > 2 else ""
+  buildSuffix = "" if arguments[2] == "bare" else arguments[2]
   data = readData("shots", shotName)
-  bpy.ops.wm.read_factory_settings(use_empty=True)
+  frames = range(data["frames"][0] - data["leadIn"], data["frames"][1] + 1)
+  if len(arguments) > 3:
+    frames = sorted({int(frame) for frame in arguments[3].split(",")} | {key["frame"] for camera in data["cameras"].values() for key in camera["keys"]})
+  bpy.ops.wm.read_homefile(use_empty=True)
   scene = bpy.context.scene
   scene.render.fps = 24
   scene.frame_start, scene.frame_end = data["frames"]
   scene["cacheName"] = pathlib.Path(target).stem
-  keyPeople(scene, data, buildSuffix)
-  keyCameras(scene, data)
+  keyPeople(scene, data, buildSuffix, frames)
+  keyFaces(scene, data, frames)
+  keyCameras(scene, data, frames)
   keyThings(scene, data)
   scene.frame_set(data["frames"][0])
   bpy.ops.wm.save_as_mainfile(filepath=target)

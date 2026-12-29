@@ -1,12 +1,13 @@
 """Layout preview of a staged scene: people in flat colours in a room of grey blocks, held on twos, as small frames.
 
-Run in Blender on a staged scene: preview.py <place data name> <frames folder> <first frame> <last frame> <step> [x,y,z of an eye, x,y,z it looks at, lens]
+Run in Blender on a staged scene: preview.py <place data name> <frames folder> <frames, such as 1-343 or 1-343/6 or 1,67> [x,y,z of an eye, x,y,z it looks at, lens]
 """
 import pathlib
 import sys
 import bpy
 from mathutils import Vector
 
+from common import renderLock
 from common.workFolders import readData
 
 personColours = ((0.45, 0.07, 0.08, 1.0), (0.33, 0.2, 0.12, 1.0), (0.2, 0.3, 0.45, 1.0))
@@ -39,10 +40,19 @@ def blockRoom(place):
   seat.parent = back.parent = bpy.data.objects["thing.chair"]
 
 
+def framesOf(text):
+  span, _, step = text.partition("/")
+  frames = []
+  for part in span.split(","):
+    first, _, last = part.partition("-")
+    frames.extend(range(int(first), int(last or first) + 1, int(step or 1)))
+  return frames
+
+
 def main():
   arguments = sys.argv[sys.argv.index("--") + 1:]
-  placeName, folder, first, last, step = arguments[:5]
-  frames = range(int(first), int(last) + 1, int(step))
+  placeName, folder = arguments[:2]
+  frames = framesOf(arguments[2])
   scene = bpy.context.scene
   blockRoom(readData("place", placeName))
   rigs = sorted(item.name for item in scene.objects if item.type == "ARMATURE")
@@ -53,11 +63,11 @@ def main():
   for frame in frames:
     scene.frame_set(frame)
     sampled[frame] = (scene.camera.name, scene.camera.matrix_world.copy(), scene.camera.data.lens)
-  if len(arguments) > 5:
-    eye, aim = (Vector([float(value) for value in text.split(",")]) for text in arguments[5:7])
+  if len(arguments) > 3:
+    eye, aim = (Vector([float(value) for value in text.split(",")]) for text in arguments[3:5])
     matrix = (aim - eye).to_track_quat("-Z", "Y").to_matrix().to_4x4()
     matrix.translation = eye
-    sampled = {frame: (scene.camera.name, matrix, float(arguments[7])) for frame in frames}
+    sampled = {frame: (scene.camera.name, matrix, float(arguments[5])) for frame in frames}
   for marker in scene.timeline_markers:
     marker.camera = None
   for item in scene.objects:
@@ -82,7 +92,8 @@ def main():
     camera.matrix_world = matrix
     camera.data.lens = lens
     scene.render.filepath = str(pathlib.Path(folder) / f"{frame:04d}.png")
-    bpy.ops.render.render(write_still=True)
+    with renderLock.rendering():
+      bpy.ops.render.render(write_still=True)
   print("PREVIEWED", len(frames), "frames into", folder)
 
 

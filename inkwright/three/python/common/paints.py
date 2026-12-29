@@ -1,6 +1,8 @@
 import re
 import bpy
 
+normalMapProperty = "normalMap"
+normalMapUVProperty = "normalMapUV"
 hexColor = re.compile(r"#[0-9a-fA-F]{6}")
 
 

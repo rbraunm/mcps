@@ -3,6 +3,11 @@ import numpy
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
+from . import loops
+
+limbSlab = 0.02
+limbEnds = {"arm": "hand", "leg": "foot"}
+limbJoints = {"arm": ("upperarm01", "lowerarm01", "wrist"), "leg": ("upperleg01", "lowerleg01", "foot")}
 
 partPrefixes = (
   ("upperarm", "arm", True),
@@ -30,6 +35,14 @@ def partOfBone(boneName):
     if stem.startswith(prefix):
       return f"{part}.{side}" if sided else part
   return "head"
+
+
+def meanWeights(several):
+  total = {}
+  for weights in several:
+    for name, weight in weights.items():
+      total[name] = total.get(name, 0) + weight / len(several)
+  return total
 
 
 def personName(rig):
@@ -136,6 +149,45 @@ class BodyForm:
     strongest = sorted(weights.items(), key=lambda item: -item[1])[:4]
     kept = sum(weight for name, weight in strongest)
     return {name: weight / kept for name, weight in strongest}
+
+  def limbPoint(self, limb, side, place):
+    """The point on a limb's line of joints: place 0 is the shoulder or hip, 1 the elbow or knee, 2 the wrist or ankle."""
+    joints = [self.joint(f"{stem}.{side}")[0] for stem in limbJoints[limb]]
+    part = min(int(place), 1)
+    return joints[part] + (joints[part + 1] - joints[part]) * (place - part)
+
+  def limbDirection(self, limb, side, place):
+    joints = [self.joint(f"{stem}.{side}")[0] for stem in limbJoints[limb]]
+    part = min(int(place), 1)
+    return (joints[part + 1] - joints[part]).normalized()
+
+  def limbSection(self, limb, side, place):
+    """The body's vertices in a thin slab across a limb."""
+    point = self.limbPoint(limb, side, place)
+    direction = self.limbDirection(limb, side, place)
+    parts = (f"{limb}.{side}", f"{limbEnds[limb]}.{side}")
+    found = [index for index, position in enumerate(self.points) if self.visible[index] and self.parts[index] in parts and abs((position - point).dot(direction)) < limbSlab]
+    if len(found) < 3:
+      raise RuntimeError(f"{self.rig.name} has no {limb}.{side} at {place}")
+    return point, direction, found
+
+  def limbGirth(self, limb, side, place):
+    point, direction, found = self.limbSection(limb, side, place)
+    across = direction.orthogonal().normalized()
+    upward = direction.cross(across)
+    return loops.perimeter(loops.convexLoop([((self.points[index] - point).dot(across), (self.points[index] - point).dot(upward)) for index in found]))
+
+  def limbWeights(self, limb, side, place):
+    """The mean bone weights of a limb at a place along it."""
+    point, direction, found = self.limbSection(limb, side, place)
+    return meanWeights([self.weights[index] for index in found])
+
+  def levelWeights(self, height, parts):
+    """The mean bone weights of some parts at a height."""
+    found = [index for index, position in enumerate(self.points) if self.visible[index] and self.parts[index] in parts and abs(position.z - height) < limbSlab]
+    if not found:
+      raise RuntimeError(f"{self.rig.name} has nothing of {parts} at the height {height:.3f}")
+    return meanWeights([self.weights[index] for index in found])
 
   def standOff(self, point, clearance, snap=False):
     """The point moved out of the body to a clearance from its surface; with snap, also drawn in to it."""

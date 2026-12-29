@@ -5,13 +5,13 @@ from . import meshData, person, shaping
 prefix = "dial."
 
 
-def build(figure, baseCoordinates):
+def build(figure):
   """Condition dials: custom properties dial.<name> (0 to 1) on the rig; each moves the body's shape smoothly between its low end and the person as built, and tells the picture and the hair what goes with it."""
   who, rig, body, shape = figure.who, figure.rig, figure.body, figure.shape
   basis = meshData.readCoordinates(body.data)
   for name, dial in who.condition["dials"].items():
     person.requireKeys(dial, ("value", "low"), f"the dial {name} of {who.name}")
-    lowShape = shaping.shapeOf(person.varied(who, dial["low"]), baseCoordinates, shape.groups, shape.polygons, finishLike=shape)
+    lowShape = shaping.shapeOf(person.varied(who, dial["low"]), figure.shared, finishLike=shape)
     posed = basis + (lowShape.coordinates - shape.coordinates)
     control = prefix + name
     rig[control] = float(dial["value"])

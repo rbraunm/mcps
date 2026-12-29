@@ -42,6 +42,19 @@ def keyLights(scene, look, keys):
       point.interpolation = "LINEAR"
 
 
+def hidePeople(shot):
+  """A person whose data has "until" is out of the picture after that frame."""
+  for who, person in shot["people"].items():
+    if "until" not in person:
+      continue
+    for item in bpy.data.collections[f"person.{who}"].all_objects:
+      if item.hide_render:
+        continue
+      for frame, hidden in ((person["until"], False), (person["until"] + 1, True)):
+        item.hide_render = hidden
+        item.keyframe_insert("hide_render", frame=frame)
+
+
 def main():
   shotName, placeName, folder, frameText = sys.argv[sys.argv.index("--") + 1:][:4]
   frames = framesOf(frameText)
@@ -51,8 +64,10 @@ def main():
   picture.room(place)
   bpy.data.objects["room.chair"].parent = bpy.data.objects["thing.chair"]
   picture.look(scene, place["look"])
+  picture.effects(scene, place["effects"])
   scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = shot["size"][0], shot["size"][1], 100
   keyLights(scene, place["look"], shot["lights"])
+  hidePeople(shot)
   started = time.time()
   picture.renderFrames(scene, frames, pathlib.Path(folder))
   print(f"SHOT {len(frames)} frames in {time.time() - started:.0f} s into {folder}", flush=True)

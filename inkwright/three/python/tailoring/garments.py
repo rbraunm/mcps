@@ -83,11 +83,20 @@ def inkEdges(garment, vertexPairs):
     raise ValueError(f"{garment.name}: {len(wanted)} inked edges are not edges of the mesh")
 
 
-def thicken(garment, thickness, outward):
+def liningSlot(garment, rig, paintColors, paintName):
+  """Adds the paint of a garment's inside as its last material slot."""
+  colors = paintColors[paintName]
+  garment.data.materials.append(paints.paintMaterial(bodyForm.personName(rig), paintName, colors["lit"], colors["shade"]))
+  return len(garment.data.materials) - 1
+
+
+def thicken(garment, thickness, lining=0):
+  """Gives cloth its thickness, inward; lining is the material slot of the inside, 0 for the outside's own paints."""
   modifier = garment.modifiers.new("Thickness", "SOLIDIFY")
   modifier.thickness = thickness
-  modifier.offset = 1 if outward else -1
+  modifier.offset = -1
   modifier.use_rim = True
+  modifier.material_offset = lining
   return modifier
 
 

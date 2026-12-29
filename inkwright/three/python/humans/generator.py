@@ -1,5 +1,5 @@
 import bpy
-from . import brows, changes, condition, eyes, faceControls, lines, makehuman, marks, meshData, mouthParts, person, shading, shaping
+from . import changes, condition, drawnFace, eyes, faceControls, ink, makehuman, marks, meshData, mouthParts, person, planes, shading, shaping
 from .figure import Figure
 from .skinDecal import Skin
 from .topology import Topology
@@ -15,8 +15,10 @@ def build(personData):
   mesh = body.data
   baseCoordinates = meshData.readCoordinates(mesh)
   polygons = meshData.readPolygons(mesh)
-  shape = shaping.shapeOf(who, baseCoordinates, meshData.readGroups(body), polygons)
-  topology = Topology(polygons, shape.groups["body"], baseCoordinates)
+  groups = meshData.readGroups(body)
+  topology = Topology(polygons, groups["body"], baseCoordinates)
+  shared = drawnFace.SharedHead(baseCoordinates, groups, polygons, topology)
+  shape = shaping.shapeOf(who, shared)
   meshData.writeCoordinates(mesh, shape.coordinates)
   rig = makehuman.addRig(body)
   rig.name = rig.data.name = f"{who.name}.rig"
@@ -27,19 +29,18 @@ def build(personData):
     for other in list(part.users_collection):
       other.objects.unlink(part)
     collection.objects.link(part)
-  figure = Figure(who, rig, body, shape, topology, None, [])
+  figure = Figure(who, rig, body, shape, topology, shared, None, [])
   figure.bodySlot("skin")
   changes.apply(who, rig, body)
   figure.skin = Skin(figure.coordinates(), topology.polygons)
   eyesObject = eyes.build(figure)
-  eyes.lidLines(figure)
-  brows.build(figure)
-  lines.mouth(figure)
-  lines.creases(figure)
+  drawn = drawnFace.DrawnHead(shared, who.drawing)
+  ink.build(figure, drawn)
   mouthParts.build(figure)
   shading.smoothNormals(figure)
-  shading.shadowShapes(figure)
+  planes.build(figure, drawn)
   marks.build(figure)
   faceControls.build(figure, eyesObject)
-  condition.build(figure, baseCoordinates)
+  condition.build(figure)
+  makehuman.keepTargets()
   return rig

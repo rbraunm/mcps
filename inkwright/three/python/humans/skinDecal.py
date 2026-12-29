@@ -18,6 +18,10 @@ class Skin:
       raise ValueError(f"nothing of the skin lies along {tuple(direction)} from {tuple(origin)}")
     return numpy.array(location), numpy.array(normal)
 
+  def nearest(self, point):
+    location, _, _, _ = self.tree.find_nearest(Vector(point))
+    return numpy.array(location)
+
   def bind(self, points, coordinates):
     """Ties points near the skin to its triangles: corner vertices, their weights, and the height above the triangle."""
     corners = numpy.empty((len(points), 3), dtype=numpy.int64)

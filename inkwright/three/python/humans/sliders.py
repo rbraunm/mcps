@@ -3,7 +3,7 @@ from . import bodySliders, makehuman
 from .shape import bell, smoothStep
 
 
-targetRecipe = bodySliders.unsidedRecipe
+targetRecipe = bodySliders.recipeOf
 
 
 class FaceFrame:
@@ -185,15 +185,6 @@ def headSize(shape, value):
   return scaled(frame.head, shape.center("joint-head"), (value, value, value))
 
 
-def shoulderWidth(shape, value):
-  count = len(shape.coordinates)
-  left = makehuman.boneMask(count, makehuman.boneFamily("clavicle.L"))
-  right = makehuman.boneMask(count, makehuman.boneFamily("clavicle.R"))
-  reach = value * shape.center("joint-l-shoulder")[0]
-  step = (left - right)[:, None] * numpy.array([reach, 0.0, 0.0])
-  return lambda coordinates: coordinates + step
-
-
 registry = {
   "mouthWidth": targetRecipe({"mouth/mouth-scale-horiz-incr": 1.0}, {"mouth/mouth-scale-horiz-decr": 1.0}),
   "lipFullness": targetRecipe(
@@ -202,7 +193,6 @@ registry = {
   "noseStraight": targetRecipe({"nose/nose-hump-decr": 0.5, "nose/nose-greek-incr": 1.0}, {"nose/nose-hump-incr": 0.5, "nose/nose-greek-decr": 1.0}),
   "noseScale": targetRecipe({"nose/nose-scale-vert-incr": 1.0}, {"nose/nose-scale-vert-decr": 1.0}),
   "noseTipDrop": targetRecipe({"nose/nose-point-down": 1.0}, {"nose/nose-point-up": 1.0}),
-  **bodySliders.unsided,
   "eyeSpacing": eyeSpacing,
   "eyeWidth": eyeWidth,
   "eyeNarrow": eyeNarrow,
@@ -224,34 +214,30 @@ registry = {
   "chinLength": chinLength,
   "faceLength": faceLength,
   "headSize": headSize,
-  "shoulderWidth": shoulderWidth,
 }
 
-sided = bodySliders.sided
 sides = ("L", "R")
 reach = 2.0
 
 
 def known(name):
-  """Whether data may name this slider; a sided slider may carry .L or .R for one side."""
+  """Whether data may name this slider; a sided one may carry .L or .R for one side, added to the plain value."""
   stem, dot, side = name.rpartition(".")
-  return name in registry or name in features or name in sided or (dot == "." and side in sides and stem in sided)
+  return name in registry or name in features or name in bodySliders.unsided or name in bodySliders.sided or (dot == "." and side in sides and stem in bodySliders.sided)
+
+
+def requireReach(who, name, value, furthest):
+  if abs(value) > furthest + 1e-9:
+    raise ValueError(f"{who}: the slider {name} at {value:.3f}, all layers added up, is beyond its reach of {furthest}")
 
 
 features = {
-  "irisSize": 0.36,
-  "irisRim": 0.16,
+  "irisSize": 0.28,
+  "irisRim": 0.14,
   "pupilSize": 0.36,
-  "lidLine": 0.0022,
-  "browThickness": 0.2,
-  "browGap": 0.14,
-  "browSlant": 0.1,
-  "browArch": 0.04,
-  "browLength": 1.3,
+  "browThickness": 0.0,
+  "browGap": 0.0,
+  "browSlant": 0.0,
+  "browLength": 0.0,
   "shadeSmooth": 0.0,
-  "shadeUnderBrow": 0.0,
-  "shadeNoseSide": 0.0,
-  "shadeCheek": 0.0,
-  "shadeUnderLip": 0.0,
-  "shadeUnderNose": 0.0,
 }

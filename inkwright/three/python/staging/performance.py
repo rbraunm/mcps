@@ -3,6 +3,7 @@ import bisect
 import math
 
 from staging.figure import limbTargets
+from staging.walking import walkKeys
 
 
 def eased(kind, portion):
@@ -50,7 +51,8 @@ class Performance:
     self.breath = breath
     required = set(figure.restControls((0.0, 0.0, 0.0)))
     self.timeline = {control: [] for control in required}
-    for key in sorted(keys, key=lambda entry: entry["frame"]):
+    drawn = [drawing for key in keys for drawing in (walkKeys(figure, {**key["walk"], "frame": key["frame"]}) if "walk" in key else [key])]
+    for key in sorted(drawn, key=lambda entry: entry["frame"]):
       authored = {**resolvedPose(poses, key["pose"]), **key.get("with", {})}
       missing = required - set(authored)
       unknown = set(authored) - required

@@ -4,6 +4,7 @@ import bpy
 import numpy
 from common import workFolders
 from . import cloth
+from .coat import CoatSurface
 
 cacheNameProperty = "cacheName"
 
@@ -69,8 +70,12 @@ def settle(rig, frameCount):
     rig.data.pose_position = positionBefore
     scene.frame_set(frameBefore)
   for garment in clothes:
-    garment.data.shape_keys.key_blocks["worn"].data.foreach_set("co", positions[garment.name][-1])
+    hung = positions[garment.name][-1]
+    garment.data.shape_keys.key_blocks["worn"].data.foreach_set("co", hung)
     garment.data.update()
+    shown = garment["shown"]
+    shown.data.vertices.foreach_set("co", CoatSurface(garment, shown).points(hung.reshape(-1, 3)).reshape(-1))
+    shown.data.update()
 
 
 def simulate(rig, firstFrame, lastFrame):
@@ -80,7 +85,7 @@ def simulate(rig, firstFrame, lastFrame):
   clothes = cloth.clothGarments(rig)
   if not clothes:
     raise LookupError(f"{rig.name} wears no cloth")
-  paths = {garment.name: cacheFile(scene, garment) for garment in clothes}
+  paths = {garment.name: cacheFile(scene, garment["shown"]) for garment in clothes}
   frameBefore = scene.frame_current
   started = time.perf_counter()
   try:
@@ -89,11 +94,13 @@ def simulate(rig, firstFrame, lastFrame):
     scene.frame_set(frameBefore)
   secondsPerFrame = (time.perf_counter() - started) / (lastFrame - firstFrame + 1)
   for garment in clothes:
+    shown = garment["shown"]
+    surface = CoatSurface(garment, shown)
     with open(paths[garment.name], "wb") as cacheOut:
-      cacheOut.write(struct.pack("<12siiffi", b"POINTCACHE2", 1, len(garment.data.vertices), 0.0, 1.0, len(positions[garment.name])))
+      cacheOut.write(struct.pack("<12siiffi", b"POINTCACHE2", 1, len(shown.data.vertices), 0.0, 1.0, len(positions[garment.name])))
       for flat in positions[garment.name]:
-        cacheOut.write(flat.tobytes())
-    cache = garment.modifiers["Cache"]
+        cacheOut.write(surface.points(flat.reshape(-1, 3)).astype(numpy.float32).tobytes())
+    cache = shown.modifiers["Cache"]
     cache.filepath = str(paths[garment.name])
     cache.frame_start = firstFrame
     cache.show_viewport = True

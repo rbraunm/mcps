@@ -3,12 +3,10 @@ import numpy
 from . import skinDecal
 
 segments = 24
-whiteReach = math.radians(105.0)
+whiteReach = math.radians(78.0)
 whiteRings = 7
 irisLift = 0.0002
 smallIris = 0.62
-
-
 lidClearance = 0.0003
 
 
@@ -93,59 +91,3 @@ def build(figure):
   key = item.shape_key_add(name="irisSmall")
   key.data.foreach_set("co", numpy.asarray(smallVertices).reshape(-1))
   return item
-
-
-def lidLines(figure):
-  """The upper lid as one firm dark line: the skin along the lid's edge takes the lid paint, thinner toward the nose, and the lower lid's outer part gets an ink line."""
-  coordinates = figure.coordinates()
-  polygons = figure.topology.polygons
-  thickness = figure.who.sliders["lidLine"]
-  painted = []
-  marked = []
-  for side in ("L", "R"):
-    margin = figure.topology.lidMargin(side)
-    marginCoordinates = coordinates[margin]
-    reach = numpy.abs(marginCoordinates[:, 0])
-    inner = marginCoordinates[reach.argmin()]
-    outer = marginCoordinates[reach.argmax()]
-    width = abs(outer[0] - inner[0])
-    slope = (outer[2] - inner[2]) / (outer[0] - inner[0])
-    away = distanceAlongSkin(figure.topology, coordinates, margin, thickness * 1.5)
-    near = numpy.array(sorted(away))
-    isNear = numpy.zeros(len(coordinates), dtype=bool)
-    isNear[near] = True
-    farthest = numpy.full(len(coordinates), numpy.inf)
-    farthest[near] = [away[vertex] for vertex in near]
-    for face in numpy.nonzero(isNear[polygons].all(axis=1))[0]:
-      center = coordinates[polygons[face]].mean(axis=0)
-      along = abs(center[0] - inner[0]) / width
-      lidHeight = inner[2] + slope * (center[0] - inner[0])
-      if center[2] < lidHeight - 0.0002:
-        continue
-      taper = 0.35 + 0.65 * min(1.0, along / 0.4)
-      if farthest[polygons[face]].max() <= thickness * taper:
-        painted.append(face)
-    for index, vertex in enumerate(margin):
-      following = margin[(index + 1) % len(margin)]
-      middle = (coordinates[vertex] + coordinates[following]) / 2.0
-      along = abs(middle[0] - inner[0]) / width
-      if middle[2] < inner[2] + slope * (middle[0] - inner[0]) - 0.0002 and along > 0.45:
-        marked.append((vertex, following))
-  figure.paintFaces(figure.topology.faceIndices[painted], "lidLine")
-  figure.markEdges(marked)
-
-
-def distanceAlongSkin(topology, coordinates, sources, limit):
-  """Shortest way along the mesh's edges from the sources, for vertices within the limit."""
-  distance = {vertex: 0.0 for vertex in sources}
-  frontier = list(sources)
-  while frontier:
-    reached = []
-    for vertex in frontier:
-      for neighbour in topology.neighbours[vertex]:
-        length = distance[vertex] + float(numpy.linalg.norm(coordinates[neighbour] - coordinates[vertex]))
-        if length <= limit and length < distance.get(neighbour, numpy.inf):
-          distance[neighbour] = length
-          reached.append(neighbour)
-    frontier = reached
-  return distance

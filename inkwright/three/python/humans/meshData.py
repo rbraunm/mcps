@@ -26,11 +26,11 @@ def readPolygons(mesh):
 def readGroups(body):
   """Vertex indices of every vertex group of the object."""
   names = [group.name for group in body.vertex_groups]
-  members = {name: [] for name in names}
-  for vertex in body.data.vertices:
+  members = [[] for _ in names]
+  for index, vertex in enumerate(body.data.vertices):
     for element in vertex.groups:
-      members[names[element.group]].append(vertex.index)
-  return {name: numpy.array(indices, dtype=numpy.int64) for name, indices in members.items()}
+      members[element.group].append(index)
+  return {name: numpy.array(indices, dtype=numpy.int64) for name, indices in zip(names, members)}
 
 
 def readWeights(body, names):
