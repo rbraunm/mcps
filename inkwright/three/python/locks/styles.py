@@ -21,6 +21,7 @@ def hairOf(personHair):
     "cap": {**style["cap"], "lift": style["cap"]["lift"] * volume, "swell": [part * volume for part in style["cap"]["swell"]]},
     "swing": style["swing"],
     "step": style["step"],
+    "clearance": style["clearance"],
     "length": personHair["length"],
     "volume": volume,
     "defaults": {**strand["defaults"], **style["defaults"]},

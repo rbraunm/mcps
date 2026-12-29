@@ -35,7 +35,7 @@ def build(personData, faceOnly=False):
   figure.skin = Skin(figure.coordinates(), topology.polygons)
   eyesObject = eyes.build(figure)
   plain = drawnFace.plainHead(shared, figure.drawn)
-  ink.build(figure, plain)
+  brows = ink.build(figure, plain)
   rig["drawing.origin"], rig["drawing.unit"] = figure.own.origin.tolist(), float(figure.own.unit)
   mouthParts.build(figure)
   shading.smoothNormals(figure)
@@ -46,7 +46,7 @@ def build(personData, faceOnly=False):
   if not faceOnly:
     handInk.build(figure)
     marks.build(figure)
-    faceControls.build(figure, eyesObject, eyeCracks.build(figure, ink.featurePoints(figure)))
+    faceControls.build(figure, eyesObject, brows, eyeCracks.build(figure, ink.featurePoints(figure)))
     condition.build(figure)
   makehuman.keepTargets()
   return rig

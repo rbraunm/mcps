@@ -6,6 +6,7 @@ import numpy
 from mathutils import Vector
 from bpy_extras.object_utils import world_to_camera_view
 from common import renderLock
+from common.paints import linearFromHex
 from . import celLook, compositing, inkLines, lightStates, rooms, stageEffects
 
 heldName = "picture.held"
@@ -140,12 +141,15 @@ def aimPeople(scene, depsgraph):
       amounts += (numpy.array(lightAmounts(peopleData[state])) - amounts) * control[name]
   nodes = bpy.data.node_groups[compositing.treeName].nodes
   nodes["placeBrightness"].outputs[0].default_value = celLook.lookData(scene)["placeBrightness"].get(scene.camera.name, 1.0)
+  blackest = celLook.lookData(scene)["blackest"]
+  nodes["blackest"].outputs[0].default_value = linearFromHex(blackest["byCamera"].get(scene.camera.name, blackest["general"]))[1]
   if scene.camera.name in peopleData["byCamera"]:
     own = peopleData["byCamera"][scene.camera.name]
     amounts = lightAmounts(own)
   skin = lightAmounts(own["skin"]) if "skin" in own else amounts
+  hair = lightAmounts(own["hair"]) if "hair" in own else amounts
   darkSkin = lightAmounts(own["skin"]["dark"]) if "dark" in own.get("skin", {}) else skin
-  for part, values in (("people", amounts), ("skin", skin), ("darkSkin", darkSkin)):
+  for part, values in (("people", amounts), ("hair", hair), ("skin", skin), ("darkSkin", darkSkin)):
     for name, amount in zip(compositing.lightAmounts, values):
       nodes[f"{part}{name}"].outputs[0].default_value = amount
   floor = own.get("skin", {}).get("floor", "#000000")

@@ -16,6 +16,8 @@ litSkin = 0.46
 thinnestEdge = 1.8
 lightAmounts = ("Saturation", "Evenness", "Red", "Green", "Blue")
 contourInside = 0.7
+# In metres: how far behind the skin beside it hair may lie and still count as growing on it.
+hairOnSkin = 0.05
 
 
 def setUp(scene, control, lightData):
@@ -30,9 +32,9 @@ def setUp(scene, control, lightData):
   graph = Graph(group)
   layers = graph.node("CompositorNodeRLayers")
   layers.scene = scene
-  figure = Figure(graph, layers)
   # A line, a cleaned shadow edge and a light edge are sized for a picture 960 wide; the frame's aim says how much larger this one is.
   size = graph.value("pictureSize", 1.0)
+  figure = Figure(graph, layers, size)
   people = inLight(graph, twoTones(graph, layers, figure, lightData["key"], size), figure)
   place = graph.vectorMath("SCALE", graph.vectorMath("SUBTRACT", layers.outputs["Image"], layers.outputs["roughCut"]), scale=graph.value("placeBrightness", 1.0))
   image = graph.vectorMath("ADD", place, people)
@@ -45,7 +47,8 @@ def setUp(scene, control, lightData):
   for slot in range(flareSlots):
     image = flare(graph, image, slot, lightData["flare"], figure)
   # The darkest a print gets is not black: everything lies on that ground.
-  image = graph.mixColor(1.0, image, (*linearFromHex(lightData["blackest"]), 1.0), blend="SCREEN")
+  ground = graph.value("blackest", 0.0)
+  image = graph.mixColor(1.0, image, graph.combine(ground, ground, ground), blend="SCREEN")
   image = papered(graph, image, figure, lightData["paper"], size)
   image = grained(graph, image, lightData["grain"], size)
   output = graph.node("NodeGroupOutput")
@@ -55,13 +58,14 @@ def setUp(scene, control, lightData):
 class Figure:
   """What the figures' materials wrote, evened for pixels a figure covers only partly."""
 
-  def __init__(self, graph, layers):
+  def __init__(self, graph, layers, size):
     self.covered, near, inner = graph.separate(layers.outputs["figure"])
     share = graph.math("DIVIDE", 1.0, graph.math("MAXIMUM", self.covered, 0.004))
     self.near = near
     self.inner = graph.math("MULTIPLY", inner, share)
     form = graph.separate(graph.vectorMath("SCALE", layers.outputs["form"], scale=share))
     self.above, self.fold, self.part = form
+    self.size = size
     self.isSkin = graph.math("GREATER_THAN", graph.math("MULTIPLY", layers.outputs["isSkin"], share), 0.5)
     self.isLocks = graph.math("COMPARE", self.inner, 0.0, 0.3)
     # Told in tenths of a millimetre, for the half precision of a pass.
@@ -97,13 +101,13 @@ def twoTones(graph, layers, figure, keyData, size):
 
 
 def inLight(graph, people, figure):
-  """The people's colours as the scene's light leaves them: less colour, more or less even, darker, tinted, by amounts the frame's aim sets; skin has its own, its darker tones may have others, and it may pale across the picture. Worked on in the paints' own scale, so that it is as even as mixing paint."""
+  """The people's colours as the scene's light leaves them: less colour, more or less even, darker, tinted, by amounts the frame's aim sets; hair and skin have their own, skin's darker tones may have others, and it may pale across the picture. Worked on in the paints' own scale, so that it is as even as mixing paint."""
   bare = graph.vectorMath("SCALE", people, scale=graph.math("DIVIDE", 1.0, graph.math("MAXIMUM", figure.covered, 0.004)))
   paint = graph.vectorMath("POWER", bare, (1.0 / 2.2,) * 3)
   grey = graph.vectorMath("DOT_PRODUCT", paint, (0.3, 0.59, 0.11))
   # Skin's darker tones have amounts of their own: a lamp's colour that suits the lit tone turns them too red or too green.
   isLit = stepped(graph, grey, litSkin - 0.04, litSkin + 0.04)
-  amounts = {name: graph.mixValue(figure.isSkin, graph.value(f"people{name}", 1.0),
+  amounts = {name: graph.mixValue(figure.isSkin, graph.mixValue(figure.isLocks, graph.value(f"people{name}", 1.0), graph.value(f"hair{name}", 1.0)),
     graph.mixValue(isLit, graph.value(f"darkSkin{name}", 1.0), graph.value(f"skin{name}", 1.0))) for name in lightAmounts}
   weaker = graph.mixColor(amounts["Saturation"], graph.combine(grey, grey, grey), paint)
   # Below one the evenness brings dark paints nearer to light ones, above one it takes them farther away.
@@ -189,7 +193,7 @@ def outline(graph, figure, inkData, size):
 
 
 def contour(graph, figure, size):
-  """The heavier line round a paint that asks for one, against hair, cloth and what lies behind. The paint and all that is drawn on it are one shape; most of the line lies inside it, so that thin locks before it are not swallowed."""
+  """The heavier line round a paint that asks for one, against cloth and what lies behind. The paint and all that is drawn on it are one shape; most of the line lies inside it."""
   largest = graph.math("MULTIPLY", size, 34.0)
   metres = graph.math("MULTIPLY", dilated(graph, figure.contour, largest), 0.0001)
   wide = graph.math("MULTIPLY", metres, onScreen(graph, dilated(graph, figure.near, largest)))
@@ -198,6 +202,11 @@ def contour(graph, figure, size):
   # An evened edge tells distances of up to about four times its spread; a fine one keeps thin locks, a broad one reaches across heavy lines.
   fine, broad = (alongEdge(graph, shape, wide, spread, size) for spread in (2.0, 9.0))
   line = graph.mixValue(graph.math("GREATER_THAN", wide, 7.0), fine, broad)
+  # Hair on skin is parted from it by the thin line between paints only; before hair that hangs behind, the contour stays.
+  skinNear = dilated(graph, graph.math("MULTIPLY", shape, figure.nearHere), graph.math("MULTIPLY", size, 6.0))
+  locks = nearLocks(graph, figure, 5.0)
+  behind = graph.math("SUBTRACT", graph.math("DIVIDE", 1.0, graph.math("MAXIMUM", locks, 0.001)), graph.math("DIVIDE", 1.0, graph.math("MAXIMUM", skinNear, 0.001)))
+  line = graph.math("MULTIPLY", line, stepped(graph, behind, hairOnSkin - 0.01, hairOnSkin + 0.01))
   return graph.math("MULTIPLY", line, graph.math("GREATER_THAN", metres, 0.00005))
 
 
@@ -208,6 +217,13 @@ def alongEdge(graph, shape, wide, spread, size):
   line = graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", graph.math("MULTIPLY", wide, 0.5), away), size), 0.5, clamp=True)
   nearEdge = graph.math("LESS_THAN", graph.math("ABSOLUTE", graph.math("SUBTRACT", evened, 0.5)), 0.497)
   return graph.math("MULTIPLY", line, nearEdge)
+
+
+def nearLocks(graph, figure, reach):
+  """How near to the eye the nearest lock of hair within that reach is, nothing where there is none. Single pixels where two things mix may read as hair; they are worn away first."""
+  locks = graph.math("MULTIPLY", graph.math("MULTIPLY", figure.isLocks, graph.math("GREATER_THAN", figure.covered, 0.5)), figure.nearHere)
+  worn = dilated(graph, locks, graph.math("MULTIPLY", figure.size, -1.0))
+  return dilated(graph, worn, graph.math("MULTIPLY", figure.size, reach + 1.0))
 
 
 def dilated(graph, value, reach):
@@ -311,7 +327,7 @@ def lightEdge(graph, image, figure, edgeData, inkData, size):
   # On hair only its outer contour toward the light carries it, not one lock before another; on skin not where hair lies behind.
   away = graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0))
   outside = graph.math("LESS_THAN", displaced(graph, figure.covered, away), 0.5)
-  hairBehind = graph.math("GREATER_THAN", displaced(graph, dilated(graph, graph.math("MULTIPLY", figure.isLocks, figure.covered), graph.math("MULTIPLY", size, 2.0)), away), 0.5)
+  hairBehind = graph.math("GREATER_THAN", displaced(graph, nearLocks(graph, figure, 2.0), away), 0.0)
   mask = graph.math("MULTIPLY", mask, graph.math("MAXIMUM", graph.math("SUBTRACT", 1.0, figure.isLocks), outside))
   mask = graph.math("MULTIPLY", mask, graph.math("SUBTRACT", 1.0, graph.math("MULTIPLY", figure.isSkin, hairBehind)))
   smooth = graph.node("CompositorNodeAntiAliasing")

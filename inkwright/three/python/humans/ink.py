@@ -1,7 +1,8 @@
 import dataclasses
 import numpy
-from . import bySize, faceMoves, skinDecal
+from . import bySize, faceMoves, meshData, skinDecal
 from .drawnFace import alongPath, curved, outward
+from .shape import smoothStep
 
 stationSpacing = 0.03
 lift = 0.0008
@@ -23,6 +24,8 @@ eyeStations = 40
 cornerReach, cornerPoint = 0.08, 0.03
 evening = 10
 eyeward = 0.003
+# From where along the brow, in half eye distances from the middle, it can come down on the lid, and from where it does so fully.
+settles = (0.4, 1.0)
 bearing = 3
 # What carries a face seen small: the least width in pixels, how much heavier it grows than the head shrinks, and which edge stays in place.
 browSmall = {"least": 2.6, "grow": 0.65, "holds": "middle"}
@@ -54,7 +57,7 @@ def build(figure, plain):
   """What is drawn on the face: brows, lash lines, the mouth, nostrils and creases, each a thin shape on the skin that moves with it. Marks are given on the plain head; the skin says where they lie on this person's, and there they are drawn, so that a stroke stays even whatever the sliders did. Brows and eyes lie where the sliders put them."""
   sliders, own = figure.who.sliders, figure.own
   points = featurePoints(figure)
-  layMarks(figure, "brows", mirroredStrips(Strip("brow", *stationed(points["browUpper"], points["browLower"]), own.fromAround, small=browSmall)) + browEnds(points["browUpper"], points["browLower"], sliders["lineBrowEnds"], own))
+  brows = layMarks(figure, "brows", mirroredStrips(Strip("brow", *stationed(points["browUpper"], points["browLower"]), own.fromAround, small=browSmall)) + browEnds(points["browUpper"], points["browLower"], sliders["lineBrowEnds"], own))
   strips = eyeStrips(points["eyeUpper"][:, [0, 2]], points["eyeLower"][:, [0, 2]], sliders["lidLine"], sliders["lowerLidLine"], own, [figure.topology.lidMargin(side) for side in ("L", "R")])
   throat = []
   for mark in figure.drawn["marks"]:
@@ -72,6 +75,20 @@ def build(figure, plain):
   layMarks(figure, "ink", strips)
   if throat:
     layMarks(figure, "throat", throat, onHead=False)
+  return brows, onLids(brows, points, sliders["lidLine"], own)
+
+
+def onLids(brows, points, weight, own):
+  """Where the drawn brows lie when they rest on the upper lash line as far as the outer corner, as one wedge; the inner ends stay, the skin under them too."""
+  lid = curved(points["eyeUpper"][:, [0, 2]])
+  lash = numpy.concatenate([lid, lid[-1:] + lashTail]) + (0.0, max(lashThickness) * weight)
+  low = points["browLower"]
+  settled = meshData.readCoordinates(brows.data)
+  across = numpy.abs((settled[:, 0] - own.origin[0]) / own.unit)
+  gap = numpy.interp(across, low[:, 0], low[:, 2]) - numpy.interp(across, lash[:, 0], lash[:, 1])
+  # It slides down as it is: the ridge it leaves stands before the lid it comes to, and pressed onto the lid it would wrinkle.
+  settled[:, 2] -= gap * smoothStep(*settles, across) * own.unit
+  return settled
 
 
 def tieOf(mark, edges):
@@ -94,13 +111,16 @@ def browEnds(upper, lower, amount, own):
   strands = [([edge[-4] * 0.8 + middle[-4] * 0.2, edge[-2] * 0.8 + middle[-2] * 0.2, middle[-1] + (outer * reach + rise * lean) * thick], width)
     for edge, reach, lean, width in ((upper, 0.35, 0.28, 0.2), (middle, 0.62, 0.0, 0.22), (lower, 0.3, -0.24, 0.24))]
   inward = numpy.array([-1.0, 0.0, 0.0])
-  strands += [([lower[1], lower[0] + inward * thick * 0.12 + rise * thick * 0.3, upper[0] + inward * thick * 0.16 + rise * thick * 0.12], 0.17),
-    ([upper[2], upper[1], upper[0] + inward * thick * 0.02 + rise * thick * 0.26], 0.22)]
+  strands.append(([upper[2], upper[1], upper[0] + inward * thick * 0.02 + rise * thick * 0.26], 0.22))
   strips = []
   for path, width in strands:
     edges = lineEdges(own, curved(path), width * thick * numpy.sqrt(amount), (0.25, 0.75), (1.0, 1.0))
     strips += mirroredStrips(Strip("brow", *edges, own.fromAround, raised=1.3))
-  return strips
+  # The fold of the frown comes down beside the brow's root and runs into its lower corner: one dark shape.
+  fold = [upper[0] + (rise * 0.62 - inward * 0.3) * thick, upper[0] + (rise * 0.16 + inward * 0.3) * thick,
+    (upper[0] + lower[0]) / 2.0 + (inward * 0.38 + rise * 0.05) * thick, lower[0] + (inward * 0.22 + rise * 0.02) * thick, lower[2]]
+  edges = lineEdges(own, curved(fold), 0.4 * thick * numpy.sqrt(amount), (0.45, 0.0), (0.5, 0.9, 1.1, 1.3, 1.0))
+  return strips + mirroredStrips(Strip("brow", *edges, own.fromAround, raised=1.3))
 
 
 def eyeStrips(upperLid, lowerLid, weight, lowerWeight, own, margins):
@@ -311,3 +331,4 @@ def layMarks(figure, objectName, strips, onHead=True):
     figure.carry(item, points)
   item.data.normals_split_custom_set_from_vertices(normals)
   bySize.build(item, ribbons)
+  return item

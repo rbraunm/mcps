@@ -1,9 +1,13 @@
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
 from locks.scalp import direction, eased
 
 nodeCount = 26
 lockParameters = ("name", "paint", "darkPaint", "knots", "thickness", "ride", "lift", "bias", "mirror", "group", "turned", "strokes", "grows", "smallPaint")
 asDrawn = "as drawn"
+# A lock higher than this above another (head radii) stands off it and is not lain on.
+lyingReach = 0.25
+settlingPasses = 3
 rootDepth = 0.12
 rootSpan = 0.3
 rootPoint = 0.14
@@ -103,4 +107,35 @@ def locksOf(hairData, scalp):
     order = hairData["step"] * index
     for mirrored in (False, True) if entry.get("mirror", hairData["defaults"].get("mirror")) else (False,):
       guides.append(Guide(entry, hairData, scalp, order, mirrored))
+  if hairData["clearance"]:
+    stack(guides, scalp, hairData["clearance"] * scalp.radius)
   return guides
+
+
+def stack(guides, scalp, clearance):
+  """Lifts every lock clear of the earlier ones it lies on, so that none of another paint comes up through it."""
+  lying = []
+  for guide in guides:
+    raises = []
+    for outer, inner, top in zip(guide.outers, guide.inners, guide.tops, strict=True):
+      needed = 0.0
+      for place in (outer, outer.lerp(inner, 0.25), outer.lerp(inner, 0.5), outer.lerp(inner, 0.75), inner):
+        away = place - scalp.centre
+        outward = away.normalized()
+        reach = lyingReach * scalp.radius
+        for paint, tree in lying:
+          if paint == guide.paint and max(guide.darks) == 0.0:
+            continue
+          point, _, _, _ = tree.ray_cast(scalp.centre + outward * (away.length + reach), -outward, reach + clearance)
+          if point is not None:
+            needed = max(needed, (point - scalp.centre).length + clearance - away.length)
+      raises.append(needed)
+    raises = [max(raises[max(0, node - 2):node + 3]) for node in range(nodeCount)]
+    for _ in range(settlingPasses):
+      raises = [sum(raises[max(0, node - 1):node + 2]) / len(raises[max(0, node - 1):node + 2]) for node in range(nodeCount)]
+    for edges in (guide.outers, guide.inners, guide.points):
+      for node, raised in enumerate(raises):
+        edges[node] = edges[node] + (edges[node] - scalp.centre).normalized() * raised
+    surface = [place for outer, inner, top in zip(guide.outers, guide.inners, guide.tops, strict=True) for place in (outer, outer.lerp(inner, 0.25) + top * 0.75, outer.lerp(inner, 0.5) + top, outer.lerp(inner, 0.75) + top * 0.75, inner)]
+    faces = [(row * 5 + place, row * 5 + place + 1, row * 5 + place + 6, row * 5 + place + 5) for row in range(nodeCount - 1) for place in range(4)]
+    lying.append((guide.paint, BVHTree.FromPolygons(surface, faces)))
