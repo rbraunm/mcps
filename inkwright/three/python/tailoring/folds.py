@@ -102,10 +102,11 @@ def panels(u, v, piece, lines):
 
 
 def drawn(fold, piece):
-  """The fold's black shape as a small grid of places on the piece: (u, v) per vertex, and its quads."""
+  """The fold's black shape as a small grid of places on the piece: (u, v) per vertex, its quads, and how many
+  vertices a row across it has."""
   girth, aim, reach = frame(fold, piece)
   stepsAlong = max(8, round(reach / stepAlong))
-  stepsAcross = max(4, round(fold.width * girth / stepAcross))
+  stepsAcross = 2 * max(2, round(fold.width * girth / stepAcross / 2))
   places = []
   for step in range(stepsAlong + 1):
     along = step / stepsAlong
@@ -121,4 +122,4 @@ def drawn(fold, piece):
   across = stepsAcross + 1
   faces = [(step * across + rung, step * across + rung + 1, (step + 1) * across + rung + 1, (step + 1) * across + rung)
            for step in range(stepsAlong) for rung in range(stepsAcross)]
-  return places, faces
+  return places, faces, across

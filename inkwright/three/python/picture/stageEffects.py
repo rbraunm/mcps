@@ -8,19 +8,25 @@ from .nodeGraphs import drive, requiredCollection
 
 flarePrefix = "picture.flare."
 lineName = "picture.lineOfLight"
+followsProperty = "follows"
+paintProperty = "paintFollowed"
 ownPrefixes = (flarePrefix, lineName, "picture.dust.", "picture.chip.", "picture.ember.")
 ownParts = {"dust": 0.985, "chip": 0.97}
 
 
 def effects(scene, effectsData):
-  """Builds the scene's effects from their data: the white light held in a hand and its embers, stars of light, stone breaking with dust and chips, a line of light opening in the air, a gust."""
+  """Builds the scene's effects from their data: the white light held in a hand and its embers, stars of light on whatever has a shining paint, stone breaking with dust and chips, a line of light opening in the air, a gust."""
   ones = lightStates.ones(scene)
   control = lightStates.control(scene)
   for item in [item for item in bpy.data.objects if item.name.startswith(ownPrefixes)]:
     bpy.data.objects.remove(item)
   heldLight(scene, ones, effectsData["whiteLight"])
-  for name, starData in effectsData["stars"].items():
-    lightStates.keyed(starObject(scene, ones, name, starData), '["amount"]', starData["keys"])
+  for paintName, starData in effectsData["shiningPaints"].items():
+    for item in [item for item in scene.objects if hasPaint(item, paintName)]:
+      star = starObject(ones, item.name, starData)
+      star[followsProperty], star[paintProperty] = item.name, paintName
+      lightStates.keyed(star, '["amount"]', starData["keys"])
+      print("STAR", item.name, paintName, flush=True)
   embers(scene, ones, effectsData["embers"])
   impact(scene, ones, control, effectsData["impact"])
   lineOfLight(scene, ones, control, effectsData["lineOfLight"])
@@ -53,22 +59,37 @@ def beforePalm(scene, held):
   return wrist.matrix_local.inverted() @ place - Vector((0.0, wrist.length, 0.0))
 
 
-def starObject(scene, ones, name, starData):
+def hasPaint(item, paintName):
+  return item.type == "MESH" and any(
+    slot.material is not None and slot.material.name.startswith("paint.") and slot.material.name.rsplit(".", 1)[1] == paintName for slot in item.material_slots)
+
+
+def middleOfPaint(item, paintName, depsgraph):
+  """The middle, in the world, of the part of an object that has the paint of that name."""
+  evaluated = item.evaluated_get(depsgraph)
+  mesh = evaluated.data
+  chosen = [index for index, slot in enumerate(evaluated.material_slots) if slot.material.name.rsplit(".", 1)[1] == paintName]
+  corners = {vertex for polygon in mesh.polygons if polygon.material_index == chosen[0] for vertex in polygon.vertices}
+  return evaluated.matrix_world @ (sum((mesh.vertices[vertex].co for vertex in corners), Vector()) / len(corners))
+
+
+def starObject(ones, name, starData):
   star = bpy.data.objects.new(f"{flarePrefix}{name}", None)
   ones.objects.link(star)
   star["amount"] = 0.0
   star["lamp"] = 0.0
   star["size"] = float(starData["size"])
   star["hidden"] = bool(starData["hidden"])
-  onBone(scene, star, starData)
+  star["clear"] = float(starData["clear"])
   return star
 
 
 def heldLight(scene, ones, lightData):
   """Puts the room's white light and its star in the hand that holds it."""
-  held = {"rig": lightData["rig"], "bone": f"wrist.{lightData['side']}", "offset": beforePalm(scene, lightData), "size": lightData["size"], "hidden": False}
+  held = {"rig": lightData["rig"], "bone": f"wrist.{lightData['side']}", "offset": beforePalm(scene, lightData), "size": lightData["size"], "hidden": False, "clear": 0.0}
   onBone(scene, scene.objects[rooms.whiteLightName], held)
-  star = starObject(scene, ones, "hand", held)
+  star = starObject(ones, "hand", held)
+  onBone(scene, star, held)
   lightStates.keyed(star, '["amount"]', lightData["keys"])
   lightStates.keyed(star, '["lamp"]', lightData["lampKeys"])
 

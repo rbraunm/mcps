@@ -1,6 +1,7 @@
 import bpy
 import numpy
 from common import paints, workFolders
+from . import headFrame
 
 uvName = "planes"
 sourceUV = "UVMap"
@@ -18,7 +19,7 @@ tones = ("plane", "deep")
 
 
 def build(figure, plain):
-  """The head's designed planes as a normal map: each area drawn on the face has one normal, so it goes from light to shade as a whole, with a clean edge. Where an area is deep, the map's alpha is 0. A second map holds the band of shadow that a light from below leaves over the eyes."""
+  """The head's designed planes as a map of normals: each area drawn on the face has one normal, told along the skull's axes, so it goes from light to shade as a whole, with a clean edge, whatever an expression does to the skin. Grey is no plane: the skin's own normal holds. Where an area is deep, the map's alpha is 0. A second map holds the band of shadow that a light from below leaves over the eyes."""
   mesh = figure.body.data
   corners = layUV(figure)
   vertices = numpy.empty(len(mesh.loops), dtype=numpy.int32)
@@ -50,13 +51,14 @@ def build(figure, plain):
   drawnOn[texelIndices] = True
   band = numpy.tile(numpy.array([0.0, 0.0, 0.0, 1.0], dtype=numpy.float32), (texels * texels, 1))
   band[texelIndices, :3] = dark[:, None]
-  loops, weights, texelIndices, wanted, deep = loops[kept], weights[kept], texelIndices[kept], wanted[kept], deep[kept]
+  texelIndices, wanted, deep = texelIndices[kept], wanted[kept], deep[kept]
   pixels = numpy.empty((texels * texels, 4), dtype=numpy.float32)
-  pixels[:] = (0.5, 0.5, 1.0, 1.0)
-  pixels[texelIndices, :3] = inTangentSpace(mesh, wanted, loops, weights) * 0.5 + 0.5
+  pixels[:] = (0.5, 0.5, 0.5, 1.0)
+  wanted /= numpy.linalg.norm(wanted, axis=1)[:, None]
+  pixels[texelIndices, :3] = wanted @ headFrame.axesOf(figure).T * 0.5 + 0.5
   pixels[texelIndices, 3] = 1.0 - deep
   skin = figure.paint("skin")
-  skin[paints.normalMapProperty] = packedImage(f"{figure.who.name}.{uvName}", bled(pixels, drawnOn))
+  skin[paints.planeMapProperty] = packedImage(f"{figure.who.name}.{uvName}", bled(pixels, drawnOn))
   skin[paints.normalMapUVProperty] = uvName
   skin[paints.deepProperty] = figure.who.paints["skinDeep"]["shade"]
   skin[paints.bandMapProperty] = packedImage(f"{figure.who.name}.band", bled(band, drawnOn))
@@ -186,20 +188,3 @@ def areaOf(places, areas):
     inside &= (flat[1][near] > area.get("back", -numpy.inf)) & (flat[1][near] < area.get("front", numpy.inf))
     chosen[near[inside]] = index
   return chosen
-
-
-def inTangentSpace(mesh, wanted, loops, weights):
-  mesh.calc_tangents(uvmap=uvName)
-  count = len(mesh.loops)
-  tangents, normals = numpy.empty(count * 3, dtype=numpy.float32), numpy.empty(count * 3, dtype=numpy.float32)
-  signs = numpy.empty(count, dtype=numpy.float32)
-  mesh.loops.foreach_get("tangent", tangents)
-  mesh.loops.foreach_get("normal", normals)
-  mesh.loops.foreach_get("bitangent_sign", signs)
-  mesh.free_tangents()
-  tangent = numpy.einsum("ijk,ij->ik", tangents.reshape(-1, 3)[loops], weights)
-  normal = numpy.einsum("ijk,ij->ik", normals.reshape(-1, 3)[loops], weights)
-  bitangent = numpy.cross(normal, tangent) * signs[loops[:, 0], None]
-  volume = numpy.einsum("ij,ij->i", tangent, numpy.cross(bitangent, normal))[:, None]
-  local = numpy.stack([numpy.einsum("ij,ij->i", wanted, numpy.cross(*axes)) for axes in ((bitangent, normal), (normal, tangent), (tangent, bitangent))], axis=1) / volume
-  return local / numpy.linalg.norm(local, axis=1)[:, None]

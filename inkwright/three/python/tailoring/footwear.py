@@ -115,6 +115,7 @@ def boot(form, rig, data, side, paintColors):
           paints[row * columns + column] = data["band"]["paint"]
   paints += [data["solePaint"]] * columns
   weights = [form.surfaceWeights(point) if point.z > ankle.z * 0.6 else form.surfaceWeights(Vector((point.x, point.y, max(point.z, 0.02)))) for point in points]
+  weights = [garments.belowKnee(own, 1.0) for own in weights]
   bias.append(0.0)
 
   heelPoints, heelFaces = heelBlock(rings[0], heel, forward, across, length, heelHeight)

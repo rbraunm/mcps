@@ -57,6 +57,7 @@ features = {
   "lineSmile": 0.0,
   "lineCheek": 0.0,
   "lineWing": 0.0,
+  "lineThroat": 0.0,
   "lineMouth": 1.0,
   "lineMouthEnds": 0.0,
   "lineNails": 1.0,

@@ -1,7 +1,8 @@
 import json
 import bpy
 from mathutils import Vector
-from common.paints import bandMapProperty, deepProperty, linearFromHex, normalMapProperty, normalMapUVProperty
+from common.paints import (bandMapProperty, deepProperty, farProperty, linearFromHex, normalMapUVProperty,
+  planeMapProperty, skullAxisAttributes)
 from . import clothFolds, compositing, inkLines, lightStates
 from .nodeGraphs import Graph, emptiedTree, requiredCollection, socketByIdentifier
 from .rooms import paintedName
@@ -13,7 +14,6 @@ keyProperty = "pictureKeyDirection"
 edgeProperty = "pictureEdgeSource"
 sizeProperty = "picturePixelsPerMetre"
 flatProperty = "pictureFlatCamera"
-farProperty = "far"
 thinnestStroke = 0.7
 farBelow = 700.0
 lampProperty = "pictureHandLight"
@@ -23,6 +23,8 @@ lampReach = 0.3
 burntColor = (2.0, 2.0, 2.1, 1.0)
 harderProperty = "pictureHarderCut"
 bandProperty = "pictureEyeBand"
+starProperty = "pictureStarLight"
+starAmountProperty = "pictureStarLightAmount"
 goneProperty = "pictureGoneBeyond"
 nothingGone = -1000.0
 passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE", "bare": "VALUE"}
@@ -37,6 +39,8 @@ def look(scene, lightData):
   scene[flatProperty] = 0.0
   scene[lampProperty] = (0.0, 0.0, 0.0)
   scene[lampAmountProperty] = 0.0
+  scene[starProperty] = (0.0, 0.0, 0.0)
+  scene[starAmountProperty] = 0.0
   scene[goneProperty] = nothingGone
   scene[bandProperty] = 0.0
   scene[harderProperty] = 0.0
@@ -125,11 +129,11 @@ def celMaterial(material, lightData, folds):
   tree = emptiedTree(material)
   graph = Graph(tree)
   toward = graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=keyProperty).outputs["Vector"]
-  drawn = normalMapProperty in material
+  drawn = planeMapProperty in material
   if folds > 0.0:
     normal = clothFolds.softNormal(graph)
   elif drawn:
-    normal, deep = drawnNormal(graph, material[normalMapProperty], material[normalMapUVProperty])
+    normal, deep = planeNormal(graph, material[planeMapProperty], material[normalMapUVProperty])
   else:
     normal = graph.node("ShaderNodeNewGeometry").outputs["Normal"]
   facing = graph.vectorMath("DOT_PRODUCT", normal, toward)
@@ -154,6 +158,11 @@ def celMaterial(material, lightData, folds):
   broken = graph.math("MULTIPLY", graph.math("SUBTRACT", graph.noise(place, 2.6, detail=0.0), 0.5), lightData["edge"]["breaks"])
   graph.feed(written.inputs["Value"], graph.math("ADD", graph.vectorMath("DOT_PRODUCT", normal, toEdgeLight), broken))
   colors = [(*linearFromHex(material[tone]), 1.0) for tone in ("lit", "shade")]
+  dim = lightData["starLit"].get(material.name.rsplit(".", 1)[1])
+  if dim is not None:
+    # Dull until the star it carries shines on it; then its own colour, on the sides turned to the star.
+    byStar = besideStar(graph, normal, dim["reach"])
+    colors = [graph.mixColor(byStar, (*linearFromHex(dim[tone]), 1.0), colors[0]) for tone in ("lit", "shade")]
   if bandMapProperty in material:
     colors[1] = graph.mixColor(banded, colors[1], (*linearFromHex(material[deepProperty]), 1.0))
   # What is right at the light is pale all over, its turned-away sides too, up to one hard edge.
@@ -192,6 +201,12 @@ def besideLamp(graph, normal, above):
   return graph.math("MAXIMUM", above, lit), graph.math("MULTIPLY", closeness, graph.math("GREATER_THAN", lit, 0.0)), closeness
 
 
+def besideStar(graph, normal, reach):
+  way = graph.vectorMath("SUBTRACT", viewLayerValue(graph, starProperty, "Vector"), graph.node("ShaderNodeNewGeometry").outputs["Position"])
+  near = graph.math("LESS_THAN", graph.vectorMath("LENGTH", way), graph.math("MULTIPLY", viewLayerValue(graph, starAmountProperty, "Fac"), reach))
+  return graph.math("MULTIPLY", near, graph.math("GREATER_THAN", graph.vectorMath("DOT_PRODUCT", normal, graph.vectorMath("NORMALIZE", way)), 0.2))
+
+
 def shadowed(graph, toward):
   """Below zero where something stands between the surface and the light."""
   # Lit straight on whatever its slope, a surface shows nothing but whether something stands between it and the light.
@@ -205,14 +220,22 @@ def shadowed(graph, toward):
   return graph.math("SUBTRACT", graph.math("MULTIPLY", reached.outputs[0], 2.0), 1.0)
 
 
-def drawnNormal(graph, image, uvName):
-  """The normals a face's shadow planes were drawn with, and where its map says the third, deep tone lies. Such a paint takes no thrown shadows: its shadows are the drawn ones."""
-  places = graph.node("ShaderNodeUVMap", uv_map=uvName)
+def planeNormal(graph, image, uvName):
+  """The normals of a face's drawn shadow planes, and where its map says the third, deep tone lies. They are told along three axes of the skull that the mesh carries posed: they turn with the head and stay when a mouth or a lid moves the skin. Where the map tells no plane the mesh's own normal counts. Such a paint takes no thrown shadows: its shadows are the drawn ones."""
   picturing = graph.node("ShaderNodeTexImage", image=image, interpolation="Linear", extension="EXTEND")
-  graph.feed(picturing.inputs["Vector"], places.outputs[0])
-  bent = graph.node("ShaderNodeNormalMap", space="TANGENT", uv_map=uvName)
-  graph.feed(bent.inputs["Color"], picturing.outputs["Color"])
-  return bent.outputs[0], graph.math("LESS_THAN", picturing.outputs["Alpha"], 0.5)
+  graph.feed(picturing.inputs["Vector"], graph.node("ShaderNodeUVMap", uv_map=uvName).outputs[0])
+  shares = graph.separate(graph.vectorMath("SUBTRACT", graph.vectorMath("SCALE", picturing.outputs["Color"], scale=2.0), (1.0, 1.0, 1.0)))
+  told = (0.0, 0.0, 0.0)
+  for name, share in zip(skullAxisAttributes, shares):
+    axis = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name=name).outputs["Vector"]
+    told = graph.vectorMath("ADD", told, graph.vectorMath("SCALE", axis, scale=share))
+  turned = graph.node("ShaderNodeVectorTransform", vector_type="VECTOR", convert_from="OBJECT", convert_to="WORLD")
+  graph.feed(turned.inputs[0], told)
+  isPlane = graph.math("GREATER_THAN", graph.vectorMath("LENGTH", told), 0.5)
+  own = graph.node("ShaderNodeNewGeometry").outputs["Normal"]
+  normal = graph.vectorMath("ADD", graph.vectorMath("SCALE", graph.vectorMath("NORMALIZE", turned.outputs[0]), scale=isPlane),
+    graph.vectorMath("SCALE", own, scale=graph.math("SUBTRACT", 1.0, isPlane)))
+  return normal, graph.math("LESS_THAN", picturing.outputs["Alpha"], 0.5)
 
 
 def band(graph, image, uvName):

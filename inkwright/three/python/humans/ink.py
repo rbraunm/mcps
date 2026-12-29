@@ -13,12 +13,13 @@ thinnest = 0.12
 evening = 4
 
 
-def build(figure, plain, own):
+def build(figure, plain):
   """What is drawn on the face: brows, lash lines, the mouth, nostrils and creases, each a thin shape on the skin that moves with it. Marks are given on the plain head; the skin says where they lie on this person's, and there they are drawn, so that a stroke stays even whatever the sliders did. Brows and eyes lie where the sliders put them."""
-  sliders = figure.who.sliders
+  sliders, own = figure.who.sliders, figure.own
   points = faceMoves.moved(figure.drawn["points"], {name: sliders.get(name, 0.0) for name in faceMoves.moves})
   layMarks(figure, "brows", mirroredStrips("brow", *stationed(points["browUpper"], points["browLower"]), own.fromAround))
   strips = eyeStrips(points["eyeUpper"][:, [0, 2]], points["eyeLower"][:, [0, 2]], sliders["lidLine"], own, [figure.topology.lidMargin(side) for side in ("L", "R")])
+  throat = []
   for mark in figure.drawn["marks"]:
     amount = sliders[mark["amount"]] if "amount" in mark else 1.0
     if amount < 0.0:
@@ -28,8 +29,11 @@ def build(figure, plain, own):
       edges = edgesOf(plain, own, mark, amount, fromSide)
       if fromSide:
         edges = [numpy.insert(edge, 0, 1.0, axis=1) for edge in edges]
-      strips += mirroredStrips(mark["paint"], *edges, own.fromSide if fromSide else own.onSkin, mark["mirror"], mark.get("faces"), mark.get("lift", 1.0), tieOf(mark, edges))
+      laid = throat if mark.get("view") == "throat" else strips
+      laid += mirroredStrips(mark["paint"], *edges, own.fromSide if fromSide else own.onSkin, mark["mirror"], mark.get("faces"), mark.get("lift", 1.0), tieOf(mark, edges))
   layMarks(figure, "ink", strips)
+  if throat:
+    layMarks(figure, "throat", throat, onHead=False)
 
 
 def tieOf(mark, edges):
@@ -73,13 +77,21 @@ class LidTies:
 
 
 def edgesOf(plain, own, mark, amount, fromSide):
-  """The upper and lower edge of a mark on the person's own head, drawn this heavily (a line below 1 is shorter as well as thinner); places are in the front view (across, up), in the side view (forward, up) when the mark says so, or in space (across, forward, up)."""
+  """The upper and lower edge of a mark on the person's own head, drawn this heavily (a line below 1 is shorter as well as thinner); places are in the front view (across, up), in the side view (forward, up) when the mark says so, on the throat seen from the front and then kept in space, because the chin of another head may hide it, or in space (across, forward, up)."""
+  if mark.get("view") == "throat":
+    mark = {**mark, **{part: inSpace(plain, mark[part]) for part in ("line", "upper", "lower") if part in mark}}
   if "line" in mark:
     path = curved(mark["line"]) if mark["curved"] else numpy.array(mark["line"], dtype=float)
     path = alongPath(path, numpy.linspace(0.0, min(1.0, amount), 2 * stationCount(path)))
     return lineEdges(own, carried(plain, own, path, fromSide), mark["width"] * numpy.sqrt(amount), mark["taper"])
   upper, lower = (carried(plain, own, edge, fromSide) for edge in stationed(*(numpy.array(mark[edge], dtype=float) for edge in ("upper", "lower"))))
   return lower + (upper - lower) * amount, lower
+
+
+def inSpace(plain, path):
+  """Places of the front view as places in space on the plain head."""
+  points = [plain.fromFront(*place)[0] for place in alongPath(path, numpy.linspace(0.0, 1.0, stationCount(numpy.array(path))))]
+  return (numpy.array(points) - plain.origin) / plain.unit * outward
 
 
 def carried(plain, own, path, fromSide):
@@ -138,8 +150,8 @@ def lineEdges(drawn, path, width, taper):
   return points + half, points - half
 
 
-def layMarks(figure, objectName, strips):
-  """One object of all the strips, tied to the skin."""
+def layMarks(figure, objectName, strips, onHead=True):
+  """One object of all the strips, tied to the skin; what is not on the head bends with the body."""
   points, ties, faces, facePaints = [], [], [], []
   held = {}
   for paint, upper, lower, onSkin, facing, raised, tiedTo in strips:
@@ -173,5 +185,8 @@ def layMarks(figure, objectName, strips):
   item = skinDecal.meshObject(f"{figure.who.name}.{objectName}", points, faces, [figure.paint(name) for name in paintNames], figure.collections(), figure.rig)
   item.data.polygons.foreach_set("material_index", [paintNames.index(paint) for paint in facePaints])
   item["ink"] = "none"
-  item.vertex_groups.new(name="head").add(list(range(len(points))), 1.0, "REPLACE")
-  figure.followers.append((item, binding))
+  if onHead:
+    item.vertex_groups.new(name="head").add(list(range(len(points))), 1.0, "REPLACE")
+    figure.followers.append((item, binding))
+  else:
+    figure.carry(item, points)

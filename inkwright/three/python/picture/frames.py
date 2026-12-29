@@ -18,14 +18,14 @@ def renderFrames(scene, frames, folder):
   folder.mkdir(parents=True, exist_ok=True)
   for frame in sorted(frames):
     heldFrame = frame if frame % 2 == 1 else frame - 1
-    held = None
+    held, lights = None, None
     if heldFrame != frame:
       if scene.frame_current != heldFrame:
         scene.frame_set(heldFrame)
-      held = holdPeople(scene)
+      held, lights = holdPeople(scene), carriedLights(scene)
     try:
       scene.frame_set(frame)
-      aim(scene)
+      aim(scene, lights)
       scene.render.filepath = str(folder / f"{frame:04d}.png")
       with renderLock.rendering():
         bpy.ops.render.render(write_still=True)
@@ -86,15 +86,29 @@ def showForCamera(scene):
       item.hide_render = item[rooms.onlyCameraProperty] != scene.camera.name
 
 
-def aim(scene):
-  """Sets what depends on the camera and the frame: the key light's direction, the light edge's source, the stars of light."""
+def carriedLights(scene):
+  """Where the stars of light are that people carry, by name; taken on the frame that shows the people."""
   depsgraph = bpy.context.evaluated_depsgraph_get()
+  places = {}
+  for item in scene.objects:
+    if item.name.startswith(stageEffects.flarePrefix):
+      follows = item.get(stageEffects.followsProperty)
+      places[item.name] = stageEffects.middleOfPaint(scene.objects[follows], item[stageEffects.paintProperty], depsgraph) if follows else item.evaluated_get(depsgraph).matrix_world.translation.copy()
+  return places
+
+
+def aim(scene, lights=None):
+  """Sets what depends on the camera and the frame: the key light's direction, the light edge's source, the stars of light at the places given or, when people are not held, where they are now."""
+  depsgraph = bpy.context.evaluated_depsgraph_get()
+  lights = carriedLights(scene) if lights is None else lights
   showForCamera(scene)
   aimSizes(scene)
   aimPeople(scene, depsgraph)
   aimLightEdge(scene, depsgraph)
-  aimFlares(scene, depsgraph)
-  aimHandLight(scene, depsgraph)
+  aimFlares(scene, depsgraph, lights)
+  aimHandLight(scene, depsgraph, lights)
+  rooms.aimGround(scene)
+  rooms.aimCandle(scene)
   celLook.aimKey(scene)
 
 
@@ -131,13 +145,17 @@ def lightAmounts(entry):
   return [entry["saturation"], entry["evenness"], *(entry["brightness"] * int(entry["tint"][place:place + 2], 16) / 255.0 for place in (1, 3, 5))]
 
 
-def aimHandLight(scene, depsgraph):
-  """Tells the materials where the light held in the hand is and how strong, and beyond which place the line of light has swallowed what was there."""
+def aimHandLight(scene, depsgraph, lights):
+  """Tells the materials where the light held in the hand and the star a thing carries are and how strong, and beyond which place the line of light has swallowed what was there."""
   star = scene.objects.get(f"{stageEffects.flarePrefix}hand")
   if star is not None:
     now = star.evaluated_get(depsgraph)
-    scene[celLook.lampProperty] = tuple(now.matrix_world.translation)
+    scene[celLook.lampProperty] = tuple(lights[star.name])
     scene[celLook.lampAmountProperty] = float(now["lamp"])
+  for item in scene.objects:
+    if stageEffects.followsProperty in item:
+      scene[celLook.starProperty] = tuple(lights[item.name])
+      scene[celLook.starAmountProperty] = float(item.evaluated_get(depsgraph)["amount"])
   line = scene.objects.get(stageEffects.lineName)
   opened = lightStates.control(scene).evaluated_get(depsgraph)["line"]
   scene[celLook.goneProperty] = line.location.x if line is not None and opened > 0.0 else celLook.nothingGone
@@ -169,7 +187,7 @@ def aimLightEdge(scene, depsgraph):
   nodes["edgeStrength"].outputs[0].default_value = own["strength"]
 
 
-def aimFlares(scene, depsgraph):
+def aimFlares(scene, depsgraph, lights):
   """Gives each star of light its place, size and strength on the screen; a star whose object says hidden goes out behind anything that stands before it."""
   flares = sorted((item for item in scene.objects if item.name.startswith(stageEffects.flarePrefix)), key=lambda item: item.name)
   if len(flares) > compositing.flareSlots:
@@ -185,13 +203,13 @@ def aimFlares(scene, depsgraph):
     nodes[f"flare{slot}Glow"].outputs[0].default_value = 0.0
     if slot < len(flares):
       item = flares[slot].evaluated_get(depsgraph)
-      position = item.matrix_world.translation
+      position = lights[item.name]
       place = world_to_camera_view(scene, camera, position)
       if place.z > 0.0:
         strength = item["amount"]
         nodes[f"flare{slot}Glow"].outputs[0].default_value = max(item["amount"], item["lamp"] * 0.6)
         toward = position - eye
-        if item["hidden"] and strength > 0.0 and scene.ray_cast(depsgraph, eye, toward.normalized(), distance=toward.length - 0.015)[0]:
+        if item["hidden"] and strength > 0.0 and scene.ray_cast(depsgraph, eye, toward.normalized(), distance=toward.length - item["clear"])[0]:
           strength = 0.0
         twinkle = 1.0 + 0.12 * math.sin(scene.frame_current * 2.4 + slot)
         nodes[f"flare{slot}X"].outputs[0].default_value = place.x * width

@@ -84,6 +84,7 @@ def startCloth(garment):
   cloth.quality = settings["quality"]
   cloth.mass = settings["mass"]
   cloth.air_damping = settings["airDamping"]
+  cloth.effector_weights.gravity = settings["weight"]
   cloth.bending_model = "ANGULAR"
   cloth.tension_stiffness = settings["tension"]
   cloth.compression_stiffness = settings["compression"]

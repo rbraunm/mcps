@@ -2,7 +2,9 @@ import re
 import bpy
 
 normalMapProperty = "normalMap"
+planeMapProperty = "planeMap"
 normalMapUVProperty = "normalMapUV"
+skullAxisAttributes = ("skullAcross", "skullUp", "skullOut")
 deepProperty = "deep"
 bandMapProperty = "bandMap"
 farProperty = "far"

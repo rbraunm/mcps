@@ -64,6 +64,19 @@ def trunkReach(form):
   return form.joint("upperarm01.L")[0].x + 0.02
 
 
+def belowKnee(weights, share):
+  """A share of what goes with the thigh handed to the shin, so that what is on the lower leg does not bend at the knee."""
+  moved = {}
+  for name, weight in weights.items():
+    stem, dot, side = name.partition(".")
+    given = share * weight if stem.startswith("upperleg") else 0.0
+    if weight > given:
+      moved[name] = moved.get(name, 0) + weight - given
+    if given:
+      moved[f"lowerleg01.{side}"] = moved.get(f"lowerleg01.{side}", 0) + given
+  return moved
+
+
 def weightRows(names, table):
   """A weight table as the four strongest bones per vertex."""
   rows = []

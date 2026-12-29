@@ -14,6 +14,7 @@ class Figure:
   topology: object
   shared: object
   drawn: dict
+  own: object
   skin: object
   followers: list
 

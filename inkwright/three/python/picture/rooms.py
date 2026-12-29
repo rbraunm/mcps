@@ -1,6 +1,7 @@
+import json
 import math
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from common.paints import linearFromHex
 from . import lightStates, roomPaints, stoneworks
 from .nodeGraphs import drive, requiredCollection
@@ -9,6 +10,8 @@ from .shapes import Pieces, archHalfWidth, meshObject, pierced, pointedArch
 whiteLightName = "picture.whiteLight"
 paintedName = "picture.painted"
 onlyCameraProperty = "onlyCamera"
+groundLightName = "room.groundLight"
+candleStandName = "room.candleStand"
 
 
 def room(placeData):
@@ -29,14 +32,14 @@ def room(placeData):
   chair(placeData["chair"], collection, woodPaint)
   candle(placeData, collection, ones, control, paints)
   lights(placeData, collection, ones, control)
-  smallWindow(placeData, collection, ones, paints)
+  for camera, smallData in placeData["smallWindows"].items():
+    smallWindow(placeData, collection, ones, paints, camera, smallData)
   return collection
 
 
-def smallWindow(placeData, collection, ones, paints):
+def smallWindow(placeData, collection, ones, paints, camera, smallData):
   """A small barred window on the wall beside the niche that only one camera sees: a drawn background may hold what the room does not."""
-  smallData = placeData["smallWindow"]
-  name = f"{collection.name}.smallWindow"
+  name = f"{collection.name}.smallWindow.{camera}"
   wall = placeData["depth"] / 2.0 - placeData["niche"]["depth"]
   (left, low), (right, high) = smallData["low"], smallData["high"]
   corners = [(left, low), (right, low), (right, high), (left, high)]
@@ -63,7 +66,7 @@ def smallWindow(placeData, collection, ones, paints):
   glow.data.use_shadow = False
   made.append(glow)
   for item in made:
-    item[onlyCameraProperty] = smallData["camera"]
+    item[onlyCameraProperty] = camera
 
 
 def cleared(name):
@@ -200,16 +203,16 @@ def candle(placeData, collection, ones, control, paints):
   top = base + 0.012 + candleData["height"]
   dish = Pieces()
   dish.cylinder((x, y), 0.085, base, base + 0.014)
-  dish.build(f"{name}.candleDish", collection, roomPaints.plain(f"{name}.dish", paints["dish"]))
+  dishes = dish.build(f"{name}.candleDish", collection, roomPaints.plain(f"{name}.dish", paints["dish"]))
   wax = Pieces()
   thick = candleData["thick"]
   wax.cylinder((x, y), thick, base + 0.012, top, segments=12)
   for angle, long, wide in ((0.4, 0.55, 0.28), (1.9, 0.8, 0.22), (3.3, 0.4, 0.3), (4.3, 0.95, 0.25), (5.4, 0.6, 0.2)):
     wax.cylinder((x + thick * math.cos(angle), y + thick * math.sin(angle)), thick * wide, max(base + 0.012, top - long * candleData["height"]), top - 0.004, segments=6)
-  wax.build(f"{name}.candleWax", collection, roomPaints.wax(f"{name}.wax", paints["wax"]))
+  waxes = wax.build(f"{name}.candleWax", collection, roomPaints.wax(f"{name}.wax", paints["wax"]))
   wick = Pieces()
   wick.cylinder((x, y), 0.0025, top, top + 0.014, segments=5)
-  wick.build(f"{name}.candleWick", collection, roomPaints.flat(f"{name}.wick", paints["wood"]["line"]))
+  wicks = wick.build(f"{name}.candleWick", collection, roomPaints.flat(f"{name}.wick", paints["wood"]["line"]))
   flame = flameObject(f"{name}.flame", candleData["flame"], ones, roomPaints.flame(f"{name}.flamePaint", paints["flame"]))
   flame.location = (x, y, top + 0.006)
   flame.visible_shadow = False
@@ -226,6 +229,24 @@ def candle(placeData, collection, ones, control, paints):
   drive(smoke, "rotation_euler", f"{1.2 * towardX} * gust", variables, index=1)
   drive(smoke, "rotation_euler", f"{-1.2 * towardY} * gust", variables, index=0)
   drive(smoke, "location", f"{top + 0.006} + {candleData['flame']} * candle * (1 - 0.45 * gust)", variables, index=2)
+  stand = bpy.data.objects.new(candleStandName, None)
+  ones.objects.link(stand)
+  stand["places"] = json.dumps({"": {"at": [x, y], "scale": 1.0}, **candleData["byCamera"]})
+  stand["height"] = base
+  for item in (dishes, waxes, wicks, flame, smoke):
+    item.parent = stand
+    item.matrix_parent_inverse = Matrix.Translation((-x, -y, -base))
+
+
+def aimCandle(scene):
+  """A drawing puts a candle where it looks right: the camera in use may have it stand elsewhere on the table, and smaller."""
+  stand = scene.objects.get(candleStandName)
+  if stand is None:
+    return
+  places = json.loads(stand["places"])
+  place = places.get(scene.camera.name, places[""])
+  stand.location = (*place["at"], stand["height"])
+  stand.scale = (place["scale"],) * 3
 
 
 def flameObject(name, height, collection, material):
@@ -305,13 +326,22 @@ def groundLight(placeData, collection, ones):
   for item in ("table", "chair"):
     things.objects.link(bpy.data.objects[f"{collection.name}.{item}"])
   things.children.link(requiredCollection(paintedName))
-  light = lightObject(f"{collection.name}.groundLight", "SUN", ones, floors, "#ffffff")
-  toward = Vector(groundData["from"]).normalized()
+  light = lightObject(groundLightName, "SUN", ones, floors, "#ffffff")
+  light["ground"] = json.dumps(groundData)
+  light.data.angle = 0.0
+  light.light_linking.blocker_collection = things
+
+
+def aimGround(scene):
+  """Turns the floor's even light as the camera in use wants its shadows: long, or only a dark edge under who lies there."""
+  light = scene.objects.get(groundLightName)
+  if light is None:
+    return
+  groundData = json.loads(light["ground"])
+  toward = Vector(groundData["byCamera"].get(scene.camera.name, groundData["from"])).normalized()
   # Reads groundLevel on the level floor, whatever its slope.
   light.data.energy = math.pi * roomPaints.groundLevel / toward.z
-  light.data.angle = 0.0
   light.rotation_euler = toward.to_track_quat("Z", "Y").to_euler()
-  light.light_linking.blocker_collection = things
 
 
 def windowLight(placeData, collection, ones):

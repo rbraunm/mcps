@@ -1,3 +1,4 @@
+import math
 import bpy
 from common.paints import linearFromHex
 from . import inkLines
@@ -104,7 +105,9 @@ def stepped(graph, value, low, high):
 def inked(graph, image, figure, inkData, size):
   """The outlines: where a figure ends, where one part stands in front of another, where paints meet. The line is as wide as its place's size on the screen asks, and thins out where the step behind it dies."""
   near = figure.nearHere
-  pixelsPerMetre = graph.math("MULTIPLY", graph.mixValue(graph.value("perspective", 1.0), 1.0, near), graph.value("focal", 1.0))
+  graph.value("perspective", 1.0)
+  graph.value("focal", 1.0)
+  pixelsPerMetre = onScreen(graph, near)
   # On a flat surface one over the depth changes evenly over the picture, so its Laplacian is nothing there and the size of the step at an edge.
   bend = graph.math("MULTIPLY", filtered(graph, figure.near, "Laplace"), 8.0 / 3.0)
   step = graph.math("DIVIDE", bend, graph.math("MAXIMUM", graph.math("MULTIPLY", near, near), 0.0001))
@@ -112,18 +115,38 @@ def inked(graph, image, figure, inkData, size):
   # Where a surface only turns away steeply the depth slopes on both sides of the pixel; at a true edge all of the slope is the jump.
   jump = graph.math("DIVIDE", graph.math("MULTIPLY", bend, 4.0), graph.math("MAXIMUM", filtered(graph, figure.near, "Sobel"), 0.00001))
   occluding = graph.math("MULTIPLY", occluding, stepped(graph, jump, 0.5, 0.75))
-  ending = stepped(graph, filtered(graph, figure.covered, "Laplace"), 0.05, 0.25)
   occluding = graph.math("MULTIPLY", occluding, graph.math("MAXIMUM", figure.inner, figure.meeting))
   bare = graph.node("CompositorNodeDilateErode")
   graph.feed(bare.inputs["Mask"], graph.math("GREATER_THAN", figure.bare, 0.01))
   graph.feed(bare.inputs["Size"], graph.math("MULTIPLY", size, 3.0))
   inkable = graph.math("SUBTRACT", 1.0, bare.outputs[0])
   meeting = graph.math("MULTIPLY", figure.meeting, inkable)
-  outer = graph.math("MULTIPLY", graph.math("MAXIMUM", ending, occluding), inkable)
+  outer = graph.math("MULTIPLY", occluding, inkable)
   wide = graph.math("MULTIPLY", inkLines.lineWidth(graph, inkData, pixelsPerMetre), size)
   line = graph.math("MAXIMUM", drawnLine(graph, outer, wide, size),
     drawnLine(graph, graph.math("MULTIPLY", meeting, figure.covered), graph.math("MULTIPLY", wide, inkData["inner"]), size))
+  line = graph.math("MAXIMUM", line, graph.math("MULTIPLY", outline(graph, figure, inkData, size), inkable))
   return graph.mixColor(line, image, (*linearFromHex(inkData["colour"]), 1.0))
+
+
+def onScreen(graph, near):
+  """How many pixels of a 960 wide picture a metre covers there; the frame's aim sets the two values for the camera."""
+  nodes = graph.tree.nodes
+  return graph.math("MULTIPLY", graph.mixValue(nodes["perspective"].outputs[0], 1.0, near), nodes["focal"].outputs[0])
+
+
+def outline(graph, figure, inkData, size):
+  """The line round whole figures, astride their edge: evened coverage runs from one to nothing across it, so its value says how far away the edge is, and the line stays whole at every slant."""
+  spread = 0.8
+  reach = graph.math("MULTIPLY", size, spread * 3.0)
+  evened, near = blurred(graph, figure.covered, reach), blurred(graph, figure.near, reach)
+  near = graph.math("DIVIDE", near, graph.math("MAXIMUM", evened, 0.02))
+  pixelsPerMetre = onScreen(graph, near)
+  away = graph.math("MINIMUM", graph.math("MULTIPLY", graph.math("ABSOLUTE", graph.math("SUBTRACT", evened, 0.5)), 2.0), 0.998)
+  # The slope of an evened edge is close to a hyperbolic tangent; this is its inverse, in pixels of a 960 wide picture.
+  distance = graph.math("MULTIPLY", graph.math("LOGARITHM", graph.math("DIVIDE", graph.math("ADD", 1.0, away), graph.math("SUBTRACT", 1.0, away)), math.e), 0.5 * spread / 0.849)
+  wide = inkLines.lineWidth(graph, inkData, pixelsPerMetre)
+  return graph.math("ADD", graph.math("MULTIPLY", graph.math("SUBTRACT", graph.math("MULTIPLY", wide, 0.5), distance), size), 0.5, clamp=True)
 
 
 def drawnLine(graph, edge, wide, size):

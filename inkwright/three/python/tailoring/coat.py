@@ -21,7 +21,7 @@ skinMargin = 0.004
 panelRise = {"bodice": 0.3, "skirt": 0.12, "sleeve": 0.1}
 cuffMargin = 0.05
 coverReach = 0.1
-edgeMargin = 0.03
+edgeMargin = 0.022
 smoothingSteps = 6
 
 

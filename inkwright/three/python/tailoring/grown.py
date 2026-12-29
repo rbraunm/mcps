@@ -126,7 +126,10 @@ def grow(form, rig, garmentData, paintColors):
   offset = garmentData["offset"]
   bulges = [0.0] * len(weights)
   if "blouse" in garmentData:
-    bulges = [bloused(form, garmentData["blouse"], vertex.co.z) for vertex in work.verts]
+    blouse = garmentData["blouse"]
+    bulges = [bloused(form, blouse, vertex.co.z) for vertex in work.verts]
+    knee, end = form.along(blouse["top"]).z, form.along(blouse["bottom"]).z
+    weights = [garments.belowKnee(own, min(max((knee - vertex.co.z) / (knee - end), 0.0), 1.0)) for own, vertex in zip(weights, work.verts)]
   points = [vertex.co + vertex.normal * (offset + bulge) for vertex, bulge in zip(work.verts, bulges)]
   faces = [[vertex.index for vertex in face.verts] for face in work.faces]
   work.free()

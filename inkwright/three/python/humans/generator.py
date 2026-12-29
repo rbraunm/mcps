@@ -1,5 +1,5 @@
 import bpy
-from . import changes, condition, drawnFace, eyes, faceControls, handInk, hands, ink, makehuman, marks, meshData, mouthParts, person, planes, shading, shaping
+from . import changes, condition, drawnFace, eyes, faceControls, handInk, hands, headFrame, ink, makehuman, marks, meshData, mouthParts, person, planes, shading, shaping
 from .figure import Figure
 from .skinDecal import Skin
 from .topology import Topology
@@ -29,19 +29,19 @@ def build(personData, faceOnly=False):
     for other in list(part.users_collection):
       other.objects.unlink(part)
     collection.objects.link(part)
-  figure = Figure(who, rig, body, shape, topology, shared, drawnFace.readHead(who.drawnHead), None, [])
+  figure = Figure(who, rig, body, shape, topology, shared, drawnFace.readHead(who.drawnHead), drawnFace.DrawnHead(shape.coordinates, shared, drawnFace.readHead(who.drawnHead)), None, [])
   figure.bodySlot("skin")
   changes.apply(who, rig, body)
   figure.skin = Skin(figure.coordinates(), topology.polygons)
   eyesObject = eyes.build(figure)
   plain = drawnFace.plainHead(shared, figure.drawn)
-  own = drawnFace.DrawnHead(shape.coordinates, shared, figure.drawn)
-  ink.build(figure, plain, own)
-  rig["drawing.origin"], rig["drawing.unit"] = own.origin.tolist(), float(own.unit)
+  ink.build(figure, plain)
+  rig["drawing.origin"], rig["drawing.unit"] = figure.own.origin.tolist(), float(figure.own.unit)
   mouthParts.build(figure)
   shading.smoothNormals(figure)
   hands.drawnNormals(figure)
   hands.fingerParts(figure)
+  headFrame.build(figure)
   planes.build(figure, plain)
   if not faceOnly:
     handInk.build(figure)
