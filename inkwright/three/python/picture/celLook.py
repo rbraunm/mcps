@@ -100,6 +100,7 @@ def keyLight(ones, painted, keyData):
   light.data.use_shadow_jitter = False
   light.data.shadow_filter_radius = 0.5
   light.light_linking.receiver_collection = painted
+  light.light_linking.blocker_collection = painted
   return light
 
 

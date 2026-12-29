@@ -1,6 +1,9 @@
 import numpy
 import bpy
-from . import changes, makehuman, meshData, person, skin, sliders
+from . import brows, changes, eyes, lines, makehuman, meshData, person, skin, sliders
+from .figure import Figure
+from .skinDecal import Skin
+from .topology import Topology
 from .shape import Shape, displace, scaleUniform
 
 
@@ -29,7 +32,10 @@ def build(personData):
       raise ValueError(f"the scene already has {name}")
   body = makehuman.createBody()
   mesh = body.data
-  shape = shapeOf(who, meshData.readCoordinates(mesh), meshData.readGroups(body), meshData.readPolygons(mesh))
+  baseCoordinates = meshData.readCoordinates(mesh)
+  polygons = meshData.readPolygons(mesh)
+  shape = shapeOf(who, baseCoordinates, meshData.readGroups(body), polygons)
+  topology = Topology(polygons, shape.groups["body"], baseCoordinates)
   meshData.writeCoordinates(mesh, shape.coordinates)
   rig = makehuman.addRig(body)
   rig.name = rig.data.name = f"{who.name}.rig"
@@ -40,6 +46,11 @@ def build(personData):
     for other in list(part.users_collection):
       other.objects.unlink(part)
     collection.objects.link(part)
-  skin.paint(who, body)
+  figure = Figure(who, rig, body, shape, topology, Skin(shape.coordinates, topology.polygons), [])
+  figure.bodySlot("skin")
   changes.apply(who, rig, body)
+  eyes.build(figure)
+  eyes.lidLines(figure)
+  brows.build(figure)
+  lines.mouth(figure)
   return rig

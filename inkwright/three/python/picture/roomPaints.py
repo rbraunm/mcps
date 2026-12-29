@@ -4,6 +4,7 @@ from .nodeGraphs import Graph, drive, emptiedTree, socketByIdentifier
 
 gouacheName = "picture.gouache"
 bandStarts = (0.03, 0.12, 0.4)
+bandLevels = (0.14, 0.42, 1.0)
 
 
 def color(hexColor):
@@ -50,10 +51,10 @@ def gouacheGroup():
   tint = graph.vectorMath("SCALE", light.outputs[0], scale=graph.math("DIVIDE", 1.0, graph.math("MAXIMUM", brightness, 0.00001)))
   jitter = graph.math("POWER", 2.0, graph.math("MULTIPLY", graph.math("SUBTRACT", given.outputs["Ragged"], 0.5), 2.4))
   jittered = graph.math("MULTIPLY", brightness, jitter)
-  band = graph.math("GREATER_THAN", jittered, bandStarts[0])
-  for start in bandStarts[1:]:
-    band = graph.math("ADD", band, graph.math("GREATER_THAN", jittered, start))
-  band = graph.math("DIVIDE", band, float(len(bandStarts)))
+  band = graph.math("MULTIPLY", graph.math("GREATER_THAN", jittered, bandStarts[0]), bandLevels[0])
+  for index in range(1, len(bandStarts)):
+    step = graph.math("MULTIPLY", graph.math("GREATER_THAN", jittered, bandStarts[index]), bandLevels[index] - bandLevels[index - 1])
+    band = graph.math("ADD", band, step)
   lit = graph.mixColor(1.0, given.outputs["Lit"], tint, blend="MULTIPLY")
   result = graph.node("NodeGroupOutput")
   graph.feed(result.inputs["Color"], graph.mixColor(band, given.outputs["Dark"], lit))
@@ -130,7 +131,7 @@ def stone(name, paint, blockLength, courseHeight, stained):
     parts = graph.node("ShaderNodeSeparateColor")
     graph.feed(parts.inputs[0], painted["Light"])
     cold = graph.math("GREATER_THAN", parts.outputs[2], graph.math("MULTIPLY", parts.outputs[0], 1.2))
-    bright = graph.math("GREATER_THAN", painted["Band"], 0.5)
+    bright = graph.math("GREATER_THAN", painted["Band"], 0.3)
     streaks = graph.noise(stretched(graph, vector, (2.2, 0.3, 1.0)), 1.0, detail=4.0, roughness=0.7, dimensions="2D")
     wet = graph.math("MULTIPLY", graph.math("GREATER_THAN", streaks, 0.57), graph.math("MULTIPLY", cold, bright))
     result = graph.mixColor(graph.math("MULTIPLY", wet, 0.55), result, color(paint["sheen"]))

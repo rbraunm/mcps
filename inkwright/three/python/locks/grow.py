@@ -6,6 +6,7 @@ from locks.lockMesh import LockMesh
 from locks.scalp import Scalp
 
 headBone = "head"
+swingSettings = ("looseLength", "frequency", "damping", "sag", "drag")
 
 
 def grow(rig, hairData):
@@ -35,6 +36,7 @@ def grow(rig, hairData):
   mesh.validate()
   mesh.update()
   hair = bpy.data.objects.new(f"{who}.hair", mesh)
+  hair["swing"] = {name: float(hairData["swing"][name]) for name in swingSettings}
   for collection in rig.users_collection:
     collection.objects.link(hair)
   bone = rig.data.bones[headBone]

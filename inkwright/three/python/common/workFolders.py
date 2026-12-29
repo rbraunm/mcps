@@ -19,5 +19,5 @@ def workFolder(name):
 
 def readData(kind, name):
   """The JSON data file <work root>/<kind>/<name>.json."""
-  with open(workFolder(kind) / f"{name}.json", encoding="utf-8") as dataFile:
+  with open(workFolder(kind) / f"{name}.json", encoding="utf-8-sig") as dataFile:
     return json.load(dataFile)

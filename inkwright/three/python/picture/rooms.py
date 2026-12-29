@@ -232,8 +232,8 @@ def lights(placeData, collection, ones, control):
 
 
 def reachPower(reach):
-  """The power of a point light whose middle band of light ends at that distance."""
-  return roomPaints.bandStarts[1] * 4.0 * math.pi ** 2 * reach ** 2
+  """The power of a point light whose last band of light ends at that distance."""
+  return roomPaints.bandStarts[0] * 4.0 * math.pi ** 2 * reach ** 2
 
 
 def lightObject(name, kind, ones, receivers, hexColor):

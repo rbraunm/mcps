@@ -35,14 +35,14 @@ def resolve(personData):
   style = workFolders.readData("people", f"style.{personData['style']}")
   heritage = workFolders.readData("people", f"heritage.{personData['heritage']}")
   requireKeys(heritage, ("race",), f"heritage {personData['heritage']}")
-  sliderValues = {}
+  sliderValues = dict(sliders.features)
   targetWeights = {}
   paints = {}
   for what, layer in (("the style", style), ("the heritage", heritage), (f"the individual layer of {name}", personData["individual"])):
     requireKeys(layer, layerKeys, what)
     for slider, value in layer["sliders"].items():
-      if slider not in sliders.registry:
-        raise KeyError(f"{what} names the slider {slider!r}; the sliders are {sorted(sliders.registry)}")
+      if slider not in sliders.registry and slider not in sliders.features:
+        raise KeyError(f"{what} names the slider {slider!r}; the sliders are {sorted(sliders.registry) + sorted(sliders.features)}")
       sliderValues[slider] = sliderValues.get(slider, 0.0) + value
     for target, weight in layer["targets"].items():
       targetWeights[target] = targetWeights.get(target, 0.0) + weight

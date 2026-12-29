@@ -35,7 +35,8 @@ def lightEdge(graph, group, control, image, depth, figure, edgeData):
   source = graph.combine(graph.value("edgeSourceX", 0.0), graph.value("edgeSourceY", 0.0), 0.0)
   toward = graph.vectorMath("NORMALIZE", graph.vectorMath("SUBTRACT", source, coordinates.outputs["Pixel"]))
   reach = graph.math("MULTIPLY", graph.value("edgeWidth", edgeData["width"]), graph.value("edgeToward", 1.0))
-  offset = graph.vectorMath("SCALE", toward, scale=reach)
+  # Displace shows at each pixel the picture from the other side of the vector, hence the minus.
+  offset = graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0))
   beyond = graph.node("CompositorNodeDisplace")
   graph.feed(beyond.inputs["Image"], depth)
   graph.feed(beyond.inputs["Displacement"], offset)

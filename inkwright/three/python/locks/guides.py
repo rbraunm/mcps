@@ -7,7 +7,7 @@ rootWidth = 0.9
 flickStart = 0.6
 riseSpan = 0.3
 rootDepth = 0.12
-lockParameters = ("root", "heading", "lift", "length", "width", "thickness", "rise", "curl", "flick", "sweep", "droop", "twist", "point", "bias", "paint")
+lockParameters = ("root", "heading", "lift", "length", "width", "thickness", "rise", "curl", "flick", "sweep", "droop", "lay", "twist", "point", "bias", "paint")
 mirroredParameters = ("heading", "sweep", "twist")
 fanParameters = ("name", "to", "count", "jitter", "seed", "mirror")
 worldDown = Vector((0.0, 0.0, -1.0))
@@ -113,6 +113,12 @@ class Guide:
       if fall.length > 1e-6:
         angle = min(math.radians(abs(specification["droop"]) / steps), tangent.angle(worldDown) if specification["droop"] > 0 else tangent.angle(-worldDown))
         turn = Matrix.Rotation(math.copysign(angle, specification["droop"]), 3, fall.normalized())
+        tangent, face, across = turn @ tangent, turn @ face, turn @ across
+      outward = (point - scalp.centre).normalized()
+      leaving = tangent.dot(outward)
+      settle = outward.cross(tangent)
+      if leaving > 0 and settle.length > 1e-6:
+        turn = Matrix.Rotation(min(math.radians(specification["lay"] / steps), math.asin(min(1.0, leaving))), 3, settle.normalized())
         tangent, face, across = turn @ tangent, turn @ face, turn @ across
       tangent.normalize()
       following = point + tangent * stride

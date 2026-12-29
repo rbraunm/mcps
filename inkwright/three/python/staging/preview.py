@@ -1,10 +1,11 @@
 """Layout preview of a staged scene: people in flat colours in a room of grey blocks, held on twos, as small frames.
 
-Run in Blender on a staged scene: preview.py <place data name> <frames folder> <first frame> <last frame> <step>
+Run in Blender on a staged scene: preview.py <place data name> <frames folder> <first frame> <last frame> <step> [x,y,z of an eye, x,y,z it looks at, lens]
 """
 import pathlib
 import sys
 import bpy
+from mathutils import Vector
 
 from common.workFolders import readData
 
@@ -39,7 +40,8 @@ def blockRoom(place):
 
 
 def main():
-  placeName, folder, first, last, step = sys.argv[sys.argv.index("--") + 1:][:5]
+  arguments = sys.argv[sys.argv.index("--") + 1:]
+  placeName, folder, first, last, step = arguments[:5]
   frames = range(int(first), int(last) + 1, int(step))
   scene = bpy.context.scene
   blockRoom(readData("place", placeName))
@@ -51,6 +53,11 @@ def main():
   for frame in frames:
     scene.frame_set(frame)
     sampled[frame] = (scene.camera.name, scene.camera.matrix_world.copy(), scene.camera.data.lens)
+  if len(arguments) > 5:
+    eye, aim = (Vector([float(value) for value in text.split(",")]) for text in arguments[5:7])
+    matrix = (aim - eye).to_track_quat("-Z", "Y").to_matrix().to_4x4()
+    matrix.translation = eye
+    sampled = {frame: (scene.camera.name, matrix, float(arguments[7])) for frame in frames}
   for marker in scene.timeline_markers:
     marker.camera = None
   for item in scene.objects:

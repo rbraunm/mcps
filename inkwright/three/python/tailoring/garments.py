@@ -73,9 +73,10 @@ def paintFaces(garment, rig, paintColors, paintPerFace):
 def inkEdges(garment, vertexPairs):
   """Marks the edges between the given vertex pairs as lines to draw."""
   wanted = {frozenset(pair) for pair in vertexPairs}
+  marks = garment.data.attributes.get("freestyle_edge") or garment.data.attributes.new("freestyle_edge", "BOOLEAN", "EDGE")
   for edge in garment.data.edges:
     if frozenset(edge.vertices) in wanted:
-      edge.use_freestyle_mark = True
+      marks.data[edge.index].value = True
       wanted.discard(frozenset(edge.vertices))
   if wanted:
     raise ValueError(f"{garment.name}: {len(wanted)} inked edges are not edges of the mesh")

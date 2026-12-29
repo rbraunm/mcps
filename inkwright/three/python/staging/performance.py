@@ -1,5 +1,6 @@
 """A person's performance: named poses, keys on frames, eases between them, parts arriving at different times."""
 import bisect
+import math
 
 from staging.figure import limbTargets
 
@@ -40,12 +41,13 @@ def resolvedPose(poses, name, seen=()):
 
 
 class Performance:
-  def __init__(self, figure, poses, keys, firstFrame, leadIn):
+  def __init__(self, figure, poses, keys, firstFrame, leadIn, breath):
     if not keys:
       raise ValueError("a performance needs at least one key")
     self.figure = figure
     self.firstFrame = firstFrame
     self.leadIn = leadIn
+    self.breath = breath
     required = set(figure.restControls((0.0, 0.0, 0.0)))
     self.timeline = {control: [] for control in required}
     for key in sorted(keys, key=lambda entry: entry["frame"]):
@@ -63,7 +65,7 @@ class Performance:
         self.timeline[control].append((key["frame"] + delays.get(control, 0), controls[control], key.get("ease", "inOut")))
     for control, entries in self.timeline.items():
       entries.sort(key=lambda entry: entry[0])
-    self.firstControls = self.controlsOn(firstFrame)
+    self.firstControls = self.breathing(self.controlsOn(firstFrame), firstFrame)
     self.restControls = figure.restControls(self.firstControls["place"])
 
   def controlsOn(self, frame):
@@ -84,8 +86,19 @@ class Performance:
   def controlsAt(self, frame):
     """Controls on a frame; before the first frame the person goes from the rest pose into the first pose and settles."""
     if frame >= self.firstFrame:
-      return self.controlsOn(frame)
+      return self.breathing(self.controlsOn(frame), frame)
     settle = 12
     portion = (frame - (self.firstFrame - self.leadIn)) / (self.leadIn - settle)
     share = eased("inOut", min(max(portion, 0.0), 1.0))
     return {control: blended(self.restControls[control], value, share) for control, value in self.firstControls.items()}
+
+  def breathing(self, controls, frame):
+    """The chest rising and falling: frames to a breath and degrees of the spine, so a held pose is never dead."""
+    swell = math.sin(2 * math.pi * (frame + self.breath["offset"]) / self.breath["frames"])
+    pitch, roll, yaw = controls["spine"]
+    breathed = dict(controls)
+    breathed["spine"] = [pitch - self.breath["degrees"] * swell, roll, yaw]
+    for side in "LR":
+      x, y, z = controls[f"hand{side}"]
+      breathed[f"hand{side}"] = [x, y, z + 0.004 * self.breath["degrees"] * swell]
+    return breathed

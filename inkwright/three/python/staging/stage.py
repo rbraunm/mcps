@@ -1,7 +1,8 @@
 """Builds a scene file from shot data: the people in their built form, their performances keyed, cameras and cuts.
 
-Run in Blender: stage.py <shot data name> <target .blend>
+Run in Blender: stage.py <shot data name> <target .blend> [suffix of the built files, such as .dressed]
 """
+import random
 import sys
 import bpy
 from mathutils import Vector
@@ -21,21 +22,19 @@ def loadPerson(who, build):
   bpy.context.scene.collection.children.link(collection)
   for item in target.objects:
     collection.objects.link(item)
-    if item.name.startswith(f"{build}."):
-      item.name = f"{who}." + item.name[len(build) + 1:]
   rig = bpy.data.objects.get(f"{who}.rig")
   if rig is None or rig.type != "ARMATURE":
-    raise ValueError(f"{path} holds no armature named {build}.rig")
+    raise ValueError(f"{path} holds no armature named {who}.rig")
   return rig
 
 
-def keyPeople(scene, data):
+def keyPeople(scene, data, buildSuffix):
   firstFrame, lastFrame = data["frames"]
   leadIn = data["leadIn"]
   for who, person in data["people"].items():
-    rig = loadPerson(who, person["build"])
+    rig = loadPerson(who, person["build"] + buildSuffix)
     figure = Figure(rig, rig.get("missing", []))
-    performance = Performance(figure, person["poses"], person["keys"], firstFrame, leadIn)
+    performance = Performance(figure, person["poses"], person["keys"], firstFrame, leadIn, person["breath"])
     for frame in range(firstFrame - leadIn, lastFrame + 1):
       figure.key(performance.controlsAt(frame), frame)
     rig["leadIn"] = leadIn
@@ -77,6 +76,13 @@ def keyCameras(scene, data):
       else:
         share = eased(later[4], (frame - earlier[0]) / (later[0] - earlier[0]))
         at, lookAt, lens = earlier[1].lerp(later[1], share), earlier[2].lerp(later[2], share), blended(earlier[3], later[3], share)
+      for shake in camera.get("shakes", ()):
+        passed = frame - shake["frame"]
+        if 0 <= passed < shake["frames"]:
+          jolt = random.Random(f"{name}/{frame}")
+          size = shake["size"] * (1 - passed / shake["frames"])
+          offset = Vector((jolt.uniform(-size, size), 0.0, jolt.uniform(-size, size)))
+          at, lookAt = at + offset, lookAt - offset
       turn = (lookAt - at).to_track_quat("-Z", "Y")
       if lastTurn is not None and lastTurn.dot(turn) < 0:
         turn.negate()
@@ -106,13 +112,15 @@ def keyThings(scene, data):
 
 
 def main():
-  shotName, target = sys.argv[sys.argv.index("--") + 1:][:2]
+  arguments = sys.argv[sys.argv.index("--") + 1:]
+  shotName, target = arguments[:2]
+  buildSuffix = arguments[2] if len(arguments) > 2 else ""
   data = readData("shots", shotName)
   bpy.ops.wm.read_factory_settings(use_empty=True)
   scene = bpy.context.scene
   scene.render.fps = 24
   scene.frame_start, scene.frame_end = data["frames"]
-  keyPeople(scene, data)
+  keyPeople(scene, data, buildSuffix)
   keyCameras(scene, data)
   keyThings(scene, data)
   scene.frame_set(data["frames"][0])

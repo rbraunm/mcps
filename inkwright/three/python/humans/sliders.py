@@ -39,7 +39,6 @@ registry = {
   "cheekbone": targetRecipe({"cheek/?-cheek-bones-incr": 1.0}, {"cheek/?-cheek-bones-decr": 1.0}),
   "cheekHollow": targetRecipe({"cheek/?-cheek-volume-decr": 1.0, "cheek/?-cheek-inner-decr": 0.5}, {"cheek/?-cheek-volume-incr": 1.0, "cheek/?-cheek-inner-incr": 0.5}),
   "browRidge": targetRecipe({"eyebrows/eyebrows-trans-forward": 1.0, "eyebrows/eyebrows-trans-down": 0.6}, {"eyebrows/eyebrows-trans-backward": 1.0, "eyebrows/eyebrows-trans-up": 0.6}),
-  "browSlant": targetRecipe({"eyebrows/eyebrows-angle-up": 1.0}, {"eyebrows/eyebrows-angle-down": 1.0}),
   "eyeNarrow": targetRecipe({"eyes/?-eye-height1-decr": 1.0, "eyes/?-eye-height2-decr": 1.0, "eyes/?-eye-height3-decr": 1.0}, {"eyes/?-eye-height1-incr": 1.0, "eyes/?-eye-height2-incr": 1.0, "eyes/?-eye-height3-incr": 1.0}),
   "eyeSize": targetRecipe({"eyes/?-eye-scale-incr": 1.0}, {"eyes/?-eye-scale-decr": 1.0}),
   "eyeSlant": targetRecipe({"eyes/?-eye-corner2-up": 1.0}, {"eyes/?-eye-corner2-down": 1.0}),
@@ -55,4 +54,16 @@ registry = {
   "chestTaper": targetRecipe({"torso/torso-vshape-incr": 1.0}, {"torso/torso-vshape-decr": 1.0}),
   "headSize": headSize,
   "shoulderWidth": shoulderWidth,
+}
+
+features = {
+  "irisSize": 0.36,
+  "irisRim": 0.16,
+  "pupilSize": 0.36,
+  "lidLine": 0.0022,
+  "browThickness": 0.2,
+  "browGap": 0.14,
+  "browSlant": 0.1,
+  "browArch": 0.04,
+  "browLength": 1.3,
 }

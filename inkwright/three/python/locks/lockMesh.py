@@ -2,8 +2,6 @@ from locks import guides
 
 section = ((-1.0, 0.0), (-0.5, 0.7), (0.5, 0.7), (1.0, 0.0), (0.5, -0.3), (-0.5, -0.3))
 seams = (0, 3)
-undersides = (4, 5)
-undersideBias = -1.0
 
 
 class LockMesh:
@@ -39,7 +37,7 @@ class LockMesh:
     for node in range(rings):
       for place, (aside, above) in enumerate(section):
         self.points.append(guide.points[node] + guide.acrosses[node] * (aside * guide.halfWidths[node]) + guide.faces[node] * (above * guide.thicknesses[node]))
-        self.biases.append(undersideBias if place in undersides else guide.bias)
+        self.biases.append(guide.bias)
         self.locks.append(lockIndex)
         self.nodes.append(node)
         self.onSeam.append(place in seams)
