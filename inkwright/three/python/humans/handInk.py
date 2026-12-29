@@ -35,14 +35,16 @@ palmStrokes = (
 
 def build(figure):
   sliders = figure.who.sliders
-  vertices, faces = [], []
+  vertices, faces, widths = [], [], []
 
   def lay(stroke, project):
     amount = sliders[stroke.amount]
     if amount < 0.0:
       raise ValueError(f"{figure.who.name}: {stroke.amount} is {amount}; what is drawn cannot be less than nothing")
     if amount > 0.0:
-      strip(vertices, faces, [project(*place) for place in rounded(stroke.places)], stroke.width * math.sqrt(amount), stroke.taper)
+      width = stroke.width * math.sqrt(amount)
+      strip(vertices, faces, [project(*place) for place in rounded(stroke.places)], width, stroke.taper)
+      widths.extend([width] * (len(vertices) - len(widths)))
 
   for side in bodySliders.sideLetters:
     if f"hand.{side}" in figure.rig["missing"]:
@@ -60,6 +62,7 @@ def build(figure):
     return
   item = skinDecal.meshObject(f"{figure.who.name}.handInk", vertices, faces, [figure.paint("ink")], figure.collections(), figure.rig)
   item["ink"] = "none"
+  item.data.attributes.new("strokeWidth", "FLOAT", "POINT").data.foreach_set("value", widths)
   figure.carry(item, vertices)
 
 

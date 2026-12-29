@@ -1,5 +1,6 @@
 import bmesh
 import bpy
+import numpy
 from mathutils import Vector
 from common import paints
 from . import bodyForm
@@ -61,6 +62,16 @@ def garmentNamed(rig, garmentName):
 def trunkReach(form):
   """How far from the middle a garment at rest is still on the trunk and not on an arm."""
   return form.joint("upperarm01.L")[0].x + 0.02
+
+
+def weightRows(names, table):
+  """A weight table as the four strongest bones per vertex."""
+  rows = []
+  for values in table:
+    strongest = numpy.argsort(-values)[:4]
+    kept = values[strongest].sum()
+    rows.append({names[column]: values[column] / kept for column in strongest if values[column] > 1e-4})
+  return rows
 
 
 def skin(garment, rig, weightsPerVertex):

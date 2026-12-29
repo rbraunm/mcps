@@ -1,7 +1,11 @@
+import math
 import bmesh
 from mathutils import Vector
 from . import bodyForm
+import numpy
+from . import folds
 from . import garments
+from . import riders
 
 sidedParts = ("arm", "hand", "leg", "foot")
 limbs = {"arm": ("arm", "hand"), "hand": ("arm", "hand"), "leg": ("leg", "foot"), "foot": ("leg", "foot")}
@@ -67,6 +71,28 @@ def bloused(form, blouse, height):
   return blouse["depth"] * form.limbGirth("leg", "L", 1.0) * (share / 0.7 if share < 0.7 else (1 - share) / 0.3 * 1.25 - 0.25)
 
 
+def legSurfaces(form, points, faces):
+  """Trousers as two pieces to draw on: u round each leg from its front toward the person's left, v from the waist to the end."""
+  top = max(point.z for point in points)
+  bottom = min(point.z for point in points)
+  surfaces = {}
+  for side, sign in (("L", 1), ("R", -1)):
+    hip, knee, ankle = (form.joint(f"{stem}.{side}")[0] for stem in ("upperleg01", "lowerleg01", "foot"))
+    u, v = [], []
+    for point in points:
+      if point.z > knee.z:
+        middle = knee.lerp(hip, min((point.z - knee.z) / (hip.z - knee.z), 1.0))
+      else:
+        middle = knee.lerp(ankle, (knee.z - point.z) / (knee.z - ankle.z))
+      u.append(math.atan2(point.x - middle.x, middle.y - point.y) / (2 * math.pi))
+      v.append((top - point.z) / (top - bottom))
+    own = [face for face in faces if all(points[corner].x * sign > -1e-4 for corner in face)]
+    parts = [tuple(face) if len(face) <= 4 else (face[0], face[index], face[index + 1]) for face in own for index in (range(1, len(face) - 1) if len(face) > 4 else (0,))]
+    piece = folds.Piece([form.limbGirth("leg", side, place) for place in (0.5, 0.75, 1.0)], top - bottom)
+    surfaces[f"leg{side}"] = riders.Surface(numpy.array(u), numpy.array(v), parts, piece)
+  return surfaces
+
+
 def grow(form, rig, garmentData, paintColors):
   """A close garment: the body's own surface over some parts, cut clean, moved outward. Returns it and the skin it hides."""
   covered = partNames(garmentData["parts"])
@@ -108,6 +134,14 @@ def grow(form, rig, garmentData, paintColors):
   garment = garments.garmentObject(rig, garmentData["name"], points, faces, True)
   garments.skin(garment, rig, weights)
   garments.paintFaces(garment, rig, paintColors, [garmentData["paint"]] * len(faces))
+  if "folds" in garmentData:
+    legs = garmentData["folds"]["legL"]
+    mirrored = [{**entry, "start": [-entry["start"][0], entry["start"][1]], "end": [-entry["end"][0], entry["end"][1]], "bow": -entry["bow"]} for entry in legs]
+    data = {"paint": garmentData["paint"], "flaps": [], "folds": {"paint": garmentData["folds"]["paint"], "legL": legs, "legR": mirrored}}
+    names = sorted({name for own in weights for name in own})
+    table = numpy.array([[own.get(name, 0.0) for name in names] for own in weights])
+    riders.draw(rig, garment, legSurfaces(form, points, faces), data, numpy.array([tuple(point) for point in points]),
+      numpy.array([tuple(vertex.normal) for vertex in garment.data.vertices]), lambda laid: garments.weightRows(names, laid.ofVertices(table)), paintColors)
   if "lean" in garmentData:
     garments.leanToLight(garment, garmentData["lean"])
   garments.thicken(garment, garmentData["thickness"])

@@ -84,8 +84,9 @@ def settle(rig, frameCount):
 
 
 @contextlib.contextmanager
-def blowing(gusts):
-  """Wind for the length of a simulation: each gust is full within two frames of its first and gone after its last."""
+def blowing(rig, gusts):
+  """Wind for the length of a simulation: each gust is full within two frames of its first and gone after its last. It
+  blows only on the lee side of the hips: on the other side it would press the cloth through the legs."""
   made = []
   try:
     for gust in gusts:
@@ -97,6 +98,10 @@ def blowing(gusts):
         with bpy.context.temp_override(object=wind, active_object=wind):
           bpy.ops.object.forcefield_toggle()
       wind.field.type = "WIND"
+      wind.field.z_direction = "POSITIVE"
+      hips = wind.constraints.new("COPY_LOCATION")
+      hips.target = rig
+      hips.subtarget = "root"
       wind.field.noise = gustNoise * gust["speed"] * windPerSpeed
       first, last = gust["frame"], gust["frame"] + gust["frames"]
       for frame, share in ((first, 0.0), (first + 2, 1.0), (first + 0.6 * gust["frames"], 0.8), (last, 0.0)):
@@ -119,7 +124,7 @@ def simulate(rig, firstFrame, lastFrame, gusts=()):
   frameBefore = scene.frame_current
   started = time.perf_counter()
   try:
-    with blowing(gusts):
+    with blowing(rig, gusts):
       positions = run(clothes, list(range(firstFrame, lastFrame + 1)))
   finally:
     scene.frame_set(frameBefore)

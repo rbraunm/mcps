@@ -96,10 +96,6 @@ def brushed(graph, vector):
   return graph.math("ADD", graph.math("MULTIPLY", dab.outputs[0], 0.5), graph.math("MULTIPLY", drift, 0.5))
 
 
-def toned(graph, colorValue, tone):
-  return graph.mixColor(1.0, colorValue, tone, blend="MULTIPLY")
-
-
 def lightOn(graph):
   """The light arriving on a surface: how bright, and its colour."""
   diffuse = graph.node("ShaderNodeBsdfDiffuse")
@@ -170,19 +166,21 @@ def mirrored(graph, vector, tone, window):
   x = graph.math("SUBTRACT", graph.math("SUBTRACT", place[0], graph.math("MULTIPLY", toEye[0], steps)), window["center"])
   x = graph.math("ABSOLUTE", graph.math("ADD", x, graph.math("MULTIPLY", graph.math("SUBTRACT", shifts, 0.5), 0.9)))
   z = graph.math("ADD", graph.math("MULTIPLY", toEye[2], steps), graph.math("MULTIPLY", graph.math("SUBTRACT", strokes, 0.5), 0.8))
-  inside = graph.math("MULTIPLY", graph.math("LESS_THAN", x, window["width"] * 0.46), graph.math("GREATER_THAN", x, window["bar"] * 1.1))
+  # The image has no outline: toward its sides the stone breaks it up more and more.
+  aside = graph.math("DIVIDE", graph.math("SUBTRACT", window["width"] * 0.62, x), window["width"] * 0.42, clamp=True)
+  inside = graph.math("MULTIPLY", aside, graph.math("GREATER_THAN", x, window["bar"] * 1.1))
   inside = graph.math("MULTIPLY", inside, graph.math("MULTIPLY", graph.math("GREATER_THAN", z, window["sill"]), graph.math("LESS_THAN", z, window["sill"] + window["height"])))
   puddles = graph.noise(stretched(graph, vector, (0.9, 1.7, 1.0)), 1.0, detail=3.0, roughness=0.6, dimensions="2D")
   ashore = graph.math("ADD", 0.25, graph.math("MULTIPLY", graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", graph.math("SUBTRACT", window["plane"], place[1]), 6.0), clamp=True), 1.1))
   damp = graph.math("ADD", graph.math("MULTIPLY", strokes, 0.75), graph.math("ADD", graph.math("MULTIPLY", tone, 0.35), graph.math("MULTIPLY", puddles, 0.7)))
-  broken = graph.math("MULTIPLY", graph.math("SUBTRACT", damp, 0.92), 4.5, clamp=True)
+  broken = graph.math("MULTIPLY", graph.math("SUBTRACT", graph.math("ADD", damp, graph.math("MULTIPLY", aside, 0.3)), 1.09), 4.5, clamp=True)
   shown = graph.math("MULTIPLY", graph.math("MULTIPLY", inside, ashore), graph.math("ADD", graph.math("MULTIPLY", broken, 0.42), 0.035))
   # The line of light stands in the room, so its image lies nearer; three values an effect sets say where and how far open it is.
   opened = graph.value("lineOpen", 0.0)
   nearer = graph.math("DIVIDE", graph.math("SUBTRACT", graph.value("lineY", 0.0), place[1]), onward)
-  aside = graph.math("SUBTRACT", graph.math("SUBTRACT", place[0], graph.math("MULTIPLY", toEye[0], nearer)), graph.value("lineX", 0.0))
-  aside = graph.math("ABSOLUTE", graph.math("ADD", aside, graph.math("MULTIPLY", graph.math("SUBTRACT", strokes, 0.5), 0.5)))
-  line = graph.math("MULTIPLY", graph.math("LESS_THAN", aside, graph.math("MULTIPLY", opened, 0.16)), graph.math("GREATER_THAN", nearer, 0.0))
+  beside = graph.math("SUBTRACT", graph.math("SUBTRACT", place[0], graph.math("MULTIPLY", toEye[0], nearer)), graph.value("lineX", 0.0))
+  beside = graph.math("ABSOLUTE", graph.math("ADD", beside, graph.math("MULTIPLY", graph.math("SUBTRACT", strokes, 0.5), 0.5)))
+  line = graph.math("MULTIPLY", graph.math("LESS_THAN", beside, graph.math("MULTIPLY", opened, 0.16)), graph.math("GREATER_THAN", nearer, 0.0))
   # Wet stone mirrors most where the eye skims over it, little where it looks down on it.
   skimming = graph.math("MINIMUM", graph.math("MULTIPLY", graph.math("POWER", graph.math("SUBTRACT", 1.0, toEye[2]), 3.0), 2.4), 1.0)
   return graph.math("MULTIPLY", skimming, graph.math("MAXIMUM", shown, graph.math("MULTIPLY", line, 2.5)))
@@ -297,6 +295,17 @@ def smoke(name, hexColor):
   graph.feed(thin.inputs[2], emission.outputs[0])
   graph.feed(graph.node("ShaderNodeOutputMaterial").inputs["Surface"], thin.outputs[0])
   material.surface_render_method = "BLENDED"
+  return material
+
+
+def wax(name, paint):
+  """A candle in two flat tones, whatever the light, warmed when its flame lights it."""
+  material, graph = freshMaterial(name)
+  facing = graph.vectorMath("DOT_PRODUCT", graph.node("ShaderNodeNewGeometry").outputs["Normal"], (-0.62, -0.62, 0.48))
+  toned = graph.mixColor(graph.math("GREATER_THAN", facing, 0.45), color(paint["shade"]), color(paint["dark"]))
+  brightness, tint = lightOn(graph)
+  warm = graph.vectorMath("SCALE", graph.vectorMath("MULTIPLY", tint, color(paint["lit"])[:3]), scale=paintedLight(graph, brightness, 0.5))
+  finish(graph, graph.vectorMath("ADD", toned, warm))
   return material
 
 

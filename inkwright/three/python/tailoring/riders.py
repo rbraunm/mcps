@@ -4,9 +4,10 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.interpolate import poly_3d_calc
 from . import folds
+from . import garments
 
 foldLift = 0.004
-shadedLift = 0.003
+liftPerFold = 0.0003
 flapAcross = 4
 flapAlong = 4
 
@@ -81,8 +82,21 @@ def flapPlaces(flap):
   return places, faces
 
 
+def draw(rig, garment, surfaces, data, points, normals, weights, paintColors):
+  """Lays a garment's folds and flaps on it as the object <garment>.drawn; weights are its bone weights per vertex."""
+  onGarment, faces, paints, biases, inked = lay(surfaces, data)
+  name = garment.name.partition(".")[2]
+  drawn = garments.garmentObject(rig, f"{name}.drawn", onGarment.points(points, normals), faces, True)
+  onGarment.store(drawn)
+  drawn.data.attributes.new("shadeBias", "FLOAT", "POINT").data.foreach_set("value", biases)
+  garments.inkEdges(drawn, inked)
+  garments.skin(drawn, rig, weights(onGarment))
+  garments.paintFaces(drawn, rig, paintColors, paints)
+  return drawn
+
+
 def lay(surfaces, data):
-  """Lays what a garment's data draws on it: the black shapes of folds, and flaps. Returns the riders, their faces, the
+  """Lays what a garment's data draws on it: the shapes of folds, a later one over an earlier, and flaps. Returns the riders, their faces, the
   paint of each face, how far each vertex is turned from the light, and the edges to ink."""
   corners, shares, lifts, faces, paints, biases, inked = [], [], [], [], [], [], []
 
@@ -98,10 +112,10 @@ def lay(surfaces, data):
       lifts.append(lift)
 
   for piece, surface in surfaces.items():
-    for fold in folds.readFolds(data["folds"][piece]):
+    for order, fold in enumerate(folds.readFolds(data["folds"][piece])):
       places, foldFaces = folds.drawn(fold, surface.piece)
       black = fold.tone == 0
-      place(surface, [(u, v, foldLift if black else shadedLift) for u, v in places], foldFaces, data["folds"]["paint"] if black else data["paint"], fold.tone)
+      place(surface, [(u, v, foldLift + liftPerFold * order) for u, v in places], foldFaces, data["folds"]["paint"] if black else data["paint"], fold.tone)
   for flap in data["flaps"]:
     sides = (1, -1) if flap["mirror"] else (1,)
     for side in sides:

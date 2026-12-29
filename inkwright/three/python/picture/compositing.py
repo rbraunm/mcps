@@ -7,7 +7,7 @@ treeName = "picture.finish"
 flareSlots = 4
 partStep = 0.006
 partBorder = 0.04
-edgePixels = 2.0
+edgePixels = 2.6
 
 
 def setUp(scene, control, lightData):

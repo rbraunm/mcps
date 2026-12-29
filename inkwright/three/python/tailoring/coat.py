@@ -468,16 +468,6 @@ def smoothedWeights(weightsPerVertex, faces, steps):
   return names, table / table.sum(axis=1, keepdims=True)
 
 
-def weightRows(names, table):
-  """A weight table as the four strongest bones per vertex."""
-  rows = []
-  for values in table:
-    strongest = numpy.argsort(-values)[:4]
-    kept = values[strongest].sum()
-    rows.append({names[column]: values[column] / kept for column in strongest if values[column] > 1e-4})
-  return rows
-
-
 def finePlaces(pattern, refinement, piece):
   """(u, v) on a piece for every fine vertex, NaN off the piece; u is carried as a point on a circle so that it wraps."""
   coarse = numpy.full((len(pattern.cut), 3), numpy.nan)
@@ -625,7 +615,7 @@ def cutCoat(form, rig, data, paintColors, colliders):
     worn.data[index].co = point
   worn.value = 1.0
   names, table = smoothedWeights(pattern.weights, pattern.faces, weightSmoothing)
-  pattern.skinning = weightRows(names, table)
+  pattern.skinning = garments.weightRows(names, table)
   garments.skin(coarse, rig, pattern.skinning)
   pin = coarse.vertex_groups.new(name="pin")
   for index, weight in enumerate(pattern.pins):
@@ -650,14 +640,9 @@ def cutCoat(form, rig, data, paintColors, colliders):
       raise ValueError(f"{data['name']}: cloth that is simulated is shown whole")
     trimToShown(shown, pattern, refinement, data["shown"])
   fineTable = refinement.linear(table)
-  garments.skin(shown, rig, weightRows(names, fineTable))
-  onCoat, drawnFaces, drawnPaints, biases, inked = riders.lay(surfacesOf(pattern, refinement), data)
-  drawn = garments.garmentObject(rig, f"{data['name']}.drawn", onCoat.points(shownPoints, normals(shownPoints, refinement.faces)), drawnFaces, True)
-  onCoat.store(drawn)
-  drawn.data.attributes.new("shadeBias", "FLOAT", "POINT").data.foreach_set("value", biases)
-  garments.inkEdges(drawn, inked)
-  garments.skin(drawn, rig, weightRows(names, onCoat.ofVertices(fineTable)))
-  garments.paintFaces(drawn, rig, paintColors, drawnPaints)
+  garments.skin(shown, rig, garments.weightRows(names, fineTable))
+  drawn = riders.draw(rig, shown, surfacesOf(pattern, refinement), data, shownPoints, normals(shownPoints, refinement.faces),
+    lambda laid: garments.weightRows(names, laid.ofVertices(fineTable)), paintColors)
   shown["drawn"] = drawn
   if "cloth" in data:
     cloth.clothe(coarse, [shown, drawn], data["cloth"], colliders)

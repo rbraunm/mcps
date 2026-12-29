@@ -11,6 +11,7 @@ from mathutils import Vector
 import humans
 from common.workFolders import readData, workFolder
 from staging.figure import Figure, turning
+from staging.gazing import keyGaze
 from staging.performance import Performance, blended, eased
 
 
@@ -101,18 +102,17 @@ def keyFaces(scene, data, frames):
     acting = person["face"]
     if acting["keys"]:
       keyExpressions(rig, acting, firstFrame)
-    looks = sorted(acting["looks"], key=lambda look: look["frame"])
-    if looks[0]["frame"] > firstFrame:
-      raise ValueError(f"{who} looks at nothing on frame {firstFrame}")
-    rig["face.gaze"] = 1.0
-    gaze = bpy.data.objects[f"{who}.gaze"]
-    for frame in (frame for frame in frames if frame >= firstFrame):
-      look = max((entry for entry in looks if entry["frame"] <= frame), key=lambda entry: entry["frame"])
-      point = pointOf(scene, look["at"], frame)
-      scene.frame_set(frame)
-      gaze.location = (rig.matrix_world @ gaze.matrix_parent_inverse).inverted() @ point
-      gaze.keyframe_insert("location", frame=frame)
+    keyLooks(scene, rig, acting["looks"], [frame for frame in frames if frame >= firstFrame])
 
+
+def keyLooks(scene, rig, looks, frames):
+  looks = sorted(looks, key=lambda look: look["frame"])
+  if looks[0]["frame"] > frames[0]:
+    raise ValueError(f"{rig.name} looks at nothing on frame {frames[0]}")
+  rig["face.gaze"] = 1.0
+  for frame in frames:
+    look = max((entry for entry in looks if entry["frame"] <= frame), key=lambda entry: entry["frame"])
+    keyGaze(scene, rig, frame, pointOf(scene, look["at"], frame))
 
 def curvesOf(item):
   data = item.animation_data

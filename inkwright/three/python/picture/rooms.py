@@ -8,6 +8,7 @@ from .shapes import Pieces, archHalfWidth, meshObject, pierced, pointedArch
 
 whiteLightName = "picture.whiteLight"
 paintedName = "picture.painted"
+onlyCameraProperty = "onlyCamera"
 
 
 def room(placeData):
@@ -28,7 +29,41 @@ def room(placeData):
   chair(placeData["chair"], collection, woodPaint)
   candle(placeData, collection, ones, control, paints)
   lights(placeData, collection, ones, control)
+  smallWindow(placeData, collection, ones, paints)
   return collection
+
+
+def smallWindow(placeData, collection, ones, paints):
+  """A small barred window on the wall beside the niche that only one camera sees: a drawn background may hold what the room does not."""
+  smallData = placeData["smallWindow"]
+  name = f"{collection.name}.smallWindow"
+  wall = placeData["depth"] / 2.0 - placeData["niche"]["depth"]
+  (left, low), (right, high) = smallData["low"], smallData["high"]
+  corners = [(left, low), (right, low), (right, high), (left, high)]
+  made = [meshObject(f"{name}.sky", [(x, wall - 0.006, z) for x, z in corners], [(0, 1, 2, 3)], corners, ones,
+    roomPaints.nightSky(f"{name}.nightSky", paints["smallSky"], placeData["window"]["rainFall"]))]
+  bars, bar = Pieces(), smallData["bar"]
+  columns, rows = smallData["panes"]
+  for column in range(1, columns):
+    x = left + (right - left) * column / columns
+    bars.box((x - bar / 2.0, wall - 0.03, low), (x + bar / 2.0, wall - 0.01, high), 2)
+  for row in range(1, rows):
+    z = low + (high - low) * row / rows
+    bars.box((left, wall - 0.032, z - bar / 2.0), (right, wall - 0.01, z + bar / 2.0), 0)
+  made.append(bars.build(f"{name}.bars", ones, roomPaints.flat(f"{name}.iron", paints["stone"]["line"])))
+  rim, wide = Pieces(), smallData["rim"]
+  for lowX, highX, lowZ, highZ in ((left - wide, left, low - wide, high + wide), (right, right + wide, low - wide, high + wide), (left, right, high, high + wide), (left - 0.03, right + 0.03, low - wide, low)):
+    rim.box((lowX, wall - 0.05, lowZ), (highX, wall, highZ), 0)
+  shoulders = bpy.data.images[f"{collection.name}.shoulders"]
+  halfWidth = placeData["width"] / 2.0
+  made.append(rim.build(f"{name}.rim", collection, roomPaints.stone(f"{name}.stone", paints["band"], shoulders, (-halfWidth, 0.0), (2.0 * halfWidth, placeData["height"]))))
+  glow = lightObject(f"{name}.glow", "POINT", ones, collection, placeData["lights"]["window"]["colour"])
+  glow.location = ((left + right) / 2.0, wall - 0.3, (low + high) / 2.0)
+  glow.data.energy = reachPower(smallData["reach"])
+  glow.data.use_shadow = False
+  made.append(glow)
+  for item in made:
+    item[onlyCameraProperty] = smallData["camera"]
 
 
 def cleared(name):
@@ -171,7 +206,10 @@ def candle(placeData, collection, ones, control, paints):
   wax.cylinder((x, y), thick, base + 0.012, top, segments=12)
   for angle, long, wide in ((0.4, 0.55, 0.28), (1.9, 0.8, 0.22), (3.3, 0.4, 0.3), (4.3, 0.95, 0.25), (5.4, 0.6, 0.2)):
     wax.cylinder((x + thick * math.cos(angle), y + thick * math.sin(angle)), thick * wide, max(base + 0.012, top - long * candleData["height"]), top - 0.004, segments=6)
-  wax.build(f"{name}.candleWax", collection, roomPaints.plain(f"{name}.wax", paints["wax"]))
+  wax.build(f"{name}.candleWax", collection, roomPaints.wax(f"{name}.wax", paints["wax"]))
+  wick = Pieces()
+  wick.cylinder((x, y), 0.0025, top, top + 0.014, segments=5)
+  wick.build(f"{name}.candleWick", collection, roomPaints.flat(f"{name}.wick", paints["wood"]["line"]))
   flame = flameObject(f"{name}.flame", candleData["flame"], ones, roomPaints.flame(f"{name}.flamePaint", paints["flame"]))
   flame.location = (x, y, top + 0.006)
   flame.visible_shadow = False
@@ -221,8 +259,8 @@ def smokeObject(name, height, collection, material):
     for step in range(steps + 1):
       along = step / steps
       phase = 2.0 * math.pi * (1.35 * along ** 0.8 - number / drawings)
-      swing = 0.13 * height * along ** 1.1 * (math.sin(phase) + 0.35 * math.sin(2.0 * phase + 1.0))
-      wide = 0.0016 + 0.02 * height * math.sin(math.pi * min(1.0, along * 1.02)) ** 1.2 * (0.45 + 0.55 * abs(math.cos(phase + 0.6)))
+      swing = 0.13 * height * along ** 0.8 * (math.sin(phase) + 0.35 * math.sin(2.0 * phase + 1.0))
+      wide = 0.0016 + 0.02 * height * math.sin(math.pi * min(1.0, along * 1.02)) ** 0.6 * (0.45 + 0.55 * abs(math.cos(phase + 0.6)))
       sides.append((swing, height * along, wide / 2.0))
     ribbon = Pieces()
     for (x1, z1, wide1), (x2, z2, wide2) in zip(sides, sides[1:]):
@@ -308,7 +346,7 @@ def windowLight(placeData, collection, ones):
   blockers.children.link(requiredCollection(paintedName))
   light = lightObject(f"{name}.windowLight", "SUN", ones, collection, windowData["colour"])
   light.data.energy = windowData["strength"]
-  light.data.angle = 0.0
+  light.data.angle = windowData["softness"]
   light.rotation_euler = Vector((0.0, 1.0, slope)).to_track_quat("Z", "Y").to_euler()
   light.light_linking.blocker_collection = blockers
   glow = lightObject(f"{name}.windowGlow", "POINT", ones, collection, windowData["colour"])

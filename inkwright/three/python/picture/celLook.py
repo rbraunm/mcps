@@ -12,7 +12,9 @@ lookProperty = "picture.look"
 keyProperty = "pictureKeyDirection"
 edgeProperty = "pictureEdgeSource"
 sizeProperty = "picturePixelsPerMetre"
+flatProperty = "pictureFlatCamera"
 farProperty = "far"
+thinnestStroke = 0.7
 farBelow = 700.0
 lampProperty = "pictureHandLight"
 lampAmountProperty = "pictureHandLightAmount"
@@ -29,6 +31,7 @@ def look(scene, lightData):
   scene[keyProperty] = (0.0, 0.0, 1.0)
   scene[edgeProperty] = (0.0, 0.0, 0.0)
   scene[sizeProperty] = 1000.0
+  scene[flatProperty] = 0.0
   scene[lampProperty] = (0.0, 0.0, 0.0)
   scene[lampAmountProperty] = 0.0
   scene[goneProperty] = nothingGone
@@ -150,10 +153,7 @@ def celMaterial(material, lightData, folds):
   if drawn:
     colors = [graph.mixColor(deep, tone, (*linearFromHex(material[deepProperty]), 1.0)) for tone in colors]
   if farProperty in material:
-    # How many pixels of a 960 wide picture a metre covers here.
-    shown = graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=sizeProperty)
-    covers = graph.math("DIVIDE", socketByIdentifier(shown.outputs, "Fac"), graph.node("ShaderNodeCameraData").outputs["View Z Depth"])
-    colors = [graph.mixColor(graph.math("LESS_THAN", covers, farBelow), tone, (*linearFromHex(material[farProperty]), 1.0)) for tone in colors]
+    colors = [graph.mixColor(graph.math("LESS_THAN", pixelsPerMetre(graph), farBelow), tone, (*linearFromHex(material[farProperty]), 1.0)) for tone in colors]
   # A mesh may shift its paint's number, so that a line is drawn where two parts of one skin meet.
   shift = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="partShift")
   writeFigure(graph, above, fold, graph.math("ADD", material["part"], socketByIdentifier(shift.outputs, "Fac")), *colors)
@@ -162,6 +162,12 @@ def celMaterial(material, lightData, folds):
 
 def viewLayerValue(graph, name, socket):
   return socketByIdentifier(graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=name).outputs, socket)
+
+
+def pixelsPerMetre(graph):
+  """How many pixels of a 960 wide picture a metre covers here."""
+  depth = graph.mixValue(viewLayerValue(graph, flatProperty, "Fac"), graph.node("ShaderNodeCameraData").outputs["View Z Depth"], 1.0)
+  return graph.math("DIVIDE", viewLayerValue(graph, sizeProperty, "Fac"), depth)
 
 
 def besideLamp(graph, normal, above):
@@ -221,7 +227,11 @@ def writeFigure(graph, above, fold, part, lit, shade):
   # What has gone through the line of light is not there any more.
   x = graph.separate(graph.node("ShaderNodeNewGeometry").outputs["Position"])[0]
   here = graph.node("ShaderNodeMixShader")
-  graph.feed(here.inputs[0], graph.math("GREATER_THAN", x, viewLayerValue(graph, goneProperty, "Fac")))
+  there = graph.math("GREATER_THAN", x, viewLayerValue(graph, goneProperty, "Fac"))
+  # A drawn ribbon says how wide it is; one too thin for the picture is left out whole, or it would show as dots.
+  width = socketByIdentifier(graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="strokeWidth").outputs, "Fac")
+  tooThin = graph.math("MULTIPLY", graph.math("GREATER_THAN", width, 0.0), graph.math("LESS_THAN", graph.math("MULTIPLY", width, pixelsPerMetre(graph)), thinnestStroke))
+  graph.feed(here.inputs[0], graph.math("MULTIPLY", there, graph.math("SUBTRACT", 1.0, tooThin)))
   graph.feed(here.inputs[1], graph.node("ShaderNodeBsdfTransparent").outputs[0])
   graph.feed(here.inputs[2], emission.outputs[0])
   graph.feed(graph.node("ShaderNodeOutputMaterial").inputs["Surface"], here.outputs[0])

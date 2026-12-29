@@ -1,12 +1,12 @@
-"""Hands as drawings have them: named poses for the fingers, and flat planes along the fingers and the palm."""
+"""The body below the jaw as drawings have it: named poses for the fingers, flat planes along the fingers and the palm, large shadow shapes on the rest."""
 import math
 import numpy
 from mathutils import Matrix, Vector
-from . import bodySliders
+from . import bodySliders, makehuman
 from .shape import smoothStep
 
 planeSharpness = 3.0
-palmRounds = 14
+palmRounds, bodyRounds = 14, 16
 # Neighbours must differ by more than the picture's part step, and the ramp from the palm must stay under it from one pixel to the next.
 partShifts = {1: 0.024, 2: 0.009, 3: -0.009, 4: 0.009, 5: -0.009}
 # Per finger from the thumb to the little one: the bends of its three joints toward the palm, then how far its root turns toward the thumb, in degrees.
@@ -15,7 +15,7 @@ poses = {
   "relaxed": ((10, 6, 10, 0), (10, 21, 12, -15), (13, 23, 14, 0), (16, 26, 15, 8), (20, 28, 16, 17)),
   "palm": ((-6, 4, 14, 0), (6, 24, 20, -2), (14, 26, 22, 0), (22, 26, 22, 3), (26, 28, 24, 6)),
   "reach": ((-8, 4, 22, 0), (-4, 28, 24, 6), (2, 22, 20, 1), (6, 28, 24, -3), (6, 32, 26, -9)),
-  "fist": ((8, 24, 30, 0), (72, 92, 62, -8), (78, 94, 62, -1), (82, 94, 62, 6), (84, 92, 62, 13)),
+  "fist": ((8, 24, 30, 0), (27, 98, 58, -11), (31, 100, 60, 0), (35, 102, 60, 7), (39, 100, 60, 14)),
 }
 
 
@@ -90,8 +90,8 @@ def evened(figure, normals, rounds):
   return normals
 
 
-def flatNormals(figure):
-  """Turns the skin's normals on the hands toward the nearest of a finger's or the palm's few flat sides, so light and shade part along straight lines."""
+def drawnNormals(figure):
+  """Evens the normals of trunk and limbs, so the shadow runs in large sure shapes, and turns those of the hands toward the nearest of a finger's or the palm's few flat sides, so light and shade part along straight lines."""
   mesh = figure.body.data
   corners = numpy.empty(len(mesh.loops) * 3)
   mesh.corner_normals.foreach_get("vector", corners)
@@ -100,13 +100,16 @@ def flatNormals(figure):
   mesh.loops.foreach_get("vertex_index", vertices)
   plain = numpy.empty(len(mesh.vertices) * 3)
   mesh.vertices.foreach_get("normal", plain)
-  palmNormals = evened(figure, plain.reshape(-1, 3), palmRounds)
-  changed = False
+  plain = plain.reshape(-1, 3)
+  palmNormals, bodyNormals = evened(figure, plain, palmRounds), evened(figure, plain, bodyRounds)
+  aside = sum(makehuman.boneMask(len(plain), makehuman.boneFamily(root)) for root in ("neck01", "wrist.L", "wrist.R", "foot.L", "foot.R"))
+  share = 1.0 - numpy.clip(aside, 0.0, 1.0)[vertices][:, None]
+  corners = corners * (1.0 - share) + bodyNormals[vertices] * share
+  corners /= numpy.linalg.norm(corners, axis=1)[:, None]
   for side in bodySliders.sideLetters:
     value = figure.who.sliders.get("handPlanes", 0.0) + figure.who.sliders.get(f"handPlanes.{side}", 0.0)
     if value <= 0.0:
       continue
-    changed = True
     hand = bodySliders.Hand(figure.shape, side)
     share = numpy.clip(hand.palm * value, 0.0, 1.0)[vertices][:, None]
     corners = corners * (1.0 - share) + palmNormals[vertices] * share
@@ -120,5 +123,4 @@ def flatNormals(figure):
       share = weights[vertices[touched]][:, None]
       mixed = corners[touched] * (1.0 - share) + flat * share
       corners[touched] = mixed / numpy.linalg.norm(mixed, axis=1)[:, None]
-  if changed:
-    mesh.normals_split_custom_set(corners.tolist())
+  mesh.normals_split_custom_set(corners.tolist())

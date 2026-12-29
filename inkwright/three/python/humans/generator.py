@@ -40,7 +40,7 @@ def build(personData, faceOnly=False):
   rig["drawing.origin"], rig["drawing.unit"] = own.origin.tolist(), float(own.unit)
   mouthParts.build(figure)
   shading.smoothNormals(figure)
-  hands.flatNormals(figure)
+  hands.drawnNormals(figure)
   hands.fingerParts(figure)
   planes.build(figure, plain)
   if not faceOnly:

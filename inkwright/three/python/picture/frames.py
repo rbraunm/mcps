@@ -79,9 +79,17 @@ def releasePeople(held):
   bpy.data.collections.remove(heldCollection)
 
 
+def showForCamera(scene):
+  """Things made for one camera only are left out of every other camera's pictures."""
+  for item in scene.objects:
+    if rooms.onlyCameraProperty in item:
+      item.hide_render = item[rooms.onlyCameraProperty] != scene.camera.name
+
+
 def aim(scene):
   """Sets what depends on the camera and the frame: the key light's direction, the light edge's source, the stars of light."""
   depsgraph = bpy.context.evaluated_depsgraph_get()
+  showForCamera(scene)
   aimSizes(scene)
   aimPeople(scene, depsgraph)
   aimLightEdge(scene, depsgraph)
@@ -99,6 +107,7 @@ def aimSizes(scene):
   flat = camera.type == "ORTHO"
   nodes["perspective"].outputs[0].default_value = 0.0 if flat else 1.0
   nodes["focal"].outputs[0].default_value = inkLines.drawnWidth / camera.ortho_scale if flat else camera.lens / camera.sensor_width * inkLines.drawnWidth
+  scene[celLook.flatProperty] = 1.0 if flat else 0.0
   scene[celLook.sizeProperty] = nodes["focal"].outputs[0].default_value
 
 
