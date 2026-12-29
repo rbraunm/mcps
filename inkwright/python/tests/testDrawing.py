@@ -313,27 +313,39 @@ class DrawingTests(unittest.TestCase):
       [target.id for target in node.targets if isinstance(target, ast.Name)] if isinstance(node, ast.Assign) else [])]
     self.assertEqual(sorted(name for name in set(given) if given.count(name) > 1), [])
 
-  def litYard(self, edge, **light):
-    lamp = {"id": "lamp", "colour": "#ffffff", "amount": [{"frame": 0, "value": 1}, {"frame": 1, "value": 0}], **light}
+  def litYard(self, edge=None, shadow=None, **light):
+    key = lambda value: [{"frame": 0, "value": value}]
+    lamp = {"id": "lamp", "of": ["far"], "colour": "#ffffff", "amount": [{"frame": 0, "value": 1}, {"frame": 1, "value": 0}], **light}
+    area = lambda id, outline: {"id": id, "depth": 9, "marks": [{"id": "all", "kind": "area", "colour": "grey", "outlines": [outline]}]}
     self.edit({"do": "put", "at": "landscapes.yard", "value": {"frame": [0, 0, 40, 40], "paper": 0, "palette": {"grey": "#808080"}, "parts": [
-      {"id": "air", "depth": 9, "marks": [{"id": "all", "kind": "area", "colour": "grey", "outlines": ["-20,-20 60,-20 60,60 -20,60"]}]}]}},
-      {"do": "put", "at": "shots.lit", "value": {"frame": [0, 0, 40, 40], "length": 2, "landscape": {"of": "yard", "lights": [lamp]}, "columns": [{"id": "box",
-        "drawings": [{"frame": 0, "part": "square"}], "moves": {"x": [{"frame": 0, "value": 10}], "y": [{"frame": 0, "value": 10}]}, "edges": [edge]}]}})
+      area("air", "-20,-20 60,-20 60,60 -20,60"), area("far", "-19,-19 -18,-19 -18,-18")]}},
+      {"do": "put", "at": "shots.lit", "value": {"frame": [0, 0, 40, 40], "length": 2, "landscape": {"of": "yard", "lights": [{"id": "day", "of": ["air"], "amount": key(1)}, lamp]},
+        "columns": [{"id": "box", "drawings": [{"frame": 0, "part": "square"}], "pivot": [0, 10], "moves": {"x": key(10), "y": key(20)},
+          **({"edges": [edge]} if edge else {}), **({"shadows": [shadow]} if shadow else {})}]}})
 
   def testALightOfThePlacePutsAnEdgeOnAColumnWhereItEndsTowardTheLight(self):
     key = lambda value: [{"frame": 0, "value": value}]
-    self.litYard({"light": "lamp", "width": 2}, x=key(60), y=key(15), reach=key(4000), soft=0.1)
+    self.litYard(edge={"light": "lamp", "width": 2}, x=key(60), y=key(15), reach=key(4000), soft=0.1)
     with self.project.library() as library:
       shot = library.shot("lit")
       shining, out = (pictures.framePicture(library, shot, FrameState(library, shot, frame), Window(0, 0, 40, 40, 1), None) for frame in (0, 1))
     colour = lambda picture, x: [round(float(value) * 255) for value in picture[15, x, :3]]
     self.assertEqual([colour(shining, x) for x in (10, 17, 18, 19)] + [colour(out, 19)], [[192, 0, 0], [192, 0, 0], [255, 255, 255], [255, 255, 255], [192, 0, 0]])
 
+  def testAColumnThrowsItsShadowOnTheGroundAwayFromALightAndNoneWhenTheLightIsOut(self):
+    key = lambda value: [{"frame": 0, "value": value}]
+    self.litYard(shadow={"light": "lamp", "long": 1, "down": 1, "dark": 1, "soft": 0}, x=key(60), y=key(15), reach=key(4000), soft=0.1)
+    with self.project.library() as library:
+      shot = library.shot("lit")
+      shining, out = (pictures.framePicture(library, shot, FrameState(library, shot, frame), Window(0, 0, 40, 40, 1), None) for frame in (0, 1))
+    colour = lambda picture, x: [round(float(value) * 255) for value in picture[25, x, :3]]
+    self.assertEqual([colour(shining, 12), colour(shining, 30), colour(out, 12)], [[0, 0, 0], [128, 128, 128], [128, 128, 128]])
+
   def testAnEdgeIsRefusedOfALightThatIsNotThereOrThatSaysNotWhereItComesFrom(self):
-    with self.assertRaisesRegex(DrawingError, "has an edge of the light sun; the lights of its landscape that have a name are lamp"):
-      self.litYard({"light": "sun"})
+    with self.assertRaisesRegex(DrawingError, "has an edge of the light sun; the lights of its landscape that have a name are day, lamp"):
+      self.litYard(edge={"light": "sun"})
     with self.assertRaisesRegex(DrawingError, "the light lamp has no place, so its edge says toward where it comes from"):
-      self.litYard({"light": "lamp"})
+      self.litYard(edge={"light": "lamp"})
 
   def testAPanelStandsOnTheGroundItNames(self):
     with self.project.library() as library:

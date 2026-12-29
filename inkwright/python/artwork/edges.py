@@ -1,8 +1,11 @@
-"""Edges of light on the columns of a shot: a band of a light's colour along what a column shows, where that ends toward the light."""
+"""What the lights of a shot's landscape do to its columns: an edge of a light's colour along what a column shows, where that ends
+toward the light, and the shadow the column throws on the ground away from it."""
 import dataclasses
 
+import cv2
 import numpy
 
+from artwork import raster
 from artwork.painting import painted
 
 
@@ -17,6 +20,27 @@ class EdgeOfLight:
   reach: float
   soft: float
   width: float
+
+
+@dataclasses.dataclass(frozen=True)
+class ShadowOnGround:
+  """A column's shadow in the pixels of a picture: feet is the row it stands on, across and down how far a pixel of the
+  column lies from there for each row it stands above it."""
+  feet: float
+  across: float
+  down: float
+  opacity: float
+  soft: float
+
+
+def shadowOf(picture, shadow):
+  """The shadow of a column's picture: dark where the column, laid down from its feet, lies."""
+  height, width = picture.shape[:2]
+  laid = cv2.warpAffine(numpy.ascontiguousarray(picture[..., 3]), numpy.float32([[1, -shadow.across, shadow.across * shadow.feet], [0, -shadow.down,
+    (1 + shadow.down) * shadow.feet]]), (width, height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+  thrown = numpy.zeros_like(picture)
+  thrown[..., 3] = (raster.softened(laid, shadow.soft) if shadow.soft > 0.3 else laid) * shadow.opacity
+  return thrown
 
 
 def edged(picture, edges):
@@ -48,16 +72,18 @@ def edged(picture, edges):
 
 def columnsPicture(library, state, window, only=None, ground=None):
   """The columns of a frame, or only some, over one another, on a ground or clear. One with an edge of light is painted by
-  itself, so that the edge lies along what it alone shows."""
+  itself, so that the edge lies along what it alone shows; so is one that throws a shadow, which lies under it."""
   tolerance = 0.05 / window.scale
-  shown = [column for column, _ in state.columns if only is None or column.id in only]
-  if not any(column.edges for column in shown):
+  shown = [(index, column) for index, (column, _) in enumerate(state.columns) if only is None or column.id in only]
+  if not any(column.edges or column.shadows for _, column in shown):
     return painted(state.shapes(tolerance, only), library, window, ground)
   pictures, run = [painted([], library, window, ground)], []
-  for column in shown:
-    if column.edges:
+  for index, column in shown:
+    if column.edges or column.shadows:
       pictures += [painted(state.shapes(tolerance, run), library, window)] if run else []
-      pictures.append(edged(painted(state.shapes(tolerance, [column.id]), library, window), state.edgesOf(column, window)))
+      own = painted(state.shapes(tolerance, [column.id]), library, window)
+      pictures += [shadowOf(own, shadow) for shadow in state.shadowsOf(index, window)]
+      pictures.append(edged(own, state.edgesOf(column, window)))
       run = []
     else:
       run.append(column.id)

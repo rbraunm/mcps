@@ -6,7 +6,7 @@ import math
 import numpy
 
 from artwork.curves import DrawingError
-from artwork.edges import EdgeOfLight
+from artwork.edges import EdgeOfLight, ShadowOnGround
 from artwork.evaluation import checkSwaps, combined, evaluated, moved, placedAt, placing, settingsOf, swapsOf, upright
 from artwork.fire import fireShapes
 from artwork.library import stylesFile
@@ -194,18 +194,36 @@ class FrameState:
     column, state = self.columns[index]
     return None if state.key is None else combined(self.camera, combined(self.standsAt(column.depth), state.matrix))
 
+  def lightAt(self, name, window):
+    """A light of the landscape on this frame, in the pixels of a window: how strong it is, from 0 to 1, and its place and reach if it has them."""
+    light = self.named[name]
+    strength = min(max(valueAt(light.amount, self.number), 0) * breathOf(light, self.number, self.rate), 1)
+    if light.x is None:
+      return light, strength, None, 0.0
+    seen = combined(self.camera, self.standsAt(light.depth)) @ [valueAt(light.x, self.number), valueAt(light.y, self.number), 1]
+    return light, strength, tuple((seen - window.origin) * window.scale), valueAt(light.reach, self.number) * self.zoom * window.scale
+
+  @property
+  def zoom(self):
+    return float(numpy.hypot(*self.camera[:, 0]))
+
   def edgesOf(self, column, window):
     """The edges of light a column has on this frame, in the pixels of a window."""
-    zoom, edges = float(numpy.hypot(*self.camera[:, 0])), []
+    edges = []
     for edge in column.edges:
-      light = self.named[edge.light]
-      strength = min(max(valueAt(light.amount, self.number), 0) * breathOf(light, self.number, self.rate), 1)
-      at, reach = None, 0.0
-      if light.x is not None:
-        seen = combined(self.camera, self.standsAt(light.depth)) @ [valueAt(light.x, self.number), valueAt(light.y, self.number), 1]
-        at, reach = tuple((seen - window.origin) * window.scale), valueAt(light.reach, self.number) * zoom * window.scale
-      edges.append(EdgeOfLight(colourAt(light.colour, self.number), strength, at, edge.toward, reach, light.soft, max(edge.width * zoom * window.scale, 1)))
+      light, strength, at, reach = self.lightAt(edge.light, window)
+      edges.append(EdgeOfLight(colourAt(light.colour, self.number), strength, at, edge.toward, reach, light.soft, max(edge.width * self.zoom * window.scale, 1)))
     return edges
+
+  def shadowsOf(self, index, window):
+    """The shadows a column throws on this frame, in the pixels of a window."""
+    column, shadows = self.columns[index][0], []
+    feet = (self.matrixOf(index) @ [*column.pivot, 1] - window.origin) * window.scale
+    for shadow in column.shadows:
+      _, strength, at, _ = self.lightAt(shadow.light, window)
+      aside = -shadow.toward[0] / math.hypot(*shadow.toward) if at is None else (feet[0] - at[0]) / max(math.hypot(feet[0] - at[0], feet[1] - at[1]), 1e-6)
+      shadows.append(ShadowOnGround(float(feet[1]), shadow.long * aside, shadow.down, shadow.dark * strength, shadow.soft * self.zoom * window.scale))
+    return shadows
 
   def shapes(self, tolerance, only=None):
     """The shapes of all columns, or of only some."""
@@ -270,13 +288,14 @@ def checkShot(library, name, shot):
   for column in shot.columns:
     if column.palette:
       library.style(next(iter(library.model(stylesFile).styles)), column.palette)
-    for edge in column.edges:
-      if edge.light not in named:
-        raise DrawingError(f"the column {column.id} of {name} has an edge of the light {edge.light}; the lights of its landscape that have a name are "
-          f"{', '.join(named) or 'none'}")
-      if (named[edge.light].x is None) != (edge.toward is not None):
-        raise DrawingError(f"the column {column.id} of {name}: the light {edge.light} " + ("has no place, so its edge says toward where it comes from"
-          if edge.toward is None else "has a place, which says where it comes from; its edge has no toward"))
+    for what, given in (("edge", column.edges), ("shadow", column.shadows)):
+      for one in given:
+        if one.light not in named:
+          raise DrawingError(f"the column {column.id} of {name} has {'an' if what == 'edge' else 'a'} {what} of the light {one.light}; the lights of its landscape that "
+            f"have a name are {', '.join(named) or 'none'}")
+        if (named[one.light].x is None) != (one.toward is not None):
+          raise DrawingError(f"the column {column.id} of {name}: the light {one.light} " + (f"has no place, so its {what} says toward where it comes from"
+            if one.toward is None else f"has a place, which says where it comes from; its {what} has no toward"))
     frames = [drawing.frame for drawing in column.drawings]
     if frames != sorted(set(frames)) or frames[-1] >= shot.length:
       raise DrawingError(f"the column {column.id} of {name}: its drawings follow one another within the shot's "

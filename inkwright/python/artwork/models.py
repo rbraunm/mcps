@@ -378,6 +378,19 @@ class LightEdge(Strict):
   toward: tuple[Finite, Finite] | None = None
 
 
+class GroundShadow(Strict):
+  """The shadow a column throws on the ground away from a light of the shot's landscape: what the column shows, laid down
+  from where its pivot stands, long times its height to the side away from the light and down times its height down the
+  picture. dark is how dark it is while the light is whole; it comes and goes with the light, however far that reaches. soft spreads its
+  edge, in the shot's units. toward, across and down, is the way to a light that has no place."""
+  light: Name
+  long: Size = 0.5
+  down: Size = 0.12
+  dark: Share = 0.6
+  soft: NotNegative = 2
+  toward: tuple[Finite, Finite] | None = None
+
+
 class Column(Strict):
   """One layer of a shot: its drawings with the frames they are exposed from, and what moves meanwhile. Moves are keys
   of x, y, scale, stretch, turn, opacity, left (how much of a fire there is, 1 to 0), passed (how far its colours have gone to
@@ -388,7 +401,7 @@ class Column(Strict):
   another light. depth is how far away it stands in the shot's landscape, and moves it as the landscape moves there; behind names
   the part of the landscape it stands next behind, where it is deeper in it than the other columns. isLight:
   it is what gives light, fire or a beam, and is handed to an editor as such. edges are the edges of light that lights of the
-  landscape put on it."""
+  landscape put on it, shadows what it throws on the ground away from them."""
   id: Name
   drawings: Annotated[list[Drawing], Field(min_length=1)]
   moves: dict[str, Keys] = {}
@@ -401,6 +414,7 @@ class Column(Strict):
   flip: bool = False
   depth: Size | None = None
   edges: list[LightEdge] = []
+  shadows: list[GroundShadow] = []
   behind: Name | None = None
   isLight: bool = False
 
