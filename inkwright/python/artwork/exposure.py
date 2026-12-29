@@ -6,7 +6,7 @@ import math
 import numpy
 
 from artwork.curves import DrawingError
-from artwork.evaluation import checkSwaps, combined, evaluated, moved, placing, settingsOf, swapsOf, upright
+from artwork.evaluation import checkSwaps, combined, evaluated, moved, placedAt, placing, settingsOf, swapsOf, upright
 from artwork.fire import fireShapes
 from artwork.library import stylesFile
 from landscapes.rules import rgbOf
@@ -90,10 +90,9 @@ class ColumnState:
         settings[control] = min(max(value, controls[control].least), controls[control].most)
     self.settings, self.opacity, self.passed = settings, moves.get("opacity", 1.0), moves.get("passed", 0.0)
     self.swaps = {**swapsOf(library, self.drawing.poses), **self.drawing.swap}
-    placed = {mark.id for mark in library.part(self.drawing.part).marks if mark.kind == "part"}
     for mark, swaps in column.swaps.items():
       now = [swap for swap in swaps if swap.frame <= frame]
-      if now and now[-1].part and mark in placed:
+      if now and now[-1].part and placedAt(library, self.drawing.part, mark)[1] is None:
         self.swaps[mark] = now[-1].part
     self.tracing = frame // column.redrawn % tracings if column.redrawn else 0
     self.matrix = matrixBy(column, moves)
@@ -266,7 +265,7 @@ def checkShot(library, name, shot):
       if frames != sorted(set(frames)):
         raise DrawingError(f"the column {column.id} of {name}: the drawings swapped in for {mark} follow one another, got "
           f"frames {frames}")
-      if not any(mark == placed.id and placed.kind == "part" for part in parts for placed in library.part(part).marks):
+      if all(placedAt(library, part, mark)[1] for part in parts):
         raise DrawingError(f"the column {column.id} of {name} swaps {mark}, which none of its parts places")
       for swap in swaps:
         if swap.part:

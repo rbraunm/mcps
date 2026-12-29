@@ -33,7 +33,7 @@ class Panel(models.Strict):
   set: dict[models.Name, models.Finite] = {}
   poses: list[models.Name] = []
   palette: models.Name | None = None
-  swap: dict[models.Name, models.Name] = {}
+  swap: dict[models.Placed, models.Name] = {}
   edit: int | str | None = None
   window: tuple[models.Finite, models.Finite, models.Size, models.Size] | None = None
   width: Annotated[int, Field(ge=16, le=4000)] | None = None

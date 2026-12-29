@@ -275,7 +275,11 @@ class Evaluation:
       # Several keys may together drive a control past its ends, where it stops.
       settings[control] = self.number(f"{address}.set.{control}", settings[control])
       settings[control] = min(max(settings[control], controls[control].least), controls[control].most)
-    swaps = {**swapsOf(self.library, mark.poses), **mark.swap} if name == mark.part else {}
+    deeper = {path.removeprefix(f"{mark.id}."): part for path, part in self.swaps.items() if path.startswith(f"{mark.id}.")}
+    if deeper and name != mark.part:
+      raise DrawingError(f"{self.partName}'s mark {mark.id} is swapped for {name}, and {', '.join(sorted(deeper))} is swapped within "
+        f"{mark.part}, which it no longer shows")
+    swaps = {**swapsOf(self.library, mark.poses), **mark.swap, **deeper} if name == mark.part else {}
     return Evaluation(self.library, name, settings, self.tolerance / scale, swaps, self.tracing), matrix
 
   def check(self):
@@ -386,11 +390,22 @@ class Evaluation:
     return min(max(passed, 0), 1)
 
 
-def checkSwaps(library, partName, swaps):
-  placed = {mark.id for mark in library.part(partName).marks if mark.kind == "part"}
-  for mark, name in swaps.items():
+def placedAt(library, partName, path):
+  """The part that lies at a path of marks and None, or the part where the path ends and the mark it does not place."""
+  for mark in path.split("."):
+    placed = {placed.id: placed.part for placed in library.part(partName).marks if placed.kind == "part"}
     if mark not in placed:
-      raise DrawingError(f"{partName} places no part as {mark} to swap; it places {', '.join(sorted(placed)) or 'none'}")
+      return partName, mark
+    partName = placed[mark]
+  return partName, None
+
+
+def checkSwaps(library, partName, swaps):
+  for path, name in swaps.items():
+    within, missing = placedAt(library, partName, path)
+    if missing:
+      placed = sorted(mark.id for mark in library.part(within).marks if mark.kind == "part")
+      raise DrawingError(f"{within} places no part as {missing} to swap; it places {', '.join(placed) or 'none'}")
     library.part(name)
 
 

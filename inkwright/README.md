@@ -376,6 +376,8 @@ At a landscape's mark (`landscapes.hill.parts.near.marks.stone`) the same change
   4 above, -1 none). As the picture has them, the features lie in `smithNearEyeOwn`, `smithMouthOwn` and so on.
 - Another mouth or tears are parts drawn with `draw`, and a face is a pose: `{"do": "put", "at": "poses.smithShouts", "value": {"part": "smith",
   "set": {"lids": 0.2, "lookX": -0.5}, "swap": {"mouth": "smithMouthWide"}}}`. A lock, a lid's line or a colour is changed like anything drawn, by `set`.
+  A part that lies deeper is named through the parts it lies in, mark by mark: `"swap": {"armNear.forearm.hand": "handFist"}` gives a body's near arm
+  another hand, in a pose, a shot's drawing, a column's `swaps` or a panel of `picture`. A path that reaches into a part swapped away is refused.
 - A drawing seen more than 25 degrees off its side is refused by the stage. Three to a person are enough for most: from the front, three quarters and from the side;
   between them it changes on a blink, a cut or a turn of the head.
 - `tryHead` shows faces and, with `into`, writes them with neck, size and side for a stage, where a drawn head hangs on somebody.

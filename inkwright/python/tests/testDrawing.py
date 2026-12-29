@@ -85,6 +85,30 @@ class DrawingTests(unittest.TestCase):
     with self.project.library() as library:
       self.assertEqual(len(library.shapes("lamp", [], {}, 0.1)), 1)
 
+  def armOfSquares(self):
+    blue = {"paths": square["paths"], "marks": [{"id": "area", "kind": "fill", "within": ["outline"], "style": "blue"}]}
+    self.edit({"do": "put", "at": "blueSquare", "value": blue},
+      {"do": "put", "at": "forearm", "value": {"marks": [{"id": "hand", "kind": "part", "part": "square", "at": "20,0"}]}},
+      {"do": "put", "at": "arm", "value": {"marks": [{"id": "elbow", "kind": "part", "part": "square"}, {"id": "forearm",
+        "kind": "part", "part": "forearm"}]}})
+
+  def testADrawingSwappedInForAPartPlacedDeeperShowsThereAndNowhereElse(self):
+    self.armOfSquares()
+    window = Window(0, 0, 30, 10, 1)
+    with self.project.library() as library:
+      picture = painted(library.shapes("arm", [], {}, 0.05, {"forearm.hand": "blueSquare"}), library, window)
+    reds = [round(float(picture[5, x, 0]) * 255) for x in (5, 15, 25)]
+    blues = [round(float(picture[5, x, 2]) * 255) for x in (5, 15, 25)]
+    self.assertEqual((reds, blues), ([0xc0, 0, 0], [0, 0, 0xc0]))
+
+  def testASwapIsRefusedWhereItsPathEndsAndWhereItReachesIntoWhatIsSwappedAway(self):
+    self.armOfSquares()
+    with self.project.library() as library:
+      with self.assertRaisesRegex(DrawingError, "forearm places no part as wrist to swap; it places hand"):
+        library.shapes("arm", [], {}, 0.05, {"forearm.wrist": "blueSquare"})
+      with self.assertRaisesRegex(DrawingError, "arm's mark forearm is swapped for square, and hand is swapped within forearm"):
+        library.shapes("arm", [], {}, 0.05, {"forearm": "square", "forearm.hand": "blueSquare"})
+
   def testAnEditTakenBackLeavesLaterOnesStanding(self):
     first = self.edit({"do": "set", "at": "square.marks.area.style", "to": "blue"})["edit"]
     self.edit({"do": "set", "at": "square.paths.outline.knots.0", "to": "-5,0!"})
