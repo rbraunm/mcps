@@ -304,6 +304,20 @@ class DrawingTests(unittest.TestCase):
     red = lambda picture, x, y: [round(float(value) * 255) for value in picture[y, x, :3]] == [192, 0, 0]
     self.assertEqual([red(still, 68, 40), red(still, 40, 54), red(turned, 68, 40), red(turned, 40, 54), red(turned, 40, 68)], [True, False, False, True, False])
 
+  def testADrawingOnAPlainGroundComesInWithoutItAsAPartAndOneOnNoPlainGroundIsRefused(self):
+    import cv2
+    drawing = numpy.full((20, 40, 3), (40, 230, 30), numpy.uint8)
+    drawing[5:15, 20:30] = (0, 0, 200)
+    path = os.path.join(self.folder.name, "drawing.png")
+    cv2.imwrite(path, drawing)
+    self.project.importReference("pose", path, None, (0, 0), 1, "a pose", "a drawing made elsewhere", True, "posed")
+    picture = self.pixels("posed", Window(0, 0, 40, 20, 1))
+    self.assertEqual([[round(float(value) * 255) for value in picture[10, x]] for x in (5, 25)], [[0, 0, 0, 0], [200, 0, 0, 255]])
+    drawing[:, :20] = (0, 0, 200)
+    cv2.imwrite(path, drawing)
+    with self.assertRaisesRegex(DrawingError, "the picture stands on no plain ground"):
+      self.project.importReference("halved", path, None, (0, 0), 1, "", "half and half", True, "halvedPart")
+
   def testNoNameOfTheModelsIsGivenTwice(self):
     import ast
     from artwork import models

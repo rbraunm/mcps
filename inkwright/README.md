@@ -24,7 +24,7 @@ named parts, and Claude works by reading pictures and writing lines.
 | Tool | Does |
 |---|---|
 | `createProject` | Makes a folder a project |
-| `importReference` | Copies a picture or its crop into the project to draw from |
+| `importReference` | Copies a picture or its crop into the project to draw from; with `clear` and `part`, brings in a whole drawing made elsewhere on a plain ground, without that ground, as a part a column exposes |
 | `read` | How many things of each kind there are, and with `like` those of a name, a line each; one thing by its names; one value; a reference's colour at a place (`references.face@120,40`) |
 | `edit` | Several changes as one entry of the history, all of them or none; `dryRun` tries, `look` shows before and after |
 | `picture` | Panels side by side in one window, a row 1920 wide unless a width is said: parts, sheets, references, frames of shots; plain, lines, silhouette, grey, mirrored; one laid over another; a grid with numbers; on white, or on the `ground` it will stand on |

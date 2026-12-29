@@ -97,12 +97,14 @@ def buildServer(environment):
   @server.tool(structured_output=False)
   def importReference(projectFolder: str, name: str, file: str, reason: str,
       crop: tuple[int, int, int, int] | None = None, origin: tuple[float, float] = (0, 0), pixelsPerUnit: float = 1,
-      about: str = "") -> str:
+      about: str = "", clear: bool = False, part: str | None = None) -> str:
     """Copies a picture, or its crop [left, top, width, height] in pixels, into the project to draw from. origin is
-    the pixel of the crop where the drawing's 0,0 lies, and pixelsPerUnit how many of its pixels make a unit."""
+    the pixel of the crop where the drawing's 0,0 lies, and pixelsPerUnit how many of its pixels make a unit. A whole
+    drawing made elsewhere on a plain even ground comes in with clear, which takes that ground away, and with part,
+    the name of a part that then shows it where it lies: a column exposes that part on its frames like any other."""
     with told():
       opened = studio.openProject(projectFolder)
-      report = opened.importReference(name, file, crop, origin, pixelsPerUnit, about, reason)
+      report = opened.importReference(name, file, crop, origin, pixelsPerUnit, about, reason, clear, part)
       return noted(opened, {"edit": report["edit"], "reference": f"references.{name}"})
 
   @server.tool(structured_output=False)

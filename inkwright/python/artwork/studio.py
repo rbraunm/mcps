@@ -13,7 +13,7 @@ from artwork.curves import DrawingError
 from artwork.dependencies import Dependencies
 from artwork.edits import Draft, Put, calledIn, momentIn, splitAddress
 from artwork.library import Library, filePatterns, kept, markerFile, projectFormat, stylesFile
-from artwork.raster import pictureIn
+from artwork.raster import groundCleared, pictureIn
 
 longestList = 12
 # What the members of a list go by, as they do in an address.
@@ -161,8 +161,9 @@ class Studio:
           drawn[name]["placedIn"] = shortList(users)
     return {"changes": told(found), **({"marks": drawn} if drawn else {})}
 
-  def importReference(self, name, file, crop, origin, pixelsPerUnit, about, reason):
-    """Copies a picture, or a part of one, into the project's media folder and records it as a reference."""
+  def importReference(self, name, file, crop, origin, pixelsPerUnit, about, reason, clear=False, part=None):
+    """Copies a picture, or a part of one, into the project's media folder and records it as a reference. clear takes
+    the plain ground it stands on away; part makes a part of that name which shows it where it lies."""
     if not os.path.isabs(file):
       raise DrawingError(f"a picture is given by its full path, got {file!r}")
     picture = pictureIn(file, cv2.IMREAD_COLOR)
@@ -170,9 +171,12 @@ class Studio:
     left, top, across, down = crop or (0, 0, width, height)
     if left < 0 or top < 0 or across < 1 or down < 1 or left + across > width or top + down > height:
       raise DrawingError(f"the crop {crop} does not lie inside the picture, which is {width} by {height}")
-    media = self.keepPicture(picture[top:top + down, left:left + across])
+    cropped = picture[top:top + down, left:left + across]
+    media = self.keepPicture(groundCleared(cropped) if clear else cropped)
     reference = {"media": media, "size": [across, down], "origin": origin, "pixelsPerUnit": pixelsPerUnit, "about": about}
-    return self.edit(reason, [Put(do="put", at=f"references.{name}", value=reference)])[0]
+    shown = {"about": about, "marks": [{"id": "picture", "kind": "paint", "media": media, "at": f"{(across / 2 - origin[0]) / pixelsPerUnit:g},"
+      f"{(down / 2 - origin[1]) / pixelsPerUnit:g}", "unitsPerPixel": 1 / pixelsPerUnit}]}
+    return self.edit(reason, [Put(do="put", at=f"references.{name}", value=reference), *([Put(do="put", at=part, value=shown)] if part else [])])[0]
 
   def keepPicture(self, picture):
     return kept(self.folder, cv2.imencode(".png", picture)[1].tobytes(), ".png")

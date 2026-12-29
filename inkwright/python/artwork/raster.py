@@ -19,6 +19,26 @@ finestBell = 6
 threads = 8
 
 
+# How far from its ground's colour, as a share of the farthest two colours lie apart, a pixel is still ground and from where on it is
+# wholly the drawing: a painted ground is never quite even, and the ink of a line lies much farther from it than both.
+groundWithin, drawingFrom = 0.1, 0.22
+# A drawing may run off its picture here and there; more of the border than this in another colour is no plain ground.
+borderOffGround = 0.4
+
+
+def groundCleared(picture):
+  """A picture that stands on a plain even ground, with that ground taken away: the ground is the colour most of the border
+  has, what is as it is becomes clear, and where a line's edge runs into it the line keeps its own colour."""
+  colours = picture.astype(numpy.float32) / 255
+  border = numpy.concatenate([colours[0], colours[-1], colours[:, 0], colours[:, -1]])
+  ground = numpy.median(border, axis=0)
+  if (numpy.linalg.norm(border - ground, axis=1) / math.sqrt(3) > groundWithin).mean() > borderOffGround:
+    raise DrawingError("the picture stands on no plain ground: its border is of several colours")
+  alpha = ((numpy.linalg.norm(colours - ground, axis=2) / math.sqrt(3) - groundWithin) / (drawingFrom - groundWithin)).clip(0, 1)[..., None]
+  own = ((colours - (1 - alpha) * ground) / numpy.maximum(alpha, 1e-3)).clip(0, 1)
+  return (numpy.concatenate([own, alpha], axis=2) * 255 + 0.5).astype(numpy.uint8)
+
+
 def pictureIn(path, how):
   """The pixels of a picture file, read as OpenCV's how says, or what is wrong with it."""
   if not os.path.isfile(path):
