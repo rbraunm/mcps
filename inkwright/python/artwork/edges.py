@@ -43,8 +43,13 @@ def shadowOf(picture, shadow):
   return thrown
 
 
+# How many widths toward its light an edge looks for the column itself standing in the light's way.
+shadedWithin = 8
+
+
 def edged(picture, edges):
-  """A column's picture with its edges of light on it: where the column is there and, a width nearer the light, is not."""
+  """A column's picture with its edges of light on it: where the column is there and, nearer the light, is not; what of
+  itself stands in the light's way within a few widths keeps the edge off."""
   alpha = picture[..., 3]
   there = numpy.argwhere(alpha > 0)
   if not len(there):
@@ -61,10 +66,12 @@ def edged(picture, edges):
       wayAcross, wayDown = (edge.at[0] - across) / away, (edge.at[1] - down) / away
       share = ((1 - away / edge.reach) / edge.soft).clip(0, 1)
       share = share * share * (3 - 2 * share)
-    nearerAcross = numpy.rint(across + wayAcross * edge.width).astype(int)
-    nearerDown = numpy.rint(down + wayDown * edge.width).astype(int)
-    within = (nearerAcross >= 0) & (nearerAcross < alpha.shape[1]) & (nearerDown >= 0) & (nearerDown < alpha.shape[0])
-    beyond = numpy.where(within, alpha[nearerDown.clip(0, alpha.shape[0] - 1), nearerAcross.clip(0, alpha.shape[1] - 1)], 0)
+    beyond = numpy.zeros_like(across)
+    for widths in range(1, shadedWithin + 1):
+      nearerAcross = numpy.rint(across + wayAcross * edge.width * widths).astype(int)
+      nearerDown = numpy.rint(down + wayDown * edge.width * widths).astype(int)
+      within = (nearerAcross >= 0) & (nearerAcross < alpha.shape[1]) & (nearerDown >= 0) & (nearerDown < alpha.shape[0])
+      beyond = numpy.maximum(beyond, numpy.where(within, alpha[nearerDown.clip(0, alpha.shape[0] - 1), nearerAcross.clip(0, alpha.shape[1] - 1)], 0))
     lit = ((1 - beyond) * share * edge.strength)[..., None]
     region[..., :3] = region[..., :3] * (1 - lit) + edge.colour * region[..., 3:] * lit
   return picture

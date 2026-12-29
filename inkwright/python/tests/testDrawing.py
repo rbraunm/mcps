@@ -316,21 +316,23 @@ class DrawingTests(unittest.TestCase):
   def litYard(self, edge=None, shadow=None, **light):
     key = lambda value: [{"frame": 0, "value": value}]
     lamp = {"id": "lamp", "of": ["far"], "colour": "#ffffff", "amount": [{"frame": 0, "value": 1}, {"frame": 1, "value": 0}], **light}
+    pair = {"do": "put", "at": "pair", "value": {"marks": [{"id": "shaded", "kind": "part", "part": "square", "at": "-14,0"}, {"id": "lit", "kind": "part", "part": "square"}]}}
     area = lambda id, outline: {"id": id, "depth": 9, "marks": [{"id": "all", "kind": "area", "colour": "grey", "outlines": [outline]}]}
-    self.edit({"do": "put", "at": "landscapes.yard", "value": {"frame": [0, 0, 40, 40], "paper": 0, "palette": {"grey": "#808080"}, "parts": [
+    self.edit(pair, {"do": "put", "at": "landscapes.yard", "value": {"frame": [0, 0, 40, 40], "paper": 0, "palette": {"grey": "#808080"}, "parts": [
       area("air", "-20,-20 60,-20 60,60 -20,60"), area("far", "-19,-19 -18,-19 -18,-18")]}},
       {"do": "put", "at": "shots.lit", "value": {"frame": [0, 0, 40, 40], "length": 2, "landscape": {"of": "yard", "lights": [{"id": "day", "of": ["air"], "amount": key(1)}, lamp]},
-        "columns": [{"id": "box", "drawings": [{"frame": 0, "part": "square"}], "pivot": [0, 10], "moves": {"x": key(10), "y": key(20)},
+        "columns": [{"id": "box", "drawings": [{"frame": 0, "part": "pair" if edge else "square"}], "pivot": [0, 10], "moves": {"x": key(10), "y": key(20)},
           **({"edges": [edge]} if edge else {}), **({"shadows": [shadow]} if shadow else {})}]}})
 
-  def testALightOfThePlacePutsAnEdgeOnAColumnWhereItEndsTowardTheLight(self):
+  def testALightOfThePlacePutsAnEdgeOnAColumnWhereItEndsTowardTheLightAndNothingOfItStandsInTheWay(self):
     key = lambda value: [{"frame": 0, "value": value}]
     self.litYard(edge={"light": "lamp", "width": 2}, x=key(60), y=key(15), reach=key(4000), soft=0.1)
     with self.project.library() as library:
       shot = library.shot("lit")
       shining, out = (pictures.framePicture(library, shot, FrameState(library, shot, frame), Window(0, 0, 40, 40, 1), None) for frame in (0, 1))
     colour = lambda picture, x: [round(float(value) * 255) for value in picture[15, x, :3]]
-    self.assertEqual([colour(shining, x) for x in (10, 17, 18, 19)] + [colour(out, 19)], [[192, 0, 0], [192, 0, 0], [255, 255, 255], [255, 255, 255], [192, 0, 0]])
+    self.assertEqual([colour(shining, x) for x in (5, 10, 17, 18, 19)] + [colour(out, 19)], [[192, 0, 0], [192, 0, 0], [192, 0, 0], [255, 255, 255], [255, 255, 255],
+      [192, 0, 0]])
 
   def testAColumnThrowsItsShadowOnTheGroundAwayFromALightAndNoneWhenTheLightIsOut(self):
     key = lambda value: [{"frame": 0, "value": value}]
