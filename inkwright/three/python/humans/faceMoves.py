@@ -33,7 +33,7 @@ moves = {
   "foreheadHeight": {"hairline": (0.0, 0.0, 0.3), "foreheadMiddle": (0.0, 0.0, 0.15), "foreheadSide": (0.0, 0.0, 0.15)},
   "browRidge": {"browMiddle": (0.0, 0.2, 0.0), "browInner": (0.0, 0.25, 0.0), "browOver": (0.0, 0.25, 0.0), "browOuter": (0.0, 0.2, 0.0)},
   "browHeight": {**{name: (0.0, 0.0, 0.2) for name in brow}, "browInner": (0.0, 0.0, 0.1), "browOver": (0.0, 0.0, 0.1), "browOuter": (0.0, 0.0, 0.1)},
-  "browThickness": {"browUpper": (0.0, 0.0, 0.1), "browLower": (0.0, 0.0, -0.1)},
+  "browThickness": {"browUpper": lambda place: numpy.array([0.0, 0.0, 0.1 * browFullness(place)]), "browLower": lambda place: numpy.array([0.0, 0.0, -0.1 * browFullness(place)])},
   "browSlant": {name: along(up, 0.25, 1.0, across) for name in brow},
   "browArch": {name: lambda place: numpy.array([0.0, 0.0, 0.25 * numpy.exp(-((place[0] - 1.5) / 0.4) ** 2)]) for name in brow},
   "browTail": {name: lambda place: numpy.array([0.0, 0.0, -0.3 * max(0.0, min(1.0, (place[0] - 1.45) / 0.5))]) for name in brow},
@@ -63,6 +63,11 @@ moves = {
   "earHeight": {name: (0.0, 0.0, 0.3) for name in ("earTop", "earBack", "earLobe")},
   "earAngle": {"earTop": (0.25, 0.0, 0.0), "earBack": (0.35, 0.0, 0.0), "earLobe": (0.15, 0.0, 0.0)},
 }
+
+
+def browFullness(place):
+  """1 along the brow, falling to nearly nothing at its outer end, where the edges meet and must not cross."""
+  return min(1.0, max(0.1, (2.0 - place[0]) / 0.6))
 
 
 def eyeBulge(place):

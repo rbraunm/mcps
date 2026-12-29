@@ -6,15 +6,16 @@ from . import bodySliders
 from .shape import smoothStep
 
 planeSharpness = 3.0
+palmRounds = 14
 # Neighbours must differ by more than the picture's part step, and the ramp from the palm must stay under it from one pixel to the next.
 partShifts = {1: 0.024, 2: 0.009, 3: -0.009, 4: 0.009, 5: -0.009}
 # Per finger from the thumb to the little one: the bends of its three joints toward the palm, then how far its root turns toward the thumb, in degrees.
 poses = {
   "flat": ((0, 0, 0, 0), (0, 2, 2, -4), (0, 2, 2, 0), (0, 2, 2, 5), (0, 2, 2, 10)),
-  "relaxed": ((10, 6, 10, 0), (9, 21, 12, -17), (12, 23, 14, -4), (14, 26, 15, 7), (18, 28, 16, 17)),
+  "relaxed": ((10, 6, 10, 0), (10, 21, 12, -15), (13, 23, 14, 0), (16, 26, 15, 8), (20, 28, 16, 17)),
   "palm": ((-6, 4, 14, 0), (6, 24, 20, -2), (14, 26, 22, 0), (22, 26, 22, 3), (26, 28, 24, 6)),
   "reach": ((-8, 4, 22, 0), (-4, 28, 24, 6), (2, 22, 20, 1), (6, 28, 24, -3), (6, 32, 26, -9)),
-  "fist": ((28, 34, 48, 0), (72, 92, 62, -8), (78, 94, 62, -1), (82, 94, 62, 6), (84, 92, 62, 13)),
+  "fist": ((8, 24, 30, 0), (72, 92, 62, -8), (78, 94, 62, -1), (82, 94, 62, 6), (84, 92, 62, 13)),
 }
 
 
@@ -78,6 +79,17 @@ def fingerParts(figure):
   mesh.attributes.new("partShift", "FLOAT", "POINT").data.foreach_set("value", shift)
 
 
+def evened(figure, normals, rounds):
+  """Vertex normals averaged with their neighbours' this many times."""
+  edges = numpy.array(sorted(figure.topology.edgeFaces), dtype=numpy.int64)
+  for _ in range(rounds):
+    gathered = normals.copy()
+    numpy.add.at(gathered, edges[:, 0], normals[edges[:, 1]])
+    numpy.add.at(gathered, edges[:, 1], normals[edges[:, 0]])
+    normals = gathered / numpy.maximum(numpy.linalg.norm(gathered, axis=1), 1e-9)[:, None]
+  return normals
+
+
 def flatNormals(figure):
   """Turns the skin's normals on the hands toward the nearest of a finger's or the palm's few flat sides, so light and shade part along straight lines."""
   mesh = figure.body.data
@@ -86,6 +98,9 @@ def flatNormals(figure):
   corners = corners.reshape(-1, 3)
   vertices = numpy.empty(len(mesh.loops), dtype=numpy.int32)
   mesh.loops.foreach_get("vertex_index", vertices)
+  plain = numpy.empty(len(mesh.vertices) * 3)
+  mesh.vertices.foreach_get("normal", plain)
+  palmNormals = evened(figure, plain.reshape(-1, 3), palmRounds)
   changed = False
   for side in bodySliders.sideLetters:
     value = figure.who.sliders.get("handPlanes", 0.0) + figure.who.sliders.get(f"handPlanes.{side}", 0.0)
@@ -93,6 +108,9 @@ def flatNormals(figure):
       continue
     changed = True
     hand = bodySliders.Hand(figure.shape, side)
+    share = numpy.clip(hand.palm * value, 0.0, 1.0)[vertices][:, None]
+    corners = corners * (1.0 - share) + palmNormals[vertices] * share
+    corners /= numpy.linalg.norm(corners, axis=1)[:, None]
     for weights, axes in hand.solids():
       weights = numpy.clip(weights * value, 0.0, 1.0)
       touched = numpy.nonzero(weights[vertices] > 0.01)[0]

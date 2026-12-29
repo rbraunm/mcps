@@ -88,6 +88,12 @@ def paintFaces(garment, rig, paintColors, paintPerFace):
     polygon.material_index = slots[paintName]
 
 
+def leanToLight(garment, lean):
+  """Turns a whole garment toward the light (above 0) or from it, for cloth that is drawn lighter or darker than it stands."""
+  bias = garment.data.attributes.new("shadeBias", "FLOAT", "POINT")
+  bias.data.foreach_set("value", [lean] * len(garment.data.vertices))
+
+
 def inkEdges(garment, vertexPairs):
   """Marks the edges between the given vertex pairs as lines to draw."""
   wanted = {frozenset(pair) for pair in vertexPairs}

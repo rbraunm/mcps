@@ -5,8 +5,8 @@ from mathutils.bvhtree import BVHTree
 from mathutils.interpolate import poly_3d_calc
 from . import folds
 
-foldLift = 0.0015
-shadedLift = 0.001
+foldLift = 0.004
+shadedLift = 0.003
 flapAcross = 4
 flapAlong = 4
 

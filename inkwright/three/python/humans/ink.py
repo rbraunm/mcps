@@ -18,7 +18,7 @@ def build(figure, plain, own):
   sliders = figure.who.sliders
   points = faceMoves.moved(figure.drawn["points"], {name: sliders.get(name, 0.0) for name in faceMoves.moves})
   layMarks(figure, "brows", mirroredStrips("brow", *stationed(points["browUpper"], points["browLower"]), own.fromAround))
-  strips = eyeStrips(points["eyeUpper"][:, [0, 2]], points["eyeLower"][:, [0, 2]], sliders["lidLine"], own)
+  strips = eyeStrips(points["eyeUpper"][:, [0, 2]], points["eyeLower"][:, [0, 2]], sliders["lidLine"], own, [figure.topology.lidMargin(side) for side in ("L", "R")])
   for mark in figure.drawn["marks"]:
     amount = sliders[mark["amount"]] if "amount" in mark else 1.0
     if amount < 0.0:
@@ -28,11 +28,19 @@ def build(figure, plain, own):
       edges = edgesOf(plain, own, mark, amount, fromSide)
       if fromSide:
         edges = [numpy.insert(edge, 0, 1.0, axis=1) for edge in edges]
-      strips += mirroredStrips(mark["paint"], *edges, own.fromSide if fromSide else own.onSkin, mark["mirror"], mark.get("faces"), mark.get("lift", 1.0))
+      strips += mirroredStrips(mark["paint"], *edges, own.fromSide if fromSide else own.onSkin, mark["mirror"], mark.get("faces"), mark.get("lift", 1.0), tieOf(mark, edges))
   layMarks(figure, "ink", strips)
 
 
-def eyeStrips(upperLid, lowerLid, weight, own):
+def tieOf(mark, edges):
+  """What of the skin a mark moves with when it is not the skin under it: the skin a little above its middle line, or for a mark tied as one its first point."""
+  if "tiedAbove" not in mark:
+    return None
+  middle = (edges[0] + edges[1]) / 2.0 + mark["tiedAbove"]
+  return numpy.repeat(middle[:1], len(middle), axis=0) if mark.get("tiedAsOne", False) else middle
+
+
+def eyeStrips(upperLid, lowerLid, weight, own, margins):
   """The lines of the eye, drawn along this person's own opening: the heavy upper lash line running out past the corner, the thin lower one, and the fold of the lid."""
   upperLid, lowerLid = curved(upperLid), curved(lowerLid)
   lash = alongPath(numpy.concatenate([upperLid, upperLid[-1:] + lashTail]), lashShares)
@@ -40,8 +48,28 @@ def eyeStrips(upperLid, lowerLid, weight, own):
     lineEdges(own, lowerLid - (0.0, lidOverlap / 2.0), 0.028, (0.35, 0.2)),
     lineEdges(own, alongPath(upperLid, numpy.linspace(0.12, 1.0, 12)) + (0.02, 0.07 + 0.05 * weight), 0.018, (0.4, 0.4))]
   # The lash line hangs on the lid's edge as a whole; tied to the skin it covers, it would stretch over the eye when the lid comes down.
-  edges = [alongPath(lash, numpy.linspace(0.0, 1.0, len(strips[0][0]))) + (0.0, lidOverlap / 2.0), None, None]
-  return [strip for (upper, lower), edge in zip(strips, edges) for strip in mirroredStrips("ink", upper, lower, own.onSkin, tiedTo=edge)]
+  hanging = alongPath(lash, numpy.linspace(0.0, 1.0, len(strips[0][0])))
+  made = []
+  for side, margin in zip((1.0, -1.0), margins):
+    for index, (upper, lower) in enumerate(strips):
+      ties = LidTies(own, margin, hanging) if index == 0 else None
+      made += [(paint, high, low, *rest, ties) for paint, high, low, *rest, _ in mirroredStrips("ink", upper * (side, 1.0), lower * (side, 1.0), own.onSkin, mirror=False)]
+  return made
+
+
+class LidTies:
+  """Points held by the edge of an upper lid: per point two neighbouring vertices of the lid's margin and the share of the second."""
+
+  def __init__(self, own, margin, path):
+    flat = numpy.abs(own.places[margin][:, [0]]), own.places[margin][:, [2]]
+    edge = numpy.concatenate(flat, axis=1)
+    starts, ends = edge, numpy.roll(edge, -1, axis=0)
+    self.held = []
+    for point in path:
+      along = ends - starts
+      shares = numpy.clip(((point - starts) * along).sum(axis=1) / (along * along).sum(axis=1), 0.0, 1.0)
+      nearest = numpy.linalg.norm(starts + along * shares[:, None] - point, axis=1).argmin()
+      self.held.append((margin[nearest], margin[(nearest + 1) % len(margin)], shares[nearest]))
 
 
 def edgesOf(plain, own, mark, amount, fromSide):
@@ -59,8 +87,7 @@ def carried(plain, own, path, fromSide):
   places = [plain.fromSide(numpy.array([1.0, *place])) if fromSide else plain.onSkin(place) for place in path]
   binding = plain.skin.bind([point for point, _ in places], plain.coordinates)
   moved = (binding.follow(own.coordinates) - own.origin) / own.unit * outward
-  for _ in range(evening):
-    moved[1:-1] = (moved[:-2] + 2.0 * moved[1:-1] + moved[2:]) / 4.0
+  moved = evened(moved)
   return moved[:, 1:] if fromSide else moved if path.shape[1] == 3 else moved[:, [0, 2]]
 
 
@@ -74,6 +101,14 @@ def mirroredStrips(paint, upper, lower, onSkin, mirror=True, facing=None, raised
   turned[0] = -1.0
   sides = (numpy.ones(upper.shape[1]), turned) if mirror else (numpy.ones(upper.shape[1]),)
   return [(paint, upper * side, lower * side, onSkin, facing, raised, None if tiedTo is None else tiedTo * side) for side in sides]
+
+
+def evened(rows):
+  """The rows with every one but the ends drawn toward its neighbours a few times."""
+  rows = numpy.array(rows, dtype=float)
+  for _ in range(evening):
+    rows[1:-1] = (rows[:-2] + 2.0 * rows[1:-1] + rows[2:]) / 4.0
+  return rows
 
 
 def pathLength(points):
@@ -105,28 +140,35 @@ def lineEdges(drawn, path, width, taper):
 
 def layMarks(figure, objectName, strips):
   """One object of all the strips, tied to the skin."""
-  points = []
-  ties = []
-  faces = []
-  facePaints = []
+  points, ties, faces, facePaints = [], [], [], []
+  held = {}
   for paint, upper, lower, onSkin, facing, raised, tiedTo in strips:
     rows = max(1, int(numpy.ceil(numpy.linalg.norm(upper - lower, axis=1).max() / stationSpacing)))
-    start = len(points)
-    for station, (high, low) in enumerate(zip(upper, lower)):
-      places = [onSkin(high + (low - high) * row / rows) for row in range(rows + 1)]
-      row = [point + normal * lift * raised for point, normal in places]
-      if facing is not None:
-        # A ribbon that faces the front is seen edge on, and so not at all, from the side, and no crease of the skin swallows it.
-        axis, foremost = (1, min(point[1] for point in row)) if facing == "front" else (0, max((point[0] for point in row), key=abs))
-        row = [numpy.where(numpy.arange(3) == axis, foremost, point) for point in row]
-      points += row
-      ties += row if tiedTo is None else [onSkin(tiedTo[station])[0]] * len(row)
+    shares = numpy.linspace(0.0, 1.0, rows + 1)
+    found = [[onSkin(high + (low - high) * share) for share in shares] for high, low in zip(upper, lower)]
+    places, outwards = (numpy.array([[each[part] for each in row] for row in found]) for part in (0, 1))
+    if facing is None:
+      outwards = evened(outwards)
+      outwards /= numpy.linalg.norm(outwards, axis=2)[:, :, None]
+    else:
+      # A ribbon that faces the front is seen edge on, and so not at all, from the side, and no crease of the skin swallows it.
+      axis, sign = (1, -1.0) if facing == "front" else (0, numpy.sign(places[0, 0, 0]))
+      places[:, :, axis] = sign * (sign * places[:, :, axis]).max(axis=1)[:, None]
+      outwards = numpy.eye(3)[axis] * sign
+    start, across = len(points), rows + 1
+    points += (places + outwards * lift * raised).reshape(-1, 3).tolist()
+    if isinstance(tiedTo, LidTies):
+      held.update({start + index * across + row: tie for index, tie in enumerate(tiedTo.held) for row in range(across)})
+    ties += (places if tiedTo is None or isinstance(tiedTo, LidTies) else numpy.repeat([[onSkin(place)[0]] for place in tiedTo], across, axis=1)).reshape(-1, 3).tolist()
     for station in range(len(upper) - 1):
       for row in range(rows):
-        corner = start + station * (rows + 1) + row
-        faces.append((corner, corner + 1, corner + rows + 2, corner + rows + 1))
+        corner = start + station * across + row
+        faces.append((corner, corner + 1, corner + across + 1, corner + across))
         facePaints.append(paint)
   binding = figure.skin.bind(ties, figure.coordinates())
+  for index, (first, second, share) in held.items():
+    third = next(vertex for vertex in figure.topology.neighbours[first] if vertex != second)
+    binding.corners[index], binding.weights[index], binding.heights[index] = (first, second, third), (1.0 - share, share, 0.0), 0.0
   paintNames = sorted(set(facePaints))
   item = skinDecal.meshObject(f"{figure.who.name}.{objectName}", points, faces, [figure.paint(name) for name in paintNames], figure.collections(), figure.rig)
   item.data.polygons.foreach_set("material_index", [paintNames.index(paint) for paint in facePaints])

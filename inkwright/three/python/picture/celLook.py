@@ -1,7 +1,7 @@
 import json
 import bpy
 from mathutils import Vector
-from common.paints import deepProperty, linearFromHex, normalMapProperty, normalMapUVProperty
+from common.paints import bandMapProperty, deepProperty, linearFromHex, normalMapProperty, normalMapUVProperty
 from . import clothFolds, compositing, inkLines, lightStates
 from .nodeGraphs import Graph, emptiedTree, requiredCollection, socketByIdentifier
 from .rooms import paintedName
@@ -17,9 +17,10 @@ farBelow = 700.0
 lampProperty = "pictureHandLight"
 lampAmountProperty = "pictureHandLightAmount"
 lampReach = 0.3
+bandProperty = "pictureEyeBand"
 goneProperty = "pictureGoneBeyond"
 nothingGone = -1000.0
-passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE"}
+passes = {"figure": "COLOR", "form": "COLOR", "litPaint": "COLOR", "shadePaint": "COLOR", "roughCut": "COLOR", "edgeLight": "VALUE", "bare": "VALUE"}
 
 
 def look(scene, lightData):
@@ -31,6 +32,7 @@ def look(scene, lightData):
   scene[lampProperty] = (0.0, 0.0, 0.0)
   scene[lampAmountProperty] = 0.0
   scene[goneProperty] = nothingGone
+  scene[bandProperty] = 0.0
   renderSettings(scene, lightData["ground"])
   ones = lightStates.ones(scene)
   control = lightStates.control(scene)
@@ -128,12 +130,22 @@ def celMaterial(material, lightData, folds):
   bias = graph.node("ShaderNodeAttribute", attribute_type="GEOMETRY", attribute_name="shadeBias")
   above = graph.math("SUBTRACT", graph.math("ADD", light, socketByIdentifier(bias.outputs, "Fac")), lightData["key"]["cut"])
   above, burnt = besideLamp(graph, normal, above)
+  if bandMapProperty in material:
+    # In a shot with the band its edge is the only edge of shadow on the face.
+    banded = viewLayerValue(graph, bandProperty, "Fac")
+    shaded = graph.math("SUBTRACT", 5.0, graph.math("MULTIPLY", band(graph, material[bandMapProperty], material[normalMapUVProperty]), 10.0))
+    above = graph.mixValue(banded, above, shaded)
   fold = clothFolds.folds(graph, lightData["folds"], folds) if folds > 0.0 else 0.0
   source = graph.node("ShaderNodeAttribute", attribute_type="VIEW_LAYER", attribute_name=edgeProperty).outputs["Vector"]
-  toEdgeLight = graph.vectorMath("NORMALIZE", graph.vectorMath("SUBTRACT", source, graph.node("ShaderNodeNewGeometry").outputs["Position"]))
+  place = graph.node("ShaderNodeNewGeometry").outputs["Position"]
+  toEdgeLight = graph.vectorMath("NORMALIZE", graph.vectorMath("SUBTRACT", source, place))
   written = graph.node("ShaderNodeOutputAOV", aov_name="edgeLight")
-  graph.feed(written.inputs["Value"], graph.vectorMath("DOT_PRODUCT", normal, toEdgeLight))
+  # A drawn edge of light breaks off here and there, so what counts is not only how far a place is turned to the light.
+  broken = graph.math("MULTIPLY", graph.math("SUBTRACT", graph.noise(place, 2.6, detail=0.0), 0.5), lightData["edge"]["breaks"])
+  graph.feed(written.inputs["Value"], graph.math("ADD", graph.vectorMath("DOT_PRODUCT", normal, toEdgeLight), broken))
   colors = [(*linearFromHex(material[tone]), 1.0) for tone in ("lit", "shade")]
+  if bandMapProperty in material:
+    colors[1] = graph.mixColor(banded, colors[1], (*linearFromHex(material[deepProperty]), 1.0))
   colors[0] = graph.mixColor(burnt, colors[0], (0.8, 0.82, 0.88, 1.0))
   if drawn:
     colors = [graph.mixColor(deep, tone, (*linearFromHex(material[deepProperty]), 1.0)) for tone in colors]
@@ -187,6 +199,13 @@ def drawnNormal(graph, image, uvName):
   return bent.outputs[0], graph.math("LESS_THAN", picturing.outputs["Alpha"], 0.5)
 
 
+def band(graph, image, uvName):
+  """Where a face's map draws the band of shadow that lies over the eyes when the light comes from below."""
+  picturing = graph.node("ShaderNodeTexImage", image=image, interpolation="Linear", extension="EXTEND")
+  graph.feed(picturing.inputs["Vector"], graph.node("ShaderNodeUVMap", uv_map=uvName).outputs[0])
+  return graph.math("GREATER_THAN", picturing.outputs["Color"], 0.5)
+
+
 def writeFigure(graph, above, fold, part, lit, shade):
   nearness = graph.math("DIVIDE", 1.0, graph.node("ShaderNodeCameraData").outputs["View Z Depth"])
   inner = graph.node("ShaderNodeAttribute", attribute_type="OBJECT", attribute_name=inkLines.innerProperty)
@@ -195,6 +214,8 @@ def writeFigure(graph, above, fold, part, lit, shade):
       ("figure", graph.combine(1.0, nearness, socketByIdentifier(inner.outputs, "Fac")))):
     written = graph.node("ShaderNodeOutputAOV", aov_name=name)
     graph.feed(written.inputs["Color"], value)
+  written = graph.node("ShaderNodeOutputAOV", aov_name="bare")
+  graph.feed(written.inputs["Value"], graph.math("LESS_THAN", socketByIdentifier(inner.outputs, "Fac"), -0.5))
   emission = graph.node("ShaderNodeEmission")
   graph.feed(emission.inputs["Color"], cut)
   # What has gone through the line of light is not there any more.
@@ -233,6 +254,7 @@ def aimKey(scene):
     direction = camera.matrix_world.to_3x3().normalized() @ direction
   elif entry["space"] != "world":
     raise ValueError(f"the key light's space is {entry['space']!r}; it is world or camera")
+  scene[bandProperty] = float(entry.get("eyeBand", 0.0))
   pointKey(scene, direction)
 
 

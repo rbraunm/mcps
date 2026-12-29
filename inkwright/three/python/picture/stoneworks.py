@@ -105,11 +105,12 @@ def painted(width, height, density, seed, courses, lengths, joint, blackFrom=Non
   """
   surface = Surface(width, height, density, seed)
   distance, block, above = blocks(surface, courses, lengths, roughness)
-  hatch = spread(0.6 * surface.slanted(0.016, 0.22, 0.7) + 0.4 * surface.slanted(0.035, 0.4, 0.6))
+  hatch = spread(0.4 * surface.slanted(0.012, 0.09, 0.8) + 0.35 * surface.slanted(0.022, 0.17, 0.65) + 0.25 * surface.slanted(0.05, 0.3, 0.75))
+  speckle = spread(surface.noise(0.016, 0.014, 2))
   mottle = spread(surface.noise(0.32, 0.26, 4))
   wash = spread(surface.noise(1.3, 1.0, 2))
-  tone = 0.36 * block + 0.36 * mottle + 0.2 * wash + 0.08 * hatch
-  brush = spread(0.5 * mottle + 0.35 * hatch + 0.3 * surface.noise(0.07, 0.05, 2))
+  tone = 0.36 * block + 0.2 * mottle + 0.12 * wash + 0.18 * hatch + 0.14 * speckle
+  brush = spread(0.35 * mottle + 0.3 * speckle + 0.35 * hatch + 0.3 * surface.noise(0.07, 0.05, 2))
   pressed = joint * (0.25 + 1.6 * spread(surface.noise(0.28, 0.28, 2)) ** 2)
   chips = 0.045 * soft(surface.noise(0.055, 0.05, 2), 0.66, 0.85) * soft(surface.noise(0.3, 0.3), 0.45, 0.65)
   heavy = pressed + chips
@@ -121,7 +122,9 @@ def painted(width, height, density, seed, courses, lengths, joint, blackFrom=Non
   strands = strands / strands.max()
   if blackFrom is not None:
     edge = blackFrom + 1.1 * (block - 0.5) + 0.5 * (spread(surface.noise(0.35, 9.0, 3)) - 0.5) - runs * strands
-    hung = soft(surface.y + 0.12 * (brush - 0.5), edge, edge + 0.05)
+    # The stones sink into the dark: a slow uneven fall, worked with the brush, and only some of the damp hangs down hard-edged.
+    sinking = soft(surface.y + 0.9 * (mottle - 0.5) + 0.5 * (hatch - 0.5) + 0.7 * (wash - 0.5), blackFrom - 1.0, blackFrom + 0.55) ** 1.3
+    hung = numpy.maximum(sinking, 0.75 * soft(surface.y, edge + 0.35, edge + 0.6) * soft(sinking, 0.15, 0.5))
     black = numpy.maximum(black, hung)
     pale = pale * (1.0 - hung)
   # Under some joints the damp has run down the stone.

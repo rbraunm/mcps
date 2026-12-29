@@ -2,9 +2,10 @@ import numpy
 
 
 class Subdivision:
-  """One Catmull-Clark step on a mesh of quads as plain index work, so it can be run on every simulated frame."""
+  """One Catmull-Clark step on a mesh of quads as plain index work, so it can be run on every simulated frame. Open
+  borders and creases (pairs of vertices) stay curves of their own; where one ends or several meet is a corner."""
 
-  def __init__(self, faces, vertexCount, held):
+  def __init__(self, faces, vertexCount, creases):
     faces = numpy.asarray(faces, dtype=numpy.int64)
     if faces.ndim != 2 or faces.shape[1] != 4:
       raise ValueError("only quads are subdivided")
@@ -19,6 +20,18 @@ class Subdivision:
       raise ValueError("an edge has more than two faces")
     self.edgeOfCorner = edgeOfCorner
     self.isBorder = uses == 1
+    self.openBorder = numpy.zeros(vertexCount + len(self.edges) + len(faces), dtype=bool)
+    self.openBorder[self.edges[self.isBorder].reshape(-1)] = True
+    self.openBorder[vertexCount + numpy.nonzero(self.isBorder)[0]] = True
+    keys = self.edges[:, 0] * vertexCount + self.edges[:, 1]
+    wanted = numpy.sort(numpy.asarray(creases, dtype=numpy.int64).reshape(-1, 2), axis=1)
+    wantedKeys = wanted[:, 0] * vertexCount + wanted[:, 1]
+    found = numpy.minimum(numpy.searchsorted(keys, wantedKeys), len(keys) - 1)
+    if (keys[found] != wantedKeys).any():
+      raise ValueError("a crease is not an edge of the mesh")
+    self.isBorder[found] = True
+    middles = vertexCount + found
+    self.fineCreases = numpy.concatenate([numpy.stack([wanted[:, 0], middles], axis=1), numpy.stack([middles, wanted[:, 1]], axis=1)])
     borderEdges = self.edges[self.isBorder]
     self.onBorder = numpy.zeros(vertexCount, dtype=bool)
     self.onBorder[borderEdges.reshape(-1)] = True
@@ -27,8 +40,8 @@ class Subdivision:
     if (self.faceUses == 0).any():
       raise ValueError("a vertex has no face")
     self.borderEdges = borderEdges
-    self.isCorner = self.onBorder & (self.faceUses == 1)
-    self.isCorner[held] = True
+    borderUses = numpy.bincount(borderEdges.reshape(-1), minlength=vertexCount)
+    self.isCorner = self.onBorder & ((self.faceUses == 1) | (borderUses != 2))
     edgeStart = vertexCount
     faceStart = vertexCount + len(self.edges)
     faceIndex = faceStart + numpy.arange(len(faces))
@@ -63,22 +76,15 @@ class Subdivision:
     moved = numpy.where(self.isCorner[:, None], points, moved)
     return numpy.concatenate([moved, edgePoints, facePoints])
 
-  def childEdges(self, edgeFlags):
-    """The pairs of fine vertices that make up the flagged edges."""
-    chosen = numpy.nonzero(edgeFlags)[0]
-    return numpy.concatenate([
-      numpy.stack([self.edges[chosen, 0], self.vertexCount + chosen], axis=1),
-      numpy.stack([self.vertexCount + chosen, self.edges[chosen, 1]], axis=1),
-    ])
-
 
 class Refinement:
-  """Some Catmull-Clark steps in a row; the held vertices stay where they are, as corners of the rounded shape."""
+  """Some Catmull-Clark steps in a row."""
 
-  def __init__(self, faces, vertexCount, steps, held):
+  def __init__(self, faces, vertexCount, steps, creases):
     self.levels = []
     for step in range(steps):
-      level = Subdivision(faces, vertexCount, held)
+      level = Subdivision(faces, vertexCount, creases)
+      creases = level.fineCreases
       self.levels.append(level)
       faces, vertexCount = level.fineFaces, level.fineCount
     self.faces = faces

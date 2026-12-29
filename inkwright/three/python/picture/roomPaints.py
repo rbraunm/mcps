@@ -4,6 +4,7 @@ from .nodeGraphs import Graph, drive, emptiedTree, socketByIdentifier
 
 gouacheName = "picture.gouache"
 bandStarts = (0.03, 0.12, 0.4)
+groundLevel = 0.012
 bandLevels = (0.14, 0.42, 1.0)
 
 
@@ -119,10 +120,11 @@ def paintedLight(graph, brightness, brush):
   return graph.math("MINIMUM", graph.math("MULTIPLY", reached, graph.math("ADD", 1.0, held)), 1.6)
 
 
-def stone(name, paint, image, corner, size, reflection=None, cracking=False):
+def stone(name, paint, image, corner, size, reflection=None, cracking=False, shadowed=False):
   """A painted face of stone under the room's lights. The image holds tone, brush, black and pale edges; corner and size say where it lies on the UV map, in metres.
 
   reflection is what a wet floor mirrors, the window: plane (its Y), center, sill, width, height, panes, bar.
+  shadowed is for the floor under rooms.groundLight: its paint goes black where that light does not reach.
   cracking adds cracks that spread from the point (crackX, crackY) as far as crackRadius, three values an effect sets.
   """
   material, graph = freshMaterial(name)
@@ -138,12 +140,16 @@ def stone(name, paint, image, corner, size, reflection=None, cracking=False):
   worked = paintedLight(graph, brightness, brush)
   weight = graph.math("ADD", graph.math("MULTIPLY", graph.math("MULTIPLY", tone, tone), 2.6), 0.14)
   night = graph.vectorMath("SCALE", color(paint["dark"])[:3], scale=weight)
+  if shadowed:
+    night = graph.vectorMath("SCALE", night, scale=graph.mixValue(graph.math("GREATER_THAN", brightness, groundLevel * 0.6), 0.12, 1.0))
   lit = graph.vectorMath("SCALE", graph.vectorMath("MULTIPLY", tint, color(paint["lit"])[:3]), scale=graph.math("MULTIPLY", worked, graph.math("ADD", graph.math("MULTIPLY", tone, 0.9), 0.4)))
   result = graph.vectorMath("ADD", night, graph.vectorMath("SCALE", lit, scale=worked))
   edged = graph.vectorMath("SCALE", graph.vectorMath("ADD", color(paint["edge"])[:3], graph.vectorMath("SCALE", tint, scale=graph.math("MULTIPLY", worked, 0.35))), scale=graph.math("MULTIPLY", pale, 0.9))
   result = graph.vectorMath("ADD", result, edged)
   if cracking:
-    black = graph.math("MAXIMUM", black, cracks(graph, vector))
+    broken, lip = cracks(graph, vector)
+    result = graph.vectorMath("SCALE", result, scale=graph.math("ADD", 1.0, graph.math("MULTIPLY", lip, 1.6)))
+    black = graph.math("MAXIMUM", black, broken)
   result = graph.mixColor(black, result, color(paint["line"]))
   if reflection is not None:
     wet = graph.math("MULTIPLY", mirrored(graph, vector, tone, reflection), graph.math("SUBTRACT", 1.0, graph.math("MULTIPLY", black, 0.85)))
@@ -167,9 +173,10 @@ def mirrored(graph, vector, tone, window):
   inside = graph.math("MULTIPLY", graph.math("LESS_THAN", x, window["width"] * 0.46), graph.math("GREATER_THAN", x, window["bar"] * 1.1))
   inside = graph.math("MULTIPLY", inside, graph.math("MULTIPLY", graph.math("GREATER_THAN", z, window["sill"]), graph.math("LESS_THAN", z, window["sill"] + window["height"])))
   puddles = graph.noise(stretched(graph, vector, (0.9, 1.7, 1.0)), 1.0, detail=3.0, roughness=0.6, dimensions="2D")
+  ashore = graph.math("ADD", 0.25, graph.math("MULTIPLY", graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", graph.math("SUBTRACT", window["plane"], place[1]), 6.0), clamp=True), 1.1))
   damp = graph.math("ADD", graph.math("MULTIPLY", strokes, 0.75), graph.math("ADD", graph.math("MULTIPLY", tone, 0.35), graph.math("MULTIPLY", puddles, 0.7)))
-  broken = graph.math("MULTIPLY", graph.math("SUBTRACT", damp, 0.86), 4.5, clamp=True)
-  shown = graph.math("MULTIPLY", inside, graph.math("ADD", graph.math("MULTIPLY", broken, 0.5), 0.07))
+  broken = graph.math("MULTIPLY", graph.math("SUBTRACT", damp, 0.92), 4.5, clamp=True)
+  shown = graph.math("MULTIPLY", graph.math("MULTIPLY", inside, ashore), graph.math("ADD", graph.math("MULTIPLY", broken, 0.42), 0.035))
   # The line of light stands in the room, so its image lies nearer; three values an effect sets say where and how far open it is.
   opened = graph.value("lineOpen", 0.0)
   nearer = graph.math("DIVIDE", graph.math("SUBTRACT", graph.value("lineY", 0.0), place[1]), onward)
@@ -182,7 +189,7 @@ def mirrored(graph, vector, tone, window):
 
 
 def cracks(graph, vector):
-  """Broken lines that run out from the point they spread from, bent and forked, thinner outward, with a few crossing between them."""
+  """Broken lines that run out from the point they spread from, bent and forked, thinner outward, with a few crossing between them; and the pale lips beside them."""
   center = graph.combine(graph.value("crackX", 0.0), graph.value("crackY", 0.0), 0.0)
   reach = graph.math("MAXIMUM", graph.value("crackRadius", 0.0), 0.0001)
   bend = graph.node("ShaderNodeTexNoise", noise_dimensions="2D")
@@ -193,8 +200,8 @@ def cracks(graph, vector):
   x, y, _ = graph.separate(graph.vectorMath("SUBTRACT", graph.vectorMath("ADD", vector, bent), center))
   distance = graph.vectorMath("LENGTH", graph.combine(x, y, 0.0))
   turned = graph.math("ADD", graph.math("DIVIDE", graph.math("ARCTAN2", y, x), 6.2831853), 0.5)
-  drawn = 0.0
-  for number, (rays, wide, share, begins) in enumerate(((9.0, 0.034, 1.0, 0.0), (15.0, 0.018, 0.7, 0.18))):
+  drawn = lip = 0.0
+  for number, (rays, wide, share, begins) in enumerate(((9.0, 0.06, 1.0, 0.0), (15.0, 0.026, 0.7, 0.18))):
     along = graph.math("MULTIPLY", turned, rays)
     chance = graph.node("ShaderNodeTexWhiteNoise", noise_dimensions="2D")
     graph.feed(chance.inputs["Vector"], graph.combine(graph.math("FLOOR", along), number, 0.0))
@@ -204,13 +211,14 @@ def cracks(graph, vector):
     aside = graph.math("MULTIPLY", graph.math("ABSOLUTE", graph.math("SUBTRACT", graph.math("FRACT", along), middle)), graph.math("MULTIPLY", distance, 6.2831853 / rays))
     length = graph.math("MULTIPLY", reach, graph.math("MULTIPLY", graph.math("ADD", graph.math("MULTIPLY", chances.outputs[1], 0.7), 0.3), share))
     thin = graph.math("MULTIPLY", graph.math("SUBTRACT", 1.0, graph.math("DIVIDE", distance, length)), wide)
-    ray = graph.math("MULTIPLY", graph.math("LESS_THAN", aside, graph.math("MULTIPLY", thin, 0.5)), graph.math("GREATER_THAN", distance, graph.math("MULTIPLY", reach, begins)))
-    drawn = graph.math("MAXIMUM", drawn, ray)
+    outside = graph.math("GREATER_THAN", distance, graph.math("MULTIPLY", reach, begins))
+    drawn = graph.math("MAXIMUM", drawn, graph.math("MULTIPLY", graph.math("LESS_THAN", aside, graph.math("MULTIPLY", thin, 0.5)), outside))
+    lip = graph.math("MAXIMUM", lip, graph.math("MULTIPLY", graph.math("LESS_THAN", aside, graph.math("MULTIPLY", thin, 0.95)), outside))
     if number == 0:
       ring = graph.math("MULTIPLY", length, graph.math("ADD", graph.math("MULTIPLY", chances.outputs[2], 0.45), 0.12))
       crossing = graph.math("LESS_THAN", graph.math("ABSOLUTE", graph.math("SUBTRACT", distance, ring)), 0.007)
       drawn = graph.math("MAXIMUM", drawn, graph.math("MULTIPLY", crossing, graph.math("GREATER_THAN", reach, 0.01)))
-  return drawn
+  return drawn, lip
 
 
 def tornLight(name, hexColor, strength, width, height):
@@ -274,6 +282,21 @@ def wood(name, paint, boardWidth):
 def plain(name, paint):
   material, graph = freshMaterial(name)
   finish(graph, gouache(graph, color(paint["dark"]), color(paint["lit"]), brushed(graph, metres(graph)))["Color"])
+  return material
+
+
+def smoke(name, hexColor):
+  """Thin smoke: more of it than not lets the room through, least where the ribbon is young."""
+  material, graph = freshMaterial(name)
+  up = graph.separate(metres(graph))[1]
+  emission = graph.node("ShaderNodeEmission")
+  emission.inputs["Color"].default_value = color(hexColor)
+  thin = graph.node("ShaderNodeMixShader")
+  graph.feed(thin.inputs[0], graph.math("SUBTRACT", 0.75, graph.math("MULTIPLY", up, 0.45)))
+  graph.feed(thin.inputs[1], graph.node("ShaderNodeBsdfTransparent").outputs[0])
+  graph.feed(thin.inputs[2], emission.outputs[0])
+  graph.feed(graph.node("ShaderNodeOutputMaterial").inputs["Surface"], thin.outputs[0])
+  material.surface_render_method = "BLENDED"
   return material
 
 

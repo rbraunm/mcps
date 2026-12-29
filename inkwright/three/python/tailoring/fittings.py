@@ -39,6 +39,13 @@ def belt(form, rig, data, paintColors):
   points = [Vector((x, y, level)) for level in heights for x, y in ring]
   faces = gridFaces(4, beltColumns, True)
   paints = [data["edge"]["paint"] if row != 1 else data["paint"] for row in range(3) for column in range(beltColumns)]
+  if "shownWithin" in data:
+    seen = [min(index % beltColumns + 0.5, beltColumns - index % beltColumns - 0.5) / beltColumns < data["shownWithin"] for index in range(len(faces))]
+    faces = [face for face, isSeen in zip(faces, seen) if isSeen]
+    paints = [paint for paint, isSeen in zip(paints, seen) if isSeen]
+    used = sorted({corner for face in faces for corner in face})
+    points = [points[corner] for corner in used]
+    faces = [tuple(used.index(corner) for corner in face) for face in faces]
   item = garments.garmentObject(rig, data["name"], points, faces, True)
   weights = form.levelWeights(height, ("trunk",))
   garments.skin(item, rig, [weights] * len(points))

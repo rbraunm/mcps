@@ -20,11 +20,13 @@ class Stroke:
 nail = Stroke("lineNails", ((0.84, -56.0), (0.62, -54.0), (0.48, -34.0), (0.44, 0.0), (0.48, 34.0), (0.62, 54.0), (0.84, 56.0)), 0.0009, (0.3, 0.3))
 # On the back or the palm: how far from the wrist to the knuckles, then how far across from the little finger's root (0) to the index's (1).
 backStrokes = (
-  Stroke("lineTendons", ((0.42, 0.72), (0.62, 0.8), (0.8, 0.88)), 0.0013, (0.5, 0.7)),
-  Stroke("lineTendons", ((0.22, 0.56), (0.5, 0.6), (0.78, 0.64)), 0.0015, (0.4, 0.8)),
-  Stroke("lineTendons", ((0.5, 0.36), (0.66, 0.35), (0.8, 0.33)), 0.0012, (0.5, 0.7)),
+  Stroke("lineTendons", ((0.52, 0.76), (0.66, 0.82), (0.8, 0.88)), 0.0013, (0.5, 0.7)),
+  Stroke("lineTendons", ((0.36, 0.58), (0.56, 0.61), (0.76, 0.64)), 0.0014, (0.4, 0.8)),
+  Stroke("lineTendons", ((0.56, 0.36), (0.68, 0.35), (0.79, 0.33)), 0.0012, (0.5, 0.7)),
 )
 knuckle = ((0.9, -0.055), (0.98, -0.045), (1.0, 0.015), (0.94, 0.065))
+# How many of the mark's four places each knuckle shows, from the index to the little finger: equal marks look stamped.
+knuckleShares = (4, 4, 3, 2)
 knuckleWidth, knuckleTaper = 0.0013, (0.3, 0.6)
 palmStrokes = (
   Stroke("linePalm", ((0.9, 0.98), (0.7, 0.72), (0.45, 0.6), (0.18, 0.6)), 0.0012, (0.2, 0.7)),
@@ -52,8 +54,8 @@ def build(figure):
       for stroke in strokes:
         lay(stroke, onPalm(figure.skin, hand, sign))
     roots = [((hand.joint(finger, 1) - hand.joint(5, 1)) @ hand.across) / ((hand.joint(2, 1) - hand.joint(5, 1)) @ hand.across) for finger in bodySliders.fingers]
-    for root in roots:
-      lay(Stroke("lineKnuckles", [(out, root + across) for out, across in knuckle], knuckleWidth, knuckleTaper), onPalm(figure.skin, hand, 1.0))
+    for root, share in zip(roots, knuckleShares):
+      lay(Stroke("lineKnuckles", [(out, root + across) for out, across in knuckle[-share:]], knuckleWidth, knuckleTaper), onPalm(figure.skin, hand, 1.0))
   if not faces:
     return
   item = skinDecal.meshObject(f"{figure.who.name}.handInk", vertices, faces, [figure.paint("ink")], figure.collections(), figure.rig)

@@ -2,6 +2,8 @@ import math
 import bmesh
 import numpy
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 from . import cloth
 from . import folds
 from . import garments
@@ -18,7 +20,8 @@ legShareAtHem = 0.6
 skinMargin = 0.004
 panelRise = {"bodice": 0.3, "skirt": 0.12, "sleeve": 0.1}
 cuffMargin = 0.05
-neckMargin = 0.015
+coverReach = 0.05
+edgeMargin = 0.012
 
 
 class CoatPattern:
@@ -86,6 +89,8 @@ class CoatPattern:
   def measureNeck(self):
     form = self.form
     neck = self.data["neck"]
+    if neck["shape"] not in ("round", "v"):
+      raise ValueError(f"a neckline is round or v, not {neck['shape']!r}")
     level = form.along(neck["level"])
     side = form.tree.ray_cast(Vector((1, level.y, level.z)), Vector((-1, 0, 0)))[0]
     back = form.tree.ray_cast(Vector((0, 1, level.z)), Vector((0, -1, 0)))[0]
@@ -159,6 +164,7 @@ class CoatPattern:
         girth = max(waistGirth + (hemGirth - waistGirth) * share, self.leastGirth(carried))
       self.ringGirths[row] = girth
       self.rings[row] = loops.ringOfGirth(carried, girth, self.turns(girth), self.clearance)
+    self.straightenTrunk()
     self.beltRows = []
     if "belt" in data:
       self.beltRows = [self.waistRow]
@@ -166,6 +172,15 @@ class CoatPattern:
       beltGirth = waistBody * (1 + data["belt"]["ease"])
       drawn = loops.ringOfGirth(body, beltGirth, self.turns(beltGirth), 0.0)
       self.wornRings[self.waistRow] = drawn
+
+  def straightenTrunk(self):
+    """Draws the rings between chest and waist out to the straight line from one to the other: cloth spans the hollows."""
+    chest, waist = self.rings[self.yokeRows], self.rings[self.waistRow]
+    for row in range(self.yokeRows + 1, self.waistRow):
+      share = (row - self.yokeRows) / self.trunkRows
+      straight = [(x0 + (x1 - x0) * share, y0 + (y1 - y0) * share) for (x0, y0), (x1, y1) in zip(chest, waist)]
+      middleY = sum(y for x, y in straight) / len(straight)
+      self.rings[row] = [max(pair, key=lambda place: math.hypot(place[0], place[1] - middleY)) for pair in zip(self.rings[row], straight)]
 
   def neckStart(self):
     """The angle round the neckline at which the front edge starts: 0 for a closed front."""
@@ -175,9 +190,13 @@ class CoatPattern:
   def neckPoint(self, angle):
     """The neckline: angle 0 is the front centre, a quarter turn the left side, a half turn the back."""
     forward = math.cos(angle)
+    across = math.sin(angle)
     toward = self.neckFront if forward >= 0 else self.neckBack
+    if self.data["neck"]["shape"] == "v" and forward > 0:
+      share = math.asin(across) / (math.pi / 2)
+      forward, across = 1 - abs(share), share
     return Vector((
-      self.neckSide.x * math.sin(angle),
+      self.neckSide.x * across,
       self.neckSide.y + (toward.y - self.neckSide.y) * abs(forward),
       self.neckSide.z + (toward.z - self.neckSide.z) * abs(forward),
     ))
@@ -328,8 +347,9 @@ class CoatPattern:
           self.inStrip.append("strip" in self.data["front"] and column in (0, self.columns - 1))
 
   def shoulderSeams(self):
-    """The vertices of the two shoulder seams, which stay straight lines ending in sharp corners."""
-    return [self.index[self.canonical(0, column)] for start in (self.backEdgeL, self.backEdgeR - self.shoulderColumns) for column in range(start, start + self.shoulderColumns + 1)]
+    """The two shoulder seams as pairs of vertices: straight lines that end in sharp corners."""
+    lines = [[self.index[self.canonical(0, column)] for column in range(start, start + self.shoulderColumns + 1)] for start in (self.backEdgeL, self.backEdgeR - self.shoulderColumns)]
+    return [pair for line in lines for pair in zip(line, line[1:])]
 
   def armholeKeys(self, side):
     """The armhole's vertices in order: the shoulder tip, down the front edge, along the bottom, up the back edge."""
@@ -521,14 +541,26 @@ def foldRoom(form, points, thickness):
   return numpy.maximum(distances - thickness - skinMargin, 0.0)
 
 
-def coveredSkin(form, pattern):
-  """The body's vertices a closed coat covers for good: the trunk down to the hips and the arms up to near the cuffs."""
+def coveredSkin(form, pattern, shown, refinement):
+  """The body's vertices a closed coat covers for good: the trunk under its cloth, clear of its edges, and the arms up to
+  near the cuffs."""
+  points = [vertex.co.copy() for vertex in shown.data.vertices]
+  faces = [tuple(polygon.vertices) for polygon in shown.data.polygons]
+  tree = BVHTree.FromPolygons(points, faces)
+  finest = refinement.levels[-1]
+  onEdge = numpy.nonzero(finest.openBorder)[0]
+  edges = KDTree(len(onEdge))
+  coarsePoints = [points[index] for index in onEdge]
+  for index, point in enumerate(coarsePoints):
+    edges.insert(point, index)
+  edges.balance()
   hidden = set()
   for index, part in enumerate(form.parts):
     point = form.points[index]
-    around = pattern.neckPoint(math.atan2(point.x, pattern.neckSide.y - point.y))
-    if part in ("trunk", "neck") and point.z < around.z - neckMargin:
-      hidden.add(index)
+    if part in ("trunk", "neck"):
+      place, normal, faceIndex, distance = tree.find_nearest(point)
+      if point.z < pattern.chestHeight or (distance < coverReach and edges.find(place)[2] > edgeMargin):
+        hidden.add(index)
     elif part in ("arm.L", "arm.R"):
       side = part[-1]
       end = min(pattern.data["sleeves"]["end"][side], 2.0)
@@ -564,7 +596,7 @@ class CoatSurface:
 
   def __init__(self, coarse, shown):
     faces = numpy.array([tuple(polygon.vertices) for polygon in coarse.data.polygons])
-    self.refinement = Refinement(faces, len(coarse.data.vertices), refinementSteps, list(coarse["corners"]))
+    self.refinement = Refinement(faces, len(coarse.data.vertices), refinementSteps, numpy.array(coarse["creases"]).reshape(-1, 2))
     self.depth = numpy.empty(len(shown.data.vertices))
     shown.data.attributes["foldDepth"].data.foreach_get("value", self.depth)
 
@@ -601,15 +633,18 @@ def cutCoat(form, rig, data, paintColors, colliders):
       pin.add([index], weight, "REPLACE")
 
   faces = [tuple(polygon.vertices) for polygon in coarse.data.polygons]
-  corners = pattern.shoulderSeams()
-  coarse["corners"] = corners
-  refinement = Refinement(faces, len(pattern.cut), refinementSteps, corners)
+  seams = pattern.shoulderSeams()
+  coarse["creases"] = [vertex for pair in seams for vertex in pair]
+  refinement = Refinement(faces, len(pattern.cut), refinementSteps, seams)
   depth = carveFolds(pattern, refinement)
   depth = numpy.minimum(depth, foldRoom(form, refinement.smooth(numpy.array([tuple(point) for point in pattern.worn])), data["thickness"]))
   shownPoints = foldedPoints(refinement, depth, numpy.array([tuple(point) for point in pattern.worn]))
   shown = garments.garmentObject(rig, data["name"], shownPoints, refinement.faces, True)
   shown.data.attributes.new("foldDepth", "FLOAT", "POINT").data.foreach_set("value", depth)
   garments.paintFaces(shown, rig, paintColors, facePaints(pattern, refinement))
+  if "lean" in data:
+    garments.leanToLight(shown, data["lean"])
+  covered = set() if "opening" in data["front"] else coveredSkin(form, pattern, shown, refinement)
   if "shown" in data:
     if "cloth" in data:
       raise ValueError(f"{data['name']}: cloth that is simulated is shown whole")
@@ -627,4 +662,4 @@ def cutCoat(form, rig, data, paintColors, colliders):
   if "cloth" in data:
     cloth.clothe(coarse, [shown, drawn], data["cloth"], colliders)
   garments.thicken(shown, data["thickness"], garments.liningSlot(shown, rig, paintColors, data["lining"]))
-  return pattern, shown
+  return pattern, covered

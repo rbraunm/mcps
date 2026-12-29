@@ -85,7 +85,7 @@ def embers(scene, ones, emberData):
     ember.visible_shadow = False
     first = emberData["frame"] + chance.randint(0, 5)
     last = first + chance.randint(9, emberData["frames"])
-    away = Vector((chance.uniform(-1.0, 1.0), chance.uniform(-0.4, 0.4), chance.uniform(0.3, 1.3))) * emberData["spread"]
+    away = Vector((chance.uniform(-1.0, 1.0), chance.uniform(-0.4, 0.4), chance.uniform(0.2, 0.9))) * emberData["spread"]
     sway = chance.uniform(0.0, 6.0)
     size = chance.uniform(0.5, 1.0) * emberData["size"]
     places, sizes = [], [(first - 1, Vector((0.0, 0.0, 0.0)))]
@@ -107,7 +107,7 @@ def effectPaint(scene, name, paintData):
 def impact(scene, ones, control, impactData):
   """The floor breaks round a point on a frame: cracks run out, chips fly and stay where they fall, drawn dust rolls away."""
   frame, place = impactData["frame"], impactData["at"]
-  tree = bpy.data.materials["room.floor"].node_tree
+  tree = bpy.data.materials["room.flagstoneOf.floor"].node_tree
   tree.nodes["crackX"].outputs[0].default_value = place[0]
   tree.nodes["crackY"].outputs[0].default_value = place[1]
   drive(tree, 'nodes["crackRadius"].outputs[0].default_value', f"crack * {impactData['radius']}", {"crack": (control, '["crack"]')})
@@ -127,7 +127,7 @@ def chips(scene, ones, painted, impactData, chance):
     ones.objects.link(chip)
     painted.objects.link(chip)
     chip[inkLines.innerProperty] = 1.0
-    size = chipData["size"] * chance.uniform(0.25, 1.0) ** 1.5
+    size = chipData["size"] * (1.0 if index < 3 else chance.uniform(0.2, 0.8) ** 1.5)
     chip.scale = (size, size, size)
     turn = chance.uniform(0.0, 2.0 * math.pi)
     speed, rise = chance.uniform(0.5, 1.7), chance.uniform(1.6, 3.4)
@@ -185,7 +185,7 @@ def lineOfLight(scene, ones, control, lineData):
   line.visible_shadow = False
   variables = {"line": (control, '["line"]')}
   drive(material.node_tree, 'nodes["open"].outputs[0].default_value', "line", variables)
-  floor = bpy.data.materials["room.floor"].node_tree
+  floor = bpy.data.materials["room.flagstoneOf.floor"].node_tree
   floor.nodes["lineX"].outputs[0].default_value = lineData["at"][0]
   floor.nodes["lineY"].outputs[0].default_value = lineData["at"][1]
   drive(floor, 'nodes["lineOpen"].outputs[0].default_value', "line", variables)

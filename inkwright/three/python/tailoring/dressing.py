@@ -25,10 +25,9 @@ def dress(rig, costumeData):
     elif kind == "boots":
       hidden |= footwear.boots(form, rig, garmentData, paintColors)
     elif kind == "coat":
-      pattern, garment = coat.cutCoat(form, rig, garmentData, paintColors, colliders)
+      pattern, covered = coat.cutCoat(form, rig, garmentData, paintColors, colliders)
       patterns[garmentData["name"]] = pattern
-      if "opening" not in garmentData["front"]:
-        hidden |= coat.coveredSkin(form, pattern)
+      hidden |= covered
     elif kind == "standCollar":
       fittings.standCollar(form, rig, garmentData, patterns[garmentData["on"]], paintColors)
     elif kind == "fallCollar":

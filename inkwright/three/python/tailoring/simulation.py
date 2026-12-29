@@ -9,7 +9,7 @@ from . import cloth
 from .coat import CoatSurface
 
 cacheNameProperty = "cacheName"
-windPerSpeed = 6000.0
+windPerSpeed = 24000.0
 gustNoise = 0.3
 
 

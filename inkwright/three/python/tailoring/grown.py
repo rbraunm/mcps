@@ -108,6 +108,8 @@ def grow(form, rig, garmentData, paintColors):
   garment = garments.garmentObject(rig, garmentData["name"], points, faces, True)
   garments.skin(garment, rig, weights)
   garments.paintFaces(garment, rig, paintColors, [garmentData["paint"]] * len(faces))
+  if "lean" in garmentData:
+    garments.leanToLight(garment, garmentData["lean"])
   garments.thicken(garment, garmentData["thickness"])
 
   hidden = set()

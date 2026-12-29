@@ -34,6 +34,8 @@ def setUp(scene, control, lightData):
   image = burning(graph, image, figure, lightData["bloom"], size)
   for slot in range(flareSlots):
     image = flare(graph, image, slot, lightData["flare"], figure)
+  # The darkest a print gets is not black: everything lies on that ground.
+  image = graph.mixColor(1.0, image, (*linearFromHex(lightData["blackest"]), 1.0), blend="SCREEN")
   image = grained(graph, image, lightData["grain"])
   output = graph.node("NodeGroupOutput")
   graph.feed(output.inputs[0], image)
@@ -49,6 +51,7 @@ class Figure:
     self.inner = graph.math("MULTIPLY", inner, share)
     form = graph.separate(graph.vectorMath("SCALE", layers.outputs["form"], scale=share))
     self.above, self.fold, self.part = form
+    self.bare = layers.outputs["bare"]
     self.edgeLight = graph.math("MULTIPLY", layers.outputs["edgeLight"], share)
     self.nearHere = graph.math("MULTIPLY", near, share)
     self.meeting = graph.math("GREATER_THAN", filtered(graph, self.part, "Sobel"), partBorder)
@@ -112,7 +115,7 @@ def inked(graph, image, figure, inkData, size):
   ending = stepped(graph, filtered(graph, figure.covered, "Laplace"), 0.05, 0.25)
   occluding = graph.math("MULTIPLY", occluding, graph.math("MAXIMUM", figure.inner, figure.meeting))
   bare = graph.node("CompositorNodeDilateErode")
-  graph.feed(bare.inputs["Mask"], graph.math("LESS_THAN", figure.inner, -0.05))
+  graph.feed(bare.inputs["Mask"], graph.math("GREATER_THAN", figure.bare, 0.01))
   graph.feed(bare.inputs["Size"], graph.math("MULTIPLY", size, 3.0))
   inkable = graph.math("SUBTRACT", 1.0, bare.outputs[0])
   meeting = graph.math("MULTIPLY", figure.meeting, inkable)
@@ -181,8 +184,16 @@ def lightEdge(graph, image, figure, edgeData, size):
   graph.feed(beyond.inputs["Image"], figure.near)
   graph.feed(beyond.inputs["Displacement"], graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, -1.0)))
   farther = graph.math("DIVIDE", graph.math("ADD", beyond.outputs[0], 0.0), graph.math("MAXIMUM", figure.nearHere, 0.0001))
-  turned = graph.math("GREATER_THAN", figure.edgeLight, edgeData["turned"])
+  turned = graph.math("MULTIPLY", graph.math("GREATER_THAN", figure.edgeLight, edgeData["turned"]), graph.math("LESS_THAN", figure.part, 0.95))
   mask = graph.math("MULTIPLY", graph.math("MULTIPLY", graph.math("LESS_THAN", farther, 1.0 - edgeData["step"]), turned), figure.covered)
+  # A lock narrower than a few such lines would shine over its whole width: on locks only the edge of the broad mass counts.
+  behind = graph.node("CompositorNodeDisplace")
+  graph.feed(behind.inputs["Image"], figure.near)
+  graph.feed(behind.inputs["Displacement"], graph.vectorMath("SCALE", toward, scale=graph.math("MULTIPLY", reach, edgeData["lockWidth"])))
+  broad = graph.math("GREATER_THAN", graph.math("DIVIDE", graph.math("ADD", behind.outputs[0], 0.0), graph.math("MAXIMUM", figure.nearHere, 0.0001)), 1.0 - edgeData["step"])
+  mask = graph.math("MULTIPLY", mask, graph.math("MAXIMUM", broad, graph.math("GREATER_THAN", figure.inner, 0.5)))
+  # A line of light needs some length: single specks lose out to their dark neighbours.
+  mask = graph.math("GREATER_THAN", graph.math("ADD", graph.math("MULTIPLY", mask, 0.42), graph.math("MULTIPLY", blurred(graph, mask, graph.math("MULTIPLY", size, 7.0)), 1.6)), 0.8)
   smooth = graph.node("CompositorNodeAntiAliasing")
   graph.feed(smooth.inputs["Image"], mask)
   color = graph.mixColor(hard, (*linearFromHex(edgeData["colour"]), 1.0), (*linearFromHex(edgeData["hardColour"]), 1.0))

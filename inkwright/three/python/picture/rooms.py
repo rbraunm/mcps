@@ -35,7 +35,7 @@ def cleared(name):
   for prefix in (f"{name}.", whiteLightName):
     for item in [item for item in bpy.data.objects if item.name.startswith(prefix)]:
       bpy.data.objects.remove(item)
-  for collectionName in (name, f"{name}.windowBlockers"):
+  for collectionName in (name, f"{name}.windowBlockers", f"{name}.grounds", f"{name}.groundBlockers"):
     existing = bpy.data.collections.get(collectionName)
     if existing is not None:
       bpy.data.collections.remove(existing)
@@ -50,16 +50,20 @@ def shell(placeData, collection, paints):
   shoulder = halfDepth - niche["depth"]
   density = stones["density"]
 
+  images = {}
+
   def face(part, paint, corner, size, **extra):
-    image = stoneworks.picture(f"{name}.{part}", width=size[0], height=size[1], density=density, **stones[part])
-    return roomPaints.stone(f"{name}.{part}", paints[paint], image, corner, size, **extra)
+    if part not in images:
+      images[part] = stoneworks.picture(f"{name}.{part}", width=size[0], height=size[1], density=density, **stones[part])
+    image = images[part]
+    return roomPaints.stone(f"{name}.{paint}Of.{part}", paints[paint], image, corner, size, **extra)
 
   reflection = {"plane": halfDepth, "center": opening["centerX"], "width": opening["width"], "bar": opening["bar"], **opening["mirrored"]}
   shown = halfDepth + placeData["shown"]
   floor = Pieces()
   floor.face([(-halfWidth, front, 0.0), (halfWidth, front, 0.0), (halfWidth, halfDepth, 0.0), (-halfWidth, halfDepth, 0.0)],
     [(-halfWidth, front), (halfWidth, front), (halfWidth, halfDepth), (-halfWidth, halfDepth)])
-  floor.build(f"{name}.floor", collection, face("floor", "flagstone", (-halfWidth, -placeData["shown"]), (2.0 * halfWidth, shown), reflection=reflection, cracking=True))
+  floor.build(f"{name}.floor", collection, face("floor", "flagstone", (-halfWidth, -placeData["shown"]), (2.0 * halfWidth, shown), reflection=reflection, cracking=True, shadowed=True))
   for part, side in (("leftWall", -halfWidth), ("rightWall", halfWidth)):
     wall = Pieces()
     wall.face([(side, front, 0.0), (side, halfDepth, 0.0), (side, halfDepth, height), (side, front, height)],
@@ -87,6 +91,14 @@ def shell(placeData, collection, paints):
     reveal.face([(x1, halfDepth, z1), (x2, halfDepth, z2), (x2, halfDepth + opening["reveal"], z2), (x1, halfDepth + opening["reveal"], z1)],
       [(x1, z1), (x2, z2), (x2 + opening["reveal"], z2), (x1 + opening["reveal"], z1)])
   reveal.build(f"{name}.windowReveal", collection, nicheStone)
+  frame = Pieces()
+  outer = pointedArch(opening["centerX"], opening["sill"] - niche["band"], opening["width"] + 2.0 * niche["band"], opening["height"] + 2.2 * niche["band"])
+  before = halfDepth - niche["bandOut"]
+  for index, ((x1, z1), (x2, z2)) in enumerate(zip(outline, outer)):
+    (x3, z3), (x4, z4) = outer[(index + 1) % len(outer)], outline[(index + 1) % len(outline)]
+    frame.face([(x1, before, z1), (x4, before, z4), (x3, before, z3), (x2, before, z2)], [(x1, z1), (x4, z4), (x3, z3), (x2, z2)])
+    frame.face([(x2, before, z2), (x3, before, z3), (x3, halfDepth, z3), (x2, halfDepth, z2)], [(x2, z2), (x3, z3), (x3 + 0.05, z3), (x2 + 0.05, z2)])
+  frame.build(f"{name}.windowBand", collection, face("shoulders", "band", (-halfWidth, 0.0), (2.0 * halfWidth, height)))
 
 
 def window(placeData, collection, ones, paints):
@@ -152,10 +164,13 @@ def candle(placeData, collection, ones, control, paints):
   base = placeData["table"]["height"]
   top = base + 0.012 + candleData["height"]
   dish = Pieces()
-  dish.cylinder((x, y), 0.07, base, base + 0.012)
+  dish.cylinder((x, y), 0.085, base, base + 0.014)
   dish.build(f"{name}.candleDish", collection, roomPaints.plain(f"{name}.dish", paints["dish"]))
   wax = Pieces()
-  wax.cylinder((x, y), 0.017, base + 0.012, top, segments=10)
+  thick = candleData["thick"]
+  wax.cylinder((x, y), thick, base + 0.012, top, segments=12)
+  for angle, long, wide in ((0.4, 0.55, 0.28), (1.9, 0.8, 0.22), (3.3, 0.4, 0.3), (4.3, 0.95, 0.25), (5.4, 0.6, 0.2)):
+    wax.cylinder((x + thick * math.cos(angle), y + thick * math.sin(angle)), thick * wide, max(base + 0.012, top - long * candleData["height"]), top - 0.004, segments=6)
   wax.build(f"{name}.candleWax", collection, roomPaints.plain(f"{name}.wax", paints["wax"]))
   flame = flameObject(f"{name}.flame", candleData["flame"], ones, roomPaints.flame(f"{name}.flamePaint", paints["flame"]))
   flame.location = (x, y, top + 0.006)
@@ -167,11 +182,9 @@ def candle(placeData, collection, ones, control, paints):
   drive(flame, "scale", "candle * (1 - 0.45 * gust)", variables, index=1)
   drive(flame, "rotation_euler", f"0.12 * sin(frame * 1.9) * sin(frame * 0.53 + 2.0) + {1.25 * towardX} * gust", variables, index=1)
   drive(flame, "rotation_euler", f"{-1.25 * towardY} * gust", variables, index=0)
-  smoke = smokeObject(f"{name}.smoke", candleData["smokeHeight"], ones, roomPaints.flat(f"{name}.smokePaint", paints["smoke"]))
+  smoke = smokeObject(f"{name}.smoke", candleData["smokeHeight"], ones, roomPaints.smoke(f"{name}.smokePaint", paints["smoke"]))
   smoke.location = (x, y, top + 0.006 + candleData["flame"])
-  smoke.visible_shadow = False
   smoke.rotation_mode = "ZXY"
-  drive(smoke, "rotation_euler", "-frame * 0.3", {}, index=2)
   drive(smoke, "rotation_euler", f"{1.2 * towardX} * gust", variables, index=1)
   drive(smoke, "rotation_euler", f"{-1.2 * towardY} * gust", variables, index=0)
   drive(smoke, "location", f"{top + 0.006} + {candleData['flame']} * candle * (1 - 0.45 * gust)", variables, index=2)
@@ -198,42 +211,69 @@ def flameObject(name, height, collection, material):
 
 
 def smokeObject(name, height, collection, material):
-  """One thin thread that curls wider as it rises; turning it about its axis makes the curls climb."""
-  curve = bpy.data.curves.new(name, "CURVE")
-  curve.dimensions = "3D"
-  curve.bevel_depth = 0.0035
-  curve.bevel_resolution = 1
-  spline = curve.splines.new("NURBS")
-  count = 28
-  spline.points.add(count - 1)
-  for index, point in enumerate(spline.points):
-    along = index / (count - 1)
-    spread = 0.11 * height * along ** 1.4
-    turn = 9.0 * along ** 0.8
-    point.co = (spread * math.sin(turn), spread * 0.6 * math.cos(turn * 1.3), height * along, 1.0)
-    point.radius = 1.0 - 0.7 * along
-  spline.use_endpoint_u = True
-  spline.order_u = 4
-  curve.materials.append(material)
-  item = bpy.data.objects.new(name, curve)
-  collection.objects.link(item)
-  return item
+  """A ribbon of smoke seen from the front: it leaves the wick as a thread, swings wider as it rises, swells and thins as a brush would draw it. It has a drawing for every second frame, so that the swings climb."""
+  drawings = 12
+  holder = bpy.data.objects.new(name, None)
+  collection.objects.link(holder)
+  steps = 60
+  for number in range(drawings):
+    sides = []
+    for step in range(steps + 1):
+      along = step / steps
+      phase = 2.0 * math.pi * (1.35 * along ** 0.8 - number / drawings)
+      swing = 0.13 * height * along ** 1.1 * (math.sin(phase) + 0.35 * math.sin(2.0 * phase + 1.0))
+      wide = 0.0016 + 0.02 * height * math.sin(math.pi * min(1.0, along * 1.02)) ** 1.2 * (0.45 + 0.55 * abs(math.cos(phase + 0.6)))
+      sides.append((swing, height * along, wide / 2.0))
+    ribbon = Pieces()
+    for (x1, z1, wide1), (x2, z2, wide2) in zip(sides, sides[1:]):
+      ribbon.face([(x1 - wide1, 0.0, z1), (x2 - wide2, 0.0, z2), (x2 + wide2, 0.0, z2), (x1 + wide1, 0.0, z1)], [(0.0, z1 / height), (0.0, z2 / height), (1.0, z2 / height), (1.0, z1 / height)])
+    drawing = ribbon.build(f"{name}.{number}", collection, material)
+    drawing.parent = holder
+    drawing.visible_shadow = False
+    drive(drawing, "hide_render", f"1 - (floor((frame + 1) / 2) % {drawings} == {number})", {})
+  return holder
 
 
 def lights(placeData, collection, ones, control):
   name = collection.name
   lightData = placeData["lights"]
   windowLight(placeData, collection, ones)
+  groundLight(placeData, collection, ones)
   candleData = lightData["candle"]
   candleLight = lightObject(f"{name}.candleLight", "POINT", ones, collection, candleData["colour"])
-  candleLight.location = candleData["at"]
+  standing = placeData["candle"]
+  candleLight.location = (*standing["at"], placeData["table"]["height"] + standing["height"] + 0.5 * standing["flame"])
   flicker = candleData["flicker"]
   drive(candleLight.data, "energy", f"{reachPower(candleData['reach'])} * candle * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))",
     {"candle": (control, '["candle"]')})
+  # Under the table's edge the candle itself throws no light; the drawn pool on the floor and the wood comes from a second place, lower and in front.
+  spillData = candleData["spill"]
+  spill = lightObject(f"{name}.candleSpill", "POINT", ones, collection, candleData["colour"])
+  spill.location = candleLight.location + Vector(spillData["offset"])
+  spill.data.use_shadow = False
+  drive(spill.data, "energy", f"{reachPower(spillData['reach'])} * candle * (1 + {flicker} * sin(frame * 2.3) * sin(frame * 0.71))", {"candle": (control, '["candle"]')})
   whiteData = lightData["whiteLight"]
   whiteLight = lightObject(whiteLightName, "POINT", ones, collection, whiteData["colour"])
   whiteLight.location = whiteData["at"]
   drive(whiteLight.data, "energy", f"{reachPower(whiteData['reach'])} * whiteLight", {"whiteLight": (control, '["whiteLight"]')})
+
+
+def groundLight(placeData, collection, ones):
+  """The even light that shows the floor at all. It is far too weak to colour it, but the floor's paint goes black where people and things keep it off, so everybody stands on a shadow."""
+  groundData = placeData["lights"]["ground"]
+  floors = bpy.data.collections.get(f"{collection.name}.grounds") or bpy.data.collections.new(f"{collection.name}.grounds")
+  floors.objects.link(bpy.data.objects[f"{collection.name}.floor"])
+  things = bpy.data.collections.get(f"{collection.name}.groundBlockers") or bpy.data.collections.new(f"{collection.name}.groundBlockers")
+  for item in ("table", "chair"):
+    things.objects.link(bpy.data.objects[f"{collection.name}.{item}"])
+  things.children.link(requiredCollection(paintedName))
+  light = lightObject(f"{collection.name}.groundLight", "SUN", ones, floors, "#ffffff")
+  toward = Vector(groundData["from"]).normalized()
+  # Reads groundLevel on the level floor, whatever its slope.
+  light.data.energy = math.pi * roomPaints.groundLevel / toward.z
+  light.data.angle = 0.0
+  light.rotation_euler = toward.to_track_quat("Z", "Y").to_euler()
+  light.light_linking.blocker_collection = things
 
 
 def windowLight(placeData, collection, ones):

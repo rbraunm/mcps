@@ -18,7 +18,7 @@ tones = ("plane", "deep")
 
 
 def build(figure, plain):
-  """The head's designed planes as a normal map: each area drawn on the face has one normal, so it goes from light to shade as a whole, with a clean edge. Where an area is deep, the map's alpha is 0."""
+  """The head's designed planes as a normal map: each area drawn on the face has one normal, so it goes from light to shade as a whole, with a clean edge. Where an area is deep, the map's alpha is 0. A second map holds the band of shadow that a light from below leaves over the eyes."""
   mesh = figure.body.data
   corners = layUV(figure)
   vertices = numpy.empty(len(mesh.loops), dtype=numpy.int32)
@@ -29,8 +29,10 @@ def build(figure, plain):
   normals = numpy.array([facing(area, figure.who.sliders) for area in areas], dtype=numpy.float32) * outward
   normals /= numpy.linalg.norm(normals, axis=1)[:, None]
   isDeep = numpy.array([area.get("tone", "plane") == "deep" for area in areas], dtype=numpy.float32)
+  bandAreas = figure.drawn["band"]
+  isDark = numpy.array([area["dark"] for area in bandAreas] + [False], dtype=numpy.float32)
   wanted = numpy.zeros((len(places), 3), dtype=numpy.float32)
-  covered, deep = numpy.zeros(len(places), dtype=numpy.float32), numpy.zeros(len(places), dtype=numpy.float32)
+  covered, deep, dark = (numpy.zeros(len(places), dtype=numpy.float32) for _ in range(3))
   # Four samples a texel give the areas soft borders one texel wide, which the shader's hard cut turns back into a clean slanted edge.
   toRight, toTop = texelSteps(places, texelIndices)
   for right, top in ((-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)):
@@ -42,24 +44,31 @@ def build(figure, plain):
     wanted[onArea] += found
     covered += onArea
     deep[onArea] += isDeep[chosen[onArea]] / 4.0
+    dark += isDark[areaOf(sample, bandAreas)] / 4.0
   kept = covered >= 2
   drawnOn = numpy.zeros(texels * texels, dtype=bool)
   drawnOn[texelIndices] = True
+  band = numpy.tile(numpy.array([0.0, 0.0, 0.0, 1.0], dtype=numpy.float32), (texels * texels, 1))
+  band[texelIndices, :3] = dark[:, None]
   loops, weights, texelIndices, wanted, deep = loops[kept], weights[kept], texelIndices[kept], wanted[kept], deep[kept]
   pixels = numpy.empty((texels * texels, 4), dtype=numpy.float32)
   pixels[:] = (0.5, 0.5, 1.0, 1.0)
   pixels[texelIndices, :3] = inTangentSpace(mesh, wanted, loops, weights) * 0.5 + 0.5
   pixels[texelIndices, 3] = 1.0 - deep
-  pixels = bled(pixels, drawnOn)
-  image = bpy.data.images.new(f"{figure.who.name}.{uvName}", texels, texels, alpha=True)
+  skin = figure.paint("skin")
+  skin[paints.normalMapProperty] = packedImage(f"{figure.who.name}.{uvName}", bled(pixels, drawnOn))
+  skin[paints.normalMapUVProperty] = uvName
+  skin[paints.deepProperty] = figure.who.paints["skinDeep"]["shade"]
+  skin[paints.bandMapProperty] = packedImage(f"{figure.who.name}.band", bled(band, drawnOn))
+
+
+def packedImage(name, pixels):
+  image = bpy.data.images.new(name, texels, texels, alpha=True)
   image.colorspace_settings.name = "Non-Color"
   image.alpha_mode = "CHANNEL_PACKED"
   image.pixels.foreach_set(pixels.reshape(-1))
   image.pack()
-  skin = figure.paint("skin")
-  skin[paints.normalMapProperty] = image
-  skin[paints.normalMapUVProperty] = uvName
-  skin[paints.deepProperty] = figure.who.paints["skinDeep"]["shade"]
+  return image
 
 
 def bled(pixels, drawnOn):
